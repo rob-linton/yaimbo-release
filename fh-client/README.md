@@ -4,7 +4,8 @@ A high-performance Rust reverse proxy with load balancing, health checks, WebSoc
 
 ## Features
 
-- **Round-robin load balancing** with health-aware upstream selection
+- **Weighted round-robin load balancing** with health-aware upstream selection
+- **Request body buffering** for POST/PUT/PATCH with retry support
 - **HTTP health checks** with circuit breaker pattern
 - **WebSocket proxying** with proper session affinity
 - **Multi-tenant routing** with Redis-based dynamic configuration
@@ -101,6 +102,7 @@ failures_until_dead = 3            # Consecutive failures to mark dead
 health_check_timeout = 5           # Health check request timeout (seconds)
 default_health_check_interval = 10 # Default interval between checks
 max_retries = 1                    # Max retry attempts per request
+max_body_size = 10485760           # Max request body size (10MB default)
 
 # =============================================================================
 # Fallback Routes [REDIS OVERRIDE]
@@ -246,6 +248,38 @@ redis-cli MGET fh:metrics:total:requests fh:metrics:total:errors
 
 ## Load Balancing
 
+### Weighted Round-Robin
+
+Traffic is distributed across upstreams based on their configured weights:
+
+```toml
+upstreams = [
+    { url = "http://backend1:8080", weight = 1 },  # Gets ~25% of traffic
+    { url = "http://backend2:8080", weight = 2 },  # Gets ~50% of traffic
+    { url = "http://backend3:8080", weight = 1 }   # Gets ~25% of traffic
+]
+```
+
+**Weight behavior:**
+- Weight `0` is treated as `1` (minimum weight)
+- When all weights are equal, falls back to simple round-robin (optimization)
+- Dead upstreams are skipped regardless of weight
+- WebSocket connections prefer Healthy upstreams, respect weights
+
+### Request Body Buffering
+
+POST, PUT, and PATCH request bodies are buffered before forwarding. This enables:
+
+- **Retry on failover**: If the first upstream fails, the request body can be replayed on the next upstream
+- **Size limits**: Bodies exceeding `max_body_size` are rejected with 413 Payload Too Large
+
+```toml
+[loadbalancer]
+max_body_size = 10485760  # 10MB (default)
+```
+
+**Note**: Large request bodies consume memory during buffering. Adjust `max_body_size` based on your use case.
+
 ### Health States
 
 ```
@@ -306,6 +340,7 @@ redis-cli MGET fh:metrics:total:requests fh:metrics:total:errors
 | `health_check_timeout` | 5s | HTTP timeout for health checks |
 | `default_health_check_interval` | 10s | Background health check interval |
 | `max_retries` | 1 | Retry attempts per request (0 = disabled) |
+| `max_body_size` | 10MB | Max request body size for buffering |
 
 ---
 
