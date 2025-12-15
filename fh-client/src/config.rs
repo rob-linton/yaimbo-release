@@ -82,13 +82,6 @@ impl Config {
         let config: Config = toml::from_str(&content)?;
         Ok(config)
     }
-
-    /// Find the matching route for a given path
-    pub fn find_route(&self, path: &str) -> Option<&RouteConfig> {
-        self.routes
-            .iter()
-            .find(|route| path.starts_with(&route.path_prefix))
-    }
 }
 
 /// Shared configuration that can be hot-reloaded

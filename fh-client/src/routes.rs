@@ -104,14 +104,6 @@ pub struct RouteTable {
 }
 
 impl RouteTable {
-    /// Create an empty route table
-    pub fn empty() -> Self {
-        Self {
-            routes: Vec::new(),
-            source: RouteSource::ConfigFile,
-        }
-    }
-
     /// Create a route table from config file routes
     pub fn from_config(config: &Config) -> Self {
         let tenant_id = &config.tenant.id;
@@ -147,11 +139,6 @@ impl RouteTable {
     /// Get the number of routes
     pub fn len(&self) -> usize {
         self.routes.len()
-    }
-
-    /// Check if empty
-    pub fn is_empty(&self) -> bool {
-        self.routes.is_empty()
     }
 }
 
