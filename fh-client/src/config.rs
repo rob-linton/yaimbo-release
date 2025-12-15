@@ -11,6 +11,8 @@ pub struct Config {
     pub server: ServerConfig,
     pub redis: RedisConfig,
     #[serde(default)]
+    pub tenant: TenantConfig,
+    #[serde(default)]
     pub routes: Vec<RouteConfig>,
 }
 
@@ -22,12 +24,55 @@ pub struct ServerConfig {
 #[derive(Debug, Clone, Deserialize)]
 pub struct RedisConfig {
     pub connection_string: String,
+    /// Enable dynamic route loading from Redis (default: true)
+    #[serde(default = "default_routes_enabled")]
+    pub routes_enabled: bool,
+    /// Pub/sub channel for route update notifications
+    #[serde(default = "default_routes_channel")]
+    pub routes_channel: String,
+}
+
+fn default_routes_enabled() -> bool {
+    true
+}
+
+fn default_routes_channel() -> String {
+    "fh:routes:updates".to_string()
+}
+
+#[derive(Debug, Clone, Deserialize)]
+pub struct TenantConfig {
+    /// Tenant ID for this instance (used for on-prem single-tenant mode)
+    #[serde(default = "default_tenant_id")]
+    pub id: String,
+}
+
+impl Default for TenantConfig {
+    fn default() -> Self {
+        Self {
+            id: default_tenant_id(),
+        }
+    }
+}
+
+fn default_tenant_id() -> String {
+    "default".to_string()
 }
 
 #[derive(Debug, Clone, Deserialize)]
 pub struct RouteConfig {
+    /// Host pattern to match (exact, wildcard like *.example.com, or "*" for any)
+    #[serde(default = "default_host")]
+    pub host: String,
     pub path_prefix: String,
     pub upstream: String,
+    /// Route priority (higher = matched first)
+    #[serde(default)]
+    pub priority: i32,
+}
+
+fn default_host() -> String {
+    "*".to_string()
 }
 
 impl Config {

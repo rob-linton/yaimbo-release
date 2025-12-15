@@ -18,10 +18,11 @@ pub fn is_websocket_upgrade(req: &Request<Incoming>) -> bool {
 }
 
 /// Handle WebSocket upgrade and proxy
+/// Note: WebSocket connection tracking is handled by the caller (main.rs)
 pub async fn handle_websocket(
     req: Request<Incoming>,
     route: &RouteConfig,
-    state: Option<SharedState>,
+    _state: Option<SharedState>,
 ) -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
     // Parse upstream URL and convert to WebSocket URL
     let upstream_uri: Uri = route.upstream.parse()?;
@@ -52,20 +53,8 @@ pub async fn handle_websocket(
     // Connect to upstream WebSocket
     let (upstream_ws, _) = connect_async(&ws_url).await?;
 
-    // Track WebSocket connection
-    if let Some(ref state) = state {
-        let _ = state.increment_websocket_connections().await;
-    }
-
     // Handle bidirectional message passing
-    let result = relay_websocket(upgraded, upstream_ws).await;
-
-    // Track WebSocket disconnection
-    if let Some(ref state) = state {
-        let _ = state.decrement_websocket_connections().await;
-    }
-
-    result
+    relay_websocket(upgraded, upstream_ws).await
 }
 
 /// Relay messages between client and upstream WebSocket connections
