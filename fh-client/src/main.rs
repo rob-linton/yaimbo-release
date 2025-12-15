@@ -16,6 +16,7 @@ use hyper_util::rt::TokioIo;
 use std::net::SocketAddr;
 use std::path::Path;
 use std::sync::Arc;
+use std::time::Instant;
 use tokio::net::TcpListener;
 use tracing::{error, info, warn, Level};
 use tracing_subscriber::FmtSubscriber;
@@ -23,7 +24,7 @@ use tracing_subscriber::FmtSubscriber;
 use config::{new_shared_config, watch_config, Config, SharedConfig};
 use health::HealthChecker;
 use routes::{new_shared_routes, RouteSource, SharedRoutes};
-use state::{new_shared_state, RedisState, SharedState};
+use state::{new_shared_state, ErrorLogEntry, RedisState, RequestMetrics, SharedState};
 
 const CONFIG_FILE: &str = "fh-client.config";
 
@@ -198,20 +199,26 @@ async fn handle_request(
     health_checker: Arc<HealthChecker>,
     remote_addr: SocketAddr,
 ) -> Result<Response<BoxBody<Bytes, hyper::Error>>, hyper::Error> {
-    let path = req.uri().path();
+    // Capture timing for latency metrics
+    let start_time = Instant::now();
+
+    // Capture request metadata for metrics
+    let method = req.method().to_string();
+    let path = req.uri().path().to_string();
 
     // Extract host from request
     let host = req
         .headers()
         .get("host")
         .and_then(|h| h.to_str().ok())
-        .unwrap_or("localhost");
+        .unwrap_or("localhost")
+        .to_string();
 
-    info!("{} {} {} {}", remote_addr, req.method(), host, path);
+    info!("{} {} {} {}", remote_addr, method, host, path);
 
     // Find matching route using dynamic routes
     let routes = shared_routes.get_routes();
-    let route = match routes.find_route(host, path) {
+    let route = match routes.find_route(&host, &path) {
         Some(route) => route,
         None => {
             return Ok(proxy::error_response(
@@ -224,14 +231,13 @@ async fn handle_request(
     let tenant_id = route.tenant_id.clone();
     let route_id = route.id.clone();
 
-    // Track request in Redis (fire-and-forget)
+    // Track connection start (fire-and-forget gauge)
     if let Some(ref state) = state {
-        state.try_increment_request_count(&tenant_id, &route_id).await;
         state.try_increment_connections(&tenant_id).await;
     }
 
     // Check if this is a WebSocket upgrade request
-    let response = if websocket::is_websocket_upgrade(&req) {
+    let (response, is_error, error_msg, upstream_url) = if websocket::is_websocket_upgrade(&req) {
         // For WebSocket, select a healthy upstream (prefers Healthy over Suspected, never Dead)
         let upstream = match route.load_balancer.select_for_websocket() {
             Some(u) => u,
@@ -245,6 +251,7 @@ async fn handle_request(
         };
 
         let upstream_url = upstream.url.clone();
+        let upstream_url_for_metrics = upstream_url.clone();
         let state_clone = state.clone();
         let tenant_id_clone = tenant_id.clone();
 
@@ -271,26 +278,75 @@ async fn handle_request(
             }
         });
 
-        proxy::empty_response(StatusCode::SWITCHING_PROTOCOLS)
+        (proxy::empty_response(StatusCode::SWITCHING_PROTOCOLS), false, None, upstream_url_for_metrics)
     } else {
         // Regular HTTP proxy with load balancing
         let max_body_size = shared_config.load().loadbalancer.max_body_size;
+
+        // Get the selected upstream URL for error tracking
+        let selected_upstream = route
+            .load_balancer
+            .select()
+            .map(|u| u.url.clone())
+            .unwrap_or_default();
+
         match proxy::proxy_request(req, route, health_checker, max_body_size).await {
-            Ok(response) => response,
+            Ok(response) => (response, false, None, selected_upstream),
             Err(e) => {
-                error!("Proxy error: {}", e);
-                if let Some(ref state) = state {
-                    state.try_increment_error_count(&tenant_id, "proxy").await;
-                }
-                proxy::error_response(
-                    StatusCode::BAD_GATEWAY,
-                    &format!("Proxy error: {}", e),
+                let error_msg = e.to_string();
+                error!("Proxy error: {}", error_msg);
+                (
+                    proxy::error_response(StatusCode::BAD_GATEWAY, &format!("Proxy error: {}", e)),
+                    true,
+                    Some(error_msg),
+                    selected_upstream,
                 )
             }
         }
     };
 
-    // Track connection end
+    // Extract response status code
+    let status_code = response.status().as_u16();
+
+    // Record comprehensive metrics (fire-and-forget - spawns async task)
+    if let Some(ref state) = state {
+        let latency_ms = start_time.elapsed().as_millis() as u64;
+
+        // Build error info if this was an error
+        let error_info = if is_error {
+            let ts = std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap_or_default()
+                .as_secs() as i64;
+
+            Some(ErrorLogEntry {
+                ts,
+                method: method.clone(),
+                path: path.clone(),
+                host: host.clone(),
+                status: status_code,
+                error: error_msg.unwrap_or_default(),
+                upstream: upstream_url,
+                route_id: route_id.clone(),
+            })
+        } else {
+            None
+        };
+
+        state.record_request_metrics(RequestMetrics {
+            tenant_id: tenant_id.clone(),
+            route_id,
+            method,
+            status_code,
+            bytes_in: 0,  // Request body already consumed by proxy
+            bytes_out: 0, // Response body streaming, size unknown here
+            latency_ms,
+            is_error,
+            error_info,
+        });
+    }
+
+    // Track connection end (fire-and-forget gauge)
     if let Some(ref state) = state {
         state.try_decrement_connections(&tenant_id).await;
     }
