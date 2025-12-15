@@ -193,7 +193,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
 
 async fn handle_request(
     req: Request<Incoming>,
-    shared_config: SharedConfig,
+    _shared_config: SharedConfig,
     state: Option<SharedState>,
     shared_routes: SharedRoutes,
     health_checker: Arc<HealthChecker>,
@@ -285,7 +285,8 @@ async fn handle_request(
         (proxy::empty_response(StatusCode::SWITCHING_PROTOCOLS), false, None, upstream_url_for_metrics)
     } else {
         // Regular HTTP proxy with load balancing
-        let max_body_size = shared_config.load().loadbalancer.max_body_size;
+        // Use per-tenant max_body_size from route's load balancer config
+        let max_body_size = route.load_balancer.max_body_size;
 
         match proxy::proxy_request(req, route, health_checker, max_body_size, remote_addr).await {
             Ok(response) => (response, false, None, String::new()),

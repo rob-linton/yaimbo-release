@@ -281,6 +281,38 @@ Each field is a route ID, value is JSON:
 }
 ```
 
+### Per-Tenant Config (Hash)
+
+**Key:** `fh:tenant:{tenant_id}:config`
+
+Override load balancer settings per-tenant. All fields are optional - omit to use config file defaults.
+
+| Field | Type | Default | Description |
+|-------|------|---------|-------------|
+| `dead_upstream_cooldown` | u64 | 30 | Seconds before retrying dead upstream |
+| `failures_until_dead` | u32 | 3 | Failures before marking upstream dead |
+| `health_check_timeout` | u64 | 5 | Health check timeout in seconds |
+| `default_health_check_interval` | u64 | 10 | Default health check interval |
+| `max_retries` | u32 | 1 | Max retry attempts per request |
+| `max_body_size` | usize | 10485760 | Max request body size in bytes (10MB) |
+
+**Precedence:** Redis `fh:tenant:{id}:config` > config file `[loadbalancer]` section
+
+**Example:**
+
+```bash
+# Set custom max body size (50MB) and longer cooldown for tenant "acme"
+redis-cli HSET fh:tenant:acme:config \
+  max_body_size 52428800 \
+  dead_upstream_cooldown 60
+
+# View tenant config
+redis-cli HGETALL fh:tenant:acme:config
+
+# Remove a specific override (fall back to config file default)
+redis-cli HDEL fh:tenant:acme:config max_body_size
+```
+
 ### Route Updates (Pub/Sub)
 
 **Channel:** `fh:routes:updates` (configurable)

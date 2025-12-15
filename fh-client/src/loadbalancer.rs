@@ -188,6 +188,8 @@ pub struct LoadBalancer {
     pub health_check_timeout: Duration,
     /// Max retries per request
     pub max_retries: u32,
+    /// Max request body size in bytes
+    pub max_body_size: usize,
 }
 
 impl LoadBalancer {
@@ -224,6 +226,7 @@ impl LoadBalancer {
             health_check_interval: Duration::from_secs(interval),
             health_check_timeout: Duration::from_secs(lb_config.health_check_timeout),
             max_retries: lb_config.max_retries,
+            max_body_size: lb_config.max_body_size,
         }
     }
 

@@ -273,6 +273,15 @@ impl DynamicRoutes {
                 continue;
             }
 
+            // Load per-tenant config overrides (if any)
+            let tenant_config: HashMap<String, String> = client
+                .hgetall(format!("fh:tenant:{}:config", tenant_id))
+                .await
+                .unwrap_or_default();
+
+            // Merge tenant config with base config (tenant values override base)
+            let effective_lb_config = self.lb_config.merge_from_redis(&tenant_config);
+
             // Get routes for this tenant
             let routes_hash: HashMap<String, String> = client
                 .hgetall(format!("fh:tenant:{}:routes", tenant_id))
@@ -292,7 +301,7 @@ impl DynamicRoutes {
 
                         let load_balancer = Arc::new(LoadBalancer::new(
                             upstreams,
-                            &self.lb_config,
+                            &effective_lb_config,
                             data.health_check_path.clone(),
                             data.health_check_interval,
                         ));

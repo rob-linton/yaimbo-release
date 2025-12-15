@@ -122,6 +122,40 @@ fn default_max_body_size() -> usize {
     10 * 1024 * 1024 // 10MB
 }
 
+impl LoadBalancerConfig {
+    /// Merge Redis config values into this config, using self as defaults.
+    /// Any field present in the Redis hash overrides the config file value.
+    /// Invalid values (parse errors) fall back to config file defaults.
+    pub fn merge_from_redis(&self, redis_config: &std::collections::HashMap<String, String>) -> Self {
+        Self {
+            dead_upstream_cooldown: redis_config
+                .get("dead_upstream_cooldown")
+                .and_then(|v| v.parse().ok())
+                .unwrap_or(self.dead_upstream_cooldown),
+            failures_until_dead: redis_config
+                .get("failures_until_dead")
+                .and_then(|v| v.parse().ok())
+                .unwrap_or(self.failures_until_dead),
+            health_check_timeout: redis_config
+                .get("health_check_timeout")
+                .and_then(|v| v.parse().ok())
+                .unwrap_or(self.health_check_timeout),
+            default_health_check_interval: redis_config
+                .get("default_health_check_interval")
+                .and_then(|v| v.parse().ok())
+                .unwrap_or(self.default_health_check_interval),
+            max_retries: redis_config
+                .get("max_retries")
+                .and_then(|v| v.parse().ok())
+                .unwrap_or(self.max_retries),
+            max_body_size: redis_config
+                .get("max_body_size")
+                .and_then(|v| v.parse().ok())
+                .unwrap_or(self.max_body_size),
+        }
+    }
+}
+
 /// Upstream server configuration
 #[derive(Debug, Clone, Deserialize)]
 pub struct UpstreamConfig {
