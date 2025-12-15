@@ -287,17 +287,8 @@ async fn handle_request(
         // Regular HTTP proxy with load balancing
         let max_body_size = shared_config.load().loadbalancer.max_body_size;
 
-        // Get the selected upstream URL for error tracking
-        // Note: This is the expected upstream based on current selection. The proxy may
-        // failover to a different upstream internally, so this URL is approximate for errors.
-        let selected_upstream = route
-            .load_balancer
-            .select()
-            .map(|u| u.url.clone())
-            .unwrap_or_default();
-
         match proxy::proxy_request(req, route, health_checker, max_body_size).await {
-            Ok(response) => (response, false, None, selected_upstream),
+            Ok(response) => (response, false, None, String::new()),
             Err(e) => {
                 let error_msg = e.to_string();
                 error!("Proxy error: {}", error_msg);
@@ -305,7 +296,7 @@ async fn handle_request(
                     proxy::error_response(StatusCode::BAD_GATEWAY, &format!("Proxy error: {}", e)),
                     true,
                     Some(error_msg),
-                    selected_upstream,
+                    String::new(), // Upstream URL not available without modifying proxy API
                 )
             }
         }
