@@ -1,4 +1,5 @@
 use hyper::{Request, Uri};
+use hyper_rustls::HttpsConnectorBuilder;
 use hyper_util::client::legacy::connect::HttpConnector;
 use hyper_util::client::legacy::Client;
 use hyper_util::rt::TokioExecutor;
@@ -9,20 +10,34 @@ use tracing::{debug, info, warn};
 
 use crate::loadbalancer::{HealthStatus, LoadBalancer, Upstream};
 
-type HttpClient = Client<HttpConnector, http_body_util::Empty<bytes::Bytes>>;
+/// HTTPS-capable connector type
+type HttpsConnector = hyper_rustls::HttpsConnector<HttpConnector>;
 
-/// Health checker for upstream servers
+/// HTTPS-capable client type for health checks
+type HttpsClient = Client<HttpsConnector, http_body_util::Empty<bytes::Bytes>>;
+
+/// Health checker for upstream servers with HTTPS support
 pub struct HealthChecker {
-    /// HTTP client for health check requests
-    client: HttpClient,
+    /// HTTPS-capable HTTP client for health check requests
+    client: HttpsClient,
 }
 
 impl HealthChecker {
-    /// Create a new health checker
+    /// Create a new health checker with HTTPS support
     pub fn new() -> Self {
+        // Build HTTPS connector with native root certificates
+        let https = HttpsConnectorBuilder::new()
+            .with_native_roots()
+            .expect("Failed to load native root certificates")
+            .https_or_http()
+            .enable_http1()
+            .build();
+
+        // Build client with connection pooling
         let client = Client::builder(TokioExecutor::new())
             .pool_idle_timeout(Duration::from_secs(30))
-            .build_http();
+            .pool_max_idle_per_host(5)
+            .build(https);
 
         Self { client }
     }

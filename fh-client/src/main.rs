@@ -287,7 +287,7 @@ async fn handle_request(
         // Regular HTTP proxy with load balancing
         let max_body_size = shared_config.load().loadbalancer.max_body_size;
 
-        match proxy::proxy_request(req, route, health_checker, max_body_size).await {
+        match proxy::proxy_request(req, route, health_checker, max_body_size, remote_addr).await {
             Ok(response) => (response, false, None, String::new()),
             Err(e) => {
                 let error_msg = e.to_string();

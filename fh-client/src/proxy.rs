@@ -1,18 +1,24 @@
 use bytes::Bytes;
 use http_body_util::{combinators::BoxBody, BodyExt, Empty, Full};
 use hyper::body::Incoming;
-use hyper::header::{HeaderValue, HOST};
+use hyper::header::HOST;
 use hyper::{Request, Response, StatusCode, Uri};
+use hyper_rustls::HttpsConnectorBuilder;
 use hyper_util::client::legacy::connect::HttpConnector;
 use hyper_util::client::legacy::Client;
 use hyper_util::rt::TokioExecutor;
+use std::net::SocketAddr;
 use std::str::FromStr;
 use std::sync::Arc;
+use std::time::Duration;
 use tracing::{debug, error, info, warn};
 
 use crate::health::{check_and_update_upstream, HealthChecker};
 use crate::loadbalancer::Upstream;
 use crate::routes::Route;
+
+/// Type alias for HTTPS connector
+type HttpsConnector = hyper_rustls::HttpsConnector<HttpConnector>;
 
 /// Headers that should not be forwarded (hop-by-hop headers)
 const HOP_BY_HOP_HEADERS: &[&str] = &[
@@ -91,20 +97,32 @@ pub async fn buffer_body(
     Ok(bytes)
 }
 
-/// HTTP client type
-type HttpClient = Client<HttpConnector, Incoming>;
+/// HTTPS-capable client type with Full<Bytes> body (for connection pooling with buffered bodies)
+type HttpsClient = Client<HttpsConnector, Full<Bytes>>;
 
-/// Shared proxy client
+/// Shared proxy client with HTTPS support and connection pooling
 pub struct ProxyClient {
-    #[allow(dead_code)] // Reserved for connection pooling optimization
-    client: HttpClient,
+    client: HttpsClient,
     health_checker: Arc<HealthChecker>,
 }
 
 impl ProxyClient {
-    /// Create a new proxy client
+    /// Create a new proxy client with HTTPS support and connection pooling
     pub fn new(health_checker: Arc<HealthChecker>) -> Self {
-        let client = Client::builder(TokioExecutor::new()).build_http();
+        // Build HTTPS connector with native root certificates
+        let https = HttpsConnectorBuilder::new()
+            .with_native_roots()
+            .expect("Failed to load native root certificates")
+            .https_or_http()
+            .enable_http1()
+            .build();
+
+        // Build client with connection pooling
+        let client = Client::builder(TokioExecutor::new())
+            .pool_idle_timeout(Duration::from_secs(30))
+            .pool_max_idle_per_host(10)
+            .build(https);
+
         Self {
             client,
             health_checker,
@@ -118,6 +136,7 @@ impl ProxyClient {
         req: Request<Incoming>,
         route: &Route,
         max_body_size: usize,
+        client_addr: SocketAddr,
     ) -> Result<Response<BoxBody<Bytes, hyper::Error>>, Box<dyn std::error::Error + Send + Sync>>
     {
         let lb = &route.load_balancer;
@@ -158,7 +177,7 @@ impl ProxyClient {
         );
 
         // Try the request with the buffered body
-        match self.do_proxy_request(&parts, &body_bytes, &upstream).await {
+        match self.do_proxy_request(&parts, &body_bytes, &upstream, client_addr).await {
             Ok(response) => {
                 // Success - mark upstream healthy and return
                 upstream.mark_success();
@@ -212,7 +231,7 @@ impl ProxyClient {
                 );
 
                 // Retry on the next upstream - body_bytes can be reused since it's cloneable
-                match self.do_proxy_request(&parts, &body_bytes, &next_upstream).await {
+                match self.do_proxy_request(&parts, &body_bytes, &next_upstream, client_addr).await {
                     Ok(response) => {
                         next_upstream.mark_success();
                         Ok(response)
@@ -240,12 +259,19 @@ impl ProxyClient {
         parts: &http::request::Parts,
         body_bytes: &Bytes,
         upstream: &Arc<Upstream>,
+        client_addr: SocketAddr,
     ) -> Result<Response<BoxBody<Bytes, hyper::Error>>, Box<dyn std::error::Error + Send + Sync>>
     {
         // Parse upstream URL
         let upstream_uri: Uri = upstream.url.parse()?;
         let upstream_host = upstream_uri.host().ok_or("No host in upstream URL")?;
-        let upstream_port = upstream_uri.port_u16().unwrap_or(80);
+        // Fix port detection: use 443 for https, 80 for http
+        let upstream_port = upstream_uri.port_u16().unwrap_or_else(|| {
+            match upstream_uri.scheme_str() {
+                Some("https") => 443,
+                _ => 80,
+            }
+        });
 
         // Build the new URI
         let path_and_query = parts
@@ -269,28 +295,53 @@ impl ProxyClient {
             .method(parts.method.clone())
             .uri(Uri::from_str(&new_uri)?);
 
-        // Copy headers (excluding hop-by-hop)
+        // Copy headers (excluding hop-by-hop and X-Forwarded-* which we'll set ourselves)
+        // IMPORTANT: Preserve original Host header for transparent proxying
         for (key, value) in parts.headers.iter() {
-            if !is_hop_by_hop(key.as_str()) && key != HOST {
+            let key_str = key.as_str();
+            if !is_hop_by_hop(key_str)
+                && !key_str.eq_ignore_ascii_case("x-forwarded-for")
+                && !key_str.eq_ignore_ascii_case("x-forwarded-proto")
+                && !key_str.eq_ignore_ascii_case("x-forwarded-host")
+                && !key_str.eq_ignore_ascii_case("via")
+            {
                 builder = builder.header(key, value);
             }
         }
 
-        // Set the Host header for the upstream
-        builder = builder.header(
-            HOST,
-            HeaderValue::from_str(&format!("{}:{}", upstream_host, upstream_port))?,
-        );
+        // Add X-Forwarded-Host with original Host value (before we might modify anything)
+        if let Some(host) = parts.headers.get(HOST) {
+            builder = builder.header("X-Forwarded-Host", host);
+        }
+
+        // Chain X-Forwarded-For: append our client's IP to the existing chain
+        let client_ip = client_addr.ip().to_string();
+        let xff = match parts.headers.get("x-forwarded-for") {
+            Some(existing) => format!("{}, {}", existing.to_str().unwrap_or(""), client_ip),
+            None => client_ip,
+        };
+        builder = builder.header("X-Forwarded-For", xff);
+
+        // Set X-Forwarded-Proto (preserve from upstream if present, otherwise set to http)
+        let proto = parts
+            .headers
+            .get("x-forwarded-proto")
+            .and_then(|v| v.to_str().ok())
+            .unwrap_or("http");
+        builder = builder.header("X-Forwarded-Proto", proto);
+
+        // Add Via header per RFC 7230 (identifies proxy in the chain)
+        let via = match parts.headers.get("via") {
+            Some(existing) => format!("{}, 1.1 fh-client", existing.to_str().unwrap_or("")),
+            None => "1.1 fh-client".to_string(),
+        };
+        builder = builder.header("Via", via);
 
         // Use Full<Bytes> body - cloneable for retries
         let req = builder.body(Full::new(body_bytes.clone()))?;
 
-        // Create a client for this specific request type
-        let client: Client<HttpConnector, Full<Bytes>> =
-            Client::builder(TokioExecutor::new()).build_http();
-
-        // Forward the request
-        let response = client.request(req).await?;
+        // Forward the request using the shared HTTPS-capable client with connection pooling
+        let response = self.client.request(req).await?;
 
         // Build the response, removing hop-by-hop headers
         let (resp_parts, body) = response.into_parts();
@@ -315,7 +366,8 @@ pub async fn proxy_request(
     route: &Route,
     health_checker: Arc<HealthChecker>,
     max_body_size: usize,
+    client_addr: SocketAddr,
 ) -> Result<Response<BoxBody<Bytes, hyper::Error>>, Box<dyn std::error::Error + Send + Sync>> {
     let client = ProxyClient::new(health_checker);
-    client.proxy_request(req, route, max_body_size).await
+    client.proxy_request(req, route, max_body_size, client_addr).await
 }
