@@ -1,4 +1,6 @@
 mod config;
+mod health;
+mod loadbalancer;
 mod proxy;
 mod routes;
 mod state;
@@ -13,12 +15,14 @@ use hyper::{Request, Response, StatusCode};
 use hyper_util::rt::TokioIo;
 use std::net::SocketAddr;
 use std::path::Path;
+use std::sync::Arc;
 use tokio::net::TcpListener;
 use tracing::{error, info, warn, Level};
 use tracing_subscriber::FmtSubscriber;
 
 use config::{new_shared_config, watch_config, Config, SharedConfig};
-use routes::{new_shared_routes, SharedRoutes};
+use health::HealthChecker;
+use routes::{new_shared_routes, RouteSource, SharedRoutes};
 use state::{new_shared_state, RedisState, SharedState};
 
 const CONFIG_FILE: &str = "fh-client.config";
@@ -31,14 +35,26 @@ async fn main() -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
         .finish();
     tracing::subscriber::set_global_default(subscriber)?;
 
-    info!("Starting fh-client reverse proxy");
+    info!("=== fh-client Reverse Proxy ===");
 
     // Load configuration
     let config = Config::load(Path::new(CONFIG_FILE))?;
-    info!("Loaded configuration from {}", CONFIG_FILE);
-    info!("Listen address: {}", config.server.listen_address);
-    info!("Tenant ID: {}", config.tenant.id);
-    info!("Config file routes: {}", config.routes.len());
+    info!("Configuration loaded from: {}", CONFIG_FILE);
+    info!("  Listen address: {}", config.server.listen_address);
+    info!("  Tenant ID: {}", config.tenant.id);
+    info!("  Redis: {}", config.redis.connection_string);
+    info!("  Config file routes: {}", config.routes.len());
+
+    // Log load balancer settings
+    info!("Load balancer settings:");
+    info!("  Dead upstream cooldown: {}s", config.loadbalancer.dead_upstream_cooldown);
+    info!("  Failures until dead: {}", config.loadbalancer.failures_until_dead);
+    info!("  Health check timeout: {}s", config.loadbalancer.health_check_timeout);
+    info!("  Default health check interval: {}s", config.loadbalancer.default_health_check_interval);
+    info!("  Max retries: {}", config.loadbalancer.max_retries);
+
+    // Create health checker
+    let health_checker = Arc::new(HealthChecker::new());
 
     // Create shared config for hot-reload
     let shared_config = new_shared_config(config.clone());
@@ -59,12 +75,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
             if config.redis.routes_enabled {
                 match shared_routes.load_from_redis(&state).await {
                     Ok(_) => {
-                        let routes = shared_routes.get_routes();
-                        info!(
-                            "Loaded {} routes from {:?}",
-                            routes.len(),
-                            routes.source
-                        );
+                        // Routes loaded from Redis
                     }
                     Err(e) => {
                         warn!("Failed to load routes from Redis: {}. Using config file routes.", e);
@@ -92,6 +103,56 @@ async fn main() -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
         }
     };
 
+    // Log route configuration
+    let current_routes = shared_routes.get_routes();
+    info!("Route configuration:");
+    info!("  Source: {:?}", current_routes.source);
+    info!("  Total routes: {}", current_routes.len());
+
+    if current_routes.source == RouteSource::Redis {
+        info!("  (Config file routes ignored - using Redis routes)");
+    } else {
+        info!("  (No Redis routes found - using config file routes)");
+    }
+
+    for route in current_routes.iter() {
+        let lb = &route.load_balancer;
+        if lb.is_load_balanced() {
+            info!(
+                "  Route {}: {} upstreams (load balanced)",
+                route.path_prefix,
+                lb.len()
+            );
+            for upstream in lb.upstreams() {
+                info!(
+                    "    - {} (weight: {}, status: {})",
+                    upstream.url,
+                    upstream.weight,
+                    upstream.status()
+                );
+            }
+            if lb.health_checks_enabled() {
+                info!(
+                    "    Health check: {} (interval: {:?})",
+                    lb.health_check_path.as_deref().unwrap_or("none"),
+                    lb.health_check_interval
+                );
+            }
+        } else {
+            let upstream_url = lb.upstreams().first().map(|u| u.url.as_str()).unwrap_or("none");
+            info!("  Route {}: {}", route.path_prefix, upstream_url);
+        }
+    }
+
+    // Start background health checker
+    let load_balancers = current_routes.load_balancers();
+    if load_balancers.iter().any(|lb| lb.health_checks_enabled()) {
+        info!("Starting background health checker...");
+        health_checker.clone().start_background_checks(load_balancers).await;
+    } else {
+        info!("No health checks configured - background health checker disabled");
+    }
+
     // Parse listen address
     let addr: SocketAddr = config.server.listen_address.parse()?;
 
@@ -107,13 +168,15 @@ async fn main() -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
         let config = shared_config.clone();
         let state = redis_state.clone();
         let routes = shared_routes.clone();
+        let health_checker = health_checker.clone();
 
         tokio::spawn(async move {
             let service = service_fn(move |req: Request<Incoming>| {
                 let config = config.clone();
                 let state = state.clone();
                 let routes = routes.clone();
-                async move { handle_request(req, config, state, routes, remote_addr).await }
+                let health_checker = health_checker.clone();
+                async move { handle_request(req, config, state, routes, health_checker, remote_addr).await }
             });
 
             if let Err(e) = http1::Builder::new()
@@ -129,9 +192,10 @@ async fn main() -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
 
 async fn handle_request(
     req: Request<Incoming>,
-    _shared_config: SharedConfig,
+    shared_config: SharedConfig,
     state: Option<SharedState>,
     shared_routes: SharedRoutes,
+    health_checker: Arc<HealthChecker>,
     remote_addr: SocketAddr,
 ) -> Result<Response<BoxBody<Bytes, hyper::Error>>, hyper::Error> {
     let path = req.uri().path();
@@ -146,7 +210,8 @@ async fn handle_request(
     info!("{} {} {} {}", remote_addr, req.method(), host, path);
 
     // Find matching route using dynamic routes
-    let route = match shared_routes.find_route(host, path) {
+    let routes = shared_routes.get_routes();
+    let route = match routes.find_route(host, path) {
         Some(route) => route,
         None => {
             return Ok(proxy::error_response(
@@ -159,14 +224,6 @@ async fn handle_request(
     let tenant_id = route.tenant_id.clone();
     let route_id = route.id.clone();
 
-    // Convert Route to RouteConfig for proxy compatibility
-    let route_config = config::RouteConfig {
-        host: host.to_string(),
-        path_prefix: route.path_prefix.clone(),
-        upstream: route.upstream.clone(),
-        priority: route.priority,
-    };
-
     // Track request in Redis (fire-and-forget)
     if let Some(ref state) = state {
         state.try_increment_request_count(&tenant_id, &route_id).await;
@@ -175,26 +232,50 @@ async fn handle_request(
 
     // Check if this is a WebSocket upgrade request
     let response = if websocket::is_websocket_upgrade(&req) {
-        let route_clone = route_config.clone();
+        // For WebSocket, select a healthy upstream (prefers Healthy over Suspected, never Dead)
+        let upstream = match route.load_balancer.select_for_websocket() {
+            Some(u) => u,
+            None => {
+                warn!("No healthy upstream available for WebSocket connection");
+                return Ok(proxy::error_response(
+                    StatusCode::SERVICE_UNAVAILABLE,
+                    "No healthy upstream available for WebSocket",
+                ));
+            }
+        };
+
+        let upstream_url = upstream.url.clone();
         let state_clone = state.clone();
         let tenant_id_clone = tenant_id.clone();
 
         tokio::spawn(async move {
+            // Track WebSocket connection on upstream
+            upstream.increment_websocket();
+
             if let Some(ref state) = state_clone {
                 state.try_increment_websocket_connections(&tenant_id_clone).await;
             }
-            if let Err(e) = websocket::handle_websocket(req, &route_clone, state_clone.clone()).await {
-                error!("WebSocket error: {}", e);
-            }
+
+            let result = websocket::handle_websocket_with_upstream(req, &upstream_url, state_clone.clone()).await;
+
+            // Decrement WebSocket counter
+            upstream.decrement_websocket();
+
             if let Some(ref state) = state_clone {
                 state.try_decrement_websocket_connections(&tenant_id_clone).await;
+            }
+
+            // Log errors (but don't mark upstream as failed - WebSocket disconnects are expected)
+            if let Err(e) = result {
+                warn!("WebSocket to {} closed with error: {}", upstream_url, e);
             }
         });
 
         proxy::empty_response(StatusCode::SWITCHING_PROTOCOLS)
     } else {
-        // Regular HTTP proxy
-        match proxy::proxy_request(req, &route_config).await {
+        // Regular HTTP proxy with load balancing
+        let max_body_size = shared_config.load().loadbalancer.max_body_size;
+        match proxy::proxy_request(req, route, health_checker, max_body_size).await {
             Ok(response) => response,
             Err(e) => {
                 error!("Proxy error: {}", e);

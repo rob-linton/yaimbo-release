@@ -3,10 +3,11 @@ use hyper::body::Incoming;
 use hyper::upgrade::Upgraded;
 use hyper::{Request, Uri};
 use hyper_util::rt::TokioIo;
+use tokio_tungstenite::tungstenite::protocol::{CloseFrame, frame::coding::CloseCode};
+use tokio_tungstenite::tungstenite::Message;
 use tokio_tungstenite::{connect_async, WebSocketStream};
 use tracing::{debug, error, info};
 
-use crate::config::RouteConfig;
 use crate::state::SharedState;
 
 /// Check if a request is a WebSocket upgrade request
@@ -17,15 +18,15 @@ pub fn is_websocket_upgrade(req: &Request<Incoming>) -> bool {
         .unwrap_or(false)
 }
 
-/// Handle WebSocket upgrade and proxy
+/// Handle WebSocket upgrade and proxy with a specific upstream URL
 /// Note: WebSocket connection tracking is handled by the caller (main.rs)
-pub async fn handle_websocket(
+pub async fn handle_websocket_with_upstream(
     req: Request<Incoming>,
-    route: &RouteConfig,
+    upstream_url: &str,
     _state: Option<SharedState>,
 ) -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
     // Parse upstream URL and convert to WebSocket URL
-    let upstream_uri: Uri = route.upstream.parse()?;
+    let upstream_uri: Uri = upstream_url.parse()?;
     let ws_scheme = if upstream_uri.scheme_str() == Some("https") {
         "wss"
     } else {
@@ -88,11 +89,23 @@ async fn relay_websocket(
                     }
                     if let Err(e) = upstream_sink.send(msg).await {
                         error!("Error sending to upstream: {}", e);
+                        // Send close frame to upstream on send error
+                        let close_frame = CloseFrame {
+                            code: CloseCode::Away,
+                            reason: "Client connection error".into(),
+                        };
+                        let _ = upstream_sink.send(Message::Close(Some(close_frame))).await;
                         break;
                     }
                 }
                 Err(e) => {
-                    error!("Error receiving from client: {}", e);
+                    error!("Client WebSocket error: {}", e);
+                    // Send close frame to upstream on client error
+                    let close_frame = CloseFrame {
+                        code: CloseCode::Away,
+                        reason: "Client disconnected".into(),
+                    };
+                    let _ = upstream_sink.send(Message::Close(Some(close_frame))).await;
                     break;
                 }
             }
@@ -115,7 +128,13 @@ async fn relay_websocket(
                     }
                 }
                 Err(e) => {
-                    error!("Error receiving from upstream: {}", e);
+                    error!("Upstream WebSocket error: {}", e);
+                    // Send proper close frame to client with reason
+                    let close_frame = CloseFrame {
+                        code: CloseCode::Away, // 1001 = Going Away
+                        reason: "Upstream server disconnected".into(),
+                    };
+                    let _ = client_sink.send(Message::Close(Some(close_frame))).await;
                     break;
                 }
             }

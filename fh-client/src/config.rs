@@ -13,6 +13,8 @@ pub struct Config {
     #[serde(default)]
     pub tenant: TenantConfig,
     #[serde(default)]
+    pub loadbalancer: LoadBalancerConfig,
+    #[serde(default)]
     pub routes: Vec<RouteConfig>,
 }
 
@@ -59,16 +61,116 @@ fn default_tenant_id() -> String {
     "default".to_string()
 }
 
+/// Load balancer configuration
+#[derive(Debug, Clone, Deserialize)]
+pub struct LoadBalancerConfig {
+    /// Seconds to wait before retrying a dead upstream
+    #[serde(default = "default_dead_cooldown")]
+    pub dead_upstream_cooldown: u64,
+    /// Number of consecutive failures before marking upstream as dead
+    #[serde(default = "default_failures_until_dead")]
+    pub failures_until_dead: u32,
+    /// Timeout in seconds for health check HTTP requests
+    #[serde(default = "default_health_timeout")]
+    pub health_check_timeout: u64,
+    /// Default health check interval in seconds if not specified per-route
+    #[serde(default = "default_health_interval")]
+    pub default_health_check_interval: u64,
+    /// Maximum retry attempts per request; 0 = no retries
+    #[serde(default = "default_max_retries")]
+    pub max_retries: u32,
+    /// Maximum request body size in bytes (default: 10MB)
+    /// Requests larger than this will be rejected with 413 Payload Too Large
+    #[serde(default = "default_max_body_size")]
+    pub max_body_size: usize,
+}
+
+impl Default for LoadBalancerConfig {
+    fn default() -> Self {
+        Self {
+            dead_upstream_cooldown: 30,
+            failures_until_dead: 3,
+            health_check_timeout: 5,
+            default_health_check_interval: 10,
+            max_retries: 1,
+            max_body_size: default_max_body_size(),
+        }
+    }
+}
+
+fn default_dead_cooldown() -> u64 {
+    30
+}
+
+fn default_failures_until_dead() -> u32 {
+    3
+}
+
+fn default_health_timeout() -> u64 {
+    5
+}
+
+fn default_health_interval() -> u64 {
+    10
+}
+
+fn default_max_retries() -> u32 {
+    1
+}
+
+fn default_max_body_size() -> usize {
+    10 * 1024 * 1024 // 10MB
+}
+
+/// Upstream server configuration
+#[derive(Debug, Clone, Deserialize)]
+pub struct UpstreamConfig {
+    pub url: String,
+    #[serde(default = "default_weight")]
+    pub weight: u32,
+}
+
+fn default_weight() -> u32 {
+    1
+}
+
 #[derive(Debug, Clone, Deserialize)]
 pub struct RouteConfig {
     /// Host pattern to match (exact, wildcard like *.example.com, or "*" for any)
     #[serde(default = "default_host")]
     pub host: String,
     pub path_prefix: String,
-    pub upstream: String,
+    /// Single upstream (backward compatible)
+    #[serde(default)]
+    pub upstream: Option<String>,
+    /// Multiple upstreams for load balancing
+    #[serde(default)]
+    pub upstreams: Option<Vec<UpstreamConfig>>,
     /// Route priority (higher = matched first)
     #[serde(default)]
     pub priority: i32,
+    /// Health check endpoint path (optional - omit to disable health checks)
+    #[serde(default)]
+    pub health_check_path: Option<String>,
+    /// Override default_health_check_interval for this route
+    #[serde(default)]
+    pub health_check_interval: Option<u64>,
+}
+
+impl RouteConfig {
+    /// Get upstreams (handles backward compatibility with single upstream field)
+    pub fn get_upstreams(&self) -> Vec<UpstreamConfig> {
+        if let Some(ref upstreams) = self.upstreams {
+            upstreams.clone()
+        } else if let Some(ref upstream) = self.upstream {
+            vec![UpstreamConfig {
+                url: upstream.clone(),
+                weight: 1,
+            }]
+        } else {
+            vec![]
+        }
+    }
 }
 
 fn default_host() -> String {

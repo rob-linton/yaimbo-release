@@ -7,6 +7,7 @@ edition = "2021"
 tokio = { version = "1", features = ["full"] }
 hyper = { version = "1", features = ["full"] }
 hyper-util = { version = "0.1", features = ["full"] }
+http = "1"
 http-body-util = "0.1"
 tokio-tungstenite = "0.24"
 futures-util = { version = "0.3", features = ["sink"] }
@@ -20,3 +21,4 @@ tracing-subscriber = { version = "0.3", features = ["env-filter"] }
 arc-swap = "1"
 bytes = "1"
 regex = "1"
+parking_lot = "0.12"

@@ -7,7 +7,8 @@ use std::sync::Arc;
 use std::time::Duration;
 use tracing::{error, info, warn};
 
-use crate::config::Config;
+use crate::config::{Config, LoadBalancerConfig, UpstreamConfig};
+use crate::loadbalancer::LoadBalancer;
 use crate::state::SharedState;
 
 /// Source of routes
@@ -60,13 +61,13 @@ impl HostPattern {
 }
 
 /// A single route
-#[derive(Debug, Clone)]
+#[derive(Debug)]
 pub struct Route {
     pub id: String,
     pub tenant_id: String,
     pub host_pattern: HostPattern,
     pub path_prefix: String,
-    pub upstream: String,
+    pub load_balancer: Arc<LoadBalancer>,
     pub priority: i32,
     pub enabled: bool,
 }
@@ -78,16 +79,61 @@ impl Route {
     }
 }
 
+/// Upstream config from Redis JSON
+#[derive(Debug, Clone, Deserialize)]
+struct RedisUpstreamConfig {
+    url: String,
+    #[serde(default = "default_weight")]
+    weight: u32,
+}
+
+fn default_weight() -> u32 {
+    1
+}
+
 /// Route data from Redis JSON
 #[derive(Debug, Clone, Deserialize)]
 struct RedisRouteData {
     host: String,
     path_prefix: String,
-    upstream: String,
+    /// Single upstream (backward compatible)
+    #[serde(default)]
+    upstream: Option<String>,
+    /// Multiple upstreams for load balancing
+    #[serde(default)]
+    upstreams: Option<Vec<RedisUpstreamConfig>>,
     #[serde(default)]
     priority: i32,
     #[serde(default = "default_enabled")]
     enabled: bool,
+    /// Health check endpoint path
+    #[serde(default)]
+    health_check_path: Option<String>,
+    /// Health check interval override
+    #[serde(default)]
+    health_check_interval: Option<u64>,
+}
+
+impl RedisRouteData {
+    /// Get upstreams (handles backward compatibility)
+    fn get_upstreams(&self) -> Vec<UpstreamConfig> {
+        if let Some(ref upstreams) = self.upstreams {
+            upstreams
+                .iter()
+                .map(|u| UpstreamConfig {
+                    url: u.url.clone(),
+                    weight: u.weight,
+                })
+                .collect()
+        } else if let Some(ref upstream) = self.upstream {
+            vec![UpstreamConfig {
+                url: upstream.clone(),
+                weight: 1,
+            }]
+        } else {
+            vec![]
+        }
+    }
 }
 
 fn default_enabled() -> bool {
@@ -95,7 +141,7 @@ fn default_enabled() -> bool {
 }
 
 /// Table of all routes
-#[derive(Debug, Clone)]
+#[derive(Debug)]
 pub struct RouteTable {
     /// All routes sorted by priority (highest first)
     routes: Vec<Route>,
@@ -107,18 +153,30 @@ impl RouteTable {
     /// Create a route table from config file routes
     pub fn from_config(config: &Config) -> Self {
         let tenant_id = &config.tenant.id;
+        let lb_config = &config.loadbalancer;
+
         let mut routes: Vec<Route> = config
             .routes
             .iter()
             .enumerate()
-            .map(|(idx, route)| Route {
-                id: format!("config-{}", idx),
-                tenant_id: tenant_id.clone(),
-                host_pattern: HostPattern::parse(&route.host),
-                path_prefix: route.path_prefix.clone(),
-                upstream: route.upstream.clone(),
-                priority: route.priority,
-                enabled: true,
+            .map(|(idx, route)| {
+                let upstreams = route.get_upstreams();
+                let load_balancer = Arc::new(LoadBalancer::new(
+                    upstreams,
+                    lb_config,
+                    route.health_check_path.clone(),
+                    route.health_check_interval,
+                ));
+
+                Route {
+                    id: format!("config-{}", idx),
+                    tenant_id: tenant_id.clone(),
+                    host_pattern: HostPattern::parse(&route.host),
+                    path_prefix: route.path_prefix.clone(),
+                    load_balancer,
+                    priority: route.priority,
+                    enabled: true,
+                }
             })
             .collect();
 
@@ -140,12 +198,31 @@ impl RouteTable {
     pub fn len(&self) -> usize {
         self.routes.len()
     }
+
+    /// Check if there are no routes
+    #[allow(dead_code)]
+    pub fn is_empty(&self) -> bool {
+        self.routes.is_empty()
+    }
+
+    /// Iterate over routes
+    pub fn iter(&self) -> impl Iterator<Item = &Route> {
+        self.routes.iter()
+    }
+
+    /// Get all load balancers (for health checker registration)
+    pub fn load_balancers(&self) -> Vec<Arc<LoadBalancer>> {
+        self.routes.iter().map(|r| Arc::clone(&r.load_balancer)).collect()
+    }
 }
 
 /// Dynamic routes manager with Redis integration
 pub struct DynamicRoutes {
     routes: Arc<ArcSwap<RouteTable>>,
-    fallback_routes: RouteTable,
+    /// Load balancer config for creating new load balancers
+    lb_config: LoadBalancerConfig,
+    /// Config for rebuilding fallback routes
+    config: Config,
 }
 
 impl DynamicRoutes {
@@ -154,8 +231,9 @@ impl DynamicRoutes {
         let fallback_routes = RouteTable::from_config(config);
 
         Self {
-            routes: Arc::new(ArcSwap::from_pointee(fallback_routes.clone())),
-            fallback_routes,
+            routes: Arc::new(ArcSwap::from_pointee(fallback_routes)),
+            lb_config: config.loadbalancer.clone(),
+            config: config.clone(),
         }
     }
 
@@ -164,9 +242,10 @@ impl DynamicRoutes {
         self.routes.load_full()
     }
 
-    /// Find a matching route
-    pub fn find_route(&self, host: &str, path: &str) -> Option<Route> {
-        self.routes.load().find_route(host, path).cloned()
+    /// Reset to fallback routes from config file
+    fn reset_to_fallback(&self) {
+        let fallback_routes = RouteTable::from_config(&self.config);
+        self.routes.store(Arc::new(fallback_routes));
     }
 
     /// Load routes from Redis for all tenants
@@ -178,7 +257,7 @@ impl DynamicRoutes {
 
         if tenant_ids.is_empty() {
             info!("No tenants found in Redis, using config file routes");
-            self.routes.store(Arc::new(self.fallback_routes.clone()));
+            self.reset_to_fallback();
             return Ok(());
         }
 
@@ -202,12 +281,28 @@ impl DynamicRoutes {
             for (route_id, route_json) in routes_hash {
                 match serde_json::from_str::<RedisRouteData>(&route_json) {
                     Ok(data) => {
+                        let upstreams = data.get_upstreams();
+                        if upstreams.is_empty() {
+                            warn!(
+                                "Route {} for tenant {} has no upstreams, skipping",
+                                route_id, tenant_id
+                            );
+                            continue;
+                        }
+
+                        let load_balancer = Arc::new(LoadBalancer::new(
+                            upstreams,
+                            &self.lb_config,
+                            data.health_check_path.clone(),
+                            data.health_check_interval,
+                        ));
+
                         all_routes.push(Route {
                             id: route_id,
                             tenant_id: tenant_id.clone(),
                             host_pattern: HostPattern::parse(&data.host),
                             path_prefix: data.path_prefix,
-                            upstream: data.upstream,
+                            load_balancer,
                             priority: data.priority,
                             enabled: data.enabled,
                         });
@@ -224,7 +319,7 @@ impl DynamicRoutes {
 
         if all_routes.is_empty() {
             info!("No routes found in Redis, using config file routes");
-            self.routes.store(Arc::new(self.fallback_routes.clone()));
+            self.reset_to_fallback();
             return Ok(());
         }
 

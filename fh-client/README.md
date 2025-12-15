@@ -1,0 +1,521 @@
+# fh-client
+
+A high-performance Rust reverse proxy with load balancing, health checks, WebSocket support, multi-tenant routing, and real-time metrics tracking via Redis.
+
+## Features
+
+- **Round-robin load balancing** with health-aware upstream selection
+- **HTTP health checks** with circuit breaker pattern
+- **WebSocket proxying** with proper session affinity
+- **Multi-tenant routing** with Redis-based dynamic configuration
+- **Hot-reload** for both config file and Redis routes
+- **Real-time metrics** persisted to Redis
+- **Graceful degradation** when Redis is unavailable
+
+---
+
+## Architecture Overview
+
+```
+                                    ┌─────────────────────────────────────────┐
+                                    │              fh-client                  │
+                                    │                                         │
+┌─────────┐     HTTP/WS             │  ┌─────────┐    ┌──────────────────┐   │     ┌──────────┐
+│ Client  │────────────────────────►│  │ Router  │───►│  Load Balancer   │───┼────►│ Backend1 │
+└─────────┘                         │  └─────────┘    │  (Round-Robin)   │   │     └──────────┘
+                                    │       │         │                  │   │     ┌──────────┐
+                                    │       │         │  Health Checker  │───┼────►│ Backend2 │
+                                    │       ▼         └──────────────────┘   │     └──────────┘
+                                    │  ┌─────────┐                           │
+                                    │  │ Metrics │                           │
+                                    │  └────┬────┘                           │
+                                    │       │                                │
+                                    └───────┼────────────────────────────────┘
+                                            │
+                                            ▼
+                                    ┌───────────────┐
+                                    │     Redis     │
+                                    │  - Routes     │
+                                    │  - Metrics    │
+                                    │  - Pub/Sub    │
+                                    └───────────────┘
+```
+
+---
+
+## Quick Start
+
+```bash
+# Build
+cargo build --release
+
+# Run (requires fh-client.config in current directory)
+./target/release/fh-client
+```
+
+---
+
+## Configuration
+
+### Configuration Priority
+
+```
+Redis routes > Config file routes
+```
+
+When Redis contains routes for any enabled tenant, the `[[routes]]` section in the config file is completely ignored.
+
+### fh-client.config (TOML)
+
+```toml
+# =============================================================================
+# Server Settings [LOCAL ONLY]
+# =============================================================================
+[server]
+listen_address = "0.0.0.0:8080"
+
+# =============================================================================
+# Redis Connection [LOCAL ONLY]
+# =============================================================================
+[redis]
+connection_string = "redis://127.0.0.1:6379"
+
+# Enable dynamic route loading from Redis (default: true)
+routes_enabled = true
+
+# Pub/sub channel for route update notifications
+routes_channel = "fh:routes:updates"
+
+# =============================================================================
+# Tenant Settings [LOCAL ONLY]
+# =============================================================================
+[tenant]
+id = "default"
+
+# =============================================================================
+# Load Balancer Settings [REDIS OVERRIDE]
+# =============================================================================
+[loadbalancer]
+dead_upstream_cooldown = 30        # Seconds before retrying dead upstream
+failures_until_dead = 3            # Consecutive failures to mark dead
+health_check_timeout = 5           # Health check request timeout (seconds)
+default_health_check_interval = 10 # Default interval between checks
+max_retries = 1                    # Max retry attempts per request
+
+# =============================================================================
+# Fallback Routes [REDIS OVERRIDE]
+# =============================================================================
+# Used ONLY when no Redis routes exist
+
+# Simple single upstream
+[[routes]]
+host = "*"
+path_prefix = "/"
+upstream = "http://localhost:8081"
+priority = 0
+
+# Load balanced with health checks
+[[routes]]
+host = "api.example.com"
+path_prefix = "/v1"
+priority = 100
+upstreams = [
+    { url = "http://backend1:8080", weight = 1 },
+    { url = "http://backend2:8080", weight = 1 }
+]
+health_check_path = "/health"
+health_check_interval = 10
+```
+
+### Configuration Sections
+
+| Section | Override by Redis | Description |
+|---------|-------------------|-------------|
+| `[server]` | No | Instance-specific settings |
+| `[redis]` | No | Redis connection settings |
+| `[tenant]` | No | Tenant ID for metrics tagging |
+| `[loadbalancer]` | Yes | Load balancer tunables |
+| `[[routes]]` | Yes | Fallback routes when Redis empty |
+
+---
+
+## Redis Schema
+
+All keys follow the multi-tenant pattern: `fh:tenant:{tenant_id}:*`
+
+### Tenant Registry
+
+```
+fh:tenants                          SET of tenant IDs
+fh:tenant:{tenant_id}:enabled       "true" or "false"
+```
+
+### Routes (Hash)
+
+**Key:** `fh:tenant:{tenant_id}:routes`
+
+Each field is a route ID, value is JSON:
+
+```json
+{
+  "host": "api.example.com",
+  "path_prefix": "/v1",
+  "upstreams": [
+    {"url": "http://backend1:8080", "weight": 1},
+    {"url": "http://backend2:8080", "weight": 1}
+  ],
+  "health_check_path": "/health",
+  "health_check_interval": 10,
+  "priority": 100,
+  "enabled": true
+}
+```
+
+**Backward compatible format** (single upstream):
+
+```json
+{
+  "host": "*",
+  "path_prefix": "/",
+  "upstream": "http://localhost:8081",
+  "priority": 0
+}
+```
+
+### Route Updates (Pub/Sub)
+
+**Channel:** `fh:routes:updates` (configurable)
+
+**Message format:**
+
+```json
+{"action": "reload", "tenant_id": "acme"}
+{"action": "reload_all"}
+```
+
+### Adding Routes via Redis CLI
+
+```bash
+# Add tenant to registry
+redis-cli SADD fh:tenants "acme"
+redis-cli SET fh:tenant:acme:enabled "true"
+
+# Add a route
+redis-cli HSET fh:tenant:acme:routes "api-v1" '{"host":"api.acme.com","path_prefix":"/v1","upstream":"http://localhost:3000","priority":100}'
+
+# Notify proxy to reload
+redis-cli PUBLISH fh:routes:updates '{"action":"reload","tenant_id":"acme"}'
+```
+
+---
+
+## Metrics
+
+All metrics are stored in Redis with fire-and-forget semantics (proxy continues if Redis fails).
+
+### Per-Tenant Metrics
+
+| Key Pattern | Type | Description |
+|-------------|------|-------------|
+| `fh:tenant:{id}:metrics:requests:{route_id}` | Counter | Requests per route |
+| `fh:tenant:{id}:metrics:connections` | Gauge | Active HTTP connections |
+| `fh:tenant:{id}:metrics:websockets` | Gauge | Active WebSocket connections |
+| `fh:tenant:{id}:metrics:errors:{type}` | Counter | Errors by type (e.g., "proxy") |
+
+### Global Metrics
+
+| Key | Type | Description |
+|-----|------|-------------|
+| `fh:metrics:total:requests` | Counter | Total requests across all tenants |
+| `fh:metrics:total:errors` | Counter | Total errors across all tenants |
+
+### Viewing Metrics
+
+```bash
+# View active connections for tenant "acme"
+redis-cli GET fh:tenant:acme:metrics:connections
+
+# View all metrics for tenant "acme"
+redis-cli KEYS "fh:tenant:acme:metrics:*"
+
+# View global totals
+redis-cli MGET fh:metrics:total:requests fh:metrics:total:errors
+```
+
+---
+
+## Load Balancing
+
+### Health States
+
+```
+                    ┌─────────────┐
+                    │   HEALTHY   │◄────────────────┐
+                    └──────┬──────┘                 │
+                           │                        │
+                    request fails              health check
+                    + health check fails        succeeds
+                           │                        │
+                           ▼                        │
+                    ┌─────────────┐                 │
+         ┌─────────►│  SUSPECTED  │─────────────────┘
+         │          └──────┬──────┘
+         │                 │
+    health check      consecutive
+    succeeds          failures (3)
+         │                 │
+         │                 ▼
+         │          ┌─────────────┐
+         └──────────│    DEAD     │
+                    └─────────────┘
+                           │
+                    after cooldown (30s)
+                    try health check
+                           │
+                           ▼
+                    back to SUSPECTED
+```
+
+### Request Flow with Failover
+
+```
+1. Incoming request
+2. Select upstream (round-robin, skip DEAD)
+3. Send request to upstream
+   ├─ SUCCESS → mark healthy, return response
+   └─ FAILURE (connection error)
+       │
+       ▼
+4. Immediate health check on failed upstream
+   ├─ PASS → mark HEALTHY, return original error
+   └─ FAIL → mark SUSPECTED/DEAD
+       │
+       ▼
+5. Select next available upstream
+6. Retry request (max 1 retry)
+   ├─ SUCCESS → return response
+   └─ FAILURE → return 502 Bad Gateway
+```
+
+### Load Balancer Settings
+
+| Setting | Default | Description |
+|---------|---------|-------------|
+| `dead_upstream_cooldown` | 30s | Wait time before retrying dead upstream |
+| `failures_until_dead` | 3 | Consecutive failures to mark as dead |
+| `health_check_timeout` | 5s | HTTP timeout for health checks |
+| `default_health_check_interval` | 10s | Background health check interval |
+| `max_retries` | 1 | Retry attempts per request (0 = disabled) |
+
+---
+
+## WebSocket Handling
+
+WebSockets require special handling because they are **stateful, persistent connections**.
+
+### Key Differences from HTTP
+
+| Aspect | HTTP Requests | WebSocket Connections |
+|--------|--------------|----------------------|
+| Server selection | Round-robin per request | Selected once at upgrade |
+| On upstream failure | Retry on next server | Send close frame, client reconnects |
+| Failover | Transparent | Not possible (stateful) |
+| Health preference | Uses available (including Suspected) | Prefers Healthy, never Dead |
+
+### WebSocket Flow
+
+```
+1. Client initiates WebSocket upgrade
+2. Proxy selects HEALTHY upstream (never Dead)
+3. Connection established: Client ←→ Proxy ←→ Backend
+4. All messages routed to same backend for connection lifetime
+5. If backend crashes:
+   - Proxy sends Close frame (1001 Going Away) to client
+   - Client handles reconnection
+   - New connection may go to different backend
+```
+
+### WebSocket Close Codes
+
+| Code | Name | When Used |
+|------|------|-----------|
+| 1001 | Going Away | Upstream server disconnected |
+
+---
+
+## Hot Reload
+
+### Config File Hot Reload
+
+The proxy automatically watches `fh-client.config` for changes:
+
+```
+1. File change detected (modify/create)
+2. 100ms delay (ensure write complete)
+3. Parse new config
+   ├─ SUCCESS → Apply new configuration
+   └─ FAILURE → Keep previous config, log error
+```
+
+**Note:** Hot reload applies to the `SharedConfig` but routes loaded from Redis take priority.
+
+### Redis Route Hot Reload
+
+Routes are reloaded via pub/sub:
+
+```
+1. External system publishes to fh:routes:updates
+2. Proxy receives message
+3. Reloads routes from Redis
+4. Atomically swaps route table (no downtime)
+```
+
+### Automatic Reconnection
+
+If Redis disconnects:
+
+```
+1. Proxy continues with cached routes
+2. Health monitor checks every 5 seconds
+3. On reconnection:
+   - Reloads routes from Redis
+   - Resumes metrics collection
+4. Exponential backoff on failures (max 30s)
+```
+
+---
+
+## Multi-Tenant Architecture
+
+### How Multi-Tenancy Works
+
+1. **Tenant Registry:** All tenant IDs stored in `fh:tenants` set
+2. **Per-Tenant Routes:** Routes stored at `fh:tenant:{id}:routes`
+3. **Route Loading:** Proxy loads routes for ALL enabled tenants
+4. **Metrics Isolation:** Each tenant has isolated metric keys
+5. **Route Matching:** Routes matched by host + path, tenant ID attached to matched route
+
+### Request Flow
+
+```
+1. Request arrives: GET api.acme.com/v1/users
+2. Router finds matching route (tenant: acme, route: api-v1)
+3. Route's tenant_id used for metrics
+4. Request proxied to upstream
+5. Metrics incremented under fh:tenant:acme:metrics:*
+```
+
+### Single-Tenant Mode
+
+For on-premises deployments without Redis:
+
+```toml
+[redis]
+routes_enabled = false  # Disable Redis routes
+
+[tenant]
+id = "mycompany"  # All metrics tagged with this ID
+
+[[routes]]
+# Define routes in config file
+```
+
+---
+
+## Module Structure
+
+```
+src/
+├── main.rs          # Entry point, server setup, request handling
+├── config.rs        # Config parsing, hot-reload, SharedConfig
+├── routes.rs        # Route matching, DynamicRoutes, Redis integration
+├── loadbalancer.rs  # LoadBalancer, Upstream, health states
+├── health.rs        # HealthChecker, background health checks
+├── proxy.rs         # HTTP proxying, retry logic, failover
+├── websocket.rs     # WebSocket upgrade, bidirectional relay
+└── state.rs         # RedisState, metrics, fire-and-forget operations
+```
+
+### Key Types
+
+| Type | Location | Purpose |
+|------|----------|---------|
+| `Config` | config.rs | Parsed TOML configuration |
+| `SharedConfig` | config.rs | Hot-reloadable config (ArcSwap) |
+| `DynamicRoutes` | routes.rs | Route manager with Redis sync |
+| `RouteTable` | routes.rs | Immutable snapshot of routes |
+| `LoadBalancer` | loadbalancer.rs | Round-robin selection, health tracking |
+| `Upstream` | loadbalancer.rs | Single backend server state |
+| `HealthChecker` | health.rs | Background health monitoring |
+| `RedisState` | state.rs | Metrics and state persistence |
+
+---
+
+## Startup Logging
+
+```
+INFO  === fh-client Reverse Proxy ===
+INFO  Configuration loaded from: fh-client.config
+INFO    Listen address: 0.0.0.0:8080
+INFO    Tenant ID: default
+INFO    Redis: redis://127.0.0.1:6379
+INFO    Config file routes: 2
+INFO  Load balancer settings:
+INFO    Dead upstream cooldown: 30s
+INFO    Failures until dead: 3
+INFO    Health check timeout: 5s
+INFO    Default health check interval: 10s
+INFO    Max retries: 1
+INFO  Redis connection established
+INFO  Route configuration:
+INFO    Source: Redis
+INFO    Total routes: 2
+INFO    (Config file routes ignored - using Redis routes)
+INFO    Route /v1: 2 upstreams (load balanced)
+INFO      - http://backend1:8080 (weight: 1, status: healthy)
+INFO      - http://backend2:8080 (weight: 1, status: healthy)
+INFO      Health check: /health (interval: 10s)
+INFO    Route /: http://localhost:8081
+INFO  Starting background health checker...
+INFO  Listening on 0.0.0.0:8080
+```
+
+---
+
+## Dependencies
+
+| Crate | Purpose |
+|-------|---------|
+| `hyper` | HTTP server and client |
+| `tokio` | Async runtime |
+| `fred` | Redis client |
+| `tokio-tungstenite` | WebSocket support |
+| `arc-swap` | Lock-free atomic swapping |
+| `parking_lot` | Fast synchronization primitives |
+| `notify` | File system watching |
+| `serde` / `toml` | Configuration parsing |
+| `tracing` | Structured logging |
+
+---
+
+## Building
+
+```bash
+# Debug build
+cargo build
+
+# Release build (optimized)
+cargo build --release
+
+# Run tests
+cargo test
+
+# Run with logging
+RUST_LOG=info cargo run
+```
+
+---
+
+## License
+
+Part of the FrontHouse project.
