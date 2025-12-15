@@ -1,21 +1,118 @@
 # fh-client
 
-A high-performance Rust reverse proxy with load balancing, health checks, WebSocket support, multi-tenant routing, and real-time metrics tracking via Redis.
+A high-performance Rust reverse proxy designed to be a **transparent bump-in-the-wire** between Cloudflare and backend infrastructure (e.g., AWS ALB). Features load balancing, health checks, WebSocket support, multi-tenant routing, and real-time metrics via Redis.
 
 ## Features
 
+- **Transparent proxy mode** - preserves original Host header and Cloudflare headers
+- **Cloudflare-aware header handling** - proper X-Forwarded-For chaining and CF-* header pass-through
+- **HTTPS upstream support** - connect to TLS backends with native certificate verification
 - **Weighted round-robin load balancing** with health-aware upstream selection
 - **Request body buffering** for POST/PUT/PATCH with retry support
-- **HTTP health checks** with circuit breaker pattern
+- **HTTP/HTTPS health checks** with circuit breaker pattern
 - **WebSocket proxying** with proper session affinity
 - **Multi-tenant routing** with Redis-based dynamic configuration
 - **Hot-reload** for both config file and Redis routes
 - **Real-time metrics** persisted to Redis
 - **Graceful degradation** when Redis is unavailable
+- **Connection pooling** for efficient upstream connections
 
 ---
 
-## Architecture Overview
+## Cloudflare Integration
+
+fh-client is designed to sit between Cloudflare and your backend infrastructure as an invisible "bump-in-the-wire" proxy. No backend changes required - only update your DNS CNAME to point to fh-client.
+
+### Architecture with Cloudflare
+
+```
+┌─────────┐      HTTPS       ┌─────────────┐      HTTP       ┌─────────────┐      HTTP/S      ┌─────────┐
+│ Browser │─────────────────►│ Cloudflare  │───────────────►│  fh-client  │─────────────────►│ AWS ALB │
+└─────────┘                  │   (Edge)    │                 │  (Proxy)    │                  │         │
+                             └─────────────┘                 └─────────────┘                  └────┬────┘
+                                   │                               │                               │
+                             Terminates TLS                  Transparent                      ┌────┴────┐
+                             Adds CF-* headers               Pass-through                     │ Backend │
+                             Sets X-Forwarded-*              Chains XFF                       └─────────┘
+```
+
+### Deployment Modes
+
+**Cloudflare Flexible SSL** (recommended for simplicity):
+- Cloudflare terminates TLS, sends HTTP to fh-client
+- fh-client can send HTTP or HTTPS to backend
+- No certificates needed on fh-client
+
+**Cloudflare Full/Strict SSL**:
+- Cloudflare sends HTTPS to origin
+- Requires TLS termination on fh-client (not yet implemented)
+- fh-client can send HTTP or HTTPS to backend
+
+### Header Transparency
+
+fh-client preserves and properly chains all proxy headers:
+
+| Header | Behavior | Example |
+|--------|----------|---------|
+| **Host** | Preserved from original request | `api.example.com` (not replaced) |
+| **X-Forwarded-For** | Chained (appends client IP) | `203.0.113.7, 10.0.0.5` |
+| **X-Forwarded-Proto** | Preserved from Cloudflare | `https` |
+| **X-Forwarded-Host** | Added with original Host | `api.example.com` |
+| **Via** | Added to identify proxy | `1.1 fh-client` |
+| **CF-Connecting-IP** | Pass-through (unchanged) | `203.0.113.7` |
+| **CF-RAY** | Pass-through (unchanged) | `abc123-SJC` |
+| **CF-IPCountry** | Pass-through (unchanged) | `US` |
+| **True-Client-IP** | Pass-through (unchanged) | `203.0.113.7` |
+
+### Example: Request Through the Stack
+
+```
+Original request from browser:
+  Host: api.example.com
+
+After Cloudflare:
+  Host: api.example.com
+  CF-Connecting-IP: 203.0.113.7
+  CF-RAY: 7a1234567890abcd-SJC
+  X-Forwarded-For: 203.0.113.7
+  X-Forwarded-Proto: https
+
+After fh-client (what backend sees):
+  Host: api.example.com              ← Original preserved
+  CF-Connecting-IP: 203.0.113.7      ← Cloudflare header passed through
+  CF-RAY: 7a1234567890abcd-SJC       ← Cloudflare header passed through
+  X-Forwarded-For: 203.0.113.7, 10.0.0.5  ← Chained (CF IP + fh-client's client)
+  X-Forwarded-Proto: https           ← Preserved from Cloudflare
+  X-Forwarded-Host: api.example.com  ← Added by fh-client
+  Via: 1.1 fh-client                 ← Added by fh-client
+```
+
+### Backend Configuration
+
+For AWS ALB, configure X-Forwarded-For handling:
+
+```bash
+# Preserve the header chain (don't let ALB overwrite)
+aws elbv2 modify-load-balancer-attributes \
+    --load-balancer-arn <ALB-ARN> \
+    --attributes "Key=routing.http.xff_header_processing.mode,Value=preserve"
+```
+
+For your application, read client IP in order of reliability:
+
+```python
+# Best: Direct from Cloudflare (most reliable)
+client_ip = request.headers.get('CF-Connecting-IP')
+
+# Fallback: First entry in X-Forwarded-For chain
+if not client_ip:
+    xff = request.headers.get('X-Forwarded-For', '')
+    client_ip = xff.split(',')[0].strip()
+```
+
+---
+
+## General Architecture
 
 ```
                                     ┌─────────────────────────────────────────┐
@@ -596,6 +693,8 @@ INFO  Listening on 0.0.0.0:8080
 | Crate | Purpose |
 |-------|---------|
 | `hyper` | HTTP server and client |
+| `hyper-rustls` | HTTPS connector for upstream TLS connections |
+| `rustls` | TLS implementation (using ring crypto backend) |
 | `tokio` | Async runtime |
 | `fred` | Redis client |
 | `tokio-tungstenite` | WebSocket support |
