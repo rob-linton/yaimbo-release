@@ -334,6 +334,8 @@ Metrics are batched using Redis pipelining (single round-trip per request, ~35 o
 | `fh:tenant:{id}:metrics:errors:proxy` | Counter | Proxy errors (5xx responses) |
 | `fh:tenant:{id}:metrics:errors:recent` | List | Last 10 errors (JSON, capped) |
 
+**Note:** `bytes:in` and `bytes:out` currently record 0 due to the streaming architecture. The request body is consumed during buffering before metrics are recorded, and response body size is unknown during streaming.
+
 ### Time-Series Metrics (Auto-Expiring)
 
 For real-time graphs, metrics are bucketed by time with automatic TTL cleanup:
@@ -355,6 +357,7 @@ For real-time graphs, metrics are bucketed by time with automatic TTL cleanup:
 | `fh:metrics:total:errors` | Counter | Total errors across all tenants |
 | `fh:metrics:total:connections` | Gauge | Active connections (all tenants) |
 | `fh:metrics:total:websockets` | Gauge | Active WebSockets (all tenants) |
+| `fh:metrics:total:status:1xx` | Counter | Global 1xx responses |
 | `fh:metrics:total:status:2xx` | Counter | Global 2xx responses |
 | `fh:metrics:total:status:3xx` | Counter | Global 3xx responses |
 | `fh:metrics:total:status:4xx` | Counter | Global 4xx responses |
@@ -582,11 +585,13 @@ If Redis disconnects:
 
 ```
 1. Proxy continues with cached routes
-2. Health monitor checks every 5 seconds
-3. On reconnection:
+2. Health monitor checks connection every 5 seconds
+   - Uses exponential backoff on repeated failures (max 30s)
+3. Pub/sub reconnects with fixed 5-second retry
+4. On reconnection:
    - Reloads routes from Redis
+   - Resumes pub/sub subscription
    - Resumes metrics collection
-4. Exponential backoff on failures (max 30s)
 ```
 
 ---
@@ -672,6 +677,7 @@ INFO    Failures until dead: 3
 INFO    Health check timeout: 5s
 INFO    Default health check interval: 10s
 INFO    Max retries: 1
+INFO    Max body size: 10MB
 INFO  Redis connection established
 INFO  Route configuration:
 INFO    Source: Redis
