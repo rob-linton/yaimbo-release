@@ -226,7 +226,7 @@ impl RedisState {
                 .await
                 .unwrap_or_default();
 
-            // Status code bucket (1xx informational codes grouped with 2xx as "successful")
+            // Status code bucket
             let status_bucket = match metrics.status_code {
                 100..=199 => "1xx",
                 200..=299 => "2xx",

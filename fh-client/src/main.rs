@@ -243,6 +243,10 @@ async fn handle_request(
             Some(u) => u,
             None => {
                 warn!("No healthy upstream available for WebSocket connection");
+                // Decrement connection counter before early return
+                if let Some(ref state) = state {
+                    state.try_decrement_connections(&tenant_id).await;
+                }
                 return Ok(proxy::error_response(
                     StatusCode::SERVICE_UNAVAILABLE,
                     "No healthy upstream available for WebSocket",
@@ -284,6 +288,8 @@ async fn handle_request(
         let max_body_size = shared_config.load().loadbalancer.max_body_size;
 
         // Get the selected upstream URL for error tracking
+        // Note: This is the expected upstream based on current selection. The proxy may
+        // failover to a different upstream internally, so this URL is approximate for errors.
         let selected_upstream = route
             .load_balancer
             .select()
