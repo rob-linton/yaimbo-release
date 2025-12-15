@@ -314,6 +314,9 @@ async fn handle_request(
     // Extract response status code
     let status_code = response.status().as_u16();
 
+    // Treat 5xx responses as errors for metrics (proxy may return Ok with 502/503)
+    let is_error = is_error || status_code >= 500;
+
     // Record comprehensive metrics (fire-and-forget - spawns async task)
     if let Some(ref state) = state {
         let latency_ms = start_time.elapsed().as_millis() as u64;
@@ -325,13 +328,18 @@ async fn handle_request(
                 .unwrap_or_default()
                 .as_secs() as i64;
 
+            // For 5xx responses without explicit error message, use status text
+            let error_text = error_msg.unwrap_or_else(|| {
+                response.status().canonical_reason().unwrap_or("Server Error").to_string()
+            });
+
             Some(ErrorLogEntry {
                 ts,
                 method: method.clone(),
                 path: path.clone(),
                 host: host.clone(),
                 status: status_code,
-                error: error_msg.unwrap_or_default(),
+                error: error_text,
                 upstream: upstream_url,
                 route_id: route_id.clone(),
             })
