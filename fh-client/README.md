@@ -213,7 +213,9 @@ redis-cli PUBLISH fh:routes:updates '{"action":"reload","tenant_id":"acme"}'
 
 ## Metrics
 
-All metrics are stored in Redis with fire-and-forget semantics (proxy continues if Redis fails).
+All metrics are stored in Redis with **fire-and-forget semantics** - the proxy continues if Redis fails, silently dropping metrics. Performance is never impacted by metric collection.
+
+Metrics are batched using Redis pipelining (single round-trip per request, ~35 operations).
 
 ### Per-Tenant Metrics
 
@@ -222,7 +224,31 @@ All metrics are stored in Redis with fire-and-forget semantics (proxy continues 
 | `fh:tenant:{id}:metrics:requests:{route_id}` | Counter | Requests per route |
 | `fh:tenant:{id}:metrics:connections` | Gauge | Active HTTP connections |
 | `fh:tenant:{id}:metrics:websockets` | Gauge | Active WebSocket connections |
-| `fh:tenant:{id}:metrics:errors:{type}` | Counter | Errors by type (e.g., "proxy") |
+| `fh:tenant:{id}:metrics:status:1xx` | Counter | 1xx responses |
+| `fh:tenant:{id}:metrics:status:2xx` | Counter | 2xx responses |
+| `fh:tenant:{id}:metrics:status:3xx` | Counter | 3xx responses |
+| `fh:tenant:{id}:metrics:status:4xx` | Counter | 4xx responses |
+| `fh:tenant:{id}:metrics:status:5xx` | Counter | 5xx responses |
+| `fh:tenant:{id}:metrics:bytes:in` | Counter | Total bytes received |
+| `fh:tenant:{id}:metrics:bytes:out` | Counter | Total bytes sent |
+| `fh:tenant:{id}:metrics:method:{METHOD}` | Counter | Requests by HTTP method |
+| `fh:tenant:{id}:metrics:latency:sum` | Counter | Sum of response times (ms) |
+| `fh:tenant:{id}:metrics:latency:count` | Counter | Request count for avg calculation |
+| `fh:tenant:{id}:metrics:errors:proxy` | Counter | Proxy errors (5xx responses) |
+| `fh:tenant:{id}:metrics:errors:recent` | List | Last 10 errors (JSON, capped) |
+
+### Time-Series Metrics (Auto-Expiring)
+
+For real-time graphs, metrics are bucketed by time with automatic TTL cleanup:
+
+| Key Pattern | TTL | Description |
+|-------------|-----|-------------|
+| `fh:tenant:{id}:metrics:ts:req:s:{unix_second}` | 2 min | Requests per second |
+| `fh:tenant:{id}:metrics:ts:req:m:{unix_minute}` | 2 hr | Requests per minute |
+| `fh:tenant:{id}:metrics:ts:req:h:{unix_hour}` | 48 hr | Requests per hour |
+| `fh:tenant:{id}:metrics:ts:err:s:{unix_second}` | 2 min | Errors per second |
+| `fh:tenant:{id}:metrics:ts:err:m:{unix_minute}` | 2 hr | Errors per minute |
+| `fh:tenant:{id}:metrics:ts:err:h:{unix_hour}` | 48 hr | Errors per hour |
 
 ### Global Metrics
 
@@ -230,12 +256,60 @@ All metrics are stored in Redis with fire-and-forget semantics (proxy continues 
 |-----|------|-------------|
 | `fh:metrics:total:requests` | Counter | Total requests across all tenants |
 | `fh:metrics:total:errors` | Counter | Total errors across all tenants |
+| `fh:metrics:total:connections` | Gauge | Active connections (all tenants) |
+| `fh:metrics:total:websockets` | Gauge | Active WebSockets (all tenants) |
+| `fh:metrics:total:status:2xx` | Counter | Global 2xx responses |
+| `fh:metrics:total:status:3xx` | Counter | Global 3xx responses |
+| `fh:metrics:total:status:4xx` | Counter | Global 4xx responses |
+| `fh:metrics:total:status:5xx` | Counter | Global 5xx responses |
+| `fh:metrics:total:bytes:in` | Counter | Global bytes received |
+| `fh:metrics:total:bytes:out` | Counter | Global bytes sent |
+| `fh:metrics:total:ts:req:s:{unix_second}` | Counter | Global requests/second (TTL 2m) |
+| `fh:metrics:total:ts:req:m:{unix_minute}` | Counter | Global requests/minute (TTL 2h) |
+| `fh:metrics:total:ts:req:h:{unix_hour}` | Counter | Global requests/hour (TTL 48h) |
+| `fh:metrics:total:ts:err:s:{unix_second}` | Counter | Global errors/second (TTL 2m) |
+| `fh:metrics:total:ts:err:m:{unix_minute}` | Counter | Global errors/minute (TTL 2h) |
+| `fh:metrics:total:ts:err:h:{unix_hour}` | Counter | Global errors/hour (TTL 48h) |
+
+### Recent Errors List
+
+The `errors:recent` key contains the last 10 errors as JSON entries:
+
+```json
+{
+  "ts": 1702656000,
+  "method": "POST",
+  "path": "/api/users",
+  "host": "api.example.com",
+  "status": 502,
+  "error": "connection refused",
+  "upstream": "http://backend:8080",
+  "route_id": "api-v1"
+}
+```
 
 ### Viewing Metrics
 
 ```bash
 # View active connections for tenant "acme"
 redis-cli GET fh:tenant:acme:metrics:connections
+
+# View status code distribution
+redis-cli MGET fh:tenant:acme:metrics:status:{1xx,2xx,3xx,4xx,5xx}
+
+# Calculate average latency
+sum=$(redis-cli GET fh:tenant:acme:metrics:latency:sum)
+count=$(redis-cli GET fh:tenant:acme:metrics:latency:count)
+echo "Average: $((sum / count)) ms"
+
+# View last 10 errors
+redis-cli LRANGE fh:tenant:acme:metrics:errors:recent 0 9
+
+# Get requests per second for last 60 seconds
+for i in $(seq 0 59); do
+  ts=$(($(date +%s) - i))
+  redis-cli GET "fh:tenant:acme:metrics:ts:req:s:$ts"
+done
 
 # View all metrics for tenant "acme"
 redis-cli KEYS "fh:tenant:acme:metrics:*"
