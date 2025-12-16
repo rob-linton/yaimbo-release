@@ -13,6 +13,7 @@ import 'ui/screens/routes/route_list_screen.dart';
 import 'ui/screens/routes/route_editor_screen.dart';
 import 'ui/screens/metrics/metrics_dashboard_screen.dart';
 import 'ui/screens/admin/raw_key_browser_screen.dart';
+import 'ui/screens/settings/settings_screen.dart';
 import 'ui/theme/app_theme.dart';
 import 'ui/widgets/sidebar.dart';
 
@@ -105,6 +106,10 @@ final routerProvider = Provider<GoRouter>((ref) {
           GoRoute(
             path: '/metrics',
             builder: (context, state) => const MetricsDashboardScreen(),
+          ),
+          GoRoute(
+            path: '/settings',
+            builder: (context, state) => const SettingsScreen(),
           ),
           GoRoute(
             path: '/admin/raw',

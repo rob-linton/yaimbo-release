@@ -10,12 +10,14 @@ class SidebarItem {
   final IconData icon;
   final String route;
   final bool superAdminOnly;
+  final bool tenantAdminOnly;
 
   const SidebarItem({
     required this.title,
     required this.icon,
     required this.route,
     this.superAdminOnly = false,
+    this.tenantAdminOnly = false,
   });
 }
 
@@ -25,6 +27,7 @@ const sidebarItems = [
   SidebarItem(title: 'Domains', icon: Icons.dns, route: '/domains'),
   SidebarItem(title: 'Routes', icon: Icons.route, route: '/routes'),
   SidebarItem(title: 'Metrics', icon: Icons.analytics, route: '/metrics'),
+  SidebarItem(title: 'Settings', icon: Icons.settings, route: '/settings', tenantAdminOnly: true),
   SidebarItem(title: 'Raw Keys', icon: Icons.key, route: '/admin/raw', superAdminOnly: true),
 ];
 
@@ -51,6 +54,9 @@ class _SidebarState extends ConsumerState<Sidebar> {
 
     final visibleItems = sidebarItems.where((item) {
       if (item.superAdminOnly && !authState.isSuperAdmin) {
+        return false;
+      }
+      if (item.tenantAdminOnly && authState.isSuperAdmin) {
         return false;
       }
       return true;
