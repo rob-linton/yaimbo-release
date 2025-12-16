@@ -1,0 +1,295 @@
+import 'dart:convert';
+
+import 'package:shelf/shelf.dart';
+
+import '../auth_service.dart';
+import '../redis_service.dart';
+import '../middleware/auth_middleware.dart';
+
+class TenantHandlers {
+  final RedisService redisService;
+  final AuthService authService;
+
+  TenantHandlers({
+    required this.redisService,
+    required this.authService,
+  });
+
+  /// GET /api/tenants - List all tenants (super-admin) or own tenant (tenant-admin)
+  Future<Response> list(Request request) async {
+    final session = getSession(request);
+    if (session == null) {
+      return Response(401, body: jsonEncode({'error': 'Not authenticated'}));
+    }
+
+    if (session.isSuperAdmin) {
+      // Super admin sees all tenants
+      final tenants = await redisService.smembers('fh:tenants');
+      return Response.ok(
+        jsonEncode({'tenants': tenants.toList()}),
+        headers: {'content-type': 'application/json'},
+      );
+    } else {
+      // Tenant admin sees only their tenant
+      return Response.ok(
+        jsonEncode({'tenants': [session.tenantId]}),
+        headers: {'content-type': 'application/json'},
+      );
+    }
+  }
+
+  /// POST /api/tenants - Create tenant (super-admin only)
+  Future<Response> create(Request request) async {
+    final accessCheck = checkSuperAdmin(request);
+    if (accessCheck != null) return accessCheck;
+
+    try {
+      final body = await request.readAsString();
+      final json = jsonDecode(body) as Map<String, dynamic>;
+      final tenantId = json['id'] as String?;
+
+      if (tenantId == null || tenantId.isEmpty) {
+        return Response(400, body: jsonEncode({'error': 'id is required'}));
+      }
+
+      // Validate tenant ID format (DNS-compatible)
+      final regex = RegExp(r'^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?$');
+      if (!regex.hasMatch(tenantId)) {
+        return Response(400, body: jsonEncode({'error': 'Invalid tenant ID format'}));
+      }
+
+      // Check if tenant already exists
+      final exists = await redisService.sismember('fh:tenants', tenantId);
+      if (exists) {
+        return Response(409, body: jsonEncode({'error': 'Tenant already exists'}));
+      }
+
+      // Create tenant with defaults
+      final now = DateTime.now().millisecondsSinceEpoch ~/ 1000;
+      await redisService.sadd('fh:tenants', tenantId);
+      await redisService.set('fh:tenant:$tenantId:enabled', 'true');
+      await redisService.set('fh:tenant:$tenantId:status', json['status'] ?? 'active');
+      await redisService.set('fh:tenant:$tenantId:created_at', now.toString());
+
+      // Set password if provided
+      if (json['password'] != null) {
+        await authService.setTenantPassword(tenantId, json['password'] as String);
+      }
+
+      // Set metadata if provided
+      if (json['metadata'] != null) {
+        await redisService.hmset(
+          'fh:tenant:$tenantId:metadata',
+          (json['metadata'] as Map<String, dynamic>).map((k, v) => MapEntry(k, v.toString())),
+        );
+      }
+
+      // Initialize empty routes
+      await redisService.set('fh:tenant:$tenantId:routes', '[]');
+
+      return Response.ok(
+        jsonEncode({'id': tenantId, 'created': true}),
+        headers: {'content-type': 'application/json'},
+      );
+    } catch (e) {
+      return Response(400, body: jsonEncode({'error': 'Invalid request: $e'}));
+    }
+  }
+
+  /// GET /api/tenants/<id> - Get tenant details
+  Future<Response> get(Request request, String id) async {
+    final accessCheck = checkTenantAccess(request, id);
+    if (accessCheck != null) return accessCheck;
+
+    final exists = await redisService.sismember('fh:tenants', id);
+    if (!exists) {
+      return Response(404, body: jsonEncode({'error': 'Tenant not found'}));
+    }
+
+    final enabled = await redisService.get('fh:tenant:$id:enabled');
+    final status = await redisService.get('fh:tenant:$id:status');
+    final createdAt = await redisService.get('fh:tenant:$id:created_at');
+    final metadata = await redisService.hgetall('fh:tenant:$id:metadata');
+    final config = await redisService.hgetall('fh:tenant:$id:config');
+    final quota = await redisService.hgetall('fh:tenant:$id:quota');
+    final routes = await redisService.getJsonList('fh:tenant:$id:routes') ?? [];
+    final domains = await _getTenantDomains(id);
+    final hasPassword = await redisService.exists('fh:tenant:$id:password');
+
+    return Response.ok(
+      jsonEncode({
+        'id': id,
+        'enabled': enabled == 'true' || enabled == '1',
+        'status': status ?? 'active',
+        'created_at': createdAt != null ? int.tryParse(createdAt) : null,
+        'metadata': metadata,
+        'config': config,
+        'quota': quota,
+        'routes': routes,
+        'domains': domains,
+        'has_password': hasPassword,
+      }),
+      headers: {'content-type': 'application/json'},
+    );
+  }
+
+  Future<List<String>> _getTenantDomains(String tenantId) async {
+    final allDomains = await redisService.hgetall('fh:domains');
+    return allDomains.entries
+        .where((e) => e.value == tenantId)
+        .map((e) => e.key)
+        .toList();
+  }
+
+  /// PUT /api/tenants/<id> - Update tenant
+  Future<Response> update(Request request, String id) async {
+    final accessCheck = checkTenantAccess(request, id);
+    if (accessCheck != null) return accessCheck;
+
+    final exists = await redisService.sismember('fh:tenants', id);
+    if (!exists) {
+      return Response(404, body: jsonEncode({'error': 'Tenant not found'}));
+    }
+
+    try {
+      final body = await request.readAsString();
+      final json = jsonDecode(body) as Map<String, dynamic>;
+
+      if (json.containsKey('enabled')) {
+        await redisService.set(
+          'fh:tenant:$id:enabled',
+          json['enabled'] == true ? 'true' : 'false',
+        );
+      }
+
+      if (json.containsKey('status')) {
+        await redisService.set('fh:tenant:$id:status', json['status'] as String);
+      }
+
+      if (json.containsKey('metadata')) {
+        await redisService.del('fh:tenant:$id:metadata');
+        await redisService.hmset(
+          'fh:tenant:$id:metadata',
+          (json['metadata'] as Map<String, dynamic>).map((k, v) => MapEntry(k, v.toString())),
+        );
+      }
+
+      return Response.ok(
+        jsonEncode({'updated': true}),
+        headers: {'content-type': 'application/json'},
+      );
+    } catch (e) {
+      return Response(400, body: jsonEncode({'error': 'Invalid request: $e'}));
+    }
+  }
+
+  /// DELETE /api/tenants/<id> - Delete tenant (cascade)
+  Future<Response> delete(Request request, String id) async {
+    final accessCheck = checkSuperAdmin(request);
+    if (accessCheck != null) return accessCheck;
+
+    final exists = await redisService.sismember('fh:tenants', id);
+    if (!exists) {
+      return Response(404, body: jsonEncode({'error': 'Tenant not found'}));
+    }
+
+    // Cascade delete: domains, routes, config, etc.
+    final domains = await _getTenantDomains(id);
+    for (final domain in domains) {
+      await redisService.hdel('fh:domains', domain);
+      await redisService.del('fh:domain:$domain');
+    }
+
+    // Delete all tenant keys
+    final keys = await redisService.scan('fh:tenant:$id:*');
+    if (keys.isNotEmpty) {
+      await redisService.delMultiple(keys);
+    }
+
+    // Remove from tenants set
+    await redisService.srem('fh:tenants', id);
+
+    // Publish update
+    await redisService.publish('fh:routes:updates', jsonEncode({'action': 'reload_all'}));
+
+    return Response.ok(
+      jsonEncode({'deleted': true}),
+      headers: {'content-type': 'application/json'},
+    );
+  }
+
+  /// PUT /api/tenants/<id>/password - Update password
+  Future<Response> updatePassword(Request request, String id) async {
+    final accessCheck = checkTenantAccess(request, id);
+    if (accessCheck != null) return accessCheck;
+
+    try {
+      final body = await request.readAsString();
+      final json = jsonDecode(body) as Map<String, dynamic>;
+      final password = json['password'] as String?;
+
+      if (password == null || password.isEmpty) {
+        return Response(400, body: jsonEncode({'error': 'password is required'}));
+      }
+
+      await authService.setTenantPassword(id, password);
+
+      return Response.ok(
+        jsonEncode({'updated': true}),
+        headers: {'content-type': 'application/json'},
+      );
+    } catch (e) {
+      return Response(400, body: jsonEncode({'error': 'Invalid request: $e'}));
+    }
+  }
+
+  /// PUT /api/tenants/<id>/status - Update status
+  Future<Response> updateStatus(Request request, String id) async {
+    final accessCheck = checkSuperAdmin(request);
+    if (accessCheck != null) return accessCheck;
+
+    try {
+      final body = await request.readAsString();
+      final json = jsonDecode(body) as Map<String, dynamic>;
+      final status = json['status'] as String?;
+
+      if (status == null) {
+        return Response(400, body: jsonEncode({'error': 'status is required'}));
+      }
+
+      await redisService.set('fh:tenant:$id:status', status);
+
+      return Response.ok(
+        jsonEncode({'updated': true}),
+        headers: {'content-type': 'application/json'},
+      );
+    } catch (e) {
+      return Response(400, body: jsonEncode({'error': 'Invalid request: $e'}));
+    }
+  }
+
+  /// PUT /api/tenants/<id>/enabled - Enable/disable tenant
+  Future<Response> updateEnabled(Request request, String id) async {
+    final accessCheck = checkSuperAdmin(request);
+    if (accessCheck != null) return accessCheck;
+
+    try {
+      final body = await request.readAsString();
+      final json = jsonDecode(body) as Map<String, dynamic>;
+      final enabled = json['enabled'] as bool?;
+
+      if (enabled == null) {
+        return Response(400, body: jsonEncode({'error': 'enabled is required'}));
+      }
+
+      await redisService.set('fh:tenant:$id:enabled', enabled ? 'true' : 'false');
+
+      return Response.ok(
+        jsonEncode({'updated': true}),
+        headers: {'content-type': 'application/json'},
+      );
+    } catch (e) {
+      return Response(400, body: jsonEncode({'error': 'Invalid request: $e'}));
+    }
+  }
+}

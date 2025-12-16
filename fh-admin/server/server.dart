@@ -1,0 +1,216 @@
+import 'dart:io';
+
+import 'package:shelf/shelf.dart';
+import 'package:shelf/shelf_io.dart' as shelf_io;
+import 'package:shelf_router/shelf_router.dart';
+import 'package:shelf_static/shelf_static.dart';
+
+import 'auth_service.dart';
+import 'handlers/auth_handlers.dart';
+import 'handlers/tenant_handlers.dart';
+import 'handlers/domain_handlers.dart';
+import 'handlers/route_handlers.dart';
+import 'handlers/config_handlers.dart';
+import 'handlers/metrics_handlers.dart';
+import 'handlers/raw_handlers.dart';
+import 'middleware/cors_middleware.dart';
+import 'middleware/auth_middleware.dart';
+import 'redis_service.dart';
+
+class ServerConfig {
+  final String redisUrl;
+  final int port;
+  final String superPassword;
+  final bool devMode;
+  final String? corsOrigin;
+  final bool autoOpen;
+
+  ServerConfig({
+    required this.redisUrl,
+    required this.port,
+    required this.superPassword,
+    this.devMode = false,
+    this.corsOrigin,
+    this.autoOpen = false,
+  });
+}
+
+Future<void> startServer(ServerConfig config) async {
+  // Initialize services
+  final redisService = RedisService(config.redisUrl);
+  await redisService.connect();
+  print('Connected to Redis');
+
+  final authService = AuthService(
+    redisService: redisService,
+    superPassword: config.superPassword,
+  );
+
+  // Create handlers
+  final authHandlers = AuthHandlers(authService: authService);
+  final tenantHandlers = TenantHandlers(
+    redisService: redisService,
+    authService: authService,
+  );
+  final domainHandlers = DomainHandlers(
+    redisService: redisService,
+    authService: authService,
+  );
+  final routeHandlers = RouteHandlers(
+    redisService: redisService,
+    authService: authService,
+  );
+  final configHandlers = ConfigHandlers(
+    redisService: redisService,
+    authService: authService,
+  );
+  final metricsHandlers = MetricsHandlers(
+    redisService: redisService,
+    authService: authService,
+  );
+  final rawHandlers = RawHandlers(
+    redisService: redisService,
+    authService: authService,
+  );
+
+  // Build API router
+  final apiRouter = Router();
+
+  // Auth routes (no auth required)
+  apiRouter.post('/api/auth/login', authHandlers.login);
+  apiRouter.post('/api/auth/logout', authHandlers.logout);
+  apiRouter.get('/api/auth/session', authHandlers.getSession);
+
+  // Status route (no auth required)
+  apiRouter.get('/api/status', (Request request) async {
+    return Response.ok(
+      '{"status":"ok","redis":${redisService.isConnected}}',
+      headers: {'content-type': 'application/json'},
+    );
+  });
+
+  // Protected routes - wrapped with auth middleware
+  final protectedRouter = Router();
+
+  // Tenant routes
+  protectedRouter.get('/api/tenants', tenantHandlers.list);
+  protectedRouter.post('/api/tenants', tenantHandlers.create);
+  protectedRouter.get('/api/tenants/<id>', tenantHandlers.get);
+  protectedRouter.put('/api/tenants/<id>', tenantHandlers.update);
+  protectedRouter.delete('/api/tenants/<id>', tenantHandlers.delete);
+  protectedRouter.put('/api/tenants/<id>/password', tenantHandlers.updatePassword);
+  protectedRouter.put('/api/tenants/<id>/status', tenantHandlers.updateStatus);
+  protectedRouter.put('/api/tenants/<id>/enabled', tenantHandlers.updateEnabled);
+
+  // Domain routes
+  protectedRouter.get('/api/domains', domainHandlers.list);
+  protectedRouter.post('/api/domains', domainHandlers.create);
+  protectedRouter.get('/api/domains/<domain>', domainHandlers.get);
+  protectedRouter.delete('/api/domains/<domain>', domainHandlers.delete);
+  protectedRouter.post('/api/domains/<domain>/verify', domainHandlers.initiateVerify);
+  protectedRouter.get('/api/domains/<domain>/verify/status', domainHandlers.checkVerifyStatus);
+  protectedRouter.post('/api/domains/<domain>/transfer', domainHandlers.transfer);
+
+  // Route routes
+  protectedRouter.get('/api/tenants/<id>/routes', routeHandlers.list);
+  protectedRouter.post('/api/tenants/<id>/routes', routeHandlers.create);
+  protectedRouter.get('/api/tenants/<id>/routes/<rid>', routeHandlers.get);
+  protectedRouter.put('/api/tenants/<id>/routes/<rid>', routeHandlers.update);
+  protectedRouter.delete('/api/tenants/<id>/routes/<rid>', routeHandlers.delete);
+  protectedRouter.post('/api/tenants/<id>/routes/reorder', routeHandlers.reorder);
+
+  // Config routes
+  protectedRouter.get('/api/tenants/<id>/config', configHandlers.getConfig);
+  protectedRouter.put('/api/tenants/<id>/config', configHandlers.updateConfig);
+  protectedRouter.get('/api/tenants/<id>/quota', configHandlers.getQuota);
+  protectedRouter.put('/api/tenants/<id>/quota', configHandlers.updateQuota);
+  protectedRouter.get('/api/tenants/<id>/metadata', configHandlers.getMetadata);
+  protectedRouter.put('/api/tenants/<id>/metadata', configHandlers.updateMetadata);
+  protectedRouter.get('/api/tenants/<id>/apikeys', configHandlers.listApiKeys);
+  protectedRouter.post('/api/tenants/<id>/apikeys', configHandlers.createApiKey);
+  protectedRouter.delete('/api/tenants/<id>/apikeys/<kid>', configHandlers.deleteApiKey);
+  protectedRouter.get('/api/tenants/<id>/audit', configHandlers.getAuditLog);
+
+  // Metrics routes
+  protectedRouter.get('/api/tenants/<id>/metrics/summary', metricsHandlers.getSummary);
+  protectedRouter.get('/api/tenants/<id>/metrics/timeseries', metricsHandlers.getTimeSeries);
+  protectedRouter.get('/api/tenants/<id>/metrics/routes', metricsHandlers.getRouteMetrics);
+  protectedRouter.get('/api/tenants/<id>/metrics/errors', metricsHandlers.getErrors);
+  protectedRouter.delete('/api/tenants/<id>/metrics', metricsHandlers.deleteMetrics);
+  protectedRouter.get('/api/metrics/global', metricsHandlers.getGlobalSummary);
+
+  // Raw access routes (super-admin only)
+  protectedRouter.get('/api/raw/keys', rawHandlers.scanKeys);
+  protectedRouter.get('/api/raw/key/<key|.*>', rawHandlers.getKey);
+  protectedRouter.put('/api/raw/key/<key|.*>', rawHandlers.setKey);
+  protectedRouter.delete('/api/raw/key/<key|.*>', rawHandlers.deleteKey);
+  protectedRouter.post('/api/raw/command', rawHandlers.executeCommand);
+
+  // Pub/sub
+  protectedRouter.post('/api/pubsub/publish', rawHandlers.publish);
+
+  // Create auth middleware
+  final authMiddleware = createAuthMiddleware(authService);
+
+  // Build the pipeline
+  final corsMiddleware = createCorsMiddleware(
+    devMode: config.devMode,
+    corsOrigin: config.corsOrigin,
+  );
+
+  // Serve static files from Flutter web build
+  Handler staticHandler;
+  final webBuildPath = 'build/web';
+  if (Directory(webBuildPath).existsSync()) {
+    staticHandler = createStaticHandler(
+      webBuildPath,
+      defaultDocument: 'index.html',
+    );
+  } else {
+    // In dev mode, return a message that web build is not available
+    staticHandler = (Request request) => Response.ok(
+          'Flutter web build not found. Run: flutter build web',
+          headers: {'content-type': 'text/plain'},
+        );
+  }
+
+  // Cascade: API routes first, then static files
+  final handler = const Pipeline()
+      .addMiddleware(logRequests())
+      .addMiddleware(corsMiddleware)
+      .addHandler(
+        Cascade()
+            .add(apiRouter.call)
+            .add(Pipeline().addMiddleware(authMiddleware).addHandler(protectedRouter.call).call)
+            .add(staticHandler)
+            .handler,
+      );
+
+  // Start the server
+  final server = await shelf_io.serve(
+    handler,
+    InternetAddress.anyIPv4,
+    config.port,
+  );
+
+  print('Server running on http://localhost:${server.port}');
+
+  if (config.autoOpen) {
+    final url = 'http://localhost:${server.port}';
+    if (Platform.isMacOS) {
+      await Process.run('open', [url]);
+    } else if (Platform.isLinux) {
+      await Process.run('xdg-open', [url]);
+    } else if (Platform.isWindows) {
+      await Process.run('start', [url], runInShell: true);
+    }
+  }
+
+  // Handle shutdown
+  ProcessSignal.sigint.watch().listen((_) async {
+    print('\nShutting down...');
+    await redisService.close();
+    await server.close();
+    exit(0);
+  });
+}

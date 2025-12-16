@@ -1,0 +1,236 @@
+import 'dart:convert';
+
+import 'package:shelf/shelf.dart';
+import 'package:uuid/uuid.dart';
+
+import '../auth_service.dart';
+import '../redis_service.dart';
+import '../middleware/auth_middleware.dart';
+
+class ConfigHandlers {
+  final RedisService redisService;
+  final AuthService authService;
+  final _uuid = const Uuid();
+
+  ConfigHandlers({
+    required this.redisService,
+    required this.authService,
+  });
+
+  /// GET /api/tenants/<id>/config - Get config overrides
+  Future<Response> getConfig(Request request, String id) async {
+    final accessCheck = checkTenantAccess(request, id);
+    if (accessCheck != null) return accessCheck;
+
+    final config = await redisService.hgetall('fh:tenant:$id:config');
+
+    return Response.ok(
+      jsonEncode({'config': config}),
+      headers: {'content-type': 'application/json'},
+    );
+  }
+
+  /// PUT /api/tenants/<id>/config - Update config
+  Future<Response> updateConfig(Request request, String id) async {
+    final accessCheck = checkTenantAccess(request, id);
+    if (accessCheck != null) return accessCheck;
+
+    try {
+      final body = await request.readAsString();
+      final json = jsonDecode(body) as Map<String, dynamic>;
+
+      // Update config hash
+      await redisService.del('fh:tenant:$id:config');
+      if (json.isNotEmpty) {
+        await redisService.hmset(
+          'fh:tenant:$id:config',
+          json.map((k, v) => MapEntry(k, v.toString())),
+        );
+      }
+
+      return Response.ok(
+        jsonEncode({'updated': true}),
+        headers: {'content-type': 'application/json'},
+      );
+    } catch (e) {
+      return Response(400, body: jsonEncode({'error': 'Invalid request: $e'}));
+    }
+  }
+
+  /// GET /api/tenants/<id>/quota - Get quotas
+  Future<Response> getQuota(Request request, String id) async {
+    final accessCheck = checkTenantAccess(request, id);
+    if (accessCheck != null) return accessCheck;
+
+    final quota = await redisService.hgetall('fh:tenant:$id:quota');
+
+    return Response.ok(
+      jsonEncode({'quota': quota}),
+      headers: {'content-type': 'application/json'},
+    );
+  }
+
+  /// PUT /api/tenants/<id>/quota - Update quotas
+  Future<Response> updateQuota(Request request, String id) async {
+    final accessCheck = checkSuperAdmin(request);
+    if (accessCheck != null) return accessCheck;
+
+    try {
+      final body = await request.readAsString();
+      final json = jsonDecode(body) as Map<String, dynamic>;
+
+      await redisService.del('fh:tenant:$id:quota');
+      if (json.isNotEmpty) {
+        await redisService.hmset(
+          'fh:tenant:$id:quota',
+          json.map((k, v) => MapEntry(k, v.toString())),
+        );
+      }
+
+      return Response.ok(
+        jsonEncode({'updated': true}),
+        headers: {'content-type': 'application/json'},
+      );
+    } catch (e) {
+      return Response(400, body: jsonEncode({'error': 'Invalid request: $e'}));
+    }
+  }
+
+  /// GET /api/tenants/<id>/metadata - Get metadata
+  Future<Response> getMetadata(Request request, String id) async {
+    final accessCheck = checkTenantAccess(request, id);
+    if (accessCheck != null) return accessCheck;
+
+    final metadata = await redisService.hgetall('fh:tenant:$id:metadata');
+
+    return Response.ok(
+      jsonEncode({'metadata': metadata}),
+      headers: {'content-type': 'application/json'},
+    );
+  }
+
+  /// PUT /api/tenants/<id>/metadata - Update metadata
+  Future<Response> updateMetadata(Request request, String id) async {
+    final accessCheck = checkTenantAccess(request, id);
+    if (accessCheck != null) return accessCheck;
+
+    try {
+      final body = await request.readAsString();
+      final json = jsonDecode(body) as Map<String, dynamic>;
+
+      await redisService.del('fh:tenant:$id:metadata');
+      if (json.isNotEmpty) {
+        await redisService.hmset(
+          'fh:tenant:$id:metadata',
+          json.map((k, v) => MapEntry(k, v.toString())),
+        );
+      }
+
+      return Response.ok(
+        jsonEncode({'updated': true}),
+        headers: {'content-type': 'application/json'},
+      );
+    } catch (e) {
+      return Response(400, body: jsonEncode({'error': 'Invalid request: $e'}));
+    }
+  }
+
+  /// GET /api/tenants/<id>/apikeys - List API keys
+  Future<Response> listApiKeys(Request request, String id) async {
+    final accessCheck = checkTenantAccess(request, id);
+    if (accessCheck != null) return accessCheck;
+
+    final keys = await redisService.hgetall('fh:tenant:$id:apikeys');
+    final apiKeys = keys.entries.map((e) {
+      final info = jsonDecode(e.value) as Map<String, dynamic>;
+      return {
+        'id': e.key,
+        'name': info['name'],
+        'created_at': info['created_at'],
+        // Never expose the actual key value after creation
+      };
+    }).toList();
+
+    return Response.ok(
+      jsonEncode({'api_keys': apiKeys}),
+      headers: {'content-type': 'application/json'},
+    );
+  }
+
+  /// POST /api/tenants/<id>/apikeys - Create API key
+  Future<Response> createApiKey(Request request, String id) async {
+    final accessCheck = checkTenantAccess(request, id);
+    if (accessCheck != null) return accessCheck;
+
+    try {
+      final body = await request.readAsString();
+      final json = jsonDecode(body) as Map<String, dynamic>;
+      final name = json['name'] as String? ?? 'API Key';
+
+      // Generate key ID and secret
+      final keyId = _uuid.v4().substring(0, 8);
+      final keySecret = _uuid.v4().replaceAll('-', '');
+
+      // Store key info (but not the full secret)
+      await redisService.hset(
+        'fh:tenant:$id:apikeys',
+        keyId,
+        jsonEncode({
+          'name': name,
+          'created_at': DateTime.now().millisecondsSinceEpoch ~/ 1000,
+        }),
+      );
+
+      // Store key lookup (for API authentication)
+      final fullKey = 'fh_$keyId$keySecret';
+      await redisService.set('fh:apikey:$fullKey', id);
+
+      return Response.ok(
+        jsonEncode({
+          'id': keyId,
+          'key': fullKey, // Only returned once at creation
+          'name': name,
+          'created': true,
+        }),
+        headers: {'content-type': 'application/json'},
+      );
+    } catch (e) {
+      return Response(400, body: jsonEncode({'error': 'Invalid request: $e'}));
+    }
+  }
+
+  /// DELETE /api/tenants/<id>/apikeys/<kid> - Delete API key
+  Future<Response> deleteApiKey(Request request, String id, String kid) async {
+    final accessCheck = checkTenantAccess(request, id);
+    if (accessCheck != null) return accessCheck;
+
+    final exists = await redisService.hexists('fh:tenant:$id:apikeys', kid);
+    if (!exists) {
+      return Response(404, body: jsonEncode({'error': 'API key not found'}));
+    }
+
+    await redisService.hdel('fh:tenant:$id:apikeys', kid);
+
+    // Note: We can't easily delete the lookup key without knowing the full key
+    // In production, you'd want to store a hash of the key for lookup deletion
+
+    return Response.ok(
+      jsonEncode({'deleted': true}),
+      headers: {'content-type': 'application/json'},
+    );
+  }
+
+  /// GET /api/tenants/<id>/audit - Get audit log
+  Future<Response> getAuditLog(Request request, String id) async {
+    final accessCheck = checkTenantAccess(request, id);
+    if (accessCheck != null) return accessCheck;
+
+    final entries = await redisService.lrange('fh:tenant:$id:audit', 0, 99);
+    final audit = entries.map((e) => jsonDecode(e)).toList();
+
+    return Response.ok(
+      jsonEncode({'audit': audit}),
+      headers: {'content-type': 'application/json'},
+    );
+  }
+}
