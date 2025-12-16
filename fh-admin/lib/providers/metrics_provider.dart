@@ -269,8 +269,11 @@ class MetricsNotifier extends StateNotifier<MetricsState> {
 
   MetricsNotifier(this.apiClient, this.tenantId) : super(const MetricsState());
 
-  Future<void> loadAllMetrics() async {
-    state = state.copyWith(isLoading: true, error: null);
+  Future<void> loadAllMetrics({bool silent = false}) async {
+    // Only show loading state on initial load or manual refresh, not auto-refresh
+    if (!silent) {
+      state = state.copyWith(isLoading: true, error: null);
+    }
 
     try {
       // Load all metrics in parallel
@@ -336,7 +339,7 @@ class MetricsNotifier extends StateNotifier<MetricsState> {
   void startAutoRefresh({Duration interval = const Duration(seconds: 30)}) {
     stopAutoRefresh();
     _refreshTimer = Timer.periodic(interval, (_) {
-      loadAllMetrics();
+      loadAllMetrics(silent: true);  // Don't show loading state during auto-refresh
     });
   }
 
