@@ -61,10 +61,7 @@ class _DonutChartState extends State<DonutChart>
   @override
   void didUpdateWidget(DonutChart oldWidget) {
     super.didUpdateWidget(oldWidget);
-    if (oldWidget.segments != widget.segments) {
-      _controller.reset();
-      _controller.forward();
-    }
+    // Don't replay draw animation on data updates - causes flicker during auto-refresh
   }
 
   @override

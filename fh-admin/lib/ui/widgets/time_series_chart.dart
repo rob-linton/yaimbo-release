@@ -49,10 +49,7 @@ class _TimeSeriesChartState extends State<TimeSeriesChart>
   @override
   void didUpdateWidget(TimeSeriesChart oldWidget) {
     super.didUpdateWidget(oldWidget);
-    if (oldWidget.data != widget.data) {
-      _animationController.reset();
-      _animationController.forward();
-    }
+    // Don't replay draw animation on data updates - causes flicker during auto-refresh
   }
 
   @override

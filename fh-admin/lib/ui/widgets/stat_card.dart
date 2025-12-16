@@ -57,11 +57,7 @@ class _StatCardState extends State<StatCard> with SingleTickerProviderStateMixin
   @override
   void didUpdateWidget(StatCard oldWidget) {
     super.didUpdateWidget(oldWidget);
-    if (oldWidget.value != widget.value) {
-      // Trigger pulse animation on value change
-      _controller.reset();
-      _controller.forward();
-    }
+    // Don't replay entrance animation on data updates - causes flicker during auto-refresh
   }
 
   @override
