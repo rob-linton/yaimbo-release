@@ -313,6 +313,21 @@ redis-cli HGETALL fh:tenant:acme:config
 redis-cli HDEL fh:tenant:acme:config max_body_size
 ```
 
+### Domain Registry
+
+**Key:** `fh:domain:{domain}` → `tenant_id`
+
+The domain registry maps domains to tenant IDs, enabling domain-first routing.
+
+```bash
+# Register a domain for tenant "acme"
+redis-cli SET fh:domain:api.acme.com "acme" NX
+redis-cli SADD fh:tenant:acme:domains "api.acme.com"
+
+# Check domain ownership
+redis-cli GET fh:domain:api.acme.com
+```
+
 ### Route Updates (Pub/Sub)
 
 **Channel:** `fh:routes:updates` (configurable)
@@ -320,9 +335,31 @@ redis-cli HDEL fh:tenant:acme:config max_body_size
 **Message format:**
 
 ```json
+// Domain registry updates (immediate - update in-memory registry)
+{"action": "domain_added", "domain": "api.acme.com", "tenant_id": "acme"}
+{"action": "domain_removed", "domain": "api.acme.com"}
+{"action": "domain_changed", "domain": "api.acme.com", "tenant_id": "new-owner"}
+
+// Tenant cache invalidation (lazy - reloaded on next request)
+{"action": "tenant_updated", "tenant_id": "acme"}
+{"action": "tenant_removed", "tenant_id": "acme"}
+
+// Legacy actions (still supported)
 {"action": "reload", "tenant_id": "acme"}
 {"action": "reload_all"}
 ```
+
+**Actions:**
+
+| Action | Fields | Description |
+|--------|--------|-------------|
+| `domain_added` | `domain`, `tenant_id` | Register new domain in registry |
+| `domain_removed` | `domain` | Remove domain from registry |
+| `domain_changed` | `domain`, `tenant_id` | Update domain ownership |
+| `tenant_updated` | `tenant_id` | Invalidate tenant cache (reloaded on next request) |
+| `tenant_removed` | `tenant_id` | Invalidate and remove tenant from cache |
+| `reload` | `tenant_id` | (Legacy) Reload routes for specific tenant |
+| `reload_all` | - | Reload domain registry + clear all tenant caches |
 
 ### Adding Routes via Redis CLI
 
@@ -630,25 +667,72 @@ If Redis disconnects:
 
 ## Multi-Tenant Architecture
 
+### Domain-First Routing
+
+fh-client uses a **domain-first, lazy-loading architecture** for efficient multi-tenant routing:
+
+1. **At startup:** Downloads domain registry (`fh:domain:*` keys) mapping domains → tenant IDs
+2. **On request:** Looks up tenant by Host header in domain registry (O(1) HashMap)
+3. **Lazy loading:** Tenant config/routes loaded on first request for that tenant
+4. **Cache invalidation:** Pub/sub messages invalidate cached data in real-time
+
+```
+Request Flow:
+  HTTP Request → Extract Host header
+       ↓
+  Domain Registry lookup (O(1) HashMap)
+       ↓
+  Unknown domain? → 403 Forbidden
+       ↓
+  Tenant in cache? → Yes → Use cached routes
+       ↓ No
+  Lazy-load from Redis:
+    - fh:tenant:{id}:enabled
+    - fh:tenant:{id}:config
+    - fh:tenant:{id}:routes
+       ↓
+  Cache tenant → Route matching → Proxy request
+```
+
 ### How Multi-Tenancy Works
 
-1. **Tenant Registry:** All tenant IDs stored in `fh:tenants` set
-2. **Per-Tenant Routes:** Routes stored at `fh:tenant:{id}:routes`
-3. **Route Loading:** Proxy loads routes for ALL enabled tenants
-4. **Metrics Isolation:** Each tenant has isolated metric keys
-5. **Route Matching:** Routes matched by host + path, tenant ID attached to matched route
+1. **Domain Registry:** Global map of `fh:domain:{domain}` → tenant_id
+2. **Tenant Registry:** All tenant IDs stored in `fh:tenants` set
+3. **Per-Tenant Routes:** Routes stored at `fh:tenant:{id}:routes`
+4. **Lazy Loading:** Tenant config loaded on first request, cached in memory
+5. **Metrics Isolation:** Each tenant has isolated metric keys
+6. **Unknown Domain Rejection:** Requests for unregistered domains return 403 Forbidden
 
-### Request Flow
+### Request Routing Examples
 
 ```
-1. Request arrives: GET api.acme.com/v1/users
-2. Router finds matching route (tenant: acme, route: api-v1)
-3. Route's tenant_id used for metrics
-4. Request proxied to upstream
-5. Metrics incremented under fh:tenant:acme:metrics:*
+Request: GET api.acme.com/v1/users
+  1. Look up "api.acme.com" in domain registry → tenant "acme"
+  2. Get tenant "acme" from cache (or lazy-load from Redis)
+  3. Find matching route in tenant's routes
+  4. Proxy to upstream
+  5. Metrics recorded under fh:tenant:acme:metrics:*
+
+Request: GET unknown-domain.com/anything
+  1. Look up "unknown-domain.com" in domain registry → NOT FOUND
+  2. Return 403 Forbidden
 ```
 
-### Single-Tenant Mode
+### Forced Tenant Mode
+
+When `tenant.id` is set to a value other than `"default"` in `fh-client.config`, the proxy runs in **forced tenant mode**:
+
+- Skips domain registry lookup entirely
+- Always uses the configured tenant ID
+- Falls back to config file routes if Redis unavailable
+- Useful for single-tenant deployments or testing
+
+```toml
+[tenant]
+id = "acme"  # Force all requests to use tenant "acme"
+```
+
+### Single-Tenant Mode (No Redis)
 
 For on-premises deployments without Redis:
 
@@ -710,7 +794,10 @@ INFO    Health check timeout: 5s
 INFO    Default health check interval: 10s
 INFO    Max retries: 1
 INFO    Max body size: 10MB
+INFO  Domain-first mode: tenant determined by Host header
 INFO  Redis connection established
+INFO  Domain registry loaded from Redis
+INFO  Loaded 5 domains from Redis
 INFO  Route configuration:
 INFO    Source: Redis
 INFO    Total routes: 2
@@ -722,6 +809,13 @@ INFO      Health check: /health (interval: 10s)
 INFO    Route /: http://localhost:8081
 INFO  Starting background health checker...
 INFO  Listening on 0.0.0.0:8080
+```
+
+**Forced tenant mode logging:**
+
+```
+INFO  Forced tenant mode: acme
+INFO  Redis connection established
 ```
 
 ---

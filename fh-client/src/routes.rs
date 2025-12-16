@@ -1,10 +1,13 @@
 use arc_swap::ArcSwap;
 use fred::clients::SubscriberClient;
 use fred::prelude::*;
+use fred::types::Scanner;
+use futures_util::StreamExt;
+use parking_lot::RwLock;
 use serde::Deserialize;
 use std::collections::HashMap;
 use std::sync::Arc;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 use tracing::{error, info, warn};
 
 use crate::config::{Config, LoadBalancerConfig, UpstreamConfig};
@@ -16,6 +19,159 @@ use crate::state::SharedState;
 pub enum RouteSource {
     Redis,
     ConfigFile,
+}
+
+/// Result of domain-first route lookup
+#[derive(Debug)]
+pub enum RouteResult {
+    /// Route found with tenant ID
+    Found(Arc<Route>, String),
+    /// Domain is not registered
+    UnknownDomain,
+    /// Tenant is disabled
+    TenantDisabled,
+    /// No matching route for path
+    NoMatchingRoute,
+}
+
+/// Global domain-to-tenant registry (always in sync with Redis)
+pub struct DomainRegistry {
+    /// Map of domain -> tenant_id (atomically swappable for lock-free reads)
+    domains: Arc<ArcSwap<HashMap<String, String>>>,
+}
+
+impl DomainRegistry {
+    /// Create a new empty domain registry
+    pub fn new() -> Self {
+        Self {
+            domains: Arc::new(ArcSwap::from_pointee(HashMap::new())),
+        }
+    }
+
+    /// Get the tenant ID for a domain (case-insensitive, strips port)
+    pub fn lookup(&self, host: &str) -> Option<String> {
+        let domains = self.domains.load();
+        let host_lower = host.to_lowercase();
+        let host_without_port = host_lower.split(':').next().unwrap_or(&host_lower);
+
+        // Try exact match first
+        if let Some(tenant_id) = domains.get(host_without_port) {
+            return Some(tenant_id.clone());
+        }
+
+        // Try wildcard match: for "api.acme.com", check if "*" domain exists
+        // (only "default" tenant can have wildcard)
+        if let Some(tenant_id) = domains.get("*") {
+            return Some(tenant_id.clone());
+        }
+
+        None
+    }
+
+    /// Store a new domain mapping
+    pub fn store(&self, domains: HashMap<String, String>) {
+        self.domains.store(Arc::new(domains));
+    }
+
+    /// Add a single domain mapping
+    pub fn insert(&self, domain: String, tenant_id: String) {
+        let mut domains = (**self.domains.load()).clone();
+        domains.insert(domain.to_lowercase(), tenant_id);
+        self.domains.store(Arc::new(domains));
+    }
+
+    /// Remove a domain mapping
+    pub fn remove(&self, domain: &str) {
+        let mut domains = (**self.domains.load()).clone();
+        domains.remove(&domain.to_lowercase());
+        self.domains.store(Arc::new(domains));
+    }
+
+    /// Get the number of registered domains
+    #[allow(dead_code)]
+    pub fn len(&self) -> usize {
+        self.domains.load().len()
+    }
+
+    /// Check if there are no registered domains
+    pub fn is_empty(&self) -> bool {
+        self.domains.load().is_empty()
+    }
+}
+
+impl Default for DomainRegistry {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+/// Cached tenant configuration (lazy-loaded)
+#[derive(Debug)]
+pub struct CachedTenant {
+    /// Routes for this tenant
+    pub routes: Vec<Route>,
+    /// Load balancer config for this tenant (reserved for per-tenant config)
+    #[allow(dead_code)]
+    pub lb_config: LoadBalancerConfig,
+    /// Whether this tenant is enabled
+    pub enabled: bool,
+    /// When this tenant was loaded (reserved for cache expiry logic)
+    #[allow(dead_code)]
+    pub loaded_at: Instant,
+}
+
+impl CachedTenant {
+    /// Find a matching route for the given host and path
+    pub fn find_route(&self, host: &str, path: &str) -> Option<&Route> {
+        self.routes.iter().find(|route| route.matches(host, path))
+    }
+}
+
+/// Tenant cache (lazy-loaded on first request)
+pub struct TenantCache {
+    /// Map of tenant_id -> cached config
+    tenants: Arc<RwLock<HashMap<String, Arc<CachedTenant>>>>,
+}
+
+impl TenantCache {
+    /// Create a new empty tenant cache
+    pub fn new() -> Self {
+        Self {
+            tenants: Arc::new(RwLock::new(HashMap::new())),
+        }
+    }
+
+    /// Get a cached tenant (returns None if not cached)
+    pub fn get(&self, tenant_id: &str) -> Option<Arc<CachedTenant>> {
+        self.tenants.read().get(tenant_id).cloned()
+    }
+
+    /// Store a tenant in the cache
+    pub fn insert(&self, tenant_id: String, tenant: Arc<CachedTenant>) {
+        self.tenants.write().insert(tenant_id, tenant);
+    }
+
+    /// Remove a tenant from the cache (for invalidation)
+    pub fn remove(&self, tenant_id: &str) {
+        self.tenants.write().remove(tenant_id);
+    }
+
+    /// Clear all cached tenants
+    pub fn clear(&self) {
+        self.tenants.write().clear();
+    }
+
+    /// Get the number of cached tenants
+    #[allow(dead_code)]
+    pub fn len(&self) -> usize {
+        self.tenants.read().len()
+    }
+}
+
+impl Default for TenantCache {
+    fn default() -> Self {
+        Self::new()
+    }
 }
 
 /// Host pattern for matching
@@ -216,9 +372,16 @@ impl RouteTable {
     }
 }
 
-/// Dynamic routes manager with Redis integration
+/// Dynamic routes manager with Redis integration and domain-first lookup
 pub struct DynamicRoutes {
+    /// Legacy route table (for backward compatibility during migration)
     routes: Arc<ArcSwap<RouteTable>>,
+    /// Domain registry: maps domain -> tenant_id (always in sync)
+    domain_registry: DomainRegistry,
+    /// Tenant cache: lazy-loaded tenant configurations
+    tenant_cache: TenantCache,
+    /// Forced tenant ID from config (if tenant.id != "default")
+    forced_tenant: Option<String>,
     /// Load balancer config for creating new load balancers
     lb_config: LoadBalancerConfig,
     /// Config for rebuilding fallback routes
@@ -230,22 +393,304 @@ impl DynamicRoutes {
     pub fn new(config: &Config) -> Self {
         let fallback_routes = RouteTable::from_config(config);
 
+        // Check if tenant ID is forced (not "default")
+        let forced_tenant = if config.tenant.id != "default" {
+            Some(config.tenant.id.clone())
+        } else {
+            None
+        };
+
         Self {
             routes: Arc::new(ArcSwap::from_pointee(fallback_routes)),
+            domain_registry: DomainRegistry::new(),
+            tenant_cache: TenantCache::new(),
+            forced_tenant,
             lb_config: config.loadbalancer.clone(),
             config: config.clone(),
         }
     }
 
-    /// Get the current route table
+    /// Get the current route table (legacy method for backward compatibility)
     pub fn get_routes(&self) -> Arc<RouteTable> {
         self.routes.load_full()
+    }
+
+    /// Check if we're in forced tenant mode
+    pub fn is_forced_tenant_mode(&self) -> bool {
+        self.forced_tenant.is_some()
+    }
+
+    /// Get the forced tenant ID (if any)
+    pub fn forced_tenant_id(&self) -> Option<&str> {
+        self.forced_tenant.as_deref()
     }
 
     /// Reset to fallback routes from config file
     fn reset_to_fallback(&self) {
         let fallback_routes = RouteTable::from_config(&self.config);
         self.routes.store(Arc::new(fallback_routes));
+    }
+
+    /// Load domain registry from Redis
+    /// This downloads all fh:domain:* keys and builds the domain -> tenant mapping
+    pub async fn load_domain_registry(&self, state: &SharedState) -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
+        let client = state.client();
+
+        // Method 1: Scan for all fh:domain:* keys
+        let mut domains: HashMap<String, String> = HashMap::new();
+        let mut scanner = client.scan("fh:domain:*", Some(1000), None);
+
+        while let Some(result) = scanner.next().await {
+            let mut scan_result = result?;
+            let keys = scan_result.take_results().unwrap_or_default();
+
+            for redis_key in keys {
+                // Convert RedisKey to String
+                let key: String = redis_key.into_string().unwrap_or_default();
+                if key.is_empty() {
+                    continue;
+                }
+
+                // Skip verification timestamps
+                if key.ends_with(":verified_at") {
+                    continue;
+                }
+
+                let domain = key.strip_prefix("fh:domain:").unwrap_or(&key);
+                if let Ok(tenant_id) = client.get::<String, _>(&key).await {
+                    domains.insert(domain.to_string(), tenant_id);
+                }
+            }
+        }
+
+        info!("Loaded {} domains from Redis", domains.len());
+        self.domain_registry.store(domains);
+        Ok(())
+    }
+
+    /// Lookup tenant ID by domain (using domain registry)
+    pub fn lookup_tenant(&self, host: &str) -> Option<String> {
+        // If forced tenant mode, always return the forced tenant
+        if let Some(ref tenant_id) = self.forced_tenant {
+            return Some(tenant_id.clone());
+        }
+
+        // Otherwise, look up in domain registry
+        self.domain_registry.lookup(host)
+    }
+
+    /// Get tenant config from cache, or lazy-load from Redis if not cached
+    pub async fn get_tenant(&self, tenant_id: &str, state: &SharedState) -> Option<Arc<CachedTenant>> {
+        // Check cache first
+        if let Some(cached) = self.tenant_cache.get(tenant_id) {
+            return Some(cached);
+        }
+
+        // Lazy load from Redis
+        match self.load_tenant_from_redis(tenant_id, state).await {
+            Ok(Some(tenant)) => {
+                let tenant = Arc::new(tenant);
+                self.tenant_cache.insert(tenant_id.to_string(), tenant.clone());
+                Some(tenant)
+            }
+            Ok(None) => {
+                // Tenant disabled or not found
+                None
+            }
+            Err(e) => {
+                warn!("Failed to load tenant {} from Redis: {}", tenant_id, e);
+                None
+            }
+        }
+    }
+
+    /// Load a single tenant's config from Redis
+    async fn load_tenant_from_redis(
+        &self,
+        tenant_id: &str,
+        state: &SharedState,
+    ) -> Result<Option<CachedTenant>, Box<dyn std::error::Error + Send + Sync>> {
+        let client = state.client();
+
+        // Check if tenant is enabled
+        let enabled: Option<String> = client
+            .get(format!("fh:tenant:{}:enabled", tenant_id))
+            .await?;
+
+        if enabled.as_deref() != Some("true") {
+            info!("Tenant {} is disabled", tenant_id);
+            return Ok(None);
+        }
+
+        // Load per-tenant config overrides (if any)
+        let tenant_config: HashMap<String, String> = client
+            .hgetall(format!("fh:tenant:{}:config", tenant_id))
+            .await
+            .unwrap_or_default();
+
+        // Merge tenant config with base config
+        let effective_lb_config = self.lb_config.merge_from_redis(&tenant_config);
+
+        // Load routes for this tenant
+        let routes_hash: HashMap<String, String> = client
+            .hgetall(format!("fh:tenant:{}:routes", tenant_id))
+            .await?;
+
+        let mut routes: Vec<Route> = Vec::new();
+
+        for (route_id, route_json) in routes_hash {
+            match serde_json::from_str::<RedisRouteData>(&route_json) {
+                Ok(data) => {
+                    let upstreams = data.get_upstreams();
+                    if upstreams.is_empty() {
+                        warn!(
+                            "Route {} for tenant {} has no upstreams, skipping",
+                            route_id, tenant_id
+                        );
+                        continue;
+                    }
+
+                    let load_balancer = Arc::new(LoadBalancer::new(
+                        upstreams,
+                        &effective_lb_config,
+                        data.health_check_path.clone(),
+                        data.health_check_interval,
+                    ));
+
+                    routes.push(Route {
+                        id: route_id,
+                        tenant_id: tenant_id.to_string(),
+                        host_pattern: HostPattern::parse(&data.host),
+                        path_prefix: data.path_prefix,
+                        load_balancer,
+                        priority: data.priority,
+                        enabled: data.enabled,
+                    });
+                }
+                Err(e) => {
+                    warn!(
+                        "Failed to parse route {} for tenant {}: {}",
+                        route_id, tenant_id, e
+                    );
+                }
+            }
+        }
+
+        // Sort by priority (highest first)
+        routes.sort_by(|a, b| b.priority.cmp(&a.priority));
+
+        info!("Lazy-loaded {} routes for tenant {}", routes.len(), tenant_id);
+
+        Ok(Some(CachedTenant {
+            routes,
+            lb_config: effective_lb_config,
+            enabled: true,
+            loaded_at: Instant::now(),
+        }))
+    }
+
+    /// Domain-first route lookup: find route for request
+    /// 1. Look up tenant by domain
+    /// 2. Get tenant config (lazy-load if needed)
+    /// 3. Find matching route within tenant
+    pub async fn find_route_for_request(
+        &self,
+        host: &str,
+        path: &str,
+        state: Option<&SharedState>,
+    ) -> RouteResult {
+        // Step 1: Look up tenant by domain
+        let tenant_id = match self.lookup_tenant(host) {
+            Some(id) => id,
+            None => {
+                // If domain registry is empty and we have fallback routes, use legacy lookup
+                if self.domain_registry.is_empty() {
+                    // Fall back to legacy route table
+                    let routes = self.routes.load_full();
+                    if let Some(route) = routes.find_route(host, path) {
+                        return RouteResult::Found(
+                            Arc::new(Route {
+                                id: route.id.clone(),
+                                tenant_id: route.tenant_id.clone(),
+                                host_pattern: route.host_pattern.clone(),
+                                path_prefix: route.path_prefix.clone(),
+                                load_balancer: route.load_balancer.clone(),
+                                priority: route.priority,
+                                enabled: route.enabled,
+                            }),
+                            route.tenant_id.clone(),
+                        );
+                    }
+                }
+                return RouteResult::UnknownDomain;
+            }
+        };
+
+        // Step 2: Get tenant config (lazy-load if needed)
+        let tenant = match state {
+            Some(state) => self.get_tenant(&tenant_id, state).await,
+            None => self.tenant_cache.get(&tenant_id),
+        };
+
+        let tenant = match tenant {
+            Some(t) => t,
+            None => {
+                // Tenant not found or disabled - check if it's in our fallback config
+                if self.forced_tenant.as_deref() == Some(&tenant_id) {
+                    // Forced tenant mode - use config file routes
+                    let routes = self.routes.load_full();
+                    if let Some(route) = routes.find_route(host, path) {
+                        return RouteResult::Found(
+                            Arc::new(Route {
+                                id: route.id.clone(),
+                                tenant_id: route.tenant_id.clone(),
+                                host_pattern: route.host_pattern.clone(),
+                                path_prefix: route.path_prefix.clone(),
+                                load_balancer: route.load_balancer.clone(),
+                                priority: route.priority,
+                                enabled: route.enabled,
+                            }),
+                            route.tenant_id.clone(),
+                        );
+                    }
+                }
+                return RouteResult::TenantDisabled;
+            }
+        };
+
+        // Check if tenant is enabled
+        if !tenant.enabled {
+            return RouteResult::TenantDisabled;
+        }
+
+        // Step 3: Find matching route within tenant
+        match tenant.find_route(host, path) {
+            Some(route) => RouteResult::Found(
+                Arc::new(Route {
+                    id: route.id.clone(),
+                    tenant_id: route.tenant_id.clone(),
+                    host_pattern: route.host_pattern.clone(),
+                    path_prefix: route.path_prefix.clone(),
+                    load_balancer: route.load_balancer.clone(),
+                    priority: route.priority,
+                    enabled: route.enabled,
+                }),
+                tenant_id,
+            ),
+            None => RouteResult::NoMatchingRoute,
+        }
+    }
+
+    /// Invalidate a tenant's cache entry (called on pub/sub update)
+    pub fn invalidate_tenant(&self, tenant_id: &str) {
+        self.tenant_cache.remove(tenant_id);
+        info!("Invalidated cache for tenant {}", tenant_id);
+    }
+
+    /// Clear all tenant caches (called on reload_all)
+    pub fn clear_tenant_cache(&self) {
+        self.tenant_cache.clear();
+        info!("Cleared all tenant caches");
     }
 
     /// Load routes from Redis for all tenants
@@ -412,6 +857,7 @@ impl DynamicRoutes {
         struct UpdateMessage {
             action: String,
             tenant_id: Option<String>,
+            domain: Option<String>,
         }
 
         match serde_json::from_str::<UpdateMessage>(payload) {
@@ -419,18 +865,64 @@ impl DynamicRoutes {
                 info!("Received route update: action={}", msg.action);
 
                 match msg.action.as_str() {
+                    // Domain registry updates (immediate)
+                    "domain_added" => {
+                        if let (Some(domain), Some(tenant_id)) = (&msg.domain, &msg.tenant_id) {
+                            self.domain_registry.insert(domain.clone(), tenant_id.clone());
+                            info!("Added domain {} -> tenant {}", domain, tenant_id);
+                        }
+                    }
+                    "domain_removed" => {
+                        if let Some(domain) = &msg.domain {
+                            self.domain_registry.remove(domain);
+                            info!("Removed domain {}", domain);
+                        }
+                    }
+                    "domain_changed" => {
+                        if let (Some(domain), Some(tenant_id)) = (&msg.domain, &msg.tenant_id) {
+                            self.domain_registry.insert(domain.clone(), tenant_id.clone());
+                            info!("Changed domain {} -> tenant {}", domain, tenant_id);
+                        }
+                    }
+
+                    // Tenant cache invalidation (lazy reload on next request)
+                    "tenant_updated" => {
+                        if let Some(tenant_id) = &msg.tenant_id {
+                            self.invalidate_tenant(tenant_id);
+                        }
+                    }
+                    "tenant_removed" => {
+                        if let Some(tenant_id) = &msg.tenant_id {
+                            self.invalidate_tenant(tenant_id);
+                            info!("Removed tenant {}", tenant_id);
+                        }
+                    }
+
+                    // Legacy: reload tenant (invalidates cache, will be reloaded on next request)
                     "reload" => {
                         if let Some(tenant_id) = &msg.tenant_id {
+                            self.invalidate_tenant(tenant_id);
+                            // Also reload into legacy route table for backward compatibility
                             if let Err(e) = self.reload_tenant(state, tenant_id).await {
                                 error!("Failed to reload tenant {}: {}", tenant_id, e);
                             }
                         }
                     }
+
+                    // Full reload: reload domain registry + clear tenant cache
                     "reload_all" => {
+                        // Reload domain registry
+                        if let Err(e) = self.load_domain_registry(state).await {
+                            error!("Failed to reload domain registry: {}", e);
+                        }
+                        // Clear tenant cache (will be lazy-loaded on next request)
+                        self.clear_tenant_cache();
+                        // Also reload legacy route table for backward compatibility
                         if let Err(e) = self.load_from_redis(state).await {
                             error!("Failed to reload all routes: {}", e);
                         }
                     }
+
                     _ => {
                         warn!("Unknown action: {}", msg.action);
                     }

@@ -705,7 +705,7 @@ redis-cli DEL fh:tenant:acme:routes
 
 #### `fh:routes:updates` (Channel)
 
-Notifies fh-client instances to reload routes.
+Notifies fh-client instances about configuration changes.
 
 ```
 Type: PUB/SUB Channel
@@ -715,23 +715,82 @@ Default channel: fh:routes:updates (configurable via routes_channel)
 **Message Format:**
 
 ```json
+// Domain registry updates (immediate - update in-memory registry)
+{"action": "domain_added", "domain": "api.acme.com", "tenant_id": "acme"}
+{"action": "domain_removed", "domain": "api.acme.com"}
+{"action": "domain_changed", "domain": "api.acme.com", "tenant_id": "new-owner"}
+
+// Tenant cache invalidation (lazy - reloaded on next request)
+{"action": "tenant_updated", "tenant_id": "acme"}
+{"action": "tenant_removed", "tenant_id": "acme"}
+
+// Legacy actions (still supported)
 {"action": "reload", "tenant_id": "acme"}
 {"action": "reload_all"}
 ```
 
 **Actions:**
 
-| Action | Description |
-|--------|-------------|
-| `reload` | Reload routes for specific tenant (requires `tenant_id`) |
-| `reload_all` | Reload routes for all tenants |
+| Action | Fields | Description |
+|--------|--------|-------------|
+| `domain_added` | `domain`, `tenant_id` | Register new domain in registry |
+| `domain_removed` | `domain` | Remove domain from registry |
+| `domain_changed` | `domain`, `tenant_id` | Update domain ownership |
+| `tenant_updated` | `tenant_id` | Invalidate tenant cache (reloaded on next request) |
+| `tenant_removed` | `tenant_id` | Invalidate and remove tenant from cache |
+| `reload` | `tenant_id` | (Legacy) Reload routes for specific tenant |
+| `reload_all` | - | Reload domain registry + clear all tenant caches |
+
+**Domain-First Architecture:**
+
+fh-client uses a domain-first, lazy-loading architecture:
+
+1. **At startup**: Downloads domain registry (`fh:domain:*` keys) mapping domains to tenant IDs
+2. **On request**: Looks up tenant by Host header in domain registry
+3. **Lazy loading**: Tenant config/routes loaded on first request for that tenant
+4. **Cache invalidation**: Pub/sub messages invalidate cached data
+
+```
+Request Flow:
+  HTTP Request → Extract Host header
+       ↓
+  Domain Registry lookup (O(1) HashMap)
+       ↓
+  Unknown domain? → 403 Forbidden
+       ↓
+  Tenant in cache? → Yes → Use cached routes
+       ↓ No
+  Lazy-load from Redis:
+    - fh:tenant:{id}:enabled
+    - fh:tenant:{id}:config
+    - fh:tenant:{id}:routes
+       ↓
+  Cache tenant → Route matching → Proxy request
+```
+
+**Forced Tenant Mode:**
+
+When `tenant.id` is set to a value other than "default" in `fh-client.config`, the proxy runs in **forced tenant mode**:
+- Skips domain registry lookup
+- Always uses the configured tenant ID
+- Falls back to config file routes if Redis unavailable
 
 **Operations:**
 ```bash
-# Reload specific tenant
-redis-cli PUBLISH fh:routes:updates '{"action":"reload","tenant_id":"acme"}'
+# Add a new domain
+redis-cli SET fh:domain:newdomain.com "acme" NX
+redis-cli SADD fh:tenant:acme:domains "newdomain.com"
+redis-cli PUBLISH fh:routes:updates '{"action":"domain_added","domain":"newdomain.com","tenant_id":"acme"}'
 
-# Reload all tenants
+# Remove a domain
+redis-cli DEL fh:domain:olddomain.com
+redis-cli SREM fh:tenant:acme:domains "olddomain.com"
+redis-cli PUBLISH fh:routes:updates '{"action":"domain_removed","domain":"olddomain.com"}'
+
+# Update tenant config/routes (invalidate cache, will be reloaded on next request)
+redis-cli PUBLISH fh:routes:updates '{"action":"tenant_updated","tenant_id":"acme"}'
+
+# Full reload (domain registry + clear all tenant caches)
 redis-cli PUBLISH fh:routes:updates '{"action":"reload_all"}'
 ```
 

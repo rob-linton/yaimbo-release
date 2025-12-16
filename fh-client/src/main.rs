@@ -23,7 +23,7 @@ use tracing_subscriber::FmtSubscriber;
 
 use config::{new_shared_config, watch_config, Config, SharedConfig};
 use health::HealthChecker;
-use routes::{new_shared_routes, RouteSource, SharedRoutes};
+use routes::{new_shared_routes, RouteResult, RouteSource, SharedRoutes};
 use state::{new_shared_state, ErrorLogEntry, RedisState, RequestMetrics, SharedState};
 
 const CONFIG_FILE: &str = "fh-client.config";
@@ -66,6 +66,13 @@ async fn main() -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
     // Create dynamic routes manager
     let shared_routes = new_shared_routes(&config);
 
+    // Log tenant mode
+    if shared_routes.is_forced_tenant_mode() {
+        info!("Forced tenant mode: {}", shared_routes.forced_tenant_id().unwrap_or("unknown"));
+    } else {
+        info!("Domain-first mode: tenant determined by Host header");
+    }
+
     // Connect to Redis
     let redis_state = match RedisState::new(&config.redis.connection_string).await {
         Ok(state) => {
@@ -74,6 +81,19 @@ async fn main() -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
 
             // Try to load routes from Redis if enabled
             if config.redis.routes_enabled {
+                // Load domain registry first (for domain-first routing)
+                if !shared_routes.is_forced_tenant_mode() {
+                    match shared_routes.load_domain_registry(&state).await {
+                        Ok(_) => {
+                            info!("Domain registry loaded from Redis");
+                        }
+                        Err(e) => {
+                            warn!("Failed to load domain registry from Redis: {}. Using config file routes.", e);
+                        }
+                    }
+                }
+
+                // Load legacy routes (for backward compatibility during migration)
                 match shared_routes.load_from_redis(&state).await {
                     Ok(_) => {
                         // Routes loaded from Redis
@@ -216,11 +236,31 @@ async fn handle_request(
 
     info!("{} {} {} {}", remote_addr, method, host, path);
 
-    // Find matching route using dynamic routes
-    let routes = shared_routes.get_routes();
-    let route = match routes.find_route(&host, &path) {
-        Some(route) => route,
-        None => {
+    // Domain-first route lookup (with lazy loading)
+    let route_result = shared_routes.find_route_for_request(
+        &host,
+        &path,
+        state.as_ref(),
+    ).await;
+
+    // Handle route lookup result
+    let (route, tenant_id) = match route_result {
+        RouteResult::Found(route, tenant_id) => (route, tenant_id),
+        RouteResult::UnknownDomain => {
+            warn!("Rejected request: unknown domain {}", host);
+            return Ok(proxy::error_response(
+                StatusCode::FORBIDDEN,
+                "Unknown domain",
+            ));
+        }
+        RouteResult::TenantDisabled => {
+            warn!("Rejected request: tenant disabled for {}", host);
+            return Ok(proxy::error_response(
+                StatusCode::SERVICE_UNAVAILABLE,
+                "Tenant disabled",
+            ));
+        }
+        RouteResult::NoMatchingRoute => {
             return Ok(proxy::error_response(
                 StatusCode::NOT_FOUND,
                 "No route found for this host/path",
@@ -228,7 +268,6 @@ async fn handle_request(
         }
     };
 
-    let tenant_id = route.tenant_id.clone();
     let route_id = route.id.clone();
 
     // Track connection start (fire-and-forget gauge)
@@ -288,7 +327,7 @@ async fn handle_request(
         // Use per-tenant max_body_size from route's load balancer config
         let max_body_size = route.load_balancer.max_body_size;
 
-        match proxy::proxy_request(req, route, health_checker, max_body_size, remote_addr).await {
+        match proxy::proxy_request(req, &route, health_checker, max_body_size, remote_addr).await {
             Ok(response) => (response, false, None, String::new()),
             Err(e) => {
                 let error_msg = e.to_string();
