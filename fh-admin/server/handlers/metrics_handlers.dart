@@ -56,7 +56,7 @@ class MetricsHandlers {
       jsonEncode({
         'total_requests': totalRequests,
         'total_errors': totalErrors,
-        'error_rate': errorRate.toStringAsFixed(2),
+        'error_rate': double.parse(errorRate.toStringAsFixed(2)),
         'avg_latency_ms': avgLatency,
         'active_connections': int.tryParse(connections) ?? 0,
         'active_websockets': int.tryParse(websockets) ?? 0,

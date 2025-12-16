@@ -45,9 +45,16 @@ class RouteListNotifier extends StateNotifier<RouteListState> {
 
     try {
       final result = await apiClient.listRoutes(state.tenantId);
+      print('[DEBUG] RouteListNotifier.loadRoutes - API result: $result');
       final routesJson = result['routes'] as List<dynamic>? ?? [];
+      print('[DEBUG] RouteListNotifier.loadRoutes - routesJson: $routesJson');
       final routes = routesJson
-          .map((r) => TenantRoute.fromJson(r as Map<String, dynamic>))
+          .map((r) {
+            print('[DEBUG] RouteListNotifier.loadRoutes - parsing route: $r');
+            final route = TenantRoute.fromJson(r as Map<String, dynamic>);
+            print('[DEBUG] RouteListNotifier.loadRoutes - parsed route upstreams: ${route.upstreams}');
+            return route;
+          })
           .toList();
 
       // Sort by priority (higher first)
@@ -61,6 +68,8 @@ class RouteListNotifier extends StateNotifier<RouteListState> {
 
   Future<bool> createRoute(Map<String, dynamic> data) async {
     try {
+      print('[DEBUG] RouteListNotifier.createRoute - data to send: $data');
+      print('[DEBUG] RouteListNotifier.createRoute - upstreams: ${data['upstreams']}');
       await apiClient.createRoute(state.tenantId, data);
       await loadRoutes(); // Reload to get updated list
       return true;
@@ -72,6 +81,9 @@ class RouteListNotifier extends StateNotifier<RouteListState> {
 
   Future<bool> updateRoute(String routeId, Map<String, dynamic> data) async {
     try {
+      print('[DEBUG] RouteListNotifier.updateRoute - routeId: $routeId');
+      print('[DEBUG] RouteListNotifier.updateRoute - data to send: $data');
+      print('[DEBUG] RouteListNotifier.updateRoute - upstreams: ${data['upstreams']}');
       await apiClient.updateRoute(state.tenantId, routeId, data);
       await loadRoutes(); // Reload to get updated list
       return true;

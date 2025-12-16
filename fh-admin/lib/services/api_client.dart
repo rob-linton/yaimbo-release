@@ -49,28 +49,38 @@ class ApiClient {
   }
 
   Future<Map<String, dynamic>> get(String path) async {
+    print('[DEBUG] ApiClient.get - path: $path');
     final response = await http.get(
       Uri.parse('$baseUrl$path'),
       headers: _headers,
     );
+    print('[DEBUG] ApiClient.get - response: ${response.body}');
     return _handleResponse(response);
   }
 
   Future<Map<String, dynamic>> post(String path, [Map<String, dynamic>? body]) async {
+    final encodedBody = body != null ? jsonEncode(body) : null;
+    print('[DEBUG] ApiClient.post - path: $path');
+    print('[DEBUG] ApiClient.post - body: $encodedBody');
     final response = await http.post(
       Uri.parse('$baseUrl$path'),
       headers: _headers,
-      body: body != null ? jsonEncode(body) : null,
+      body: encodedBody,
     );
+    print('[DEBUG] ApiClient.post - response: ${response.body}');
     return _handleResponse(response);
   }
 
   Future<Map<String, dynamic>> put(String path, [Map<String, dynamic>? body]) async {
+    final encodedBody = body != null ? jsonEncode(body) : null;
+    print('[DEBUG] ApiClient.put - path: $path');
+    print('[DEBUG] ApiClient.put - body: $encodedBody');
     final response = await http.put(
       Uri.parse('$baseUrl$path'),
       headers: _headers,
-      body: body != null ? jsonEncode(body) : null,
+      body: encodedBody,
     );
+    print('[DEBUG] ApiClient.put - response: ${response.body}');
     return _handleResponse(response);
   }
 

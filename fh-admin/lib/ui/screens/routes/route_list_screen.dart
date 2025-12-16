@@ -30,7 +30,7 @@ class _RouteListScreenState extends ConsumerState<RouteListScreen> {
         ref.read(tenantListProvider.notifier).loadTenants();
       } else if (authState.tenantId != null) {
         // Load routes for current tenant
-        _selectedTenantId = authState.tenantId;
+        setState(() => _selectedTenantId = authState.tenantId);
         ref.read(routeListProvider(_selectedTenantId!).notifier).loadRoutes();
       }
     });

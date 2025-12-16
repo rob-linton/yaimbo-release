@@ -29,7 +29,7 @@ class _MetricsDashboardScreenState
       if (authState.isSuperAdmin) {
         ref.read(tenantListProvider.notifier).loadTenants();
       } else if (authState.tenantId != null) {
-        _selectedTenantId = authState.tenantId;
+        setState(() => _selectedTenantId = authState.tenantId);
         _loadMetrics();
       }
     });

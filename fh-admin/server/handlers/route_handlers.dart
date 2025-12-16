@@ -24,13 +24,18 @@ class RouteHandlers {
 
     // Routes are stored as hash: field = route_id, value = JSON
     final routesHash = await redisService.hgetall('fh:tenant:$id:routes');
+    print('[DEBUG] LIST routes - raw from Redis: $routesHash');
+
     final routes = routesHash.entries.map((e) {
       final routeData = jsonDecode(e.value) as Map<String, dynamic>;
+      print('[DEBUG] LIST routes - parsed route ${e.key}: $routeData');
       return {'id': e.key, ...routeData};
     }).toList();
 
     // Sort by priority
     routes.sort((a, b) => ((b['priority'] ?? 0) as int).compareTo((a['priority'] ?? 0) as int));
+
+    print('[DEBUG] LIST routes - returning ${routes.length} routes');
 
     return Response.ok(
       jsonEncode({'routes': routes}),
@@ -47,18 +52,31 @@ class RouteHandlers {
       final body = await request.readAsString();
       final json = jsonDecode(body) as Map<String, dynamic>;
 
+      print('[DEBUG] CREATE route - received JSON: $json');
+
       // Generate route ID
       final routeId = json['id'] as String? ?? _uuid.v4().substring(0, 8);
 
       // Build route object (without id - it's the hash field name)
+      // Store upstreams as array, but also set 'upstream' for fh-client compatibility
+      final upstreams = json['upstreams'] as List<dynamic>? ?? [];
+      final primaryUpstream = json['upstream'] ?? (upstreams.isNotEmpty ? upstreams[0]['url'] : null);
+
+      print('[DEBUG] CREATE route - upstreams from JSON: $upstreams');
+      print('[DEBUG] CREATE route - primaryUpstream: $primaryUpstream');
+
       final routeData = {
         'host': json['host'] ?? '*',
         'path_prefix': json['path_prefix'] ?? '/',
-        'upstream': json['upstream'] ?? json['upstreams']?[0]?['url'],
+        'upstream': primaryUpstream,
+        'upstreams': upstreams,
         if (json['health_check_path'] != null) 'health_check_path': json['health_check_path'],
         if (json['health_check_interval'] != null) 'health_check_interval': json['health_check_interval'],
         'priority': json['priority'] ?? 0,
+        'enabled': json['enabled'] ?? true,
       };
+
+      print('[DEBUG] CREATE route - routeData to save: $routeData');
 
       // Store as hash field
       await redisService.hset('fh:tenant:$id:routes', routeId, jsonEncode(routeData));
@@ -105,21 +123,35 @@ class RouteHandlers {
       final body = await request.readAsString();
       final json = jsonDecode(body) as Map<String, dynamic>;
 
+      print('[DEBUG] UPDATE route $rid - received JSON: $json');
+
       final existingJson = await redisService.hget('fh:tenant:$id:routes', rid);
       if (existingJson == null) {
         return Response(404, body: jsonEncode({'error': 'Route not found'}));
       }
 
       final routeData = jsonDecode(existingJson) as Map<String, dynamic>;
+      print('[DEBUG] UPDATE route $rid - existing data: $routeData');
 
       // Update route fields
       if (json.containsKey('host')) routeData['host'] = json['host'];
       if (json.containsKey('path_prefix')) routeData['path_prefix'] = json['path_prefix'];
       if (json.containsKey('upstream')) routeData['upstream'] = json['upstream'];
-      if (json.containsKey('upstreams')) routeData['upstream'] = json['upstreams']?[0]?['url'];
+      if (json.containsKey('upstreams')) {
+        final upstreams = json['upstreams'] as List<dynamic>;
+        print('[DEBUG] UPDATE route $rid - upstreams from JSON: $upstreams');
+        routeData['upstreams'] = upstreams;
+        // Also update 'upstream' for fh-client compatibility
+        if (upstreams.isNotEmpty) {
+          routeData['upstream'] = upstreams[0]['url'];
+        }
+      }
       if (json.containsKey('health_check_path')) routeData['health_check_path'] = json['health_check_path'];
       if (json.containsKey('health_check_interval')) routeData['health_check_interval'] = json['health_check_interval'];
       if (json.containsKey('priority')) routeData['priority'] = json['priority'];
+      if (json.containsKey('enabled')) routeData['enabled'] = json['enabled'];
+
+      print('[DEBUG] UPDATE route $rid - data to save: $routeData');
 
       // Save updated route
       await redisService.hset('fh:tenant:$id:routes', rid, jsonEncode(routeData));

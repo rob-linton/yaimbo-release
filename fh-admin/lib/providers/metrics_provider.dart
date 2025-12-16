@@ -32,21 +32,39 @@ class MetricsSummary {
     final statusCodes = <String, int>{};
     if (json['status_codes'] != null) {
       (json['status_codes'] as Map<String, dynamic>).forEach((key, value) {
-        statusCodes[key] = value as int;
+        statusCodes[key] = _toInt(value);
       });
     }
 
     return MetricsSummary(
-      totalRequests: json['total_requests'] as int? ?? 0,
-      totalErrors: json['total_errors'] as int? ?? 0,
-      errorRate: (json['error_rate'] as num?)?.toDouble() ?? 0.0,
-      avgLatencyMs: (json['avg_latency_ms'] as num?)?.toDouble() ?? 0.0,
-      activeConnections: json['active_connections'] as int? ?? 0,
-      activeWebSockets: json['active_websockets'] as int? ?? 0,
+      totalRequests: _toInt(json['total_requests']),
+      totalErrors: _toInt(json['total_errors']),
+      errorRate: _toDouble(json['error_rate']),
+      avgLatencyMs: _toDouble(json['avg_latency_ms']),
+      activeConnections: _toInt(json['active_connections']),
+      activeWebSockets: _toInt(json['active_websockets']),
       statusCodes: statusCodes,
-      requestsDelta: json['requests_delta'] as int? ?? 0,
-      latencyDelta: (json['latency_delta'] as num?)?.toDouble() ?? 0.0,
+      requestsDelta: _toInt(json['requests_delta']),
+      latencyDelta: _toDouble(json['latency_delta']),
     );
+  }
+
+  // Helper to convert any value to int (handles strings from Redis)
+  static int _toInt(dynamic value) {
+    if (value == null) return 0;
+    if (value is int) return value;
+    if (value is double) return value.toInt();
+    if (value is String) return int.tryParse(value) ?? 0;
+    return 0;
+  }
+
+  // Helper to convert any value to double (handles strings from Redis)
+  static double _toDouble(dynamic value) {
+    if (value == null) return 0.0;
+    if (value is double) return value;
+    if (value is int) return value.toDouble();
+    if (value is String) return double.tryParse(value) ?? 0.0;
+    return 0.0;
   }
 
   // Computed properties
@@ -77,10 +95,26 @@ class TimeSeriesPoint {
   factory TimeSeriesPoint.fromJson(Map<String, dynamic> json) {
     return TimeSeriesPoint(
       timestamp: DateTime.fromMillisecondsSinceEpoch(
-        (json['timestamp'] as int) * 1000,
+        _toInt(json['timestamp']) * 1000,
       ),
-      value: (json['value'] as num).toDouble(),
+      value: _toDouble(json['value']),
     );
+  }
+
+  static int _toInt(dynamic value) {
+    if (value == null) return 0;
+    if (value is int) return value;
+    if (value is double) return value.toInt();
+    if (value is String) return int.tryParse(value) ?? 0;
+    return 0;
+  }
+
+  static double _toDouble(dynamic value) {
+    if (value == null) return 0.0;
+    if (value is double) return value;
+    if (value is int) return value.toDouble();
+    if (value is String) return double.tryParse(value) ?? 0.0;
+    return 0.0;
   }
 }
 
@@ -102,12 +136,28 @@ class RouteMetrics {
 
   factory RouteMetrics.fromJson(Map<String, dynamic> json) {
     return RouteMetrics(
-      routeId: json['route_id'] as String? ?? '',
+      routeId: json['route_id'] as String? ?? json['route'] as String? ?? '',
       path: json['path'] as String? ?? '/',
-      requests: json['requests'] as int? ?? 0,
-      errors: json['errors'] as int? ?? 0,
-      avgLatencyMs: (json['avg_latency_ms'] as num?)?.toDouble() ?? 0.0,
+      requests: _toInt(json['requests']),
+      errors: _toInt(json['errors']),
+      avgLatencyMs: _toDouble(json['avg_latency_ms']),
     );
+  }
+
+  static int _toInt(dynamic value) {
+    if (value == null) return 0;
+    if (value is int) return value;
+    if (value is double) return value.toInt();
+    if (value is String) return int.tryParse(value) ?? 0;
+    return 0;
+  }
+
+  static double _toDouble(dynamic value) {
+    if (value == null) return 0.0;
+    if (value is double) return value;
+    if (value is int) return value.toDouble();
+    if (value is String) return double.tryParse(value) ?? 0.0;
+    return 0.0;
   }
 }
 
@@ -132,14 +182,22 @@ class RecentError {
   factory RecentError.fromJson(Map<String, dynamic> json) {
     return RecentError(
       timestamp: DateTime.fromMillisecondsSinceEpoch(
-        (json['timestamp'] as int? ?? 0) * 1000,
+        _toInt(json['timestamp']) * 1000,
       ),
       routeId: json['route_id'] as String? ?? '',
       path: json['path'] as String? ?? '',
-      statusCode: json['status_code'] as int? ?? 0,
+      statusCode: _toInt(json['status_code']),
       message: json['message'] as String? ?? '',
       upstream: json['upstream'] as String?,
     );
+  }
+
+  static int _toInt(dynamic value) {
+    if (value == null) return 0;
+    if (value is int) return value;
+    if (value is double) return value.toInt();
+    if (value is String) return int.tryParse(value) ?? 0;
+    return 0;
   }
 }
 
