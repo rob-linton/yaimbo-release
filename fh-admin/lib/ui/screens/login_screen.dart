@@ -97,26 +97,32 @@ class _LoginScreenState extends ConsumerState<LoginScreen> {
                         crossAxisAlignment: CrossAxisAlignment.stretch,
                         children: [
                           // Login mode toggle
-                          SegmentedButton<bool>(
-                            segments: const [
-                              ButtonSegment(
-                                value: false,
-                                label: Text('Tenant Login'),
-                                icon: Icon(Icons.business),
+                          Row(
+                            children: [
+                              Expanded(
+                                child: _LoginModeButton(
+                                  icon: Icons.business,
+                                  label: 'Tenant Login',
+                                  isSelected: !_isSuperAdmin,
+                                  onTap: () {
+                                    setState(() => _isSuperAdmin = false);
+                                    ref.read(authProvider.notifier).clearError();
+                                  },
+                                ),
                               ),
-                              ButtonSegment(
-                                value: true,
-                                label: Text('Super Admin'),
-                                icon: Icon(Icons.admin_panel_settings),
+                              const SizedBox(width: 12),
+                              Expanded(
+                                child: _LoginModeButton(
+                                  icon: Icons.admin_panel_settings,
+                                  label: 'Super Admin',
+                                  isSelected: _isSuperAdmin,
+                                  onTap: () {
+                                    setState(() => _isSuperAdmin = true);
+                                    ref.read(authProvider.notifier).clearError();
+                                  },
+                                ),
                               ),
                             ],
-                            selected: {_isSuperAdmin},
-                            onSelectionChanged: (selected) {
-                              setState(() {
-                                _isSuperAdmin = selected.first;
-                              });
-                              ref.read(authProvider.notifier).clearError();
-                            },
                           ),
                           const SizedBox(height: 24),
 
@@ -236,6 +242,96 @@ class _LoginScreenState extends ConsumerState<LoginScreen> {
                 ),
               ],
             ),
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+class _LoginModeButton extends StatefulWidget {
+  final IconData icon;
+  final String label;
+  final bool isSelected;
+  final VoidCallback onTap;
+
+  const _LoginModeButton({
+    required this.icon,
+    required this.label,
+    required this.isSelected,
+    required this.onTap,
+  });
+
+  @override
+  State<_LoginModeButton> createState() => _LoginModeButtonState();
+}
+
+class _LoginModeButtonState extends State<_LoginModeButton> {
+  bool _isHovered = false;
+
+  @override
+  Widget build(BuildContext context) {
+    final isDark = Theme.of(context).brightness == Brightness.dark;
+
+    // Make unselected buttons look clearly clickable
+    final Color bgColor;
+    final Color iconColor;
+    final Color textColor;
+    final Color borderColor;
+
+    if (widget.isSelected) {
+      bgColor = AppTheme.primary.withAlpha(30);
+      iconColor = AppTheme.primary;
+      textColor = AppTheme.primary;
+      borderColor = AppTheme.primary;
+    } else if (_isHovered) {
+      bgColor = AppTheme.primary.withAlpha(15);
+      iconColor = AppTheme.primary.withAlpha(200);
+      textColor = isDark ? AppTheme.darkText : AppTheme.lightText;
+      borderColor = AppTheme.primary.withAlpha(150);
+    } else {
+      // Unselected - make it look clearly interactive, not disabled
+      bgColor = isDark ? AppTheme.darkCard : Colors.grey.shade100;
+      iconColor = isDark ? AppTheme.darkText : AppTheme.lightText;
+      textColor = isDark ? AppTheme.darkText : AppTheme.lightText;
+      borderColor = isDark ? AppTheme.darkBorder : AppTheme.lightBorder;
+    }
+
+    return Material(
+      color: bgColor,
+      borderRadius: BorderRadius.circular(8),
+      child: InkWell(
+        onTap: widget.onTap,
+        onHover: (hovering) => setState(() => _isHovered = hovering),
+        borderRadius: BorderRadius.circular(8),
+        child: Container(
+          padding: const EdgeInsets.symmetric(vertical: 14, horizontal: 12),
+          decoration: BoxDecoration(
+            borderRadius: BorderRadius.circular(8),
+            border: Border.all(
+              color: borderColor,
+              width: widget.isSelected ? 2 : 1,
+            ),
+          ),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              Icon(
+                widget.icon,
+                color: iconColor,
+                size: 28,
+              ),
+              const SizedBox(height: 6),
+              Text(
+                widget.label,
+                style: TextStyle(
+                  fontSize: 13,
+                  fontWeight: widget.isSelected ? FontWeight.w600 : FontWeight.w500,
+                  color: textColor,
+                ),
+                textAlign: TextAlign.center,
+              ),
+            ],
           ),
         ),
       ),

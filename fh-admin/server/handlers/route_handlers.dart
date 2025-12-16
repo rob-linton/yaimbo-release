@@ -22,7 +22,15 @@ class RouteHandlers {
     final accessCheck = checkTenantAccess(request, id);
     if (accessCheck != null) return accessCheck;
 
-    final routes = await redisService.getJsonList('fh:tenant:$id:routes') ?? [];
+    // Routes are stored as hash: field = route_id, value = JSON
+    final routesHash = await redisService.hgetall('fh:tenant:$id:routes');
+    final routes = routesHash.entries.map((e) {
+      final routeData = jsonDecode(e.value) as Map<String, dynamic>;
+      return {'id': e.key, ...routeData};
+    }).toList();
+
+    // Sort by priority
+    routes.sort((a, b) => ((b['priority'] ?? 0) as int).compareTo((a['priority'] ?? 0) as int));
 
     return Response.ok(
       jsonEncode({'routes': routes}),
@@ -42,26 +50,18 @@ class RouteHandlers {
       // Generate route ID
       final routeId = json['id'] as String? ?? _uuid.v4().substring(0, 8);
 
-      // Build route object
-      final route = {
-        'id': routeId,
+      // Build route object (without id - it's the hash field name)
+      final routeData = {
         'host': json['host'] ?? '*',
         'path_prefix': json['path_prefix'] ?? '/',
-        'upstreams': json['upstreams'] ?? [],
-        'health_check_path': json['health_check_path'],
-        'health_check_interval': json['health_check_interval'],
+        'upstream': json['upstream'] ?? json['upstreams']?[0]?['url'],
+        if (json['health_check_path'] != null) 'health_check_path': json['health_check_path'],
+        if (json['health_check_interval'] != null) 'health_check_interval': json['health_check_interval'],
         'priority': json['priority'] ?? 0,
-        'enabled': json['enabled'] ?? true,
       };
 
-      // Get existing routes and add new one
-      final routes = await redisService.getJsonList('fh:tenant:$id:routes') ?? [];
-      routes.add(route);
-
-      // Sort by priority
-      routes.sort((a, b) => (b['priority'] as int).compareTo(a['priority'] as int));
-
-      await redisService.setJsonList('fh:tenant:$id:routes', routes);
+      // Store as hash field
+      await redisService.hset('fh:tenant:$id:routes', routeId, jsonEncode(routeData));
 
       // Publish update
       await redisService.publish('fh:routes:updates', jsonEncode({
@@ -71,7 +71,7 @@ class RouteHandlers {
       }));
 
       return Response.ok(
-        jsonEncode({'route': route, 'created': true}),
+        jsonEncode({'route': {'id': routeId, ...routeData}, 'created': true}),
         headers: {'content-type': 'application/json'},
       );
     } catch (e) {
@@ -84,15 +84,14 @@ class RouteHandlers {
     final accessCheck = checkTenantAccess(request, id);
     if (accessCheck != null) return accessCheck;
 
-    final routes = await redisService.getJsonList('fh:tenant:$id:routes') ?? [];
-    final route = routes.where((r) => r['id'] == rid).firstOrNull;
-
-    if (route == null) {
+    final routeJson = await redisService.hget('fh:tenant:$id:routes', rid);
+    if (routeJson == null) {
       return Response(404, body: jsonEncode({'error': 'Route not found'}));
     }
 
+    final routeData = jsonDecode(routeJson) as Map<String, dynamic>;
     return Response.ok(
-      jsonEncode({'route': route}),
+      jsonEncode({'route': {'id': rid, ...routeData}}),
       headers: {'content-type': 'application/json'},
     );
   }
@@ -106,29 +105,24 @@ class RouteHandlers {
       final body = await request.readAsString();
       final json = jsonDecode(body) as Map<String, dynamic>;
 
-      final routes = await redisService.getJsonList('fh:tenant:$id:routes') ?? [];
-      final index = routes.indexWhere((r) => r['id'] == rid);
-
-      if (index == -1) {
+      final existingJson = await redisService.hget('fh:tenant:$id:routes', rid);
+      if (existingJson == null) {
         return Response(404, body: jsonEncode({'error': 'Route not found'}));
       }
 
+      final routeData = jsonDecode(existingJson) as Map<String, dynamic>;
+
       // Update route fields
-      final route = routes[index];
-      if (json.containsKey('host')) route['host'] = json['host'];
-      if (json.containsKey('path_prefix')) route['path_prefix'] = json['path_prefix'];
-      if (json.containsKey('upstreams')) route['upstreams'] = json['upstreams'];
-      if (json.containsKey('health_check_path')) route['health_check_path'] = json['health_check_path'];
-      if (json.containsKey('health_check_interval')) route['health_check_interval'] = json['health_check_interval'];
-      if (json.containsKey('priority')) route['priority'] = json['priority'];
-      if (json.containsKey('enabled')) route['enabled'] = json['enabled'];
+      if (json.containsKey('host')) routeData['host'] = json['host'];
+      if (json.containsKey('path_prefix')) routeData['path_prefix'] = json['path_prefix'];
+      if (json.containsKey('upstream')) routeData['upstream'] = json['upstream'];
+      if (json.containsKey('upstreams')) routeData['upstream'] = json['upstreams']?[0]?['url'];
+      if (json.containsKey('health_check_path')) routeData['health_check_path'] = json['health_check_path'];
+      if (json.containsKey('health_check_interval')) routeData['health_check_interval'] = json['health_check_interval'];
+      if (json.containsKey('priority')) routeData['priority'] = json['priority'];
 
-      routes[index] = route;
-
-      // Sort by priority
-      routes.sort((a, b) => (b['priority'] as int).compareTo(a['priority'] as int));
-
-      await redisService.setJsonList('fh:tenant:$id:routes', routes);
+      // Save updated route
+      await redisService.hset('fh:tenant:$id:routes', rid, jsonEncode(routeData));
 
       // Publish update
       await redisService.publish('fh:routes:updates', jsonEncode({
@@ -138,7 +132,7 @@ class RouteHandlers {
       }));
 
       return Response.ok(
-        jsonEncode({'route': route, 'updated': true}),
+        jsonEncode({'route': {'id': rid, ...routeData}, 'updated': true}),
         headers: {'content-type': 'application/json'},
       );
     } catch (e) {
@@ -151,15 +145,12 @@ class RouteHandlers {
     final accessCheck = checkTenantAccess(request, id);
     if (accessCheck != null) return accessCheck;
 
-    final routes = await redisService.getJsonList('fh:tenant:$id:routes') ?? [];
-    final initialLength = routes.length;
-    routes.removeWhere((r) => r['id'] == rid);
-
-    if (routes.length == initialLength) {
+    final exists = await redisService.hexists('fh:tenant:$id:routes', rid);
+    if (!exists) {
       return Response(404, body: jsonEncode({'error': 'Route not found'}));
     }
 
-    await redisService.setJsonList('fh:tenant:$id:routes', routes);
+    await redisService.hdel('fh:tenant:$id:routes', rid);
 
     // Publish update
     await redisService.publish('fh:routes:updates', jsonEncode({
@@ -184,30 +175,32 @@ class RouteHandlers {
       final json = jsonDecode(body) as Map<String, dynamic>;
       final order = (json['order'] as List).cast<String>();
 
-      final routes = await redisService.getJsonList('fh:tenant:$id:routes') ?? [];
-
-      // Reorder based on provided order
-      final reordered = <Map<String, dynamic>>[];
-      for (final rid in order) {
-        final route = routes.where((r) => r['id'] == rid).firstOrNull;
-        if (route != null) {
-          reordered.add(route);
-        }
-      }
-
-      // Add any routes not in the order list
-      for (final route in routes) {
-        if (!order.contains(route['id'])) {
-          reordered.add(route);
-        }
-      }
+      // Get all routes from hash
+      final routesHash = await redisService.hgetall('fh:tenant:$id:routes');
 
       // Update priorities based on order
-      for (var i = 0; i < reordered.length; i++) {
-        reordered[i]['priority'] = reordered.length - i;
+      final reordered = <Map<String, dynamic>>[];
+      for (var i = 0; i < order.length; i++) {
+        final rid = order[i];
+        final routeJson = routesHash[rid];
+        if (routeJson != null) {
+          final routeData = jsonDecode(routeJson) as Map<String, dynamic>;
+          routeData['priority'] = order.length - i;
+          // Save updated priority
+          await redisService.hset('fh:tenant:$id:routes', rid, jsonEncode(routeData));
+          reordered.add({'id': rid, ...routeData});
+        }
       }
 
-      await redisService.setJsonList('fh:tenant:$id:routes', reordered);
+      // Add any routes not in the order list with priority 0
+      for (final entry in routesHash.entries) {
+        if (!order.contains(entry.key)) {
+          final routeData = jsonDecode(entry.value) as Map<String, dynamic>;
+          routeData['priority'] = 0;
+          await redisService.hset('fh:tenant:$id:routes', entry.key, jsonEncode(routeData));
+          reordered.add({'id': entry.key, ...routeData});
+        }
+      }
 
       // Publish update
       await redisService.publish('fh:routes:updates', jsonEncode({

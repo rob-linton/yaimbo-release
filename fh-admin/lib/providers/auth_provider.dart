@@ -39,9 +39,12 @@ class AuthState {
 
 // API client provider
 final apiClientProvider = Provider<ApiClient>((ref) {
-  // In production, this would be the same origin
-  // In development, it could be different
-  final baseUrl = html.window.location.origin;
+  // In production, backend serves Flutter web, so same origin works
+  // In development, Flutter runs on port 3000, backend on port 8888
+  final origin = html.window.location.origin;
+  final baseUrl = origin.contains(':3000')
+      ? origin.replaceFirst(':3000', ':8888')
+      : origin;
   return ApiClient(baseUrl: baseUrl);
 });
 

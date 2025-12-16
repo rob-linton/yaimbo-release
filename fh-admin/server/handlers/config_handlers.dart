@@ -140,16 +140,22 @@ class ConfigHandlers {
     final accessCheck = checkTenantAccess(request, id);
     if (accessCheck != null) return accessCheck;
 
-    final keys = await redisService.hgetall('fh:tenant:$id:apikeys');
-    final apiKeys = keys.entries.map((e) {
-      final info = jsonDecode(e.value) as Map<String, dynamic>;
-      return {
-        'id': e.key,
-        'name': info['name'],
-        'created_at': info['created_at'],
-        // Never expose the actual key value after creation
-      };
-    }).toList();
+    // API keys are stored as: fh:tenant:{id}:apikeys (set of key IDs)
+    // and fh:tenant:{id}:apikey:{keyid} (hash with key details)
+    final keyIds = await redisService.smembers('fh:tenant:$id:apikeys');
+    final apiKeys = <Map<String, dynamic>>[];
+
+    for (final keyId in keyIds) {
+      final info = await redisService.hgetall('fh:tenant:$id:apikey:$keyId');
+      if (info.isNotEmpty) {
+        apiKeys.add({
+          'id': keyId,
+          'name': info['name'],
+          'created_at': info['created_at'] != null ? int.tryParse(info['created_at']!) : null,
+          // Never expose the actual key value after creation
+        });
+      }
+    }
 
     return Response.ok(
       jsonEncode({'api_keys': apiKeys}),
@@ -168,18 +174,17 @@ class ConfigHandlers {
       final name = json['name'] as String? ?? 'API Key';
 
       // Generate key ID and secret
-      final keyId = _uuid.v4().substring(0, 8);
+      final keyId = 'key_${_uuid.v4().substring(0, 8)}';
       final keySecret = _uuid.v4().replaceAll('-', '');
 
-      // Store key info (but not the full secret)
-      await redisService.hset(
-        'fh:tenant:$id:apikeys',
-        keyId,
-        jsonEncode({
-          'name': name,
-          'created_at': DateTime.now().millisecondsSinceEpoch ~/ 1000,
-        }),
-      );
+      // Add to key ID set
+      await redisService.sadd('fh:tenant:$id:apikeys', keyId);
+
+      // Store key info as hash
+      await redisService.hmset('fh:tenant:$id:apikey:$keyId', {
+        'name': name,
+        'created_at': (DateTime.now().millisecondsSinceEpoch ~/ 1000).toString(),
+      });
 
       // Store key lookup (for API authentication)
       final fullKey = 'fh_$keyId$keySecret';
@@ -204,12 +209,14 @@ class ConfigHandlers {
     final accessCheck = checkTenantAccess(request, id);
     if (accessCheck != null) return accessCheck;
 
-    final exists = await redisService.hexists('fh:tenant:$id:apikeys', kid);
+    final exists = await redisService.sismember('fh:tenant:$id:apikeys', kid);
     if (!exists) {
       return Response(404, body: jsonEncode({'error': 'API key not found'}));
     }
 
-    await redisService.hdel('fh:tenant:$id:apikeys', kid);
+    // Remove from set and delete the key details hash
+    await redisService.srem('fh:tenant:$id:apikeys', kid);
+    await redisService.del('fh:tenant:$id:apikey:$kid');
 
     // Note: We can't easily delete the lookup key without knowing the full key
     // In production, you'd want to store a hash of the key for lookup deletion

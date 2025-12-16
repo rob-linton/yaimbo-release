@@ -84,8 +84,7 @@ class TenantHandlers {
         );
       }
 
-      // Initialize empty routes
-      await redisService.set('fh:tenant:$tenantId:routes', '[]');
+      // Routes hash will be created when first route is added (no initialization needed)
 
       return Response.ok(
         jsonEncode({'id': tenantId, 'created': true}),
@@ -112,7 +111,12 @@ class TenantHandlers {
     final metadata = await redisService.hgetall('fh:tenant:$id:metadata');
     final config = await redisService.hgetall('fh:tenant:$id:config');
     final quota = await redisService.hgetall('fh:tenant:$id:quota');
-    final routes = await redisService.getJsonList('fh:tenant:$id:routes') ?? [];
+    // Routes are stored as a hash: field = route_id, value = JSON
+    final routesHash = await redisService.hgetall('fh:tenant:$id:routes');
+    final routes = routesHash.entries.map((e) {
+      final routeData = jsonDecode(e.value) as Map<String, dynamic>;
+      return {'id': e.key, ...routeData};
+    }).toList();
     final domains = await _getTenantDomains(id);
     final hasPassword = await redisService.exists('fh:tenant:$id:password');
 
@@ -134,11 +138,9 @@ class TenantHandlers {
   }
 
   Future<List<String>> _getTenantDomains(String tenantId) async {
-    final allDomains = await redisService.hgetall('fh:domains');
-    return allDomains.entries
-        .where((e) => e.value == tenantId)
-        .map((e) => e.key)
-        .toList();
+    // Domains are stored in tenant's domain set
+    final domains = await redisService.smembers('fh:tenant:$tenantId:domains');
+    return domains.toList();
   }
 
   /// PUT /api/tenants/<id> - Update tenant
@@ -196,8 +198,8 @@ class TenantHandlers {
     // Cascade delete: domains, routes, config, etc.
     final domains = await _getTenantDomains(id);
     for (final domain in domains) {
-      await redisService.hdel('fh:domains', domain);
       await redisService.del('fh:domain:$domain');
+      await redisService.del('fh:domain:$domain:verified_at');
     }
 
     // Delete all tenant keys

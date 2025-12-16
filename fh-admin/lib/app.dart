@@ -22,13 +22,27 @@ final themeModeProvider = StateProvider<ThemeMode>((ref) => ThemeMode.dark);
 // Sidebar collapsed state
 final sidebarCollapsedProvider = StateProvider<bool>((ref) => false);
 
+// Auth state listenable for router refresh
+class AuthStateListenable extends ChangeNotifier {
+  AuthStateListenable(Ref ref) {
+    ref.listen(authProvider, (_, __) => notifyListeners());
+  }
+}
+
+final authStateListenableProvider = Provider<AuthStateListenable>((ref) {
+  return AuthStateListenable(ref);
+});
+
 // Router configuration
 final routerProvider = Provider<GoRouter>((ref) {
-  final authState = ref.watch(authProvider);
+  final refreshListenable = ref.watch(authStateListenableProvider);
 
   return GoRouter(
     initialLocation: '/',
+    refreshListenable: refreshListenable,
     redirect: (context, state) {
+      // Read (not watch) the auth state in redirect
+      final authState = ref.read(authProvider);
       final isLoggedIn = authState.isAuthenticated;
       final isLoginRoute = state.matchedLocation == '/login';
 

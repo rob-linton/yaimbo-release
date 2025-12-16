@@ -22,22 +22,38 @@ class DomainHandlers {
       return Response(401, body: jsonEncode({'error': 'Not authenticated'}));
     }
 
-    final allDomains = await redisService.hgetall('fh:domains');
+    List<Map<String, dynamic>> domains = [];
 
-    List<Map<String, dynamic>> domains;
     if (session.isSuperAdmin) {
-      domains = allDomains.entries.map((e) => {
-        'domain': e.key,
-        'tenant_id': e.value,
-      }).toList();
+      // Super admin: scan all domain keys
+      final domainKeys = await redisService.scan('fh:domain:*');
+      for (final key in domainKeys) {
+        // Skip verification keys like fh:domain:example.com:verified_at
+        if (key.contains(':verified_at') || key.contains(':verify')) continue;
+        final domain = key.replaceFirst('fh:domain:', '');
+        final tenantId = await redisService.get(key);
+        if (tenantId != null) {
+          final verifiedAt = await redisService.get('$key:verified_at');
+          domains.add({
+            'domain': domain,
+            'tenant_id': tenantId,
+            'verified': verifiedAt != null,
+            'verified_at': verifiedAt != null ? int.tryParse(verifiedAt) : null,
+          });
+        }
+      }
     } else {
-      domains = allDomains.entries
-          .where((e) => e.value == session.tenantId)
-          .map((e) => {
-            'domain': e.key,
-            'tenant_id': e.value,
-          })
-          .toList();
+      // Tenant: get from tenant's domain set
+      final tenantDomains = await redisService.smembers('fh:tenant:${session.tenantId}:domains');
+      for (final domain in tenantDomains) {
+        final verifiedAt = await redisService.get('fh:domain:$domain:verified_at');
+        domains.add({
+          'domain': domain,
+          'tenant_id': session.tenantId,
+          'verified': verifiedAt != null,
+          'verified_at': verifiedAt != null ? int.tryParse(verifiedAt) : null,
+        });
+      }
     }
 
     return Response.ok(
@@ -68,19 +84,15 @@ class DomainHandlers {
         return Response(403, body: jsonEncode({'error': 'Access denied'}));
       }
 
-      // Check uniqueness
-      final existing = await redisService.hget('fh:domains', domain);
+      // Check uniqueness - domain key contains tenant_id
+      final existing = await redisService.get('fh:domain:$domain');
       if (existing != null) {
         return Response(409, body: jsonEncode({'error': 'Domain already registered'}));
       }
 
       // Register domain
-      await redisService.hset('fh:domains', domain, tenantId);
-      await redisService.setJson('fh:domain:$domain', {
-        'tenant_id': tenantId,
-        'verified': false,
-        'created_at': DateTime.now().millisecondsSinceEpoch ~/ 1000,
-      });
+      await redisService.set('fh:domain:$domain', tenantId);
+      await redisService.sadd('fh:tenant:$tenantId:domains', domain);
 
       return Response.ok(
         jsonEncode({'domain': domain, 'tenant_id': tenantId, 'created': true}),
@@ -93,19 +105,22 @@ class DomainHandlers {
 
   /// GET /api/domains/<domain> - Get domain details
   Future<Response> get(Request request, String domain) async {
-    final info = await redisService.getJson('fh:domain:$domain');
-    if (info == null) {
+    final tenantId = await redisService.get('fh:domain:$domain');
+    if (tenantId == null) {
       return Response(404, body: jsonEncode({'error': 'Domain not found'}));
     }
 
-    final tenantId = info['tenant_id'] as String;
     final accessCheck = checkTenantAccess(request, tenantId);
     if (accessCheck != null) return accessCheck;
+
+    final verifiedAt = await redisService.get('fh:domain:$domain:verified_at');
 
     return Response.ok(
       jsonEncode({
         'domain': domain,
-        ...info,
+        'tenant_id': tenantId,
+        'verified': verifiedAt != null,
+        'verified_at': verifiedAt != null ? int.tryParse(verifiedAt) : null,
       }),
       headers: {'content-type': 'application/json'},
     );
@@ -113,17 +128,20 @@ class DomainHandlers {
 
   /// DELETE /api/domains/<domain> - Release domain
   Future<Response> delete(Request request, String domain) async {
-    final info = await redisService.getJson('fh:domain:$domain');
-    if (info == null) {
+    final tenantId = await redisService.get('fh:domain:$domain');
+    if (tenantId == null) {
       return Response(404, body: jsonEncode({'error': 'Domain not found'}));
     }
 
-    final tenantId = info['tenant_id'] as String;
     final accessCheck = checkTenantAccess(request, tenantId);
     if (accessCheck != null) return accessCheck;
 
-    await redisService.hdel('fh:domains', domain);
+    // Remove from tenant's domain set
+    await redisService.srem('fh:tenant:$tenantId:domains', domain);
+    await redisService.srem('fh:tenant:$tenantId:domains:verified', domain);
+    // Delete domain keys
     await redisService.del('fh:domain:$domain');
+    await redisService.del('fh:domain:$domain:verified_at');
 
     return Response.ok(
       jsonEncode({'deleted': true}),
@@ -133,12 +151,11 @@ class DomainHandlers {
 
   /// POST /api/domains/<domain>/verify - Initiate DNS verification
   Future<Response> initiateVerify(Request request, String domain) async {
-    final info = await redisService.getJson('fh:domain:$domain');
-    if (info == null) {
+    final tenantId = await redisService.get('fh:domain:$domain');
+    if (tenantId == null) {
       return Response(404, body: jsonEncode({'error': 'Domain not found'}));
     }
 
-    final tenantId = info['tenant_id'] as String;
     final accessCheck = checkTenantAccess(request, tenantId);
     if (accessCheck != null) return accessCheck;
 
@@ -146,10 +163,7 @@ class DomainHandlers {
     final token = 'fh-verify-${DateTime.now().millisecondsSinceEpoch.toRadixString(36)}';
 
     // Store pending verification
-    await redisService.setJson('fh:domain:$domain:verify', {
-      'token': token,
-      'created_at': DateTime.now().millisecondsSinceEpoch ~/ 1000,
-    }, expireSeconds: 86400); // 24 hour TTL
+    await redisService.set('fh:domain:$domain:verify:token', token, expireSeconds: 86400);
 
     return Response.ok(
       jsonEncode({
@@ -163,28 +177,28 @@ class DomainHandlers {
     );
   }
 
-  /// GET /api/domains/<domain>/verify/status - Check verification status
+  /// GET /api/domains/{domain}/verify/status - Check verification status
   Future<Response> checkVerifyStatus(Request request, String domain) async {
-    final info = await redisService.getJson('fh:domain:$domain');
-    if (info == null) {
+    final tenantId = await redisService.get('fh:domain:$domain');
+    if (tenantId == null) {
       return Response(404, body: jsonEncode({'error': 'Domain not found'}));
     }
 
-    final tenantId = info['tenant_id'] as String;
     final accessCheck = checkTenantAccess(request, tenantId);
     if (accessCheck != null) return accessCheck;
 
     // Check if already verified
-    if (info['verified'] == true) {
+    final verifiedAt = await redisService.get('fh:domain:$domain:verified_at');
+    if (verifiedAt != null) {
       return Response.ok(
-        jsonEncode({'verified': true, 'verified_at': info['verified_at']}),
+        jsonEncode({'verified': true, 'verified_at': int.tryParse(verifiedAt)}),
         headers: {'content-type': 'application/json'},
       );
     }
 
-    // Get pending verification
-    final pendingVerify = await redisService.getJson('fh:domain:$domain:verify');
-    if (pendingVerify == null) {
+    // Get pending verification token
+    final pendingToken = await redisService.get('fh:domain:$domain:verify:token');
+    if (pendingToken == null) {
       return Response.ok(
         jsonEncode({'verified': false, 'pending': false}),
         headers: {'content-type': 'application/json'},
@@ -197,20 +211,20 @@ class DomainHandlers {
       jsonEncode({
         'verified': false,
         'pending': true,
-        'token': pendingVerify['token'],
+        'token': pendingToken,
         'cname_record': '_fh-verify.$domain',
       }),
       headers: {'content-type': 'application/json'},
     );
   }
 
-  /// POST /api/domains/<domain>/transfer - Transfer domain to another tenant
+  /// POST /api/domains/{domain}/transfer - Transfer domain to another tenant
   Future<Response> transfer(Request request, String domain) async {
     final accessCheck = checkSuperAdmin(request);
     if (accessCheck != null) return accessCheck;
 
-    final info = await redisService.getJson('fh:domain:$domain');
-    if (info == null) {
+    final oldTenantId = await redisService.get('fh:domain:$domain');
+    if (oldTenantId == null) {
       return Response(404, body: jsonEncode({'error': 'Domain not found'}));
     }
 
@@ -223,11 +237,18 @@ class DomainHandlers {
         return Response(400, body: jsonEncode({'error': 'tenant_id is required'}));
       }
 
+      // Remove from old tenant's domain sets
+      await redisService.srem('fh:tenant:$oldTenantId:domains', domain);
+      await redisService.srem('fh:tenant:$oldTenantId:domains:verified', domain);
+
+      // Add to new tenant's domain set
+      await redisService.sadd('fh:tenant:$newTenantId:domains', domain);
+
       // Update domain ownership
-      await redisService.hset('fh:domains', domain, newTenantId);
-      info['tenant_id'] = newTenantId;
-      info['verified'] = false; // Reset verification on transfer
-      await redisService.setJson('fh:domain:$domain', info);
+      await redisService.set('fh:domain:$domain', newTenantId);
+
+      // Reset verification on transfer
+      await redisService.del('fh:domain:$domain:verified_at');
 
       return Response.ok(
         jsonEncode({'transferred': true, 'new_tenant_id': newTenantId}),
