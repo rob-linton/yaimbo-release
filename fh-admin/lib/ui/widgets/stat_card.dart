@@ -107,19 +107,15 @@ class _StatCardState extends State<StatCard> with SingleTickerProviderStateMixin
               ),
               const SizedBox(height: 16),
 
-              // Value with animated counter effect
+              // Value display
               if (widget.isLoading)
                 _buildLoadingSkeleton()
               else
-                AnimatedSwitcher(
-                  duration: const Duration(milliseconds: 300),
-                  child: Text(
-                    widget.value,
-                    key: ValueKey(widget.value),
-                    style: Theme.of(context).textTheme.headlineMedium?.copyWith(
-                          fontWeight: FontWeight.bold,
-                        ),
-                  ),
+                Text(
+                  widget.value,
+                  style: Theme.of(context).textTheme.headlineMedium?.copyWith(
+                        fontWeight: FontWeight.bold,
+                      ),
                 ),
 
               const SizedBox(height: 4),
