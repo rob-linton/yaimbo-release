@@ -299,110 +299,115 @@ class _MetricsDashboardScreenState
               ),
             ),
 
-          // Stat cards row
-          Wrap(
-            spacing: 16,
-            runSpacing: 16,
-            children: [
-              SizedBox(
-                width: 220,
-                child: StatCard(
-                  title: 'Total Requests',
-                  value: formatNumber(summary?.totalRequests ?? 0),
-                  icon: Icons.swap_horiz,
-                  color: AppTheme.primary,
-                  delta: summary?.requestsDelta.toDouble(),
-                  deltaIsGood: true,
-                  sparkline: metricsState.requestsTimeSeries
-                      .map((p) => p.value)
-                      .toList(),
-                  isLoading: isLoading,
+          // Stat cards row - IntrinsicHeight ensures all cards have same height
+          IntrinsicHeight(
+            child: Row(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                Expanded(
+                  child: StatCard(
+                    title: 'Total Requests',
+                    value: formatNumber(summary?.totalRequests ?? 0),
+                    icon: Icons.swap_horiz,
+                    color: AppTheme.primary,
+                    delta: summary?.requestsDelta.toDouble(),
+                    deltaIsGood: true,
+                    sparkline: metricsState.requestsTimeSeries
+                        .map((p) => p.value)
+                        .toList(),
+                    isLoading: isLoading,
+                  ),
                 ),
-              ),
-              SizedBox(
-                width: 220,
-                child: StatCard(
-                  title: 'Error Rate',
-                  value: '${(summary?.errorRate ?? 0).toStringAsFixed(2)}%',
-                  icon: Icons.error_outline,
-                  color: AppTheme.error,
-                  deltaIsGood: false,
-                  isLoading: isLoading,
+                const SizedBox(width: 16),
+                Expanded(
+                  child: StatCard(
+                    title: 'Error Rate',
+                    value: '${(summary?.errorRate ?? 0).toStringAsFixed(2)}%',
+                    icon: Icons.error_outline,
+                    color: AppTheme.error,
+                    deltaIsGood: false,
+                    isLoading: isLoading,
+                  ),
                 ),
-              ),
-              SizedBox(
-                width: 220,
-                child: StatCard(
-                  title: 'Avg Latency',
-                  value: formatDuration(summary?.avgLatencyMs ?? 0),
-                  subtitle: 'p50 response time',
-                  icon: Icons.speed,
-                  color: AppTheme.warning,
-                  delta: summary?.latencyDelta,
-                  deltaIsGood: false,
-                  isLoading: isLoading,
+                const SizedBox(width: 16),
+                Expanded(
+                  child: StatCard(
+                    title: 'Avg Latency',
+                    value: formatDuration(summary?.avgLatencyMs ?? 0),
+                    subtitle: 'p50 response time',
+                    icon: Icons.speed,
+                    color: AppTheme.warning,
+                    delta: summary?.latencyDelta,
+                    deltaIsGood: false,
+                    isLoading: isLoading,
+                  ),
                 ),
-              ),
-              SizedBox(
-                width: 220,
-                child: StatCard(
-                  title: 'Active Connections',
-                  value: '${summary?.activeConnections ?? 0}',
-                  subtitle: '${summary?.activeWebSockets ?? 0} WebSockets',
-                  icon: Icons.cable,
-                  color: AppTheme.info,
-                  isLoading: isLoading,
+                const SizedBox(width: 16),
+                Expanded(
+                  child: StatCard(
+                    title: 'Active Connections',
+                    value: '${summary?.activeConnections ?? 0}',
+                    subtitle: '${summary?.activeWebSockets ?? 0} WebSockets',
+                    icon: Icons.cable,
+                    color: AppTheme.info,
+                    isLoading: isLoading,
+                  ),
                 ),
-              ),
-            ],
+              ],
+            ),
           ),
           const SizedBox(height: 24),
 
-          // Charts row
-          Row(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              // Time series chart
-              Expanded(
-                flex: 2,
-                child: TimeSeriesChart(
-                  title: 'Requests Over Time',
-                  data: metricsState.requestsTimeSeries,
-                  color: AppTheme.primary,
-                  valueFormatter: (v) => formatNumber(v),
-                  isLoading: isLoading,
-                  trailing: _buildPeriodSelector(isDark),
+          // Charts row - IntrinsicHeight ensures both charts have same height
+          IntrinsicHeight(
+            child: Row(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                // Time series chart
+                Expanded(
+                  flex: 2,
+                  child: TimeSeriesChart(
+                    title: 'Requests Over Time',
+                    data: metricsState.requestsTimeSeries,
+                    color: AppTheme.primary,
+                    valueFormatter: (v) => formatNumber(v),
+                    isLoading: isLoading,
+                    trailing: _buildPeriodSelector(isDark),
+                  ),
                 ),
-              ),
-              const SizedBox(width: 16),
-              // Status code chart
-              Expanded(
-                child: StatusCodeChart(
-                  status2xx: summary?.status2xx ?? 0,
-                  status3xx: summary?.status3xx ?? 0,
-                  status4xx: summary?.status4xx ?? 0,
-                  status5xx: summary?.status5xx ?? 0,
-                  isLoading: isLoading,
+                const SizedBox(width: 16),
+                // Status code chart
+                Expanded(
+                  child: StatusCodeChart(
+                    status2xx: summary?.status2xx ?? 0,
+                    status3xx: summary?.status3xx ?? 0,
+                    status4xx: summary?.status4xx ?? 0,
+                    status5xx: summary?.status5xx ?? 0,
+                    isLoading: isLoading,
+                  ),
                 ),
-              ),
-            ],
+              ],
+            ),
           ),
           const SizedBox(height: 24),
 
-          // Bottom row
-          Row(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              // Top routes
-              Expanded(
-                child: _buildTopRoutes(metricsState, isDark),
-              ),
-              const SizedBox(width: 16),
-              // Recent errors
-              Expanded(
-                child: _buildRecentErrors(metricsState, isDark),
-              ),
-            ],
+          // Bottom row - IntrinsicHeight ensures both panels have same height
+          IntrinsicHeight(
+            child: Row(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                // Top routes
+                Expanded(
+                  flex: 2,
+                  child: _buildTopRoutes(metricsState, isDark),
+                ),
+                const SizedBox(width: 16),
+                // Recent errors
+                Expanded(
+                  child: _buildRecentErrors(metricsState, isDark),
+                ),
+              ],
+            ),
           ),
         ],
       ),

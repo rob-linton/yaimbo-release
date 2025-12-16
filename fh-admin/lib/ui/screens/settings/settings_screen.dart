@@ -5,6 +5,19 @@ import '../../../providers/auth_provider.dart';
 import '../../../providers/config_provider.dart';
 import '../../theme/app_theme.dart';
 
+// Define which fields belong to which section
+const _loadBalancerFields = [
+  'dead_upstream_cooldown',
+  'failures_until_dead',
+  'health_check_timeout',
+  'default_health_check_interval',
+  'max_retries',
+];
+
+const _requestLimitsFields = [
+  'max_body_size',
+];
+
 class SettingsScreen extends ConsumerStatefulWidget {
   const SettingsScreen({super.key});
 
@@ -56,7 +69,7 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
                     ),
                     const SizedBox(height: 4),
                     Text(
-                      'Configure load balancer behavior for your tenant',
+                      'Configure proxy behavior for your tenant',
                       style: Theme.of(context).textTheme.bodyMedium?.copyWith(
                             color: isDark
                                 ? AppTheme.darkTextSecondary
@@ -66,17 +79,65 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
                   ],
                 ),
               ),
+              // Global save button
+              if (configState.isDirty)
+                FilledButton(
+                  onPressed: configState.isLoading
+                      ? null
+                      : () async {
+                          final success = await ref
+                              .read(configProvider(tenantId).notifier)
+                              .saveConfig();
+                          if (context.mounted) {
+                            ScaffoldMessenger.of(context).showSnackBar(
+                              SnackBar(
+                                content: Text(success
+                                    ? 'Settings saved'
+                                    : 'Failed to save settings'),
+                                backgroundColor:
+                                    success ? AppTheme.success : AppTheme.error,
+                              ),
+                            );
+                          }
+                        },
+                  child: configState.isLoading
+                      ? const SizedBox(
+                          width: 16,
+                          height: 16,
+                          child: CircularProgressIndicator(strokeWidth: 2),
+                        )
+                      : const Text('Save All'),
+                ),
             ],
           ),
           const SizedBox(height: 24),
 
-          // Config section
+          // Sections
           Expanded(
             child: SingleChildScrollView(
-              child: _ConfigSection(
-                tenantId: tenantId,
-                configState: configState,
-                isDark: isDark,
+              child: Column(
+                children: [
+                  // Load Balancer Config section
+                  _ConfigSectionCard(
+                    tenantId: tenantId,
+                    configState: configState,
+                    isDark: isDark,
+                    title: 'Load Balancer',
+                    icon: Icons.balance,
+                    fieldKeys: _loadBalancerFields,
+                  ),
+                  const SizedBox(height: 16),
+
+                  // Request Limits section
+                  _ConfigSectionCard(
+                    tenantId: tenantId,
+                    configState: configState,
+                    isDark: isDark,
+                    title: 'Request Limits',
+                    icon: Icons.data_usage,
+                    fieldKeys: _requestLimitsFields,
+                  ),
+                ],
               ),
             ),
           ),
@@ -86,20 +147,31 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
   }
 }
 
-// Config Section Widget
-class _ConfigSection extends ConsumerWidget {
+// Generic Config Section Card Widget
+class _ConfigSectionCard extends ConsumerWidget {
   final String tenantId;
   final ConfigState configState;
   final bool isDark;
+  final String title;
+  final IconData icon;
+  final List<String> fieldKeys;
 
-  const _ConfigSection({
+  const _ConfigSectionCard({
     required this.tenantId,
     required this.configState,
     required this.isDark,
+    required this.title,
+    required this.icon,
+    required this.fieldKeys,
   });
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
+    final fields = fieldKeys
+        .where((key) => ConfigState.configFields.containsKey(key))
+        .map((key) => ConfigState.configFields[key]!)
+        .toList();
+
     return Card(
       child: Padding(
         padding: const EdgeInsets.all(20),
@@ -114,55 +186,15 @@ class _ConfigSection extends ConsumerWidget {
                     color: AppTheme.primary.withAlpha(25),
                     borderRadius: BorderRadius.circular(8),
                   ),
-                  child: Icon(Icons.settings, color: AppTheme.primary, size: 20),
+                  child: Icon(icon, color: AppTheme.primary, size: 20),
                 ),
                 const SizedBox(width: 12),
                 Text(
-                  'Load Balancer Config',
+                  title,
                   style: Theme.of(context).textTheme.titleMedium?.copyWith(
                         fontWeight: FontWeight.bold,
                       ),
                 ),
-                const Spacer(),
-                if (configState.isDirty)
-                  Padding(
-                    padding: const EdgeInsets.only(right: 8),
-                    child: Text(
-                      'Unsaved changes',
-                      style: TextStyle(
-                        color: AppTheme.warning,
-                        fontSize: 12,
-                      ),
-                    ),
-                  ),
-                if (configState.isDirty)
-                  FilledButton(
-                    onPressed: configState.isLoading
-                        ? null
-                        : () async {
-                            final success = await ref
-                                .read(configProvider(tenantId).notifier)
-                                .saveConfig();
-                            if (context.mounted) {
-                              ScaffoldMessenger.of(context).showSnackBar(
-                                SnackBar(
-                                  content: Text(success
-                                      ? 'Config saved'
-                                      : 'Failed to save config'),
-                                  backgroundColor:
-                                      success ? AppTheme.success : AppTheme.error,
-                                ),
-                              );
-                            }
-                          },
-                    child: configState.isLoading
-                        ? const SizedBox(
-                            width: 16,
-                            height: 16,
-                            child: CircularProgressIndicator(strokeWidth: 2),
-                          )
-                        : const Text('Save'),
-                  ),
               ],
             ),
             const SizedBox(height: 16),
@@ -187,7 +219,7 @@ class _ConfigSection extends ConsumerWidget {
             if (configState.isLoading && configState.config.isEmpty)
               const Center(child: CircularProgressIndicator())
             else
-              ...ConfigState.configFields.values.map((field) {
+              ...fields.map((field) {
                 final currentValue = configState.config[field.key] ?? '';
                 return _ConfigFieldEditor(
                   field: field,
