@@ -1,0 +1,12 @@
+name: fh_test_backend
+description: Simple test backend server for FrontHouse testing
+publish_to: 'none'
+version: 1.0.0
+
+environment:
+  sdk: ^3.0.0
+
+dependencies:
+  shelf: ^1.4.2
+  shelf_router: ^1.1.4
+  args: ^2.6.0

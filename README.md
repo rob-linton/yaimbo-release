@@ -1,4 +1,4 @@
-# FrontHouse
+# FrontHouse {fh}
 
 A high-performance, multi-tenant reverse proxy system with a modern admin dashboard.
 
