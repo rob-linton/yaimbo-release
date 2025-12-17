@@ -10,6 +10,7 @@ class StatCard extends StatefulWidget {
   final Color color;
   final double? delta;
   final bool deltaIsGood; // true if positive delta is good
+  final String Function(double)? deltaFormatter; // Custom formatter for delta
   final List<double>? sparkline;
   final bool isLoading;
 
@@ -22,6 +23,7 @@ class StatCard extends StatefulWidget {
     required this.color,
     this.delta,
     this.deltaIsGood = true,
+    this.deltaFormatter,
     this.sparkline,
     this.isLoading = false,
   });
@@ -183,7 +185,9 @@ class _StatCardState extends State<StatCard> with SingleTickerProviderStateMixin
           ),
           const SizedBox(width: 2),
           Text(
-            '${delta.abs().toStringAsFixed(1)}%',
+            widget.deltaFormatter != null
+                ? widget.deltaFormatter!(delta)
+                : '${delta.abs().toStringAsFixed(1)}%',
             style: TextStyle(
               color: color,
               fontWeight: FontWeight.w600,

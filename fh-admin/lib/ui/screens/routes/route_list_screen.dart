@@ -19,6 +19,7 @@ class RouteListScreen extends ConsumerStatefulWidget {
 
 class _RouteListScreenState extends ConsumerState<RouteListScreen> {
   String? _selectedTenantId;
+  bool _isReordering = false;
 
   @override
   void initState() {
@@ -233,6 +234,7 @@ class _RouteListScreenState extends ConsumerState<RouteListScreen> {
             ),
             child: Row(
               children: [
+                const SizedBox(width: 40), // Space for drag handle
                 const Expanded(
                   flex: 2,
                   child: Text('Route', style: TextStyle(fontWeight: FontWeight.bold)),
@@ -258,16 +260,25 @@ class _RouteListScreenState extends ConsumerState<RouteListScreen> {
             ),
           ),
 
+          // Reordering indicator
+          if (_isReordering)
+            const LinearProgressIndicator(),
+
           // Routes
           Expanded(
-            child: ListView.builder(
+            child: ReorderableListView.builder(
+              buildDefaultDragHandles: false,
               itemCount: routeState.routes.length,
+              onReorder: (oldIndex, newIndex) => _handleReorder(tenantId, routeState.routes, oldIndex, newIndex),
               itemBuilder: (context, index) {
                 final route = routeState.routes[index];
                 return _RouteRow(
+                  key: ValueKey(route.id),
                   route: route,
                   tenantId: tenantId,
                   isDark: isDark,
+                  index: index,
+                  onTap: () => context.go('/routes/$tenantId/${route.id}'),
                   onEdit: () => _showRouteEditor(route),
                   onDelete: () => _confirmDelete(tenantId, route),
                   onToggle: (enabled) => ref
@@ -331,6 +342,37 @@ class _RouteListScreenState extends ConsumerState<RouteListScreen> {
     context.go('/routes/edit', extra: _selectedTenantId);
   }
 
+  Future<void> _handleReorder(String tenantId, List<TenantRoute> routes, int oldIndex, int newIndex) async {
+    // Adjust newIndex for the way ReorderableListView works
+    if (newIndex > oldIndex) {
+      newIndex -= 1;
+    }
+
+    if (oldIndex == newIndex) return;
+
+    setState(() => _isReordering = true);
+
+    // Build new order list
+    final reorderedRoutes = List<TenantRoute>.from(routes);
+    final movedRoute = reorderedRoutes.removeAt(oldIndex);
+    reorderedRoutes.insert(newIndex, movedRoute);
+    final routeIds = reorderedRoutes.map((r) => r.id).toList();
+
+    final success = await ref
+        .read(routeListProvider(tenantId).notifier)
+        .reorderRoutes(routeIds);
+
+    if (mounted) {
+      setState(() => _isReordering = false);
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text(success ? 'Routes reordered' : 'Failed to reorder routes'),
+          backgroundColor: success ? AppTheme.success : AppTheme.error,
+        ),
+      );
+    }
+  }
+
   Future<void> _confirmDelete(String tenantId, TenantRoute route) async {
     final confirmed = await showConfirmationDialog(
       context: context,
@@ -363,14 +405,19 @@ class _RouteRow extends StatelessWidget {
   final TenantRoute route;
   final String tenantId;
   final bool isDark;
+  final int index;
+  final VoidCallback onTap;
   final VoidCallback onEdit;
   final VoidCallback onDelete;
   final ValueChanged<bool> onToggle;
 
   const _RouteRow({
+    super.key,
     required this.route,
     required this.tenantId,
     required this.isDark,
+    required this.index,
+    required this.onTap,
     required this.onEdit,
     required this.onDelete,
     required this.onToggle,
@@ -381,6 +428,7 @@ class _RouteRow extends StatelessWidget {
     return Container(
       padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
       decoration: BoxDecoration(
+        color: isDark ? AppTheme.darkSurface : AppTheme.lightSurface,
         border: Border(
           bottom: BorderSide(
             color: isDark
@@ -391,34 +439,58 @@ class _RouteRow extends StatelessWidget {
       ),
       child: Row(
         children: [
+          // Drag handle
+          ReorderableDragStartListener(
+            index: index,
+            child: MouseRegion(
+              cursor: SystemMouseCursors.grab,
+              child: Padding(
+                padding: const EdgeInsets.only(right: 8),
+                child: Icon(
+                  Icons.drag_handle,
+                  color: isDark ? AppTheme.darkTextSecondary : AppTheme.lightTextSecondary,
+                ),
+              ),
+            ),
+          ),
           // Route ID
           Expanded(
             flex: 2,
-            child: Row(
-              children: [
-                Container(
-                  padding: const EdgeInsets.all(8),
-                  decoration: BoxDecoration(
-                    color: AppTheme.primary.withAlpha(25),
-                    borderRadius: BorderRadius.circular(8),
-                  ),
-                  child: Icon(
-                    Icons.route,
-                    color: AppTheme.primary,
-                    size: 20,
-                  ),
-                ),
-                const SizedBox(width: 12),
-                Expanded(
-                  child: Text(
-                    route.id,
-                    style: const TextStyle(
-                      fontWeight: FontWeight.w500,
+            child: InkWell(
+              onTap: onTap,
+              borderRadius: BorderRadius.circular(8),
+              child: Row(
+                children: [
+                  Container(
+                    padding: const EdgeInsets.all(8),
+                    decoration: BoxDecoration(
+                      color: AppTheme.primary.withAlpha(25),
+                      borderRadius: BorderRadius.circular(8),
                     ),
-                    overflow: TextOverflow.ellipsis,
+                    child: Icon(
+                      Icons.route,
+                      color: AppTheme.primary,
+                      size: 20,
+                    ),
                   ),
-                ),
-              ],
+                  const SizedBox(width: 12),
+                  Expanded(
+                    child: Text(
+                      route.id,
+                      style: TextStyle(
+                        fontWeight: FontWeight.w500,
+                        color: AppTheme.primary,
+                      ),
+                      overflow: TextOverflow.ellipsis,
+                    ),
+                  ),
+                  Icon(
+                    Icons.chevron_right,
+                    size: 16,
+                    color: isDark ? AppTheme.darkTextSecondary : AppTheme.lightTextSecondary,
+                  ),
+                ],
+              ),
             ),
           ),
 

@@ -20,6 +20,8 @@ class _RawKeyBrowserScreenState extends ConsumerState<RawKeyBrowserScreen> {
   final _searchController = TextEditingController(text: 'fh:*');
   final _commandController = TextEditingController();
   final _editController = TextEditingController();
+  final _pubsubChannelController = TextEditingController(text: 'fh:routes:updates');
+  final _pubsubMessageController = TextEditingController(text: '{"action": "reload_all"}');
 
   @override
   void initState() {
@@ -34,6 +36,8 @@ class _RawKeyBrowserScreenState extends ConsumerState<RawKeyBrowserScreen> {
     _searchController.dispose();
     _commandController.dispose();
     _editController.dispose();
+    _pubsubChannelController.dispose();
+    _pubsubMessageController.dispose();
     super.dispose();
   }
 
@@ -337,7 +341,25 @@ class _RawKeyBrowserScreenState extends ConsumerState<RawKeyBrowserScreen> {
 
         const SizedBox(height: 16),
 
-        // Command panel
+        // Bottom row with command and pubsub panels
+        IntrinsicHeight(
+          child: Row(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              // Command panel
+              Expanded(child: _buildCommandPanel(isDark, state)),
+              const SizedBox(width: 16),
+              // Pub/Sub panel
+              Expanded(child: _buildPubSubPanel(isDark, state)),
+            ],
+          ),
+        ),
+      ],
+    );
+  }
+
+  Widget _buildCommandPanel(bool isDark, RawBrowserState state) {
+    return
         Card(
           child: Padding(
             padding: const EdgeInsets.all(16),
@@ -468,9 +490,167 @@ class _RawKeyBrowserScreenState extends ConsumerState<RawKeyBrowserScreen> {
               ],
             ),
           ),
+        );
+  }
+
+  Widget _buildPubSubPanel(bool isDark, RawBrowserState state) {
+    return Card(
+      child: Padding(
+        padding: const EdgeInsets.all(16),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Row(
+              children: [
+                Icon(
+                  Icons.rss_feed,
+                  size: 20,
+                  color: AppTheme.warning,
+                ),
+                const SizedBox(width: 8),
+                Text(
+                  'Pub/Sub',
+                  style: Theme.of(context).textTheme.titleSmall?.copyWith(
+                        fontWeight: FontWeight.bold,
+                      ),
+                ),
+                const Spacer(),
+                TextButton.icon(
+                  icon: const Icon(Icons.clear_all, size: 18),
+                  label: const Text('Clear'),
+                  onPressed: state.publishHistory.isEmpty
+                      ? null
+                      : () {
+                          ref.read(rawBrowserProvider.notifier).clearPublishHistory();
+                        },
+                ),
+              ],
+            ),
+            const SizedBox(height: 12),
+            // Channel dropdown
+            DropdownButtonFormField<String>(
+              initialValue: _pubsubChannelController.text,
+              decoration: InputDecoration(
+                labelText: 'Channel',
+                isDense: true,
+                contentPadding: const EdgeInsets.symmetric(horizontal: 12, vertical: 12),
+              ),
+              items: const [
+                DropdownMenuItem(value: 'fh:routes:updates', child: Text('fh:routes:updates')),
+                DropdownMenuItem(value: 'fh:config:updates', child: Text('fh:config:updates')),
+                DropdownMenuItem(value: 'fh:tenant:updates', child: Text('fh:tenant:updates')),
+              ],
+              onChanged: (value) {
+                if (value != null) {
+                  _pubsubChannelController.text = value;
+                }
+              },
+            ),
+            const SizedBox(height: 8),
+            // Message input
+            TextField(
+              controller: _pubsubMessageController,
+              decoration: InputDecoration(
+                labelText: 'Message (JSON)',
+                isDense: true,
+              ),
+              style: TextStyle(
+                fontFamily: 'JetBrains Mono, monospace',
+                fontSize: 13,
+              ),
+              maxLines: 2,
+            ),
+            const SizedBox(height: 12),
+            SizedBox(
+              width: double.infinity,
+              child: FilledButton.icon(
+                onPressed: _publishMessage,
+                icon: const Icon(Icons.send, size: 18),
+                label: const Text('Publish'),
+              ),
+            ),
+            if (state.publishHistory.isNotEmpty) ...[
+              const SizedBox(height: 16),
+              Container(
+                height: 100,
+                decoration: BoxDecoration(
+                  color: isDark ? Colors.black26 : Colors.grey[100],
+                  borderRadius: BorderRadius.circular(8),
+                ),
+                child: ListView.builder(
+                  padding: const EdgeInsets.all(8),
+                  itemCount: state.publishHistory.length,
+                  itemBuilder: (context, index) {
+                    final pub = state.publishHistory[index];
+                    return Padding(
+                      padding: const EdgeInsets.only(bottom: 8),
+                      child: Row(
+                        children: [
+                          Icon(
+                            pub.success ? Icons.check_circle : Icons.error,
+                            size: 14,
+                            color: pub.success ? AppTheme.success : AppTheme.error,
+                          ),
+                          const SizedBox(width: 6),
+                          Expanded(
+                            child: Text(
+                              pub.channel,
+                              style: TextStyle(
+                                fontFamily: 'JetBrains Mono, monospace',
+                                fontSize: 11,
+                                color: isDark ? Colors.white70 : Colors.black54,
+                              ),
+                              overflow: TextOverflow.ellipsis,
+                            ),
+                          ),
+                          Text(
+                            _formatTime(pub.timestamp),
+                            style: TextStyle(
+                              fontSize: 10,
+                              color: isDark
+                                  ? AppTheme.darkTextSecondary
+                                  : AppTheme.lightTextSecondary,
+                            ),
+                          ),
+                        ],
+                      ),
+                    );
+                  },
+                ),
+              ),
+            ],
+          ],
         ),
-      ],
+      ),
     );
+  }
+
+  Future<void> _publishMessage() async {
+    final channel = _pubsubChannelController.text.trim();
+    if (channel.isEmpty) return;
+
+    Map<String, dynamic> message;
+    try {
+      message = jsonDecode(_pubsubMessageController.text) as Map<String, dynamic>;
+    } catch (_) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: const Text('Invalid JSON message'),
+          backgroundColor: AppTheme.error,
+        ),
+      );
+      return;
+    }
+
+    final success = await ref.read(rawBrowserProvider.notifier).publishMessage(channel, message);
+    if (mounted) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text(success ? 'Message published to $channel' : 'Failed to publish'),
+          backgroundColor: success ? AppTheme.success : AppTheme.error,
+        ),
+      );
+    }
   }
 
   Widget _buildKeyDetail(bool isDark, RawBrowserState state) {

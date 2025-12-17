@@ -109,6 +109,17 @@ class RouteListNotifier extends StateNotifier<RouteListState> {
   Future<bool> toggleRouteEnabled(String routeId, bool enabled) async {
     return updateRoute(routeId, {'enabled': enabled});
   }
+
+  Future<bool> reorderRoutes(List<String> routeIds) async {
+    try {
+      await apiClient.reorderRoutes(state.tenantId, routeIds);
+      await loadRoutes();
+      return true;
+    } catch (e) {
+      state = state.copyWith(error: e.toString());
+      return false;
+    }
+  }
 }
 
 final routeListProvider = StateNotifierProvider.family<RouteListNotifier,

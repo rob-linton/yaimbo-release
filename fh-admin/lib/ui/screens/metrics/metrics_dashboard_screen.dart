@@ -318,6 +318,7 @@ class _MetricsDashboardScreenState
                     color: AppTheme.primary,
                     delta: summary?.requestsDelta.toDouble(),
                     deltaIsGood: true,
+                    deltaFormatter: (v) => '${v >= 0 ? '+' : ''}${v.toInt()}',
                     sparkline: metricsState.requestsTimeSeries
                         .map((p) => p.value)
                         .toList(),
@@ -329,6 +330,9 @@ class _MetricsDashboardScreenState
                   child: StatCard(
                     title: 'Error Rate',
                     value: '${(summary?.errorRate ?? 0).toStringAsFixed(2)}%',
+                    subtitle: summary?.proxyErrors != null && summary!.proxyErrors > 0
+                        ? '${summary.proxyErrors} proxy errors'
+                        : null,
                     icon: Icons.error_outline,
                     color: AppTheme.error,
                     deltaIsGood: false,
@@ -345,6 +349,7 @@ class _MetricsDashboardScreenState
                     color: AppTheme.warning,
                     delta: summary?.latencyDelta,
                     deltaIsGood: false,
+                    deltaFormatter: (v) => '${v >= 0 ? '+' : ''}${v.toInt()}ms',
                     isLoading: isLoading,
                   ),
                 ),
@@ -400,7 +405,7 @@ class _MetricsDashboardScreenState
           ),
           const SizedBox(height: 24),
 
-          // Charts row - IntrinsicHeight ensures all charts have same height
+          // Charts row 1 - Requests time series and distribution charts
           IntrinsicHeight(
             child: Row(
               crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -436,6 +441,31 @@ class _MetricsDashboardScreenState
                     isLoading: isLoading,
                   ),
                 ),
+              ],
+            ),
+          ),
+          const SizedBox(height: 16),
+
+          // Charts row 2 - Latency time series
+          IntrinsicHeight(
+            child: Row(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                Expanded(
+                  flex: 2,
+                  child: TimeSeriesChart(
+                    title: 'Latency Over Time',
+                    data: metricsState.latencyTimeSeries,
+                    color: AppTheme.warning,
+                    valueFormatter: (v) => formatDuration(v),
+                    isLoading: isLoading,
+                  ),
+                ),
+                const SizedBox(width: 16),
+                // Empty slots to maintain grid alignment
+                const Expanded(child: SizedBox()),
+                const SizedBox(width: 16),
+                const Expanded(child: SizedBox()),
               ],
             ),
           ),
@@ -505,7 +535,7 @@ class _MetricsDashboardScreenState
                         children: [
                           Expanded(
                             child: Text(
-                              route.path,
+                              route.routeId,
                               style: const TextStyle(
                                 fontFamily: 'monospace',
                                 fontSize: 13,

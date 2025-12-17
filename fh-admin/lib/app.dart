@@ -11,9 +11,12 @@ import 'ui/screens/tenants/tenant_create_screen.dart';
 import 'ui/screens/domains/domain_list_screen.dart';
 import 'ui/screens/routes/route_list_screen.dart';
 import 'ui/screens/routes/route_editor_screen.dart';
+import 'ui/screens/routes/route_detail_screen.dart';
 import 'ui/screens/metrics/metrics_dashboard_screen.dart';
 import 'ui/screens/admin/raw_key_browser_screen.dart';
+import 'ui/screens/admin/global_metrics_screen.dart';
 import 'ui/screens/settings/settings_screen.dart';
+import 'ui/screens/settings/audit_log_screen.dart';
 import 'ui/theme/app_theme.dart';
 import 'ui/widgets/sidebar.dart';
 
@@ -101,6 +104,14 @@ final routerProvider = Provider<GoRouter>((ref) {
                   return RouteEditorScreen(tenantId: tenantId);
                 },
               ),
+              GoRoute(
+                path: ':tenantId/:routeId',
+                builder: (context, state) {
+                  final tenantId = state.pathParameters['tenantId']!;
+                  final routeId = state.pathParameters['routeId']!;
+                  return RouteDetailScreen(tenantId: tenantId, routeId: routeId);
+                },
+              ),
             ],
           ),
           GoRoute(
@@ -114,6 +125,14 @@ final routerProvider = Provider<GoRouter>((ref) {
           GoRoute(
             path: '/admin/raw',
             builder: (context, state) => const RawKeyBrowserScreen(),
+          ),
+          GoRoute(
+            path: '/admin/global-metrics',
+            builder: (context, state) => const GlobalMetricsScreen(),
+          ),
+          GoRoute(
+            path: '/audit',
+            builder: (context, state) => const AuditLogScreen(),
           ),
         ],
       ),

@@ -41,6 +41,23 @@ class RedisKey {
   bool get isComplex => value is List || value is Map;
 }
 
+/// Result of a pub/sub publish operation
+class PublishResult {
+  final String channel;
+  final Map<String, dynamic> message;
+  final bool success;
+  final String? error;
+  final DateTime timestamp;
+
+  PublishResult({
+    required this.channel,
+    required this.message,
+    required this.success,
+    this.error,
+    DateTime? timestamp,
+  }) : timestamp = timestamp ?? DateTime.now();
+}
+
 /// State for the raw key browser
 class RawBrowserState {
   final List<String> keys;
@@ -51,6 +68,7 @@ class RawBrowserState {
   final bool isLoadingKey;
   final String? error;
   final List<CommandResult> commandHistory;
+  final List<PublishResult> publishHistory;
 
   const RawBrowserState({
     this.keys = const [],
@@ -61,6 +79,7 @@ class RawBrowserState {
     this.isLoadingKey = false,
     this.error,
     this.commandHistory = const [],
+    this.publishHistory = const [],
   });
 
   RawBrowserState copyWith({
@@ -72,6 +91,7 @@ class RawBrowserState {
     bool? isLoadingKey,
     String? error,
     List<CommandResult>? commandHistory,
+    List<PublishResult>? publishHistory,
   }) {
     return RawBrowserState(
       keys: keys ?? this.keys,
@@ -82,6 +102,7 @@ class RawBrowserState {
       isLoadingKey: isLoadingKey ?? this.isLoadingKey,
       error: error,
       commandHistory: commandHistory ?? this.commandHistory,
+      publishHistory: publishHistory ?? this.publishHistory,
     );
   }
 
@@ -273,6 +294,42 @@ class RawBrowserNotifier extends StateNotifier<RawBrowserState> {
   /// Clear error
   void clearError() {
     state = state.copyWith(error: null);
+  }
+
+  /// Publish a message to a Redis channel
+  Future<bool> publishMessage(String channel, Map<String, dynamic> message) async {
+    try {
+      await _apiClient.publishMessage(channel, message);
+      final newHistory = [
+        PublishResult(
+          channel: channel,
+          message: message,
+          success: true,
+        ),
+        ...state.publishHistory,
+      ];
+
+      state = state.copyWith(publishHistory: newHistory.take(20).toList());
+      return true;
+    } catch (e) {
+      final newHistory = [
+        PublishResult(
+          channel: channel,
+          message: message,
+          success: false,
+          error: e.toString(),
+        ),
+        ...state.publishHistory,
+      ];
+
+      state = state.copyWith(publishHistory: newHistory.take(20).toList());
+      return false;
+    }
+  }
+
+  /// Clear publish history
+  void clearPublishHistory() {
+    state = state.copyWith(publishHistory: []);
   }
 }
 

@@ -63,6 +63,19 @@ class MetricsHandlers {
     final avgLatency = latencyCount > 0 ? totalLatency ~/ latencyCount : 0;
     final errorRate = totalRequests > 0 ? (totalErrors / totalRequests * 100) : 0.0;
 
+    // Calculate deltas by comparing to previous snapshot
+    final prevRequestsStr = await redisService.get('fh:tenant:$id:metrics:prev:requests') ?? '0';
+    final prevLatencyStr = await redisService.get('fh:tenant:$id:metrics:prev:latency') ?? '0';
+    final prevRequests = int.tryParse(prevRequestsStr) ?? 0;
+    final prevLatency = int.tryParse(prevLatencyStr) ?? 0;
+
+    final requestsDelta = totalRequests - prevRequests;
+    final latencyDelta = avgLatency - prevLatency;
+
+    // Store current values as "previous" for next delta calculation
+    await redisService.set('fh:tenant:$id:metrics:prev:requests', totalRequests.toString());
+    await redisService.set('fh:tenant:$id:metrics:prev:latency', avgLatency.toString());
+
     return Response.ok(
       jsonEncode({
         'total_requests': totalRequests,
@@ -76,6 +89,8 @@ class MetricsHandlers {
         'bytes_in': int.tryParse(bytesIn) ?? 0,
         'bytes_out': int.tryParse(bytesOut) ?? 0,
         'proxy_errors': int.tryParse(proxyErrors) ?? 0,
+        'requests_delta': requestsDelta,
+        'latency_delta': latencyDelta,
       }),
       headers: {'content-type': 'application/json'},
     );
@@ -127,8 +142,12 @@ class MetricsHandlers {
     final startTime = now.subtract(duration).millisecondsSinceEpoch ~/ 1000;
     final endTime = nowSecs;
 
-    // Map metric name to fh-client's key prefix (req = requests, err = errors)
-    final metricPrefix = metric == 'errors' ? 'err' : 'req';
+    // Map metric name to fh-client's key prefix (req = requests, err = errors, lat = latency)
+    final metricPrefix = switch (metric) {
+      'errors' => 'err',
+      'latency' => 'lat',
+      _ => 'req',
+    };
 
     // Scan for time-series keys (fh-client uses STRING keys with timestamp in name)
     // Key pattern: fh:tenant:{id}:metrics:ts:{req|err}:{s|m|h}:{timestamp}
@@ -164,7 +183,7 @@ class MetricsHandlers {
         'period': period,
         'start_time': startTime,
         'end_time': endTime,
-        'points': points,
+        'data': points,
       }),
       headers: {'content-type': 'application/json'},
     );
@@ -254,18 +273,67 @@ class MetricsHandlers {
     final totalRequests = int.tryParse(requestsStr) ?? 0;
     final totalErrors = int.tryParse(errorsStr) ?? 0;
 
-    // Get tenant count
-    final tenants = await redisService.smembers('fh:tenants');
+    // Get global status code distribution
+    final statusCodes = <String, int>{};
+    for (final bucket in ['1xx', '2xx', '3xx', '4xx', '5xx']) {
+      final count = await redisService.get('fh:metrics:total:status:$bucket') ?? '0';
+      statusCodes[bucket] = int.tryParse(count) ?? 0;
+    }
+
+    // Get global bytes in/out
+    final bytesIn = await redisService.get('fh:metrics:total:bytes:in') ?? '0';
+    final bytesOut = await redisService.get('fh:metrics:total:bytes:out') ?? '0';
+
+    // Get tenant count and per-tenant summary
+    final tenantIds = await redisService.smembers('fh:tenants');
+    final tenantMetrics = <Map<String, dynamic>>[];
+
+    for (final tenantId in tenantIds) {
+      // Get each tenant's quick summary
+      final tenantRequests = await _getTenantTotalRequests(tenantId);
+      final tenantConn = await redisService.get('fh:tenant:$tenantId:metrics:connections') ?? '0';
+      final tenantWs = await redisService.get('fh:tenant:$tenantId:metrics:websockets') ?? '0';
+      final tenant5xx = await redisService.get('fh:tenant:$tenantId:metrics:status:5xx') ?? '0';
+
+      tenantMetrics.add({
+        'tenant_id': tenantId,
+        'requests': tenantRequests,
+        'errors': int.tryParse(tenant5xx) ?? 0,
+        'connections': int.tryParse(tenantConn) ?? 0,
+        'websockets': int.tryParse(tenantWs) ?? 0,
+      });
+    }
+
+    // Sort by requests descending
+    tenantMetrics.sort((a, b) => (b['requests'] as int).compareTo(a['requests'] as int));
+
+    final errorRate = totalRequests > 0 ? (totalErrors / totalRequests * 100) : 0.0;
 
     return Response.ok(
       jsonEncode({
         'total_requests': totalRequests,
         'total_errors': totalErrors,
+        'error_rate': double.parse(errorRate.toStringAsFixed(2)),
         'active_connections': int.tryParse(connections) ?? 0,
         'active_websockets': int.tryParse(websockets) ?? 0,
-        'tenant_count': tenants.length,
+        'status_codes': statusCodes,
+        'bytes_in': int.tryParse(bytesIn) ?? 0,
+        'bytes_out': int.tryParse(bytesOut) ?? 0,
+        'tenant_count': tenantIds.length,
+        'tenants': tenantMetrics,
       }),
       headers: {'content-type': 'application/json'},
     );
+  }
+
+  /// Helper to get total requests for a tenant by summing per-route keys
+  Future<int> _getTenantTotalRequests(String tenantId) async {
+    final keys = await redisService.scan('fh:tenant:$tenantId:metrics:requests:*');
+    int total = 0;
+    for (final key in keys) {
+      final count = await redisService.get(key) ?? '0';
+      total += int.tryParse(count) ?? 0;
+    }
+    return total;
   }
 }

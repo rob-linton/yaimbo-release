@@ -194,6 +194,14 @@ class ApiClient {
     return delete('/api/tenants/$tenantId/routes/$routeId');
   }
 
+  Future<Map<String, dynamic>> getRoute(String tenantId, String routeId) async {
+    return get('/api/tenants/$tenantId/routes/$routeId');
+  }
+
+  Future<Map<String, dynamic>> reorderRoutes(String tenantId, List<String> order) async {
+    return post('/api/tenants/$tenantId/routes/reorder', {'order': order});
+  }
+
   // Config
   Future<Map<String, dynamic>> getConfig(String tenantId) async {
     return get('/api/tenants/$tenantId/config');
@@ -248,6 +256,16 @@ class ApiClient {
     return delete('/api/tenants/$tenantId/metrics');
   }
 
+  // Global Metrics (Super-Admin)
+  Future<Map<String, dynamic>> getGlobalMetrics() async {
+    return get('/api/metrics/global');
+  }
+
+  // Audit Log
+  Future<Map<String, dynamic>> getAuditLog(String tenantId) async {
+    return get('/api/tenants/$tenantId/audit');
+  }
+
   // Raw Key Access (Super-Admin)
   Future<Map<String, dynamic>> scanKeys({String pattern = '*'}) async {
     return get('/api/raw/keys?pattern=${Uri.encodeQueryComponent(pattern)}');
@@ -270,5 +288,13 @@ class ApiClient {
 
   Future<Map<String, dynamic>> executeCommand(String command) async {
     return post('/api/raw/command', {'command': command});
+  }
+
+  // Pub/Sub
+  Future<Map<String, dynamic>> publishMessage(String channel, Map<String, dynamic> message) async {
+    return post('/api/pubsub/publish', {
+      'channel': channel,
+      'message': message,
+    });
   }
 }

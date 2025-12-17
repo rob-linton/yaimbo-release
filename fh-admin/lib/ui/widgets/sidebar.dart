@@ -27,7 +27,9 @@ const sidebarItems = [
   SidebarItem(title: 'Domains', icon: Icons.dns, route: '/domains'),
   SidebarItem(title: 'Routes', icon: Icons.route, route: '/routes'),
   SidebarItem(title: 'Metrics', icon: Icons.analytics, route: '/metrics'),
+  SidebarItem(title: 'Audit Log', icon: Icons.history, route: '/audit'),
   SidebarItem(title: 'Settings', icon: Icons.settings, route: '/settings', tenantAdminOnly: true),
+  SidebarItem(title: 'Global Metrics', icon: Icons.insights, route: '/admin/global-metrics', superAdminOnly: true),
   SidebarItem(title: 'Raw Keys', icon: Icons.key, route: '/admin/raw', superAdminOnly: true),
 ];
 
