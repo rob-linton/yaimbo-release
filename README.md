@@ -42,9 +42,9 @@ FrontHouse consists of two components that work together:
 
 ┌──────────┐   HTTPS    ┌─────────────┐   HTTP    ┌─────────────┐   HTTP/S   ┌──────────┐
 │  Users   │ ─────────► │ Cloudflare  │ ────────► │  fh-client  │ ─────────► │ Backends │
-└──────────┘            └─────────────┘           │   (Rust)    │            └──────────┘
-                                                  └──────┬──────┘
-                                                         │
+└──────────┘            │ HAProxy     │           │   (Rust)    │            └──────────┘
+                        │ ELB / ALB   │           └──────┬──────┘
+                        └─────────────┘                  │
                                         ┌────────────────┼────────────────┐
                                         │ read config    │   write metrics│
                                         ▼                ▼                ▼
@@ -105,15 +105,20 @@ FrontHouse consists of two components that work together:
 5. Request proxied to healthy upstream via weighted round-robin
 6. Metrics recorded to Redis (fire-and-forget)
 
-### Cloudflare Integration
+### Edge Integration
 
-FrontHouse is designed as a transparent "bump-in-the-wire" proxy between Cloudflare and your backends:
+FrontHouse is designed as a transparent "bump-in-the-wire" proxy between your edge layer and backends:
 
 ```
-Browser → Cloudflare (TLS) → fh-client (HTTP) → Backend
+Browser → Edge (TLS termination) → fh-client (HTTP) → Backend
 ```
 
-All Cloudflare headers (CF-Connecting-IP, CF-RAY, X-Forwarded-For) are preserved and properly chained.
+Supported edge layers:
+- **Cloudflare** - CF-Connecting-IP, CF-RAY, and X-Forwarded-For headers preserved
+- **HAProxy** - X-Forwarded-For chain maintained
+- **AWS ELB/ALB** - Works with Flexible SSL mode
+
+All proxy headers are properly chained and passed through to backends.
 
 ## Quick Start
 
