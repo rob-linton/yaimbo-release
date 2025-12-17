@@ -1,0 +1,373 @@
+use bytes::Bytes;
+use http_body_util::{combinators::BoxBody, BodyExt, Empty, Full};
+use hyper::body::Incoming;
+use hyper::header::HOST;
+use hyper::{Request, Response, StatusCode, Uri};
+use hyper_rustls::HttpsConnectorBuilder;
+use hyper_util::client::legacy::connect::HttpConnector;
+use hyper_util::client::legacy::Client;
+use hyper_util::rt::TokioExecutor;
+use std::net::SocketAddr;
+use std::str::FromStr;
+use std::sync::Arc;
+use std::time::Duration;
+use tracing::{debug, error, info, warn};
+
+use crate::health::{check_and_update_upstream, HealthChecker};
+use crate::loadbalancer::Upstream;
+use crate::routes::Route;
+
+/// Type alias for HTTPS connector
+type HttpsConnector = hyper_rustls::HttpsConnector<HttpConnector>;
+
+/// Headers that should not be forwarded (hop-by-hop headers)
+const HOP_BY_HOP_HEADERS: &[&str] = &[
+    "connection",
+    "keep-alive",
+    "proxy-authenticate",
+    "proxy-authorization",
+    "te",
+    "trailers",
+    "transfer-encoding",
+    "upgrade",
+];
+
+/// Check if a header is a hop-by-hop header
+fn is_hop_by_hop(header: &str) -> bool {
+    HOP_BY_HOP_HEADERS
+        .iter()
+        .any(|h| h.eq_ignore_ascii_case(header))
+}
+
+/// Create a simple error response
+pub fn error_response(status: StatusCode, message: &str) -> Response<BoxBody<Bytes, hyper::Error>> {
+    Response::builder()
+        .status(status)
+        .body(
+            Full::new(Bytes::from(message.to_string()))
+                .map_err(|never| match never {})
+                .boxed(),
+        )
+        .unwrap()
+}
+
+/// Create an empty response
+pub fn empty_response(status: StatusCode) -> Response<BoxBody<Bytes, hyper::Error>> {
+    Response::builder()
+        .status(status)
+        .body(Empty::<Bytes>::new().map_err(|never| match never {}).boxed())
+        .unwrap()
+}
+
+/// Buffer an incoming request body with size limit
+/// Returns the buffered bytes, or an error response if the body is too large
+pub async fn buffer_body(
+    body: Incoming,
+    max_size: usize,
+) -> Result<Bytes, Response<BoxBody<Bytes, hyper::Error>>> {
+    let collected = match body.collect().await {
+        Ok(c) => c,
+        Err(e) => {
+            error!("Failed to read request body: {}", e);
+            return Err(error_response(
+                StatusCode::BAD_REQUEST,
+                "Failed to read request body",
+            ));
+        }
+    };
+
+    let bytes = collected.to_bytes();
+
+    if bytes.len() > max_size {
+        warn!(
+            "Request body too large: {} bytes (max: {} bytes)",
+            bytes.len(),
+            max_size
+        );
+        return Err(error_response(
+            StatusCode::PAYLOAD_TOO_LARGE,
+            &format!(
+                "Request body {} bytes exceeds maximum {} bytes",
+                bytes.len(),
+                max_size
+            ),
+        ));
+    }
+
+    Ok(bytes)
+}
+
+/// HTTPS-capable client type with Full<Bytes> body (for connection pooling with buffered bodies)
+type HttpsClient = Client<HttpsConnector, Full<Bytes>>;
+
+/// Shared proxy client with HTTPS support and connection pooling
+pub struct ProxyClient {
+    client: HttpsClient,
+    health_checker: Arc<HealthChecker>,
+}
+
+impl ProxyClient {
+    /// Create a new proxy client with HTTPS support and connection pooling
+    pub fn new(health_checker: Arc<HealthChecker>) -> Self {
+        // Build HTTPS connector with native root certificates
+        let https = HttpsConnectorBuilder::new()
+            .with_native_roots()
+            .expect("Failed to load native root certificates")
+            .https_or_http()
+            .enable_http1()
+            .build();
+
+        // Build client with connection pooling
+        let client = Client::builder(TokioExecutor::new())
+            .pool_idle_timeout(Duration::from_secs(30))
+            .pool_max_idle_per_host(10)
+            .build(https);
+
+        Self {
+            client,
+            health_checker,
+        }
+    }
+
+    /// Proxy a request using load balancing with retry
+    /// Buffers the request body to enable retry on failover
+    pub async fn proxy_request(
+        &self,
+        req: Request<Incoming>,
+        route: &Route,
+        max_body_size: usize,
+        client_addr: SocketAddr,
+    ) -> Result<Response<BoxBody<Bytes, hyper::Error>>, Box<dyn std::error::Error + Send + Sync>>
+    {
+        let lb = &route.load_balancer;
+
+        // Split request into parts and body
+        let (parts, body) = req.into_parts();
+
+        // Buffer the body (enables retry on failover)
+        let body_bytes = match buffer_body(body, max_body_size).await {
+            Ok(bytes) => bytes,
+            Err(error_response) => return Ok(error_response),
+        };
+
+        if !body_bytes.is_empty() {
+            info!(
+                "Buffered request body: {} bytes for {} {}",
+                body_bytes.len(),
+                parts.method,
+                parts.uri
+            );
+        }
+
+        // Select first upstream
+        let upstream = match lb.select() {
+            Some(u) => u,
+            None => {
+                error!("No upstreams available for route {}", route.path_prefix);
+                return Ok(error_response(
+                    StatusCode::BAD_GATEWAY,
+                    "No upstream servers available",
+                ));
+            }
+        };
+
+        debug!(
+            "Selected upstream {} for route {}",
+            upstream.url, route.path_prefix
+        );
+
+        // Try the request with the buffered body
+        match self.do_proxy_request(&parts, &body_bytes, &upstream, client_addr).await {
+            Ok(response) => {
+                // Success - mark upstream healthy and return
+                upstream.mark_success();
+                Ok(response)
+            }
+            Err(e) => {
+                warn!(
+                    "Request to {} failed: {}. Attempting failover...",
+                    upstream.url, e
+                );
+
+                // Perform immediate health check on the failed upstream
+                let health_ok = check_and_update_upstream(
+                    &self.health_checker,
+                    &upstream,
+                    lb.health_check_path.as_deref(),
+                    lb.health_check_timeout,
+                )
+                .await;
+
+                if health_ok {
+                    // Server is actually healthy - this was a transient failure
+                    // Return the original error to the client
+                    debug!(
+                        "Upstream {} passed health check - transient failure",
+                        upstream.url
+                    );
+                    return Err(e);
+                }
+
+                // Health check failed - try failover if retries are enabled
+                if lb.max_retries == 0 {
+                    return Err(e);
+                }
+
+                // Try to find another upstream
+                let next_upstream = match lb.select_next_excluding(&upstream.url) {
+                    Some(u) => u,
+                    None => {
+                        warn!("No other upstreams available for failover");
+                        return Ok(error_response(
+                            StatusCode::BAD_GATEWAY,
+                            "All upstream servers are unavailable",
+                        ));
+                    }
+                };
+
+                debug!(
+                    "Failing over to upstream {} for route {}",
+                    next_upstream.url, route.path_prefix
+                );
+
+                // Retry on the next upstream - body_bytes can be reused since it's cloneable
+                match self.do_proxy_request(&parts, &body_bytes, &next_upstream, client_addr).await {
+                    Ok(response) => {
+                        next_upstream.mark_success();
+                        Ok(response)
+                    }
+                    Err(retry_err) => {
+                        warn!(
+                            "Retry to {} also failed: {}",
+                            next_upstream.url, retry_err
+                        );
+                        next_upstream.mark_failure();
+
+                        Ok(error_response(
+                            StatusCode::BAD_GATEWAY,
+                            "All upstream servers failed",
+                        ))
+                    }
+                }
+            }
+        }
+    }
+
+    /// Internal method to send a request to a specific upstream with buffered body
+    async fn do_proxy_request(
+        &self,
+        parts: &http::request::Parts,
+        body_bytes: &Bytes,
+        upstream: &Arc<Upstream>,
+        client_addr: SocketAddr,
+    ) -> Result<Response<BoxBody<Bytes, hyper::Error>>, Box<dyn std::error::Error + Send + Sync>>
+    {
+        // Parse upstream URL
+        let upstream_uri: Uri = upstream.url.parse()?;
+        let upstream_host = upstream_uri.host().ok_or("No host in upstream URL")?;
+        // Fix port detection: use 443 for https, 80 for http
+        let upstream_port = upstream_uri.port_u16().unwrap_or_else(|| {
+            match upstream_uri.scheme_str() {
+                Some("https") => 443,
+                _ => 80,
+            }
+        });
+
+        // Build the new URI
+        let path_and_query = parts
+            .uri
+            .path_and_query()
+            .map(|pq| pq.as_str())
+            .unwrap_or("/");
+
+        let new_uri = format!(
+            "{}://{}:{}{}",
+            upstream_uri.scheme_str().unwrap_or("http"),
+            upstream_host,
+            upstream_port,
+            path_and_query
+        );
+
+        debug!("Proxying request to: {}", new_uri);
+
+        // Build the request with the buffered body
+        let mut builder = Request::builder()
+            .method(parts.method.clone())
+            .uri(Uri::from_str(&new_uri)?);
+
+        // Copy headers (excluding hop-by-hop and X-Forwarded-* which we'll set ourselves)
+        // IMPORTANT: Preserve original Host header for transparent proxying
+        for (key, value) in parts.headers.iter() {
+            let key_str = key.as_str();
+            if !is_hop_by_hop(key_str)
+                && !key_str.eq_ignore_ascii_case("x-forwarded-for")
+                && !key_str.eq_ignore_ascii_case("x-forwarded-proto")
+                && !key_str.eq_ignore_ascii_case("x-forwarded-host")
+                && !key_str.eq_ignore_ascii_case("via")
+            {
+                builder = builder.header(key, value);
+            }
+        }
+
+        // Add X-Forwarded-Host with original Host value (before we might modify anything)
+        if let Some(host) = parts.headers.get(HOST) {
+            builder = builder.header("X-Forwarded-Host", host);
+        }
+
+        // Chain X-Forwarded-For: append our client's IP to the existing chain
+        let client_ip = client_addr.ip().to_string();
+        let xff = match parts.headers.get("x-forwarded-for") {
+            Some(existing) => format!("{}, {}", existing.to_str().unwrap_or(""), client_ip),
+            None => client_ip,
+        };
+        builder = builder.header("X-Forwarded-For", xff);
+
+        // Set X-Forwarded-Proto (preserve from upstream if present, otherwise set to http)
+        let proto = parts
+            .headers
+            .get("x-forwarded-proto")
+            .and_then(|v| v.to_str().ok())
+            .unwrap_or("http");
+        builder = builder.header("X-Forwarded-Proto", proto);
+
+        // Add Via header per RFC 7230 (identifies proxy in the chain)
+        let via = match parts.headers.get("via") {
+            Some(existing) => format!("{}, 1.1 fh-client", existing.to_str().unwrap_or("")),
+            None => "1.1 fh-client".to_string(),
+        };
+        builder = builder.header("Via", via);
+
+        // Use Full<Bytes> body - cloneable for retries
+        let req = builder.body(Full::new(body_bytes.clone()))?;
+
+        // Forward the request using the shared HTTPS-capable client with connection pooling
+        let response = self.client.request(req).await?;
+
+        // Build the response, removing hop-by-hop headers
+        let (resp_parts, body) = response.into_parts();
+        let mut response_builder = Response::builder().status(resp_parts.status);
+
+        for (key, value) in resp_parts.headers.iter() {
+            if !is_hop_by_hop(key.as_str()) {
+                response_builder = response_builder.header(key, value);
+            }
+        }
+
+        let response = response_builder.body(body.map_err(|e| e).boxed())?;
+
+        Ok(response)
+    }
+}
+
+/// Proxy an HTTP request to an upstream server (simple version without LB)
+/// This is kept for backward compatibility but uses the first upstream from load balancer
+pub async fn proxy_request(
+    req: Request<Incoming>,
+    route: &Route,
+    health_checker: Arc<HealthChecker>,
+    max_body_size: usize,
+    client_addr: SocketAddr,
+) -> Result<Response<BoxBody<Bytes, hyper::Error>>, Box<dyn std::error::Error + Send + Sync>> {
+    let client = ProxyClient::new(health_checker);
+    client.proxy_request(req, route, max_body_size, client_addr).await
+}

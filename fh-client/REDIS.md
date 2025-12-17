@@ -1,0 +1,1399 @@
+# Redis Data Model
+
+This document describes the complete Redis data model used by fh-client for configuration, routing, and metrics.
+
+---
+
+## Table of Contents
+
+1. [Naming Conventions](#naming-conventions)
+2. [Configuration Data Model](#configuration-data-model)
+   - [Tenant Registry](#tenant-registry)
+   - [Domain Registry](#domain-registry)
+   - [Tenant Identity](#tenant-identity)
+   - [Domain Verification](#domain-verification)
+   - [API Keys](#api-keys)
+   - [Usage Quotas](#usage-quotas)
+   - [Audit Log](#audit-log)
+   - [Tenant Configuration](#tenant-configuration)
+   - [Routes](#routes)
+   - [Pub/Sub Channels](#pubsub-channels)
+3. [Business Rules](#business-rules)
+4. [Metrics Data Model](#metrics-data-model)
+   - [Per-Tenant Metrics](#per-tenant-metrics)
+   - [Global Metrics](#global-metrics)
+   - [Time-Series Metrics](#time-series-metrics)
+   - [Error Tracking](#error-tracking)
+5. [Key Reference](#key-reference)
+6. [Operations Guide](#operations-guide)
+
+---
+
+## Naming Conventions
+
+### Key Prefix
+
+All fh-client keys use the `fh:` prefix to namespace them within Redis.
+
+### Tenant-Scoped Keys
+
+Tenant-specific data follows the pattern:
+
+```
+fh:tenant:{tenant_id}:{category}:{subcategory}
+```
+
+**Components:**
+- `fh:` - Global namespace prefix
+- `tenant:{tenant_id}:` - Tenant isolation scope
+- `{category}:` - Data category (routes, config, metrics)
+- `{subcategory}` - Specific data type
+
+**Examples:**
+```
+fh:tenant:acme:routes              # Routes for tenant "acme"
+fh:tenant:acme:config              # Config overrides for tenant "acme"
+fh:tenant:acme:metrics:requests:api-v1  # Request count for route "api-v1"
+```
+
+### Global Keys
+
+Data that spans all tenants uses:
+
+```
+fh:{category}:{subcategory}
+```
+
+**Examples:**
+```
+fh:tenants                         # Set of all tenant IDs
+fh:metrics:total:requests          # Total requests across all tenants
+fh:routes:updates                  # Pub/sub channel for route updates
+```
+
+### Naming Rules
+
+| Rule | Example | Notes |
+|------|---------|-------|
+| Lowercase only | `fh:tenant:acme:config` | Never uppercase |
+| Colon separators | `fh:tenant:acme:metrics:status:2xx` | Consistent hierarchy |
+| No spaces | `api-v1` not `api v1` | Use hyphens for multi-word IDs |
+| Alphanumeric tenant IDs | `acme`, `tenant-123` | Avoid special characters |
+
+---
+
+## Configuration Data Model
+
+### Tenant Registry
+
+The tenant registry tracks all known tenants and their enabled status.
+
+#### `fh:tenants` (Set)
+
+Set of all registered tenant IDs.
+
+```
+Type: SET
+Members: tenant IDs (strings)
+```
+
+**Operations:**
+```bash
+# Add a tenant
+redis-cli SADD fh:tenants "acme"
+
+# List all tenants
+redis-cli SMEMBERS fh:tenants
+
+# Remove a tenant
+redis-cli SREM fh:tenants "acme"
+
+# Check if tenant exists
+redis-cli SISMEMBER fh:tenants "acme"
+```
+
+---
+
+### Domain Registry
+
+The domain registry provides global uniqueness enforcement for domain ownership.
+
+#### `fh:domain:{domain}` (String)
+
+Reverse lookup from domain to tenant ID. Ensures each domain belongs to only one tenant.
+
+```
+Type: STRING
+Value: tenant_id that owns this domain
+Purpose: Enforce global domain uniqueness across all tenants
+```
+
+**Operations:**
+```bash
+# Register domain (NX = only if not exists - atomic uniqueness)
+redis-cli SET fh:domain:acme.com "acme" NX
+
+# Check domain ownership
+redis-cli GET fh:domain:acme.com
+
+# Transfer domain to new tenant (middleware must update both tenant's domain sets)
+redis-cli SET fh:domain:acme.com "new-tenant"
+
+# Release domain
+redis-cli DEL fh:domain:acme.com
+```
+
+**Domain Registration Workflow:**
+```bash
+# CORRECT: Atomic registration (middleware should do this)
+# 1. Try to claim domain globally
+result=$(redis-cli SET fh:domain:newdomain.com "acme" NX)
+# 2. Only if successful, add to tenant's domain set
+if [ "$result" = "OK" ]; then
+  redis-cli SADD fh:tenant:acme:domains "newdomain.com"
+fi
+
+# CORRECT: Release domain
+redis-cli DEL fh:domain:olddomain.com
+redis-cli SREM fh:tenant:acme:domains "olddomain.com"
+```
+
+#### `fh:tenant:{tenant_id}:enabled` (String)
+
+Controls whether a tenant's routes are loaded.
+
+```
+Type: STRING
+Values: "true" or "false"
+Default: Not set (treated as disabled)
+```
+
+**Operations:**
+```bash
+# Enable a tenant
+redis-cli SET fh:tenant:acme:enabled "true"
+
+# Disable a tenant
+redis-cli SET fh:tenant:acme:enabled "false"
+
+# Check status
+redis-cli GET fh:tenant:acme:enabled
+```
+
+---
+
+### Tenant Identity
+
+#### `fh:tenant:{tenant_id}:password` (String)
+
+Master password for tenant authentication (API access, admin operations).
+
+```
+Type: STRING
+Value: bcrypt-hashed password (cost factor >= 12)
+Required: Yes - tenant is invalid without a password
+```
+
+**Operations:**
+```bash
+# Set password (always store bcrypt hash, NEVER plaintext)
+redis-cli SET fh:tenant:acme:password '$2b$12$...'
+
+# Check password exists
+redis-cli EXISTS fh:tenant:acme:password
+
+# Delete password (invalidates tenant)
+redis-cli DEL fh:tenant:acme:password
+```
+
+#### `fh:tenant:{tenant_id}:domains` (Set)
+
+Domains owned by this tenant. Route hosts must belong to owned domains.
+
+```
+Type: SET
+Members: domain names (e.g., "acme.com", "api.acme.com")
+Note: Owning "acme.com" grants rights to route *.acme.com subdomains
+```
+
+**Operations:**
+```bash
+# Add domains
+redis-cli SADD fh:tenant:acme:domains "acme.com" "api.acme.com"
+
+# List owned domains
+redis-cli SMEMBERS fh:tenant:acme:domains
+
+# Check if tenant owns domain
+redis-cli SISMEMBER fh:tenant:acme:domains "acme.com"
+
+# Remove domain (must also delete reverse lookup!)
+redis-cli SREM fh:tenant:acme:domains "old.acme.com"
+redis-cli DEL fh:domain:old.acme.com
+```
+
+#### `fh:tenant:{tenant_id}:metadata` (Hash)
+
+Arbitrary key-value pairs for tenant-specific data.
+
+```
+Type: HASH
+Fields: Any string key-value pairs
+Soft Limits: 100 fields max, 1KB per value
+```
+
+**Operations:**
+```bash
+# Set metadata
+redis-cli HSET fh:tenant:acme:metadata \
+  company_name "Acme Corp" \
+  contact_email "admin@acme.com" \
+  plan "enterprise" \
+  billing_id "cus_123456"
+
+# Get all metadata
+redis-cli HGETALL fh:tenant:acme:metadata
+
+# Get specific field
+redis-cli HGET fh:tenant:acme:metadata plan
+
+# Remove field
+redis-cli HDEL fh:tenant:acme:metadata deprecated_field
+
+# Delete all metadata
+redis-cli DEL fh:tenant:acme:metadata
+```
+
+#### `fh:tenant:{tenant_id}:created_at` (String)
+
+Unix timestamp when the tenant was created.
+
+```
+Type: STRING
+Value: Unix timestamp (seconds since epoch)
+```
+
+**Operations:**
+```bash
+# Set on tenant creation (use current timestamp)
+redis-cli SET fh:tenant:acme:created_at "$(date +%s)"
+
+# Get creation time
+redis-cli GET fh:tenant:acme:created_at
+```
+
+#### `fh:tenant:{tenant_id}:updated_at` (String)
+
+Unix timestamp of last tenant modification (routes, config, domains, etc.).
+
+```
+Type: STRING
+Value: Unix timestamp (seconds since epoch)
+Note: Should be updated by middleware on any tenant data change
+```
+
+**Operations:**
+```bash
+# Update on any change
+redis-cli SET fh:tenant:acme:updated_at "$(date +%s)"
+
+# Get last update time
+redis-cli GET fh:tenant:acme:updated_at
+```
+
+#### `fh:tenant:{tenant_id}:status` (String)
+
+Tenant lifecycle status (more granular than enabled/disabled).
+
+```
+Type: STRING
+Values: "active" | "suspended" | "pending" | "archived"
+Default: "active"
+```
+
+| Status | Routes Loaded | Can Modify | Use Case |
+|--------|--------------|------------|----------|
+| `active` | Yes | Yes | Normal operation |
+| `suspended` | No | Yes | Billing issue, temporary block |
+| `pending` | No | Yes | Awaiting verification |
+| `archived` | No | No | Soft-delete, read-only |
+
+**Operations:**
+```bash
+# Set status
+redis-cli SET fh:tenant:acme:status "active"
+
+# Suspend tenant (billing issue)
+redis-cli SET fh:tenant:acme:status "suspended"
+
+# Archive tenant (soft delete)
+redis-cli SET fh:tenant:acme:status "archived"
+
+# Get status
+redis-cli GET fh:tenant:acme:status
+```
+
+---
+
+### Domain Verification
+
+Track which domains have been verified (DNS TXT record, file upload, etc.).
+
+#### `fh:tenant:{tenant_id}:domains:verified` (Set)
+
+Set of domains that have passed ownership verification.
+
+```
+Type: SET
+Members: verified domain names
+Note: Only verified domains should be allowed for route hosts in production
+```
+
+**Operations:**
+```bash
+# Mark domain as verified
+redis-cli SADD fh:tenant:acme:domains:verified "acme.com"
+
+# Check if domain is verified
+redis-cli SISMEMBER fh:tenant:acme:domains:verified "acme.com"
+
+# List verified domains
+redis-cli SMEMBERS fh:tenant:acme:domains:verified
+
+# Revoke verification
+redis-cli SREM fh:tenant:acme:domains:verified "acme.com"
+```
+
+#### `fh:domain:{domain}:verified_at` (String)
+
+Timestamp when domain was verified.
+
+```
+Type: STRING
+Value: Unix timestamp
+```
+
+**Operations:**
+```bash
+# Record verification time
+redis-cli SET fh:domain:acme.com:verified_at "$(date +%s)"
+
+# Check when verified
+redis-cli GET fh:domain:acme.com:verified_at
+```
+
+---
+
+### API Keys
+
+Allow tenants to have multiple API keys for programmatic access.
+
+#### `fh:tenant:{tenant_id}:apikeys` (Set)
+
+Set of API key IDs belonging to this tenant.
+
+```
+Type: SET
+Members: API key IDs (UUIDs or similar)
+```
+
+**Operations:**
+```bash
+# Add API key ID
+redis-cli SADD fh:tenant:acme:apikeys "key_abc123"
+
+# List all API keys
+redis-cli SMEMBERS fh:tenant:acme:apikeys
+
+# Remove API key
+redis-cli SREM fh:tenant:acme:apikeys "key_abc123"
+```
+
+#### `fh:apikey:{key_hash}` (String)
+
+Reverse lookup from API key hash to tenant ID.
+
+```
+Type: STRING
+Value: tenant_id
+Note: Key should be hashed (SHA-256) before storage for security
+```
+
+**Operations:**
+```bash
+# Register API key (store hash, not raw key)
+KEY_HASH=$(echo -n "raw_api_key_here" | sha256sum | cut -d' ' -f1)
+redis-cli SET "fh:apikey:$KEY_HASH" "acme"
+
+# Look up tenant by API key hash
+redis-cli GET "fh:apikey:$KEY_HASH"
+
+# Delete API key lookup
+redis-cli DEL "fh:apikey:$KEY_HASH"
+```
+
+#### `fh:tenant:{tenant_id}:apikey:{key_id}` (Hash)
+
+Metadata for a specific API key.
+
+```
+Type: HASH
+Fields:
+  - name: Human-readable key name
+  - created_at: Unix timestamp
+  - last_used: Unix timestamp of last use
+  - scopes: Comma-separated permissions (e.g., "routes:read,routes:write")
+```
+
+**Operations:**
+```bash
+# Create API key metadata
+redis-cli HSET fh:tenant:acme:apikey:key_abc123 \
+  name "CI/CD Pipeline" \
+  created_at "$(date +%s)" \
+  last_used "0" \
+  scopes "routes:read,routes:write,config:read"
+
+# Update last used
+redis-cli HSET fh:tenant:acme:apikey:key_abc123 last_used "$(date +%s)"
+
+# Get key info
+redis-cli HGETALL fh:tenant:acme:apikey:key_abc123
+
+# Delete key metadata
+redis-cli DEL fh:tenant:acme:apikey:key_abc123
+```
+
+---
+
+### Usage Quotas
+
+Set limits per tenant for resource usage.
+
+#### `fh:tenant:{tenant_id}:quota` (Hash)
+
+Tenant resource limits.
+
+```
+Type: HASH
+Fields:
+  - max_routes: Maximum number of routes
+  - max_domains: Maximum number of owned domains
+  - max_rps: Maximum requests per second
+  - max_bandwidth_mb: Maximum monthly bandwidth in MB
+  - max_apikeys: Maximum number of API keys
+```
+
+**Operations:**
+```bash
+# Set quotas (enterprise tier example)
+redis-cli HSET fh:tenant:acme:quota \
+  max_routes 100 \
+  max_domains 50 \
+  max_rps 10000 \
+  max_bandwidth_mb 1048576 \
+  max_apikeys 20
+
+# Get all quotas
+redis-cli HGETALL fh:tenant:acme:quota
+
+# Get specific quota
+redis-cli HGET fh:tenant:acme:quota max_routes
+
+# Update single quota
+redis-cli HSET fh:tenant:acme:quota max_rps 20000
+```
+
+---
+
+### Audit Log
+
+Track important tenant changes (last N events).
+
+#### `fh:tenant:{tenant_id}:audit` (List)
+
+Audit trail of tenant modifications.
+
+```
+Type: LIST
+Max Size: 100 (trim after each push)
+Order: LIFO (newest first)
+```
+
+**Event JSON Schema:**
+```json
+{
+  "ts": 1702656000,
+  "action": "route_added",
+  "actor": "api_key:key_abc123",
+  "ip": "192.168.1.100",
+  "details": {
+    "route_id": "api-v1",
+    "host": "api.acme.com"
+  }
+}
+```
+
+**Actions:**
+| Action | Description |
+|--------|-------------|
+| `tenant_created` | Tenant was created |
+| `tenant_updated` | Tenant settings changed |
+| `route_added` | Route was added |
+| `route_updated` | Route was modified |
+| `route_deleted` | Route was removed |
+| `domain_added` | Domain was claimed |
+| `domain_removed` | Domain was released |
+| `domain_verified` | Domain ownership verified |
+| `apikey_created` | API key was created |
+| `apikey_deleted` | API key was revoked |
+| `password_changed` | Master password changed |
+| `status_changed` | Tenant status changed |
+
+**Operations:**
+```bash
+# Add audit entry (and trim to 100)
+redis-cli LPUSH fh:tenant:acme:audit \
+  '{"ts":1702656000,"action":"route_added","actor":"api_key:key_abc123","details":{"route_id":"api-v1"}}'
+redis-cli LTRIM fh:tenant:acme:audit 0 99
+
+# Get recent events (last 10)
+redis-cli LRANGE fh:tenant:acme:audit 0 9
+
+# Get all events
+redis-cli LRANGE fh:tenant:acme:audit 0 -1
+
+# Count events
+redis-cli LLEN fh:tenant:acme:audit
+```
+
+---
+
+### Tenant Configuration
+
+#### `fh:tenant:{tenant_id}:config` (Hash)
+
+Per-tenant load balancer configuration overrides. All fields are optional - omit to use config file defaults.
+
+```
+Type: HASH
+Fields: Configuration key-value pairs
+```
+
+**Schema:**
+
+| Field | Type | Default | Description |
+|-------|------|---------|-------------|
+| `dead_upstream_cooldown` | u64 | 30 | Seconds before retrying a dead upstream |
+| `failures_until_dead` | u32 | 3 | Consecutive failures before marking upstream dead |
+| `health_check_timeout` | u64 | 5 | Health check request timeout in seconds |
+| `default_health_check_interval` | u64 | 10 | Default health check interval in seconds |
+| `max_retries` | u32 | 1 | Maximum retry attempts per request |
+| `max_body_size` | usize | 10485760 | Maximum request body size in bytes (10MB) |
+
+**Precedence:**
+```
+Redis fh:tenant:{id}:config > config file [loadbalancer] section
+```
+
+**Operations:**
+```bash
+# Set config overrides
+redis-cli HSET fh:tenant:acme:config \
+  max_body_size 52428800 \
+  dead_upstream_cooldown 60
+
+# Get all config
+redis-cli HGETALL fh:tenant:acme:config
+
+# Get specific field
+redis-cli HGET fh:tenant:acme:config max_body_size
+
+# Remove override (fall back to default)
+redis-cli HDEL fh:tenant:acme:config max_body_size
+
+# Delete all config (use all defaults)
+redis-cli DEL fh:tenant:acme:config
+```
+
+---
+
+### Routes
+
+#### `fh:tenant:{tenant_id}:routes` (Hash)
+
+Routes define how requests are matched and proxied to upstreams.
+
+```
+Type: HASH
+Fields: route_id -> JSON route definition
+```
+
+**Route JSON Schema:**
+
+```json
+{
+  "host": "api.example.com",
+  "path_prefix": "/v1",
+  "upstreams": [
+    {"url": "http://backend1:8080", "weight": 1},
+    {"url": "http://backend2:8080", "weight": 2}
+  ],
+  "health_check_path": "/health",
+  "health_check_interval": 10,
+  "priority": 100,
+  "enabled": true
+}
+```
+
+**Fields:**
+
+| Field | Type | Required | Default | Description |
+|-------|------|----------|---------|-------------|
+| `host` | string | Yes | - | Host pattern: exact, `*.example.com`, or `*` |
+| `path_prefix` | string | Yes | - | Path prefix to match |
+| `upstreams` | array | No* | - | List of upstream servers |
+| `upstream` | string | No* | - | Single upstream (backward compat) |
+| `health_check_path` | string | No | null | Health check endpoint path |
+| `health_check_interval` | u64 | No | default | Override default interval |
+| `priority` | i32 | No | 0 | Higher = matched first |
+| `enabled` | bool | No | true | Whether route is active |
+
+*Either `upstreams` or `upstream` must be provided.
+
+**Upstream Object:**
+
+| Field | Type | Default | Description |
+|-------|------|---------|-------------|
+| `url` | string | required | Backend URL (http:// or https://) |
+| `weight` | u32 | 1 | Weight for round-robin distribution |
+
+**Host Pattern Matching:**
+
+| Pattern | Example | Matches |
+|---------|---------|---------|
+| Exact | `api.example.com` | Only `api.example.com` |
+| Wildcard | `*.example.com` | `api.example.com`, `www.example.com` |
+| Any | `*` | Any host |
+
+**Operations:**
+```bash
+# Add a route
+redis-cli HSET fh:tenant:acme:routes "api-v1" \
+  '{"host":"api.acme.com","path_prefix":"/v1","upstream":"http://localhost:3000","priority":100}'
+
+# Add load-balanced route
+redis-cli HSET fh:tenant:acme:routes "api-v2" \
+  '{"host":"api.acme.com","path_prefix":"/v2","upstreams":[{"url":"http://backend1:8080","weight":1},{"url":"http://backend2:8080","weight":2}],"health_check_path":"/health","priority":200}'
+
+# Get all routes
+redis-cli HGETALL fh:tenant:acme:routes
+
+# Get specific route
+redis-cli HGET fh:tenant:acme:routes "api-v1"
+
+# Delete a route
+redis-cli HDEL fh:tenant:acme:routes "api-v1"
+
+# Delete all routes
+redis-cli DEL fh:tenant:acme:routes
+```
+
+---
+
+### Pub/Sub Channels
+
+#### `fh:routes:updates` (Channel)
+
+Notifies fh-client instances about configuration changes.
+
+```
+Type: PUB/SUB Channel
+Default channel: fh:routes:updates (configurable via routes_channel)
+```
+
+**Message Format:**
+
+```json
+// Domain registry updates (immediate - update in-memory registry)
+{"action": "domain_added", "domain": "api.acme.com", "tenant_id": "acme"}
+{"action": "domain_removed", "domain": "api.acme.com"}
+{"action": "domain_changed", "domain": "api.acme.com", "tenant_id": "new-owner"}
+
+// Tenant cache invalidation (lazy - reloaded on next request)
+{"action": "tenant_updated", "tenant_id": "acme"}
+{"action": "tenant_removed", "tenant_id": "acme"}
+
+// Legacy actions (still supported)
+{"action": "reload", "tenant_id": "acme"}
+{"action": "reload_all"}
+```
+
+**Actions:**
+
+| Action | Fields | Description |
+|--------|--------|-------------|
+| `domain_added` | `domain`, `tenant_id` | Register new domain in registry |
+| `domain_removed` | `domain` | Remove domain from registry |
+| `domain_changed` | `domain`, `tenant_id` | Update domain ownership |
+| `tenant_updated` | `tenant_id` | Invalidate tenant cache (reloaded on next request) |
+| `tenant_removed` | `tenant_id` | Invalidate and remove tenant from cache |
+| `reload` | `tenant_id` | (Legacy) Reload routes for specific tenant |
+| `reload_all` | - | Reload domain registry + clear all tenant caches |
+
+**Domain-First Architecture:**
+
+fh-client uses a domain-first, lazy-loading architecture:
+
+1. **At startup**: Downloads domain registry (`fh:domain:*` keys) mapping domains to tenant IDs
+2. **On request**: Looks up tenant by Host header in domain registry
+3. **Lazy loading**: Tenant config/routes loaded on first request for that tenant
+4. **Cache invalidation**: Pub/sub messages invalidate cached data
+
+```
+Request Flow:
+  HTTP Request → Extract Host header
+       ↓
+  Domain Registry lookup (O(1) HashMap)
+       ↓
+  Unknown domain? → 403 Forbidden
+       ↓
+  Tenant in cache? → Yes → Use cached routes
+       ↓ No
+  Lazy-load from Redis:
+    - fh:tenant:{id}:enabled
+    - fh:tenant:{id}:config
+    - fh:tenant:{id}:routes
+       ↓
+  Cache tenant → Route matching → Proxy request
+```
+
+**Forced Tenant Mode:**
+
+When `tenant.id` is set to a value other than "default" in `fh-client.config`, the proxy runs in **forced tenant mode**:
+- Skips domain registry lookup
+- Always uses the configured tenant ID
+- Falls back to config file routes if Redis unavailable
+
+**Operations:**
+```bash
+# Add a new domain
+redis-cli SET fh:domain:newdomain.com "acme" NX
+redis-cli SADD fh:tenant:acme:domains "newdomain.com"
+redis-cli PUBLISH fh:routes:updates '{"action":"domain_added","domain":"newdomain.com","tenant_id":"acme"}'
+
+# Remove a domain
+redis-cli DEL fh:domain:olddomain.com
+redis-cli SREM fh:tenant:acme:domains "olddomain.com"
+redis-cli PUBLISH fh:routes:updates '{"action":"domain_removed","domain":"olddomain.com"}'
+
+# Update tenant config/routes (invalidate cache, will be reloaded on next request)
+redis-cli PUBLISH fh:routes:updates '{"action":"tenant_updated","tenant_id":"acme"}'
+
+# Full reload (domain registry + clear all tenant caches)
+redis-cli PUBLISH fh:routes:updates '{"action":"reload_all"}'
+```
+
+---
+
+## Business Rules
+
+These rules are enforced at the **middleware layer**, not by Redis itself. They are documented here for implementation reference.
+
+### Rule 1: Tenant ID Format
+
+Tenant IDs must be DNS-compatible to allow use in subdomains.
+
+```
+Pattern: ^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?$
+
+Constraints:
+- Lowercase letters (a-z), digits (0-9), and hyphens (-) only
+- Cannot start or end with a hyphen
+- Length: 1-63 characters (DNS label limit)
+- Must be globally unique (enforced by fh:tenants set)
+
+Valid:   acme, tenant-123, my-company, a, a1b2c3
+Invalid: Acme, -tenant, tenant-, my_company, tenant.name
+```
+
+### Rule 2: Domain Uniqueness
+
+Each domain can only belong to ONE tenant globally.
+
+**Registration Flow (Middleware):**
+```
+1. SET fh:domain:{domain} {tenant_id} NX
+   - If returns OK: domain claimed successfully
+   - If returns nil: domain already owned by another tenant
+2. Only if step 1 succeeds: SADD fh:tenant:{id}:domains {domain}
+```
+
+**Release Flow (Middleware):**
+```
+1. DEL fh:domain:{domain}
+2. SREM fh:tenant:{id}:domains {domain}
+```
+
+### Rule 3: Route Host Validation
+
+Route host patterns MUST match a domain owned by the tenant.
+
+| Host Pattern | Ownership Requirement |
+|--------------|----------------------|
+| `api.acme.com` | Tenant must own `api.acme.com` OR `acme.com` |
+| `*.acme.com` | Tenant must own `acme.com` |
+| `*` (any host) | **FORBIDDEN** for normal tenants (system/default only) |
+
+**Validation Logic:**
+```
+For exact host "sub.domain.tld":
+  1. Check SISMEMBER fh:tenant:{id}:domains "sub.domain.tld"
+  2. If not found, check SISMEMBER fh:tenant:{id}:domains "domain.tld"
+  3. If neither found, REJECT route
+
+For wildcard "*.domain.tld":
+  1. Check SISMEMBER fh:tenant:{id}:domains "domain.tld"
+  2. If not found, REJECT route
+
+For "*" (any):
+  1. Only allowed if tenant_id == "default" (system tenant)
+  2. Otherwise, REJECT route
+```
+
+### Rule 4: Tenant Password Requirement
+
+A tenant is invalid without a master password.
+
+```
+Validation:
+  - fh:tenant:{id}:password MUST exist
+  - Value must be a bcrypt hash (starts with $2b$ or $2a$)
+  - Cost factor should be >= 12
+
+On Authentication:
+  - Hash provided password with bcrypt
+  - Compare with stored hash
+  - NEVER store or log plaintext passwords
+```
+
+### Rule 5: Tenant Status Enforcement
+
+The `status` field controls tenant behavior.
+
+| Status | Effect |
+|--------|--------|
+| `active` | Routes loaded, modifications allowed |
+| `suspended` | Routes NOT loaded, modifications allowed (for admin recovery) |
+| `pending` | Routes NOT loaded, modifications allowed (setup phase) |
+| `archived` | Routes NOT loaded, modifications BLOCKED (read-only) |
+
+**Middleware Checks:**
+```
+Before loading routes:
+  - Check fh:tenant:{id}:status
+  - Only load if status == "active"
+
+Before any modification:
+  - Check fh:tenant:{id}:status
+  - Block if status == "archived"
+```
+
+### Rule 6: Domain Verification (Optional)
+
+For production environments, routes should only use verified domains.
+
+```
+Verification Flow:
+  1. Generate verification token for domain
+  2. User adds DNS TXT record with token
+  3. Middleware verifies DNS record
+  4. On success:
+     - SADD fh:tenant:{id}:domains:verified {domain}
+     - SET fh:domain:{domain}:verified_at {timestamp}
+
+Route Validation (strict mode):
+  - Check SISMEMBER fh:tenant:{id}:domains:verified {host}
+  - Reject if domain not verified
+```
+
+---
+
+## Metrics Data Model
+
+Metrics use **fire-and-forget semantics** - collection never blocks requests. If Redis is unavailable, metrics are silently dropped.
+
+### Per-Tenant Metrics
+
+All tenant metrics follow the pattern:
+```
+fh:tenant:{tenant_id}:metrics:{metric_name}
+```
+
+#### Counters (Monotonically Increasing)
+
+| Key Pattern | Description |
+|-------------|-------------|
+| `fh:tenant:{id}:metrics:requests:{route_id}` | Requests per route |
+| `fh:tenant:{id}:metrics:status:1xx` | 1xx response count |
+| `fh:tenant:{id}:metrics:status:2xx` | 2xx response count |
+| `fh:tenant:{id}:metrics:status:3xx` | 3xx response count |
+| `fh:tenant:{id}:metrics:status:4xx` | 4xx response count |
+| `fh:tenant:{id}:metrics:status:5xx` | 5xx response count |
+| `fh:tenant:{id}:metrics:bytes:in` | Total bytes received |
+| `fh:tenant:{id}:metrics:bytes:out` | Total bytes sent |
+| `fh:tenant:{id}:metrics:method:{METHOD}` | Requests by HTTP method |
+| `fh:tenant:{id}:metrics:latency:sum` | Sum of response times (ms) |
+| `fh:tenant:{id}:metrics:latency:count` | Request count for averaging |
+| `fh:tenant:{id}:metrics:errors:proxy` | Proxy error count (5xx) |
+
+#### Gauges (Current Values)
+
+| Key Pattern | Description |
+|-------------|-------------|
+| `fh:tenant:{id}:metrics:connections` | Active HTTP connections |
+| `fh:tenant:{id}:metrics:websockets` | Active WebSocket connections |
+
+#### Lists
+
+| Key Pattern | Max Size | Description |
+|-------------|----------|-------------|
+| `fh:tenant:{id}:metrics:errors:recent` | 10 | Recent errors (JSON, LIFO) |
+
+---
+
+### Global Metrics
+
+Global metrics aggregate across all tenants:
+```
+fh:metrics:total:{metric_name}
+```
+
+#### Counters
+
+| Key | Description |
+|-----|-------------|
+| `fh:metrics:total:requests` | Total requests |
+| `fh:metrics:total:errors` | Total errors |
+| `fh:metrics:total:status:1xx` | Global 1xx responses |
+| `fh:metrics:total:status:2xx` | Global 2xx responses |
+| `fh:metrics:total:status:3xx` | Global 3xx responses |
+| `fh:metrics:total:status:4xx` | Global 4xx responses |
+| `fh:metrics:total:status:5xx` | Global 5xx responses |
+| `fh:metrics:total:bytes:in` | Global bytes received |
+| `fh:metrics:total:bytes:out` | Global bytes sent |
+
+#### Gauges
+
+| Key | Description |
+|-----|-------------|
+| `fh:metrics:total:connections` | Total active connections |
+| `fh:metrics:total:websockets` | Total active WebSockets |
+
+---
+
+### Time-Series Metrics
+
+Time-series metrics are bucketed by time period with automatic expiration (TTL).
+
+#### Per-Tenant Time-Series
+
+| Key Pattern | TTL | Bucket |
+|-------------|-----|--------|
+| `fh:tenant:{id}:metrics:ts:req:s:{unix_second}` | 2 min | Per-second requests |
+| `fh:tenant:{id}:metrics:ts:req:m:{unix_minute}` | 2 hr | Per-minute requests |
+| `fh:tenant:{id}:metrics:ts:req:h:{unix_hour}` | 48 hr | Per-hour requests |
+| `fh:tenant:{id}:metrics:ts:err:s:{unix_second}` | 2 min | Per-second errors |
+| `fh:tenant:{id}:metrics:ts:err:m:{unix_minute}` | 2 hr | Per-minute errors |
+| `fh:tenant:{id}:metrics:ts:err:h:{unix_hour}` | 48 hr | Per-hour errors |
+
+#### Global Time-Series
+
+| Key Pattern | TTL | Bucket |
+|-------------|-----|--------|
+| `fh:metrics:total:ts:req:s:{unix_second}` | 2 min | Per-second requests |
+| `fh:metrics:total:ts:req:m:{unix_minute}` | 2 hr | Per-minute requests |
+| `fh:metrics:total:ts:req:h:{unix_hour}` | 48 hr | Per-hour requests |
+| `fh:metrics:total:ts:err:s:{unix_second}` | 2 min | Per-second errors |
+| `fh:metrics:total:ts:err:m:{unix_minute}` | 2 hr | Per-minute errors |
+| `fh:metrics:total:ts:err:h:{unix_hour}` | 48 hr | Per-hour errors |
+
+**Timestamp Calculation:**
+```
+unix_second = current_unix_timestamp
+unix_minute = current_unix_timestamp / 60
+unix_hour   = current_unix_timestamp / 3600
+```
+
+---
+
+### Error Tracking
+
+#### Recent Errors List
+
+The `errors:recent` list contains the last 10 errors as JSON objects (LIFO order):
+
+```json
+{
+  "ts": 1702656000,
+  "method": "POST",
+  "path": "/api/users",
+  "host": "api.example.com",
+  "status": 502,
+  "error": "connection refused",
+  "upstream": "http://backend:8080",
+  "route_id": "api-v1"
+}
+```
+
+**Fields:**
+
+| Field | Type | Description |
+|-------|------|-------------|
+| `ts` | u64 | Unix timestamp |
+| `method` | string | HTTP method |
+| `path` | string | Request path |
+| `host` | string | Request host |
+| `status` | u16 | HTTP status code |
+| `error` | string | Error message |
+| `upstream` | string | Upstream URL that failed |
+| `route_id` | string | Route identifier |
+
+---
+
+## Key Reference
+
+### Complete Key Hierarchy
+
+```
+fh:
+├── tenants                                    # SET: All tenant IDs
+├── routes:updates                             # CHANNEL: Route reload notifications
+│
+├── domain:{domain}                            # STRING: tenant_id (ownership)
+├── domain:{domain}:verified_at                # STRING: Unix timestamp
+│
+├── apikey:{key_hash}                          # STRING: tenant_id (reverse lookup)
+│
+├── metrics:total:
+│   ├── requests                               # Counter: Total requests
+│   ├── errors                                 # Counter: Total errors
+│   ├── connections                            # Gauge: Active connections
+│   ├── websockets                             # Gauge: Active WebSockets
+│   ├── status:{1xx,2xx,3xx,4xx,5xx}          # Counter: Status codes
+│   ├── bytes:{in,out}                         # Counter: Byte counts
+│   └── ts:
+│       ├── req:{s,m,h}:{timestamp}           # Counter: Request time-series
+│       └── err:{s,m,h}:{timestamp}           # Counter: Error time-series
+│
+└── tenant:{tenant_id}:
+    │
+    │ # Identity & Auth
+    ├── password                               # STRING: bcrypt hash
+    ├── enabled                                # STRING: "true" or "false"
+    ├── status                                 # STRING: active|suspended|pending|archived
+    ├── created_at                             # STRING: Unix timestamp
+    ├── updated_at                             # STRING: Unix timestamp
+    │
+    │ # Domains
+    ├── domains                                # SET: Owned domain names
+    ├── domains:verified                       # SET: Verified domain names
+    │
+    │ # Metadata & Config
+    ├── metadata                               # HASH: Arbitrary key-value pairs
+    ├── config                                 # HASH: LB config overrides
+    ├── quota                                  # HASH: Resource limits
+    │
+    │ # Routes
+    ├── routes                                 # HASH: Route definitions
+    │
+    │ # API Keys
+    ├── apikeys                                # SET: API key IDs
+    ├── apikey:{key_id}                        # HASH: Key metadata
+    │
+    │ # Audit
+    ├── audit                                  # LIST: Last 100 events (JSON)
+    │
+    │ # Metrics
+    └── metrics:
+        ├── requests:{route_id}                # Counter: Per-route requests
+        ├── connections                        # Gauge: Active connections
+        ├── websockets                         # Gauge: Active WebSockets
+        ├── status:{1xx,2xx,3xx,4xx,5xx}      # Counter: Status codes
+        ├── bytes:{in,out}                     # Counter: Byte counts
+        ├── method:{METHOD}                    # Counter: Per-method counts
+        ├── latency:{sum,count}                # Counter: Latency tracking
+        ├── errors:
+        │   ├── proxy                          # Counter: Error count
+        │   └── recent                         # List: Last 10 errors (JSON)
+        └── ts:
+            ├── req:{s,m,h}:{timestamp}       # Counter: Request time-series
+            └── err:{s,m,h}:{timestamp}       # Counter: Error time-series
+```
+
+---
+
+## Operations Guide
+
+### Setup a New Tenant
+
+```bash
+#!/bin/bash
+TENANT_ID="acme"
+TIMESTAMP=$(date +%s)
+
+# Generate a bcrypt hash for password "changeme"
+# In production, use a proper bcrypt library
+PASSWORD_HASH='$2b$12$LQv3c1yqBWVHxkd0LHAkCOYz6TtxMQJqhN8/X4.M2EQNQMQQ6QQu'
+
+# 1. Validate tenant ID (DNS-compatible)
+if ! [[ "$TENANT_ID" =~ ^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?$ ]]; then
+  echo "Invalid tenant ID"
+  exit 1
+fi
+
+# 2. Register tenant
+redis-cli SADD fh:tenants "$TENANT_ID"
+
+# 3. Set password (REQUIRED)
+redis-cli SET "fh:tenant:$TENANT_ID:password" "$PASSWORD_HASH"
+
+# 4. Set status and timestamps
+redis-cli SET "fh:tenant:$TENANT_ID:status" "active"
+redis-cli SET "fh:tenant:$TENANT_ID:enabled" "true"
+redis-cli SET "fh:tenant:$TENANT_ID:created_at" "$TIMESTAMP"
+redis-cli SET "fh:tenant:$TENANT_ID:updated_at" "$TIMESTAMP"
+
+# 5. Register domains (with global uniqueness check)
+for DOMAIN in "acme.com" "api.acme.com"; do
+  result=$(redis-cli SET "fh:domain:$DOMAIN" "$TENANT_ID" NX)
+  if [ "$result" = "OK" ]; then
+    redis-cli SADD "fh:tenant:$TENANT_ID:domains" "$DOMAIN"
+    echo "Registered domain: $DOMAIN"
+  else
+    echo "Domain already owned: $DOMAIN"
+  fi
+done
+
+# 6. Set metadata
+redis-cli HSET "fh:tenant:$TENANT_ID:metadata" \
+  company_name "Acme Corporation" \
+  contact_email "admin@acme.com" \
+  plan "enterprise"
+
+# 7. Set quotas (optional)
+redis-cli HSET "fh:tenant:$TENANT_ID:quota" \
+  max_routes 50 \
+  max_domains 20 \
+  max_rps 5000
+
+# 8. Add configuration (optional - omit to use defaults)
+redis-cli HSET "fh:tenant:$TENANT_ID:config" \
+  max_body_size 52428800
+
+# 9. Add routes (host must be owned domain)
+redis-cli HSET "fh:tenant:$TENANT_ID:routes" "api-v1" \
+  '{"host":"api.acme.com","path_prefix":"/v1","upstream":"http://localhost:3000","priority":100}'
+
+# 10. Add audit entry
+redis-cli LPUSH "fh:tenant:$TENANT_ID:audit" \
+  "{\"ts\":$TIMESTAMP,\"action\":\"tenant_created\",\"actor\":\"admin\",\"details\":{}}"
+
+# 11. Notify proxy to reload
+redis-cli PUBLISH fh:routes:updates '{"action":"reload_all"}'
+
+echo "Tenant $TENANT_ID created successfully"
+```
+
+### View Tenant Status
+
+```bash
+#!/bin/bash
+TENANT_ID="acme"
+
+echo "=== Tenant: $TENANT_ID ==="
+
+# Basic info
+echo "Status: $(redis-cli GET fh:tenant:$TENANT_ID:status)"
+echo "Enabled: $(redis-cli GET fh:tenant:$TENANT_ID:enabled)"
+echo "Created: $(redis-cli GET fh:tenant:$TENANT_ID:created_at)"
+echo "Updated: $(redis-cli GET fh:tenant:$TENANT_ID:updated_at)"
+
+# Domains
+echo ""
+echo "Domains:"
+redis-cli SMEMBERS "fh:tenant:$TENANT_ID:domains"
+
+echo ""
+echo "Verified Domains:"
+redis-cli SMEMBERS "fh:tenant:$TENANT_ID:domains:verified"
+
+# List routes
+echo "Routes:"
+redis-cli HGETALL "fh:tenant:$TENANT_ID:routes"
+
+# Show config
+echo "Config:"
+redis-cli HGETALL "fh:tenant:$TENANT_ID:config"
+```
+
+### View Metrics
+
+```bash
+#!/bin/bash
+TENANT_ID="acme"
+
+echo "=== Metrics for $TENANT_ID ==="
+
+# Active connections
+echo "Connections: $(redis-cli GET fh:tenant:$TENANT_ID:metrics:connections)"
+echo "WebSockets: $(redis-cli GET fh:tenant:$TENANT_ID:metrics:websockets)"
+
+# Status codes
+echo "Status codes:"
+for code in 1xx 2xx 3xx 4xx 5xx; do
+  echo "  $code: $(redis-cli GET fh:tenant:$TENANT_ID:metrics:status:$code)"
+done
+
+# Calculate average latency
+SUM=$(redis-cli GET "fh:tenant:$TENANT_ID:metrics:latency:sum")
+COUNT=$(redis-cli GET "fh:tenant:$TENANT_ID:metrics:latency:count")
+if [ -n "$SUM" ] && [ -n "$COUNT" ] && [ "$COUNT" -gt 0 ]; then
+  echo "Avg Latency: $((SUM / COUNT)) ms"
+fi
+
+# Recent errors
+echo "Recent errors:"
+redis-cli LRANGE "fh:tenant:$TENANT_ID:metrics:errors:recent" 0 4
+```
+
+### Requests Per Second (Last 60 Seconds)
+
+```bash
+#!/bin/bash
+TENANT_ID="acme"
+NOW=$(date +%s)
+
+echo "Requests per second (last 60s):"
+for i in $(seq 0 59); do
+  ts=$((NOW - i))
+  count=$(redis-cli GET "fh:tenant:$TENANT_ID:metrics:ts:req:s:$ts")
+  if [ -n "$count" ]; then
+    echo "  -${i}s: $count"
+  fi
+done
+```
+
+### Disable a Tenant
+
+```bash
+#!/bin/bash
+TENANT_ID="acme"
+
+# Disable (routes will no longer be loaded)
+redis-cli SET "fh:tenant:$TENANT_ID:enabled" "false"
+
+# Notify proxy
+redis-cli PUBLISH fh:routes:updates '{"action":"reload_all"}'
+```
+
+### Delete a Tenant Completely
+
+```bash
+#!/bin/bash
+TENANT_ID="acme"
+
+echo "Deleting tenant: $TENANT_ID"
+
+# 1. Release all domains (delete reverse lookups)
+for domain in $(redis-cli SMEMBERS "fh:tenant:$TENANT_ID:domains"); do
+  redis-cli DEL "fh:domain:$domain"
+  redis-cli DEL "fh:domain:$domain:verified_at"
+  echo "Released domain: $domain"
+done
+
+# 2. Delete API key reverse lookups
+for key_id in $(redis-cli SMEMBERS "fh:tenant:$TENANT_ID:apikeys"); do
+  # Get the key hash from key metadata if stored, or iterate all apikey lookups
+  redis-cli DEL "fh:tenant:$TENANT_ID:apikey:$key_id"
+done
+# Note: fh:apikey:{hash} lookups should be cleaned by middleware when keys are created
+
+# 3. Remove from tenant registry
+redis-cli SREM fh:tenants "$TENANT_ID"
+
+# 4. Delete identity keys
+redis-cli DEL "fh:tenant:$TENANT_ID:password"
+redis-cli DEL "fh:tenant:$TENANT_ID:enabled"
+redis-cli DEL "fh:tenant:$TENANT_ID:status"
+redis-cli DEL "fh:tenant:$TENANT_ID:created_at"
+redis-cli DEL "fh:tenant:$TENANT_ID:updated_at"
+
+# 5. Delete domain sets
+redis-cli DEL "fh:tenant:$TENANT_ID:domains"
+redis-cli DEL "fh:tenant:$TENANT_ID:domains:verified"
+
+# 6. Delete config and metadata
+redis-cli DEL "fh:tenant:$TENANT_ID:metadata"
+redis-cli DEL "fh:tenant:$TENANT_ID:config"
+redis-cli DEL "fh:tenant:$TENANT_ID:quota"
+redis-cli DEL "fh:tenant:$TENANT_ID:routes"
+
+# 7. Delete API keys set
+redis-cli DEL "fh:tenant:$TENANT_ID:apikeys"
+
+# 8. Delete audit log
+redis-cli DEL "fh:tenant:$TENANT_ID:audit"
+
+# 9. Delete metrics (pattern match)
+for key in $(redis-cli KEYS "fh:tenant:$TENANT_ID:metrics:*"); do
+  redis-cli DEL "$key"
+done
+
+# 10. Notify proxy
+redis-cli PUBLISH fh:routes:updates '{"action":"reload_all"}'
+
+echo "Tenant $TENANT_ID deleted"
+```
+
+### Reset All Metrics
+
+```bash
+#!/bin/bash
+
+# Delete all metric keys (tenant and global)
+for key in $(redis-cli KEYS "fh:tenant:*:metrics:*"); do
+  redis-cli DEL "$key"
+done
+
+for key in $(redis-cli KEYS "fh:metrics:total:*"); do
+  redis-cli DEL "$key"
+done
+
+echo "All metrics reset"
+```
+
+---
+
+## Notes
+
+### Bytes Tracking Limitation
+
+The `bytes:in` and `bytes:out` metrics currently record 0 due to the streaming architecture:
+- Request body is consumed during buffering before metrics are recorded
+- Response body size is unknown during streaming
+
+### Time-Series TTL Values
+
+| Bucket | TTL | Purpose |
+|--------|-----|---------|
+| Per-second (`:s:`) | 2 minutes | Real-time monitoring |
+| Per-minute (`:m:`) | 2 hours | Short-term trends |
+| Per-hour (`:h:`) | 48 hours | Daily patterns |
+
+### Pipeline Efficiency
+
+Metrics are recorded using Redis pipelining for efficiency:
+- Single round-trip per request
+- ~27-45 operations per request (varies based on error state)
+- Fire-and-forget pattern - failures don't block requests

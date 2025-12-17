@@ -1,0 +1,26 @@
+[package]
+name = "fh-client"
+version = "0.1.0"
+edition = "2021"
+
+[dependencies]
+tokio = { version = "1", features = ["full"] }
+hyper = { version = "1", features = ["full"] }
+hyper-util = { version = "0.1", features = ["full"] }
+hyper-rustls = { version = "0.27", default-features = false, features = ["http1", "tls12", "ring", "native-tokio"] }
+rustls = { version = "0.23", default-features = false, features = ["ring", "std", "tls12"] }
+http = "1"
+http-body-util = "0.1"
+tokio-tungstenite = "0.24"
+futures-util = { version = "0.3", features = ["sink"] }
+fred = { version = "9", features = ["subscriber-client"] }
+notify = "6"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+toml = "0.8"
+tracing = "0.1"
+tracing-subscriber = { version = "0.3", features = ["env-filter"] }
+arc-swap = "1"
+bytes = "1"
+regex = "1"
+parking_lot = "0.12"
