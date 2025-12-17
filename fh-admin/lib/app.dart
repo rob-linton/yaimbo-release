@@ -1,0 +1,247 @@
+import 'package:flutter/material.dart';
+import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:go_router/go_router.dart';
+
+import 'providers/auth_provider.dart';
+import 'ui/screens/dashboard_screen.dart';
+import 'ui/screens/login_screen.dart';
+import 'ui/screens/tenants/tenant_list_screen.dart';
+import 'ui/screens/tenants/tenant_detail_screen.dart';
+import 'ui/screens/tenants/tenant_create_screen.dart';
+import 'ui/screens/domains/domain_list_screen.dart';
+import 'ui/screens/routes/route_list_screen.dart';
+import 'ui/screens/routes/route_editor_screen.dart';
+import 'ui/screens/metrics/metrics_dashboard_screen.dart';
+import 'ui/screens/admin/raw_key_browser_screen.dart';
+import 'ui/screens/settings/settings_screen.dart';
+import 'ui/theme/app_theme.dart';
+import 'ui/widgets/sidebar.dart';
+
+// Theme mode provider
+final themeModeProvider = StateProvider<ThemeMode>((ref) => ThemeMode.dark);
+
+// Sidebar collapsed state
+final sidebarCollapsedProvider = StateProvider<bool>((ref) => false);
+
+// Auth state listenable for router refresh
+class AuthStateListenable extends ChangeNotifier {
+  AuthStateListenable(Ref ref) {
+    ref.listen(authProvider, (_, __) => notifyListeners());
+  }
+}
+
+final authStateListenableProvider = Provider<AuthStateListenable>((ref) {
+  return AuthStateListenable(ref);
+});
+
+// Router configuration
+final routerProvider = Provider<GoRouter>((ref) {
+  final refreshListenable = ref.watch(authStateListenableProvider);
+
+  return GoRouter(
+    initialLocation: '/',
+    refreshListenable: refreshListenable,
+    redirect: (context, state) {
+      // Read (not watch) the auth state in redirect
+      final authState = ref.read(authProvider);
+      final isLoggedIn = authState.isAuthenticated;
+      final isLoginRoute = state.matchedLocation == '/login';
+
+      if (!isLoggedIn && !isLoginRoute) {
+        return '/login';
+      }
+
+      if (isLoggedIn && isLoginRoute) {
+        return '/';
+      }
+
+      return null;
+    },
+    routes: [
+      GoRoute(
+        path: '/login',
+        builder: (context, state) => const LoginScreen(),
+      ),
+      ShellRoute(
+        builder: (context, state, child) => MainShell(child: child),
+        routes: [
+          GoRoute(
+            path: '/',
+            builder: (context, state) => const DashboardScreen(),
+          ),
+          GoRoute(
+            path: '/tenants',
+            builder: (context, state) => const TenantListScreen(),
+            routes: [
+              GoRoute(
+                path: 'create',
+                builder: (context, state) => const TenantCreateScreen(),
+              ),
+              GoRoute(
+                path: ':tenantId',
+                builder: (context, state) {
+                  final tenantId = state.pathParameters['tenantId']!;
+                  return TenantDetailScreen(tenantId: tenantId);
+                },
+              ),
+            ],
+          ),
+          GoRoute(
+            path: '/domains',
+            builder: (context, state) => const DomainListScreen(),
+          ),
+          GoRoute(
+            path: '/routes',
+            builder: (context, state) => const RouteListScreen(),
+            routes: [
+              GoRoute(
+                path: 'edit',
+                builder: (context, state) {
+                  final tenantId = state.extra as String?;
+                  return RouteEditorScreen(tenantId: tenantId);
+                },
+              ),
+            ],
+          ),
+          GoRoute(
+            path: '/metrics',
+            builder: (context, state) => const MetricsDashboardScreen(),
+          ),
+          GoRoute(
+            path: '/settings',
+            builder: (context, state) => const SettingsScreen(),
+          ),
+          GoRoute(
+            path: '/admin/raw',
+            builder: (context, state) => const RawKeyBrowserScreen(),
+          ),
+        ],
+      ),
+    ],
+  );
+});
+
+class FhAdminApp extends ConsumerWidget {
+  const FhAdminApp({super.key});
+
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    final router = ref.watch(routerProvider);
+    final themeMode = ref.watch(themeModeProvider);
+
+    return MaterialApp.router(
+      title: 'FrontHouse Admin',
+      debugShowCheckedModeBanner: false,
+      themeMode: themeMode,
+      theme: AppTheme.lightTheme,
+      darkTheme: AppTheme.darkTheme,
+      routerConfig: router,
+    );
+  }
+}
+
+class MainShell extends ConsumerWidget {
+  final Widget child;
+
+  const MainShell({super.key, required this.child});
+
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    final isCollapsed = ref.watch(sidebarCollapsedProvider);
+    final isDark = Theme.of(context).brightness == Brightness.dark;
+
+    return Scaffold(
+      body: Row(
+        children: [
+          // Sidebar
+          Sidebar(
+            isCollapsed: isCollapsed,
+            onToggle: () {
+              ref.read(sidebarCollapsedProvider.notifier).state = !isCollapsed;
+            },
+          ),
+
+          // Main content
+          Expanded(
+            child: Column(
+              children: [
+                // Top bar
+                Container(
+                  height: 64,
+                  padding: const EdgeInsets.symmetric(horizontal: 24),
+                  decoration: BoxDecoration(
+                    color: isDark ? AppTheme.darkSurface : AppTheme.lightSurface,
+                    border: Border(
+                      bottom: BorderSide(
+                        color: isDark ? AppTheme.darkBorder : AppTheme.lightBorder,
+                      ),
+                    ),
+                  ),
+                  child: Row(
+                    children: [
+                      // Breadcrumb / Page title could go here
+                      const Spacer(),
+
+                      // Theme toggle
+                      IconButton(
+                        icon: Icon(
+                          isDark ? Icons.light_mode : Icons.dark_mode,
+                        ),
+                        onPressed: () {
+                          ref.read(themeModeProvider.notifier).state =
+                              isDark ? ThemeMode.light : ThemeMode.dark;
+                        },
+                        tooltip: isDark ? 'Light mode' : 'Dark mode',
+                      ),
+
+                      const SizedBox(width: 8),
+
+                      // Connection status
+                      Container(
+                        padding: const EdgeInsets.symmetric(
+                          horizontal: 12,
+                          vertical: 6,
+                        ),
+                        decoration: BoxDecoration(
+                          color: AppTheme.success.withAlpha(25),
+                          borderRadius: BorderRadius.circular(20),
+                        ),
+                        child: Row(
+                          mainAxisSize: MainAxisSize.min,
+                          children: [
+                            Container(
+                              width: 8,
+                              height: 8,
+                              decoration: const BoxDecoration(
+                                color: AppTheme.success,
+                                shape: BoxShape.circle,
+                              ),
+                            ),
+                            const SizedBox(width: 8),
+                            const Text(
+                              'Connected',
+                              style: TextStyle(
+                                color: AppTheme.success,
+                                fontWeight: FontWeight.w500,
+                                fontSize: 13,
+                              ),
+                            ),
+                          ],
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+
+                // Page content
+                Expanded(
+                  child: child,
+                ),
+              ],
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+}

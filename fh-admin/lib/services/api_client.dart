@@ -1,0 +1,270 @@
+import 'dart:convert';
+
+import 'package:http/http.dart' as http;
+
+class ApiException implements Exception {
+  final int statusCode;
+  final String message;
+
+  ApiException(this.statusCode, this.message);
+
+  @override
+  String toString() => 'ApiException($statusCode): $message';
+}
+
+class ApiClient {
+  final String baseUrl;
+  String? _token;
+
+  ApiClient({required this.baseUrl});
+
+  void setToken(String? token) {
+    _token = token;
+  }
+
+  String? get token => _token;
+
+  Map<String, String> get _headers => {
+        'Content-Type': 'application/json',
+        if (_token != null) 'Authorization': 'Bearer $_token',
+      };
+
+  Future<Map<String, dynamic>> _handleResponse(http.Response response) async {
+    if (response.statusCode >= 200 && response.statusCode < 300) {
+      if (response.body.isEmpty) {
+        return {};
+      }
+      return jsonDecode(response.body) as Map<String, dynamic>;
+    }
+
+    String message;
+    try {
+      final body = jsonDecode(response.body) as Map<String, dynamic>;
+      message = body['error'] as String? ?? 'Unknown error';
+    } catch (_) {
+      message = response.body.isNotEmpty ? response.body : 'Unknown error';
+    }
+
+    throw ApiException(response.statusCode, message);
+  }
+
+  Future<Map<String, dynamic>> get(String path) async {
+    print('[DEBUG] ApiClient.get - path: $path');
+    final response = await http.get(
+      Uri.parse('$baseUrl$path'),
+      headers: _headers,
+    );
+    print('[DEBUG] ApiClient.get - response: ${response.body}');
+    return _handleResponse(response);
+  }
+
+  Future<Map<String, dynamic>> post(String path, [Map<String, dynamic>? body]) async {
+    final encodedBody = body != null ? jsonEncode(body) : null;
+    print('[DEBUG] ApiClient.post - path: $path');
+    print('[DEBUG] ApiClient.post - body: $encodedBody');
+    final response = await http.post(
+      Uri.parse('$baseUrl$path'),
+      headers: _headers,
+      body: encodedBody,
+    );
+    print('[DEBUG] ApiClient.post - response: ${response.body}');
+    return _handleResponse(response);
+  }
+
+  Future<Map<String, dynamic>> put(String path, [Map<String, dynamic>? body]) async {
+    final encodedBody = body != null ? jsonEncode(body) : null;
+    print('[DEBUG] ApiClient.put - path: $path');
+    print('[DEBUG] ApiClient.put - body: $encodedBody');
+    final response = await http.put(
+      Uri.parse('$baseUrl$path'),
+      headers: _headers,
+      body: encodedBody,
+    );
+    print('[DEBUG] ApiClient.put - response: ${response.body}');
+    return _handleResponse(response);
+  }
+
+  Future<Map<String, dynamic>> delete(String path) async {
+    final response = await http.delete(
+      Uri.parse('$baseUrl$path'),
+      headers: _headers,
+    );
+    return _handleResponse(response);
+  }
+
+  // Auth endpoints
+  Future<Map<String, dynamic>> loginTenant(String tenantId, String password) async {
+    return post('/api/auth/login', {
+      'tenant_id': tenantId,
+      'password': password,
+    });
+  }
+
+  Future<Map<String, dynamic>> loginSuperAdmin(String password) async {
+    return post('/api/auth/login', {
+      'super_password': password,
+    });
+  }
+
+  Future<void> logout() async {
+    await post('/api/auth/logout');
+    _token = null;
+  }
+
+  Future<Map<String, dynamic>> getSession() async {
+    return get('/api/auth/session');
+  }
+
+  // Status
+  Future<Map<String, dynamic>> getStatus() async {
+    return get('/api/status');
+  }
+
+  // Tenants
+  Future<Map<String, dynamic>> listTenants() async {
+    return get('/api/tenants');
+  }
+
+  Future<Map<String, dynamic>> getTenant(String id) async {
+    return get('/api/tenants/$id');
+  }
+
+  Future<Map<String, dynamic>> createTenant(Map<String, dynamic> data) async {
+    return post('/api/tenants', data);
+  }
+
+  Future<Map<String, dynamic>> updateTenant(String id, Map<String, dynamic> data) async {
+    return put('/api/tenants/$id', data);
+  }
+
+  Future<Map<String, dynamic>> deleteTenant(String id) async {
+    return delete('/api/tenants/$id');
+  }
+
+  Future<Map<String, dynamic>> updateTenantPassword(String id, String password) async {
+    return put('/api/tenants/$id/password', {'password': password});
+  }
+
+  // Domains
+  Future<Map<String, dynamic>> listDomains() async {
+    return get('/api/domains');
+  }
+
+  Future<Map<String, dynamic>> getDomain(String domain) async {
+    return get('/api/domains/$domain');
+  }
+
+  Future<Map<String, dynamic>> createDomain(String domain, {String? tenantId}) async {
+    return post('/api/domains', {
+      'domain': domain,
+      if (tenantId != null) 'tenant_id': tenantId,
+    });
+  }
+
+  Future<Map<String, dynamic>> deleteDomain(String domain) async {
+    return delete('/api/domains/$domain');
+  }
+
+  Future<Map<String, dynamic>> initiateVerification(String domain) async {
+    return post('/api/domains/$domain/verify');
+  }
+
+  Future<Map<String, dynamic>> checkVerification(String domain) async {
+    return get('/api/domains/$domain/verify/status');
+  }
+
+  Future<Map<String, dynamic>> transferDomain(String domain, String newTenantId) async {
+    return post('/api/domains/$domain/transfer', {'tenant_id': newTenantId});
+  }
+
+  // Routes
+  Future<Map<String, dynamic>> listRoutes(String tenantId) async {
+    return get('/api/tenants/$tenantId/routes');
+  }
+
+  Future<Map<String, dynamic>> createRoute(String tenantId, Map<String, dynamic> data) async {
+    return post('/api/tenants/$tenantId/routes', data);
+  }
+
+  Future<Map<String, dynamic>> updateRoute(String tenantId, String routeId, Map<String, dynamic> data) async {
+    return put('/api/tenants/$tenantId/routes/$routeId', data);
+  }
+
+  Future<Map<String, dynamic>> deleteRoute(String tenantId, String routeId) async {
+    return delete('/api/tenants/$tenantId/routes/$routeId');
+  }
+
+  // Config
+  Future<Map<String, dynamic>> getConfig(String tenantId) async {
+    return get('/api/tenants/$tenantId/config');
+  }
+
+  Future<Map<String, dynamic>> updateConfig(String tenantId, Map<String, dynamic> config) async {
+    return put('/api/tenants/$tenantId/config', config);
+  }
+
+  // Quota
+  Future<Map<String, dynamic>> getQuota(String tenantId) async {
+    return get('/api/tenants/$tenantId/quota');
+  }
+
+  Future<Map<String, dynamic>> updateQuota(String tenantId, Map<String, dynamic> quota) async {
+    return put('/api/tenants/$tenantId/quota', quota);
+  }
+
+  // API Keys
+  Future<Map<String, dynamic>> listApiKeys(String tenantId) async {
+    return get('/api/tenants/$tenantId/apikeys');
+  }
+
+  Future<Map<String, dynamic>> createApiKey(String tenantId, {String? name}) async {
+    return post('/api/tenants/$tenantId/apikeys', {
+      if (name != null) 'name': name,
+    });
+  }
+
+  Future<Map<String, dynamic>> deleteApiKey(String tenantId, String keyId) async {
+    return delete('/api/tenants/$tenantId/apikeys/$keyId');
+  }
+
+  // Metrics
+  Future<Map<String, dynamic>> getMetricsSummary(String tenantId) async {
+    return get('/api/tenants/$tenantId/metrics/summary');
+  }
+
+  Future<Map<String, dynamic>> getMetricsTimeSeries(String tenantId, {String metric = 'requests', String period = '1h'}) async {
+    return get('/api/tenants/$tenantId/metrics/timeseries?metric=$metric&period=$period');
+  }
+
+  Future<Map<String, dynamic>> getRouteMetrics(String tenantId) async {
+    return get('/api/tenants/$tenantId/metrics/routes');
+  }
+
+  Future<Map<String, dynamic>> getRecentErrors(String tenantId) async {
+    return get('/api/tenants/$tenantId/metrics/errors');
+  }
+
+  // Raw Key Access (Super-Admin)
+  Future<Map<String, dynamic>> scanKeys({String pattern = '*'}) async {
+    return get('/api/raw/keys?pattern=${Uri.encodeQueryComponent(pattern)}');
+  }
+
+  Future<Map<String, dynamic>> getKey(String key) async {
+    return get('/api/raw/key/${Uri.encodeComponent(key)}');
+  }
+
+  Future<Map<String, dynamic>> setKey(String key, dynamic value, {String type = 'string'}) async {
+    return put('/api/raw/key/${Uri.encodeComponent(key)}', {
+      'value': value,
+      'type': type,
+    });
+  }
+
+  Future<Map<String, dynamic>> deleteKey(String key) async {
+    return delete('/api/raw/key/${Uri.encodeComponent(key)}');
+  }
+
+  Future<Map<String, dynamic>> executeCommand(String command) async {
+    return post('/api/raw/command', {'command': command});
+  }
+}
