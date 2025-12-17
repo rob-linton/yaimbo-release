@@ -392,3 +392,59 @@ class StatusCodeChart extends StatelessWidget {
     return value.toString();
   }
 }
+
+/// Pre-configured HTTP method distribution donut chart
+class MethodDistributionChart extends StatelessWidget {
+  final Map<String, int> methods;
+  final bool isLoading;
+
+  const MethodDistributionChart({
+    super.key,
+    required this.methods,
+    this.isLoading = false,
+  });
+
+  static const _methodColors = {
+    'GET': Color(0xFF3B82F6),     // Blue
+    'POST': Color(0xFF10B981),    // Green
+    'PUT': Color(0xFFF59E0B),     // Amber
+    'DELETE': Color(0xFFEF4444),  // Red
+    'PATCH': Color(0xFF8B5CF6),   // Purple
+    'OPTIONS': Color(0xFF6B7280), // Gray
+    'HEAD': Color(0xFF6366F1),    // Indigo
+  };
+
+  @override
+  Widget build(BuildContext context) {
+    final total = methods.values.fold(0, (sum, v) => sum + v);
+
+    // Filter out methods with 0 requests and sort by count
+    final sortedMethods = methods.entries
+        .where((e) => e.value > 0)
+        .toList()
+      ..sort((a, b) => b.value.compareTo(a.value));
+
+    return DonutChart(
+      title: 'HTTP Methods',
+      segments: sortedMethods.map((entry) {
+        return DonutSegment(
+          label: entry.key,
+          value: entry.value.toDouble(),
+          color: _methodColors[entry.key] ?? const Color(0xFF6B7280),
+        );
+      }).toList(),
+      centerValue: _formatNumber(total),
+      centerLabel: 'Requests',
+      isLoading: isLoading,
+    );
+  }
+
+  String _formatNumber(int value) {
+    if (value >= 1000000) {
+      return '${(value / 1000000).toStringAsFixed(1)}M';
+    } else if (value >= 1000) {
+      return '${(value / 1000).toStringAsFixed(1)}K';
+    }
+    return value.toString();
+  }
+}

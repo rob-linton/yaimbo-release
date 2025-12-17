@@ -244,6 +244,10 @@ class ApiClient {
     return get('/api/tenants/$tenantId/metrics/errors');
   }
 
+  Future<Map<String, dynamic>> deleteMetrics(String tenantId) async {
+    return delete('/api/tenants/$tenantId/metrics');
+  }
+
   // Raw Key Access (Super-Admin)
   Future<Map<String, dynamic>> scanKeys({String pattern = '*'}) async {
     return get('/api/raw/keys?pattern=${Uri.encodeQueryComponent(pattern)}');

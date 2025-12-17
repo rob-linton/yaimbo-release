@@ -13,6 +13,10 @@ class MetricsSummary {
   final int activeConnections;
   final int activeWebSockets;
   final Map<String, int> statusCodes;
+  final Map<String, int> methods;
+  final int bytesIn;
+  final int bytesOut;
+  final int proxyErrors;
   final int requestsDelta; // Change from previous period
   final double latencyDelta;
 
@@ -24,6 +28,10 @@ class MetricsSummary {
     this.activeConnections = 0,
     this.activeWebSockets = 0,
     this.statusCodes = const {},
+    this.methods = const {},
+    this.bytesIn = 0,
+    this.bytesOut = 0,
+    this.proxyErrors = 0,
     this.requestsDelta = 0,
     this.latencyDelta = 0.0,
   });
@@ -36,6 +44,13 @@ class MetricsSummary {
       });
     }
 
+    final methods = <String, int>{};
+    if (json['methods'] != null) {
+      (json['methods'] as Map<String, dynamic>).forEach((key, value) {
+        methods[key] = _toInt(value);
+      });
+    }
+
     return MetricsSummary(
       totalRequests: _toInt(json['total_requests']),
       totalErrors: _toInt(json['total_errors']),
@@ -44,6 +59,10 @@ class MetricsSummary {
       activeConnections: _toInt(json['active_connections']),
       activeWebSockets: _toInt(json['active_websockets']),
       statusCodes: statusCodes,
+      methods: methods,
+      bytesIn: _toInt(json['bytes_in']),
+      bytesOut: _toInt(json['bytes_out']),
+      proxyErrors: _toInt(json['proxy_errors']),
       requestsDelta: _toInt(json['requests_delta']),
       latencyDelta: _toDouble(json['latency_delta']),
     );
@@ -336,6 +355,19 @@ class MetricsNotifier extends StateNotifier<MetricsState> {
     }
   }
 
+  Future<int> resetMetrics() async {
+    try {
+      final result = await apiClient.deleteMetrics(tenantId);
+      final keysDeleted = result['keys_deleted'] as int? ?? 0;
+      // Reload metrics after reset
+      await loadAllMetrics();
+      return keysDeleted;
+    } catch (e) {
+      state = state.copyWith(error: 'Failed to reset metrics: $e');
+      return -1;
+    }
+  }
+
   void startAutoRefresh({Duration interval = const Duration(seconds: 30)}) {
     stopAutoRefresh();
     _refreshTimer = Timer.periodic(interval, (_) {
@@ -377,4 +409,15 @@ String formatDuration(double ms) {
     return '${(ms / 1000).toStringAsFixed(1)}s';
   }
   return '${ms.toStringAsFixed(0)}ms';
+}
+
+String formatBytes(int bytes) {
+  if (bytes >= 1024 * 1024 * 1024) {
+    return '${(bytes / (1024 * 1024 * 1024)).toStringAsFixed(1)} GB';
+  } else if (bytes >= 1024 * 1024) {
+    return '${(bytes / (1024 * 1024)).toStringAsFixed(1)} MB';
+  } else if (bytes >= 1024) {
+    return '${(bytes / 1024).toStringAsFixed(1)} KB';
+  }
+  return '$bytes B';
 }

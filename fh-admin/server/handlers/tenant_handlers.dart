@@ -70,6 +70,7 @@ class TenantHandlers {
       await redisService.set('fh:tenant:$tenantId:enabled', 'true');
       await redisService.set('fh:tenant:$tenantId:status', json['status'] ?? 'active');
       await redisService.set('fh:tenant:$tenantId:created_at', now.toString());
+      await redisService.set('fh:tenant:$tenantId:updated_at', now.toString());
 
       // Set password if provided
       if (json['password'] != null) {
@@ -176,6 +177,10 @@ class TenantHandlers {
         );
       }
 
+      // Update timestamp
+      final now = DateTime.now().millisecondsSinceEpoch ~/ 1000;
+      await redisService.set('fh:tenant:$id:updated_at', now.toString());
+
       return Response.ok(
         jsonEncode({'updated': true}),
         headers: {'content-type': 'application/json'},
@@ -236,6 +241,10 @@ class TenantHandlers {
 
       await authService.setTenantPassword(id, password);
 
+      // Update timestamp
+      final now = DateTime.now().millisecondsSinceEpoch ~/ 1000;
+      await redisService.set('fh:tenant:$id:updated_at', now.toString());
+
       return Response.ok(
         jsonEncode({'updated': true}),
         headers: {'content-type': 'application/json'},
@@ -261,6 +270,10 @@ class TenantHandlers {
 
       await redisService.set('fh:tenant:$id:status', status);
 
+      // Update timestamp
+      final now = DateTime.now().millisecondsSinceEpoch ~/ 1000;
+      await redisService.set('fh:tenant:$id:updated_at', now.toString());
+
       return Response.ok(
         jsonEncode({'updated': true}),
         headers: {'content-type': 'application/json'},
@@ -285,6 +298,10 @@ class TenantHandlers {
       }
 
       await redisService.set('fh:tenant:$id:enabled', enabled ? 'true' : 'false');
+
+      // Update timestamp
+      final now = DateTime.now().millisecondsSinceEpoch ~/ 1000;
+      await redisService.set('fh:tenant:$id:updated_at', now.toString());
 
       return Response.ok(
         jsonEncode({'updated': true}),

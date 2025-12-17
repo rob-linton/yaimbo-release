@@ -57,6 +57,7 @@ dev_dependencies:
   dart_jsonwebtoken: ^2.14.1
   args: ^2.6.0
   basic_utils: ^5.7.0
+  crypto: ^3.0.3
 
 flutter:
   uses-material-design: true

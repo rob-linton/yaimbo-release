@@ -1,5 +1,6 @@
 import 'dart:convert';
 
+import 'package:crypto/crypto.dart';
 import 'package:shelf/shelf.dart';
 import 'package:uuid/uuid.dart';
 
@@ -163,6 +164,13 @@ class ConfigHandlers {
     );
   }
 
+  /// Hash an API key using SHA-256
+  String _hashApiKey(String key) {
+    final bytes = utf8.encode(key);
+    final digest = sha256.convert(bytes);
+    return digest.toString();
+  }
+
   /// POST /api/tenants/<id>/apikeys - Create API key
   Future<Response> createApiKey(Request request, String id) async {
     final accessCheck = checkTenantAccess(request, id);
@@ -176,24 +184,28 @@ class ConfigHandlers {
       // Generate key ID and secret
       final keyId = 'key_${_uuid.v4().substring(0, 8)}';
       final keySecret = _uuid.v4().replaceAll('-', '');
+      final fullKey = 'fh_$keyId$keySecret';
+
+      // Hash the key for secure storage (never store plaintext)
+      final keyHash = _hashApiKey(fullKey);
 
       // Add to key ID set
       await redisService.sadd('fh:tenant:$id:apikeys', keyId);
 
-      // Store key info as hash
+      // Store key info as hash (include key_hash for lookup deletion)
       await redisService.hmset('fh:tenant:$id:apikey:$keyId', {
         'name': name,
         'created_at': (DateTime.now().millisecondsSinceEpoch ~/ 1000).toString(),
+        'key_hash': keyHash, // Store hash for deletion lookup
       });
 
-      // Store key lookup (for API authentication)
-      final fullKey = 'fh_$keyId$keySecret';
-      await redisService.set('fh:apikey:$fullKey', id);
+      // Store hashed key lookup (for API authentication)
+      await redisService.set('fh:apikey:$keyHash', id);
 
       return Response.ok(
         jsonEncode({
           'id': keyId,
-          'key': fullKey, // Only returned once at creation
+          'key': fullKey, // Only returned once at creation (plaintext)
           'name': name,
           'created': true,
         }),
@@ -214,12 +226,18 @@ class ConfigHandlers {
       return Response(404, body: jsonEncode({'error': 'API key not found'}));
     }
 
+    // Get the key hash before deleting (needed to remove lookup key)
+    final keyInfo = await redisService.hgetall('fh:tenant:$id:apikey:$kid');
+    final keyHash = keyInfo['key_hash'];
+
     // Remove from set and delete the key details hash
     await redisService.srem('fh:tenant:$id:apikeys', kid);
     await redisService.del('fh:tenant:$id:apikey:$kid');
 
-    // Note: We can't easily delete the lookup key without knowing the full key
-    // In production, you'd want to store a hash of the key for lookup deletion
+    // Delete the lookup key using the stored hash
+    if (keyHash != null) {
+      await redisService.del('fh:apikey:$keyHash');
+    }
 
     return Response.ok(
       jsonEncode({'deleted': true}),

@@ -86,6 +86,12 @@ class _MetricsDashboardScreenState
                   onPressed: _loadMetrics,
                   tooltip: 'Refresh',
                 ),
+                const SizedBox(width: 4),
+                IconButton(
+                  icon: Icon(Icons.delete_outline, color: AppTheme.error),
+                  onPressed: () => _showResetMetricsDialog(context, isDark),
+                  tooltip: 'Reset Metrics',
+                ),
               ],
             ],
           ),
@@ -299,7 +305,7 @@ class _MetricsDashboardScreenState
               ),
             ),
 
-          // Stat cards row - IntrinsicHeight ensures all cards have same height
+          // Stat cards row 1 - IntrinsicHeight ensures all cards have same height
           IntrinsicHeight(
             child: Row(
               crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -356,9 +362,45 @@ class _MetricsDashboardScreenState
               ],
             ),
           ),
+          const SizedBox(height: 16),
+
+          // Stat cards row 2 - Bytes in/out
+          IntrinsicHeight(
+            child: Row(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                Expanded(
+                  child: StatCard(
+                    title: 'Bytes In',
+                    value: formatBytes(summary?.bytesIn ?? 0),
+                    subtitle: 'Total ingress',
+                    icon: Icons.download,
+                    color: const Color(0xFF10B981), // Green
+                    isLoading: isLoading,
+                  ),
+                ),
+                const SizedBox(width: 16),
+                Expanded(
+                  child: StatCard(
+                    title: 'Bytes Out',
+                    value: formatBytes(summary?.bytesOut ?? 0),
+                    subtitle: 'Total egress',
+                    icon: Icons.upload,
+                    color: const Color(0xFF8B5CF6), // Purple
+                    isLoading: isLoading,
+                  ),
+                ),
+                const SizedBox(width: 16),
+                // Empty slots to maintain grid alignment
+                const Expanded(child: SizedBox()),
+                const SizedBox(width: 16),
+                const Expanded(child: SizedBox()),
+              ],
+            ),
+          ),
           const SizedBox(height: 24),
 
-          // Charts row - IntrinsicHeight ensures both charts have same height
+          // Charts row - IntrinsicHeight ensures all charts have same height
           IntrinsicHeight(
             child: Row(
               crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -383,6 +425,14 @@ class _MetricsDashboardScreenState
                     status3xx: summary?.status3xx ?? 0,
                     status4xx: summary?.status4xx ?? 0,
                     status5xx: summary?.status5xx ?? 0,
+                    isLoading: isLoading,
+                  ),
+                ),
+                const SizedBox(width: 16),
+                // Method distribution chart
+                Expanded(
+                  child: MethodDistributionChart(
+                    methods: summary?.methods ?? {},
                     isLoading: isLoading,
                   ),
                 ),
@@ -644,5 +694,57 @@ class _MetricsDashboardScreenState
     } else {
       return '${diff.inDays}d ago';
     }
+  }
+
+  void _showResetMetricsDialog(BuildContext context, bool isDark) {
+    showDialog(
+      context: context,
+      builder: (context) => AlertDialog(
+        title: Row(
+          children: [
+            Icon(Icons.warning_amber_rounded, color: AppTheme.warning),
+            const SizedBox(width: 12),
+            const Text('Reset Metrics'),
+          ],
+        ),
+        content: const Text(
+          'This will permanently delete all metrics data for this tenant. '
+          'This action cannot be undone.\n\n'
+          'Are you sure you want to continue?',
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.of(context).pop(),
+            child: const Text('Cancel'),
+          ),
+          FilledButton(
+            style: FilledButton.styleFrom(
+              backgroundColor: AppTheme.error,
+            ),
+            onPressed: () async {
+              final scaffoldMessenger = ScaffoldMessenger.of(context);
+              Navigator.of(context).pop();
+              if (_selectedTenantId != null) {
+                final notifier = ref.read(metricsProvider(_selectedTenantId!).notifier);
+                final keysDeleted = await notifier.resetMetrics();
+                if (mounted) {
+                  scaffoldMessenger.showSnackBar(
+                    SnackBar(
+                      content: Text(
+                        keysDeleted >= 0
+                            ? 'Metrics reset. $keysDeleted keys deleted.'
+                            : 'Failed to reset metrics.',
+                      ),
+                      backgroundColor: keysDeleted >= 0 ? AppTheme.success : AppTheme.error,
+                    ),
+                  );
+                }
+              }
+            },
+            child: const Text('Reset'),
+          ),
+        ],
+      ),
+    );
   }
 }

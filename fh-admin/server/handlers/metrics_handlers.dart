@@ -20,34 +20,45 @@ class MetricsHandlers {
     final accessCheck = checkTenantAccess(request, id);
     if (accessCheck != null) return accessCheck;
 
-    // Get current counters
-    final requests = await redisService.hgetall('fh:metrics:tenant:$id:requests');
-    final errors = await redisService.hgetall('fh:metrics:tenant:$id:errors');
-    final latency = await redisService.hgetall('fh:metrics:tenant:$id:latency');
-    final connections = await redisService.get('fh:metrics:tenant:$id:connections') ?? '0';
-    final websockets = await redisService.get('fh:metrics:tenant:$id:websockets') ?? '0';
+    // Get connection/websocket gauges (correct key paths matching fh-client)
+    final connections = await redisService.get('fh:tenant:$id:metrics:connections') ?? '0';
+    final websockets = await redisService.get('fh:tenant:$id:metrics:websockets') ?? '0';
 
-    // Calculate totals
+    // Get latency from two separate STRING keys
+    final latencySum = await redisService.get('fh:tenant:$id:metrics:latency:sum') ?? '0';
+    final latencyCountStr = await redisService.get('fh:tenant:$id:metrics:latency:count') ?? '0';
+    final totalLatency = int.tryParse(latencySum) ?? 0;
+    final latencyCount = int.tryParse(latencyCountStr) ?? 0;
+
+    // Get request counts by scanning per-route keys
+    final requestKeys = await redisService.scan('fh:tenant:$id:metrics:requests:*');
     int totalRequests = 0;
-    int totalErrors = 0;
-    int totalLatency = 0;
-    int latencyCount = 0;
+    for (final key in requestKeys) {
+      final count = await redisService.get(key) ?? '0';
+      totalRequests += int.tryParse(count) ?? 0;
+    }
 
-    requests.forEach((_, v) {
-      totalRequests += int.tryParse(v) ?? 0;
-    });
+    // Get full status code distribution (1xx, 2xx, 3xx, 4xx, 5xx)
+    final statusCodes = <String, int>{};
+    for (final bucket in ['1xx', '2xx', '3xx', '4xx', '5xx']) {
+      final count = await redisService.get('fh:tenant:$id:metrics:status:$bucket') ?? '0';
+      statusCodes[bucket] = int.tryParse(count) ?? 0;
+    }
+    final totalErrors = statusCodes['5xx'] ?? 0;
 
-    errors.forEach((_, v) {
-      totalErrors += int.tryParse(v) ?? 0;
-    });
+    // Get method distribution
+    final methods = <String, int>{};
+    for (final method in ['GET', 'POST', 'PUT', 'DELETE', 'PATCH', 'OPTIONS', 'HEAD']) {
+      final count = await redisService.get('fh:tenant:$id:metrics:method:$method') ?? '0';
+      methods[method] = int.tryParse(count) ?? 0;
+    }
 
-    latency.forEach((k, v) {
-      if (k.endsWith(':sum')) {
-        totalLatency += int.tryParse(v) ?? 0;
-      } else if (k.endsWith(':count')) {
-        latencyCount += int.tryParse(v) ?? 0;
-      }
-    });
+    // Get bytes in/out
+    final bytesIn = await redisService.get('fh:tenant:$id:metrics:bytes:in') ?? '0';
+    final bytesOut = await redisService.get('fh:tenant:$id:metrics:bytes:out') ?? '0';
+
+    // Get proxy errors (distinct from upstream 5xx)
+    final proxyErrors = await redisService.get('fh:tenant:$id:metrics:errors:proxy') ?? '0';
 
     final avgLatency = latencyCount > 0 ? totalLatency ~/ latencyCount : 0;
     final errorRate = totalRequests > 0 ? (totalErrors / totalRequests * 100) : 0.0;
@@ -60,12 +71,17 @@ class MetricsHandlers {
         'avg_latency_ms': avgLatency,
         'active_connections': int.tryParse(connections) ?? 0,
         'active_websockets': int.tryParse(websockets) ?? 0,
+        'status_codes': statusCodes,
+        'methods': methods,
+        'bytes_in': int.tryParse(bytesIn) ?? 0,
+        'bytes_out': int.tryParse(bytesOut) ?? 0,
+        'proxy_errors': int.tryParse(proxyErrors) ?? 0,
       }),
       headers: {'content-type': 'application/json'},
     );
   }
 
-  /// GET /api/tenants/<id>/metrics/timeseries - Get time-series data
+  /// GET /api/tenants/{id}/metrics/timeseries - Get time-series data
   Future<Response> getTimeSeries(Request request, String id) async {
     final accessCheck = checkTenantAccess(request, id);
     if (accessCheck != null) return accessCheck;
@@ -74,48 +90,73 @@ class MetricsHandlers {
     final metric = params['metric'] ?? 'requests';
     final period = params['period'] ?? '1h';
 
-    // Calculate time range
+    // Calculate time range and bucket type
     final now = DateTime.now();
+    final nowSecs = now.millisecondsSinceEpoch ~/ 1000;
     Duration duration;
+    String bucket;  // s = per-second, m = per-minute, h = per-hour
+    int bucketDivisor;  // Convert unix seconds to bucket timestamp
+
     switch (period) {
       case '1h':
         duration = const Duration(hours: 1);
+        bucket = 'm';  // per-minute for 1h view
+        bucketDivisor = 60;
         break;
       case '6h':
         duration = const Duration(hours: 6);
+        bucket = 'm';  // per-minute for 6h view
+        bucketDivisor = 60;
         break;
       case '24h':
         duration = const Duration(hours: 24);
+        bucket = 'h';  // per-hour for 24h view
+        bucketDivisor = 3600;
         break;
       case '7d':
         duration = const Duration(days: 7);
+        bucket = 'h';  // per-hour for 7d view
+        bucketDivisor = 3600;
         break;
       default:
         duration = const Duration(hours: 1);
+        bucket = 'm';
+        bucketDivisor = 60;
     }
 
     final startTime = now.subtract(duration).millisecondsSinceEpoch ~/ 1000;
-    final endTime = now.millisecondsSinceEpoch ~/ 1000;
+    final endTime = nowSecs;
 
-    // Get time-series data from sorted set
-    final key = 'fh:metrics:tenant:$id:ts:$metric';
-    final data = await redisService.zrangebyscore(
-      key,
-      startTime.toString(),
-      endTime.toString(),
-    );
+    // Map metric name to fh-client's key prefix (req = requests, err = errors)
+    final metricPrefix = metric == 'errors' ? 'err' : 'req';
 
-    // Parse data points
-    final points = data.map((entry) {
-      final parts = entry.split(':');
-      if (parts.length >= 2) {
-        return {
-          'timestamp': int.tryParse(parts[0]) ?? 0,
-          'value': int.tryParse(parts[1]) ?? 0,
-        };
+    // Scan for time-series keys (fh-client uses STRING keys with timestamp in name)
+    // Key pattern: fh:tenant:{id}:metrics:ts:{req|err}:{s|m|h}:{timestamp}
+    final pattern = 'fh:tenant:$id:metrics:ts:$metricPrefix:$bucket:*';
+    final keys = await redisService.scan(pattern);
+
+    // Extract timestamp from key name, filter by range, get values
+    final points = <Map<String, int>>[];
+    final startBucket = startTime ~/ bucketDivisor;
+    final endBucket = endTime ~/ bucketDivisor;
+
+    for (final key in keys) {
+      // Extract bucket timestamp from end of key
+      final parts = key.split(':');
+      final bucketTs = int.tryParse(parts.last) ?? 0;
+
+      // Filter to requested time range
+      if (bucketTs >= startBucket && bucketTs <= endBucket) {
+        final value = await redisService.get(key) ?? '0';
+        points.add({
+          'timestamp': bucketTs * bucketDivisor,  // Convert back to unix seconds
+          'value': int.tryParse(value) ?? 0,
+        });
       }
-      return null;
-    }).whereType<Map<String, int>>().toList();
+    }
+
+    // Sort by timestamp ascending
+    points.sort((a, b) => a['timestamp']!.compareTo(b['timestamp']!));
 
     return Response.ok(
       jsonEncode({
@@ -129,19 +170,24 @@ class MetricsHandlers {
     );
   }
 
-  /// GET /api/tenants/<id>/metrics/routes - Get per-route metrics
+  /// GET /api/tenants/{id}/metrics/routes - Get per-route metrics
   Future<Response> getRouteMetrics(Request request, String id) async {
     final accessCheck = checkTenantAccess(request, id);
     if (accessCheck != null) return accessCheck;
 
-    final requests = await redisService.hgetall('fh:metrics:tenant:$id:requests');
+    // Scan for per-route request keys (fh-client uses separate STRING key per route)
+    // Key pattern: fh:tenant:{id}:metrics:requests:{route_id}
+    final keys = await redisService.scan('fh:tenant:$id:metrics:requests:*');
 
-    // Group by route
+    // Extract route ID from key and get count
     final routes = <String, int>{};
-    requests.forEach((k, v) {
-      final count = int.tryParse(v) ?? 0;
-      routes[k] = (routes[k] ?? 0) + count;
-    });
+    for (final key in keys) {
+      // Extract route_id from end of key (after "requests:")
+      final parts = key.split(':');
+      final routeId = parts.last;
+      final count = await redisService.get(key) ?? '0';
+      routes[routeId] = int.tryParse(count) ?? 0;
+    }
 
     // Sort by count descending
     final sorted = routes.entries.toList()
@@ -155,12 +201,14 @@ class MetricsHandlers {
     );
   }
 
-  /// GET /api/tenants/<id>/metrics/errors - Get recent errors
+  /// GET /api/tenants/{id}/metrics/errors - Get recent errors
   Future<Response> getErrors(Request request, String id) async {
     final accessCheck = checkTenantAccess(request, id);
     if (accessCheck != null) return accessCheck;
 
-    final entries = await redisService.lrange('fh:metrics:tenant:$id:errors:log', 0, 49);
+    // fh-client stores recent errors in a LIST with key: fh:tenant:{id}:metrics:errors:recent
+    // It keeps max 10 entries (LTRIM 0 9 after each LPUSH)
+    final entries = await redisService.lrange('fh:tenant:$id:metrics:errors:recent', 0, 9);
     final errors = entries.map((e) {
       try {
         return jsonDecode(e);
@@ -175,13 +223,13 @@ class MetricsHandlers {
     );
   }
 
-  /// DELETE /api/tenants/<id>/metrics - Delete tenant metrics
+  /// DELETE /api/tenants/{id}/metrics - Delete tenant metrics
   Future<Response> deleteMetrics(Request request, String id) async {
     final accessCheck = checkTenantAccess(request, id);
     if (accessCheck != null) return accessCheck;
 
-    // Find all metric keys for this tenant
-    final keys = await redisService.scan('fh:metrics:tenant:$id:*');
+    // Find all metric keys for this tenant (correct path: fh:tenant:{id}:metrics:*)
+    final keys = await redisService.scan('fh:tenant:$id:metrics:*');
     if (keys.isNotEmpty) {
       await redisService.delMultiple(keys);
     }
@@ -197,22 +245,14 @@ class MetricsHandlers {
     final accessCheck = checkSuperAdmin(request);
     if (accessCheck != null) return accessCheck;
 
-    // Get global counters
-    final requests = await redisService.hgetall('fh:metrics:global:requests');
-    final errors = await redisService.hgetall('fh:metrics:global:errors');
-    final connections = await redisService.get('fh:metrics:global:connections') ?? '0';
-    final websockets = await redisService.get('fh:metrics:global:websockets') ?? '0';
+    // Get global counters (fh-client uses fh:metrics:total:* keys as STRING counters)
+    final requestsStr = await redisService.get('fh:metrics:total:requests') ?? '0';
+    final errorsStr = await redisService.get('fh:metrics:total:errors') ?? '0';
+    final connections = await redisService.get('fh:metrics:total:connections') ?? '0';
+    final websockets = await redisService.get('fh:metrics:total:websockets') ?? '0';
 
-    int totalRequests = 0;
-    int totalErrors = 0;
-
-    requests.forEach((_, v) {
-      totalRequests += int.tryParse(v) ?? 0;
-    });
-
-    errors.forEach((_, v) {
-      totalErrors += int.tryParse(v) ?? 0;
-    });
+    final totalRequests = int.tryParse(requestsStr) ?? 0;
+    final totalErrors = int.tryParse(errorsStr) ?? 0;
 
     // Get tenant count
     final tenants = await redisService.smembers('fh:tenants');
