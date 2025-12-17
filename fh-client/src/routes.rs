@@ -14,13 +14,6 @@ use crate::config::{Config, LoadBalancerConfig, UpstreamConfig};
 use crate::loadbalancer::LoadBalancer;
 use crate::state::SharedState;
 
-/// Source of routes
-#[derive(Debug, Clone, PartialEq)]
-pub enum RouteSource {
-    Redis,
-    ConfigFile,
-}
-
 /// Result of domain-first route lookup
 #[derive(Debug)]
 pub enum RouteResult {
@@ -301,8 +294,6 @@ fn default_enabled() -> bool {
 pub struct RouteTable {
     /// All routes sorted by priority (highest first)
     routes: Vec<Route>,
-    /// Source of the routes
-    pub source: RouteSource,
 }
 
 impl RouteTable {
@@ -339,31 +330,12 @@ impl RouteTable {
         // Sort by priority (highest first)
         routes.sort_by(|a, b| b.priority.cmp(&a.priority));
 
-        Self {
-            routes,
-            source: RouteSource::ConfigFile,
-        }
+        Self { routes }
     }
 
     /// Find a matching route for the given host and path
     pub fn find_route(&self, host: &str, path: &str) -> Option<&Route> {
         self.routes.iter().find(|route| route.matches(host, path))
-    }
-
-    /// Get the number of routes
-    pub fn len(&self) -> usize {
-        self.routes.len()
-    }
-
-    /// Check if there are no routes
-    #[allow(dead_code)]
-    pub fn is_empty(&self) -> bool {
-        self.routes.is_empty()
-    }
-
-    /// Iterate over routes
-    pub fn iter(&self) -> impl Iterator<Item = &Route> {
-        self.routes.iter()
     }
 
     /// Get all load balancers (for health checker registration)
@@ -384,8 +356,6 @@ pub struct DynamicRoutes {
     forced_tenant: Option<String>,
     /// Load balancer config for creating new load balancers
     lb_config: LoadBalancerConfig,
-    /// Config for rebuilding fallback routes
-    config: Config,
 }
 
 impl DynamicRoutes {
@@ -406,7 +376,6 @@ impl DynamicRoutes {
             tenant_cache: TenantCache::new(),
             forced_tenant,
             lb_config: config.loadbalancer.clone(),
-            config: config.clone(),
         }
     }
 
@@ -423,12 +392,6 @@ impl DynamicRoutes {
     /// Get the forced tenant ID (if any)
     pub fn forced_tenant_id(&self) -> Option<&str> {
         self.forced_tenant.as_deref()
-    }
-
-    /// Reset to fallback routes from config file
-    fn reset_to_fallback(&self) {
-        let fallback_routes = RouteTable::from_config(&self.config);
-        self.routes.store(Arc::new(fallback_routes));
     }
 
     /// Load domain registry from Redis
@@ -693,115 +656,6 @@ impl DynamicRoutes {
         info!("Cleared all tenant caches");
     }
 
-    /// Load routes from Redis for all tenants
-    pub async fn load_from_redis(&self, state: &SharedState) -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
-        let client = state.client();
-
-        // Get all tenant IDs
-        let tenant_ids: Vec<String> = client.smembers("fh:tenants").await?;
-
-        if tenant_ids.is_empty() {
-            info!("No tenants found in Redis, using config file routes");
-            self.reset_to_fallback();
-            return Ok(());
-        }
-
-        let mut all_routes: Vec<Route> = Vec::new();
-
-        for tenant_id in &tenant_ids {
-            // Check if tenant is enabled
-            let enabled: Option<String> = client
-                .get(format!("fh:tenant:{}:enabled", tenant_id))
-                .await?;
-
-            if enabled.as_deref() != Some("true") {
-                continue;
-            }
-
-            // Load per-tenant config overrides (if any)
-            let tenant_config: HashMap<String, String> = client
-                .hgetall(format!("fh:tenant:{}:config", tenant_id))
-                .await
-                .unwrap_or_default();
-
-            // Merge tenant config with base config (tenant values override base)
-            let effective_lb_config = self.lb_config.merge_from_redis(&tenant_config);
-
-            // Get routes for this tenant
-            let routes_hash: HashMap<String, String> = client
-                .hgetall(format!("fh:tenant:{}:routes", tenant_id))
-                .await?;
-
-            for (route_id, route_json) in routes_hash {
-                match serde_json::from_str::<RedisRouteData>(&route_json) {
-                    Ok(data) => {
-                        let upstreams = data.get_upstreams();
-                        if upstreams.is_empty() {
-                            warn!(
-                                "Route {} for tenant {} has no upstreams, skipping",
-                                route_id, tenant_id
-                            );
-                            continue;
-                        }
-
-                        let load_balancer = Arc::new(LoadBalancer::new(
-                            upstreams,
-                            &effective_lb_config,
-                            data.health_check_path.clone(),
-                            data.health_check_interval,
-                        ));
-
-                        all_routes.push(Route {
-                            id: route_id,
-                            tenant_id: tenant_id.clone(),
-                            host_pattern: HostPattern::parse(&data.host),
-                            path_prefix: data.path_prefix,
-                            load_balancer,
-                            priority: data.priority,
-                            enabled: data.enabled,
-                        });
-                    }
-                    Err(e) => {
-                        warn!(
-                            "Failed to parse route {} for tenant {}: {}",
-                            route_id, tenant_id, e
-                        );
-                    }
-                }
-            }
-        }
-
-        if all_routes.is_empty() {
-            info!("No routes found in Redis, using config file routes");
-            self.reset_to_fallback();
-            return Ok(());
-        }
-
-        // Sort by priority (highest first)
-        all_routes.sort_by(|a, b| b.priority.cmp(&a.priority));
-
-        info!(
-            "Loaded {} routes from Redis for {} tenants",
-            all_routes.len(),
-            tenant_ids.len()
-        );
-
-        self.routes.store(Arc::new(RouteTable {
-            routes: all_routes,
-            source: RouteSource::Redis,
-        }));
-
-        state.set_connected();
-        Ok(())
-    }
-
-    /// Load routes for a specific tenant from Redis
-    pub async fn reload_tenant(&self, state: &SharedState, _tenant_id: &str) -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
-        // For simplicity, reload all routes
-        // A more optimized version would only reload the specific tenant
-        self.load_from_redis(state).await
-    }
-
     /// Start the pub/sub subscription for route updates
     pub async fn start_subscription(
         self: Arc<Self>,
@@ -898,14 +752,10 @@ impl DynamicRoutes {
                         }
                     }
 
-                    // Legacy: reload tenant (invalidates cache, will be reloaded on next request)
+                    // Reload tenant (invalidates cache, will be lazy-loaded on next request)
                     "reload" => {
                         if let Some(tenant_id) = &msg.tenant_id {
                             self.invalidate_tenant(tenant_id);
-                            // Also reload into legacy route table for backward compatibility
-                            if let Err(e) = self.reload_tenant(state, tenant_id).await {
-                                error!("Failed to reload tenant {}: {}", tenant_id, e);
-                            }
                         }
                     }
 
@@ -915,12 +765,8 @@ impl DynamicRoutes {
                         if let Err(e) = self.load_domain_registry(state).await {
                             error!("Failed to reload domain registry: {}", e);
                         }
-                        // Clear tenant cache (will be lazy-loaded on next request)
+                        // Clear tenant cache (routes will be lazy-loaded on next request)
                         self.clear_tenant_cache();
-                        // Also reload legacy route table for backward compatibility
-                        if let Err(e) = self.load_from_redis(state).await {
-                            error!("Failed to reload all routes: {}", e);
-                        }
                     }
 
                     _ => {
@@ -944,11 +790,14 @@ impl DynamicRoutes {
                 tokio::time::sleep(Duration::from_secs(5)).await;
 
                 if !state.is_connected() {
-                    info!("Redis disconnected, attempting to reload routes...");
+                    info!("Redis disconnected, attempting to reconnect...");
 
-                    match self.load_from_redis(&state).await {
+                    // Reload domain registry only - routes will be lazy-loaded on next request
+                    match self.load_domain_registry(&state).await {
                         Ok(_) => {
-                            info!("Successfully reconnected and reloaded routes");
+                            info!("Successfully reconnected to Redis");
+                            // Clear tenant cache so routes are refreshed on next request
+                            self.clear_tenant_cache();
                             state.set_connected();
                             backoff = Duration::from_secs(1);
                         }

@@ -391,6 +391,7 @@ impl LoadBalancer {
     }
 
     /// Check if this load balancer has multiple upstreams
+    #[allow(dead_code)]
     pub fn is_load_balanced(&self) -> bool {
         self.upstreams.len() > 1
     }
@@ -401,6 +402,7 @@ impl LoadBalancer {
     }
 
     /// Get the number of upstreams
+    #[allow(dead_code)]
     pub fn len(&self) -> usize {
         self.upstreams.len()
     }

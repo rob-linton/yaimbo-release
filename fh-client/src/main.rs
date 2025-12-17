@@ -23,7 +23,7 @@ use tracing_subscriber::FmtSubscriber;
 
 use config::{new_shared_config, watch_config, Config, SharedConfig};
 use health::HealthChecker;
-use routes::{new_shared_routes, RouteResult, RouteSource, SharedRoutes};
+use routes::{new_shared_routes, RouteResult, SharedRoutes};
 use state::{new_shared_state, ErrorLogEntry, RedisState, RequestMetrics, SharedState};
 
 const CONFIG_FILE: &str = "fh-client.config";
@@ -93,16 +93,6 @@ async fn main() -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
                     }
                 }
 
-                // Load legacy routes (for backward compatibility during migration)
-                match shared_routes.load_from_redis(&state).await {
-                    Ok(_) => {
-                        // Routes loaded from Redis
-                    }
-                    Err(e) => {
-                        warn!("Failed to load routes from Redis: {}. Using config file routes.", e);
-                    }
-                }
-
                 // Start pub/sub subscription for route updates
                 shared_routes
                     .clone()
@@ -125,53 +115,16 @@ async fn main() -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
     };
 
     // Log route configuration
-    let current_routes = shared_routes.get_routes();
-    info!("Route configuration:");
-    info!("  Source: {:?}", current_routes.source);
-    info!("  Total routes: {}", current_routes.len());
+    info!("Route loading: lazy (per-tenant on first request)");
+    info!("  Fallback routes (from config): {}", config.routes.len());
 
-    if current_routes.source == RouteSource::Redis {
-        info!("  (Config file routes ignored - using Redis routes)");
-    } else {
-        info!("  (No Redis routes found - using config file routes)");
-    }
-
-    for route in current_routes.iter() {
-        let lb = &route.load_balancer;
-        if lb.is_load_balanced() {
-            info!(
-                "  Route {}: {} upstreams (load balanced)",
-                route.path_prefix,
-                lb.len()
-            );
-            for upstream in lb.upstreams() {
-                info!(
-                    "    - {} (weight: {}, status: {})",
-                    upstream.url,
-                    upstream.weight,
-                    upstream.status()
-                );
-            }
-            if lb.health_checks_enabled() {
-                info!(
-                    "    Health check: {} (interval: {:?})",
-                    lb.health_check_path.as_deref().unwrap_or("none"),
-                    lb.health_check_interval
-                );
-            }
-        } else {
-            let upstream_url = lb.upstreams().first().map(|u| u.url.as_str()).unwrap_or("none");
-            info!("  Route {}: {}", route.path_prefix, upstream_url);
-        }
-    }
-
-    // Start background health checker
-    let load_balancers = current_routes.load_balancers();
+    // Start background health checker for config file routes only
+    // (Tenant routes get health checks when lazy-loaded)
+    let config_routes = shared_routes.get_routes();
+    let load_balancers = config_routes.load_balancers();
     if load_balancers.iter().any(|lb| lb.health_checks_enabled()) {
-        info!("Starting background health checker...");
+        info!("Starting background health checker for config routes...");
         health_checker.clone().start_background_checks(load_balancers).await;
-    } else {
-        info!("No health checks configured - background health checker disabled");
     }
 
     // Parse listen address
