@@ -37,8 +37,13 @@ else
     INTERVAL=1
 fi
 
-# Hosts to test
-HOSTS=("test.local" "api.test.local")
+# Hosts to test (weighted)
+HOSTS=(
+    "test.local" "test.local" "test.local" "test.local"
+    "api.test.local" "api.test.local" "api.test.local"
+    "unknown.local"           # Non-existent domain -> 404
+    "bad-backend.test.local"  # Routes to dead backend -> 502/504
+)
 
 # Paths to test (weighted - more common paths appear multiple times)
 PATHS=(
@@ -51,7 +56,15 @@ PATHS=(
     "/api/v1/metrics"
     "/static/style.css"
     "/static/script.js"
-    "/unknown/path"  # Will return 404
+    "/unknown/path"           # 404 - path not found
+    "/error/400"              # 400 Bad Request
+    "/error/401"              # 401 Unauthorized
+    "/error/403"              # 403 Forbidden
+    "/error/404"              # 404 Not Found
+    "/error/500"              # 500 Internal Server Error
+    "/error/502"              # 502 Bad Gateway
+    "/error/503"              # 503 Service Unavailable
+    "/redirect"               # 301/302 Redirect
 )
 
 # Methods (weighted - mostly GET)

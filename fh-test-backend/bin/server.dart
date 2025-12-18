@@ -40,7 +40,13 @@ void main(List<String> args) async {
   // Info endpoint - detailed server information
   app.get('/info', _infoHandler);
 
-  // Echo endpoint - returns all request details
+  // Error simulation endpoints - return specific status codes
+  app.all('/error/<code>', _errorHandler);
+
+  // Redirect simulation - returns 301/302
+  app.get('/redirect', _redirectHandler);
+
+  // Echo endpoint - returns all request details (catch-all, must be last)
   app.all('/<path|.*>', _echoHandler);
 
   final handler = Pipeline()
@@ -76,6 +82,46 @@ Response _healthHandler(Request request) {
 
 Response _pingHandler(Request request) {
   return Response.ok('pong from $serverName\n');
+}
+
+Response _errorHandler(Request request, String code) {
+  final statusCode = int.tryParse(code) ?? 500;
+  final statusMessages = {
+    400: 'Bad Request',
+    401: 'Unauthorized',
+    403: 'Forbidden',
+    404: 'Not Found',
+    405: 'Method Not Allowed',
+    500: 'Internal Server Error',
+    502: 'Bad Gateway',
+    503: 'Service Unavailable',
+    504: 'Gateway Timeout',
+  };
+  final message = statusMessages[statusCode] ?? 'Error';
+
+  return Response(
+    statusCode,
+    body: jsonEncode({
+      'error': message,
+      'status': statusCode,
+      'server': serverName,
+      'timestamp': DateTime.now().toIso8601String(),
+    }),
+    headers: {'Content-Type': 'application/json'},
+  );
+}
+
+Response _redirectHandler(Request request) {
+  // Randomly choose between 301 and 302
+  final isPermanent = DateTime.now().millisecond % 2 == 0;
+  return Response(
+    isPermanent ? 301 : 302,
+    headers: {
+      'Location': '/health',
+      'Content-Type': 'text/plain',
+    },
+    body: 'Redirecting to /health',
+  );
 }
 
 Response _infoHandler(Request request) {

@@ -73,8 +73,8 @@ class FlowingTimeSeriesChart extends StatefulWidget {
 class _FlowingTimeSeriesChartState extends State<FlowingTimeSeriesChart>
     with SingleTickerProviderStateMixin {
   late Ticker _ticker;
-  double _fractionalSecond = 0.0; // Continuous 0.0-1.0, wraps smoothly - never reset
-  DateTime _lastTickTime = DateTime.now();
+  DateTime _lastDataTime = DateTime.now(); // When newest data point arrived
+  double _currentFractionalSecond = 0.0; // Cached elapsed time for painter
   List<double> _previousData = [];
   double _pulseAnimation = 0.0;
 
@@ -92,15 +92,14 @@ class _FlowingTimeSeriesChartState extends State<FlowingTimeSeriesChart>
   void didUpdateWidget(FlowingTimeSeriesChart oldWidget) {
     super.didUpdateWidget(oldWidget);
 
-    // When new data arrives, wrap the scroll offset
-    // This synchronizes the reset with the new point appearing
-    // Math: old point's age increases by 1, compensating for scroll wrap
-    // Example: scrollOffset 1.2 → 0.2, old point at W-1.2*pw stays at W-0.2*pw-1*pw = W-1.2*pw
+    // When new data arrives, reset the data arrival timestamp
+    // This ensures the new point starts at the right edge immediately
     if (widget.data.length != _previousData.length ||
         (widget.data.isNotEmpty &&
             _previousData.isNotEmpty &&
             widget.data.last != _previousData.last)) {
-      _fractionalSecond = _fractionalSecond % 1.0;  // Wrap here, synchronized with data!
+      _lastDataTime = DateTime.now();
+      _currentFractionalSecond = 0.0; // Sync cached value with new timestamp
       _previousData = List.from(widget.data);
     }
 
@@ -108,23 +107,23 @@ class _FlowingTimeSeriesChartState extends State<FlowingTimeSeriesChart>
     if (widget.isStale && _ticker.isActive) {
       _ticker.stop();
     } else if (!widget.isStale && !_ticker.isActive) {
+      _lastDataTime = DateTime.now();
+      _currentFractionalSecond = 0.0; // Sync cached value with new timestamp
       _ticker.start();
     }
   }
 
   void _onTick(Duration elapsed) {
     final now = DateTime.now();
-    final dt = now.difference(_lastTickTime).inMicroseconds / 1000000.0;
-    _lastTickTime = now;
 
     setState(() {
-      // Let scroll position grow continuously - NO modulo here!
-      // The wrap happens in didUpdateWidget() when new data arrives
-      final scrollSpeed = 1.0 / widget.scrollDuration.inMilliseconds * 1000;
-      _fractionalSecond += dt * scrollSpeed;
+      // Calculate fractional second as time since last data arrival
+      // This automatically "resets" when new data arrives (no timing mismatch)
+      final elapsedSecs = now.difference(_lastDataTime).inMicroseconds / 1000000.0;
+      _currentFractionalSecond = elapsedSecs;
 
-      // Pulse animation for the live indicator
-      _pulseAnimation = (_pulseAnimation + dt * 2.0) % (2.0 * math.pi);
+      // Pulse animation for the live indicator (~60fps)
+      _pulseAnimation = (_pulseAnimation + 0.016 * 2.0) % (2.0 * math.pi);
     });
   }
 
@@ -210,7 +209,7 @@ class _FlowingTimeSeriesChartState extends State<FlowingTimeSeriesChart>
                   painter: _FlowingChartPainter(
                     data: widget.data,
                     lineColor: widget.lineColor,
-                    fractionalSecond: _fractionalSecond,
+                    fractionalSecond: _currentFractionalSecond,
                     maxPoints: widget.maxPoints,
                     pulseAnimation: _pulseAnimation,
                     isStale: widget.isStale,
