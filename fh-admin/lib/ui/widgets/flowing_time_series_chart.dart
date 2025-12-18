@@ -47,6 +47,9 @@ class FlowingTimeSeriesChart extends StatefulWidget {
   /// Duration for one data point to scroll across the chart
   final Duration scrollDuration;
 
+  /// Maximum number of points to display (determines scroll density)
+  final int maxPoints;
+
   const FlowingTimeSeriesChart({
     super.key,
     required this.data,
@@ -60,6 +63,7 @@ class FlowingTimeSeriesChart extends StatefulWidget {
     this.showGrid = true,
     this.height = 200,
     this.scrollDuration = const Duration(seconds: 1),
+    this.maxPoints = 120,
   });
 
   @override
@@ -73,9 +77,6 @@ class _FlowingTimeSeriesChartState extends State<FlowingTimeSeriesChart>
   DateTime _lastTickTime = DateTime.now();
   List<double> _previousData = [];
   double _pulseAnimation = 0.0;
-
-  /// Maximum points to display (2 minutes of history at 1 point/second)
-  static const int maxPoints = 120;
 
   @override
   void initState() {
@@ -210,7 +211,7 @@ class _FlowingTimeSeriesChartState extends State<FlowingTimeSeriesChart>
                     data: widget.data,
                     lineColor: widget.lineColor,
                     fractionalSecond: _fractionalSecond,
-                    maxPoints: maxPoints,
+                    maxPoints: widget.maxPoints,
                     pulseAnimation: _pulseAnimation,
                     isStale: widget.isStale,
                     showGrid: widget.showGrid,
@@ -561,6 +562,7 @@ class _FlowingChartPainter extends CustomPainter {
     return oldDelegate.data != data ||
         oldDelegate.fractionalSecond != fractionalSecond ||
         oldDelegate.pulseAnimation != pulseAnimation ||
-        oldDelegate.isStale != isStale;
+        oldDelegate.isStale != isStale ||
+        oldDelegate.maxPoints != maxPoints;
   }
 }

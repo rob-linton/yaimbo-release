@@ -26,6 +26,23 @@ class _DashboardScreenState extends ConsumerState<DashboardScreen> {
   /// Track if we've initialized
   bool _initialized = false;
 
+  /// Selected timeframe for chart display (number of points)
+  int _displayPoints = 120; // Default 2 minutes
+
+  /// Timeframe options: (label, points)
+  static const _timeframeOptions = [
+    (label: '1m', points: 60),
+    (label: '2m', points: 120),
+    (label: '5m', points: 300),
+    (label: '15m', points: 900),
+  ];
+
+  /// Get the last N points from history, or all if less available
+  List<double> _sliceHistory(List<double> history) {
+    if (history.length <= _displayPoints) return history;
+    return history.sublist(history.length - _displayPoints);
+  }
+
   @override
   void initState() {
     super.initState();
@@ -114,7 +131,8 @@ class _DashboardScreenState extends ConsumerState<DashboardScreen> {
                       Expanded(
                         flex: 2,
                         child: FlowingTimeSeriesChart(
-                          data: metricsState.rpsHistory,
+                          data: _sliceHistory(metricsState.rpsHistory),
+                          maxPoints: _displayPoints,
                           lineColor: const Color(0xFF3B82F6), // Blue
                           isStale: metricsState.isStale,
                           title: 'Requests per Second',
@@ -131,7 +149,8 @@ class _DashboardScreenState extends ConsumerState<DashboardScreen> {
                       Expanded(
                         flex: 2,
                         child: FlowingTimeSeriesChart(
-                          data: metricsState.epsHistory,
+                          data: _sliceHistory(metricsState.epsHistory),
+                          maxPoints: _displayPoints,
                           lineColor: const Color(0xFFEF4444), // Red
                           isStale: metricsState.isStale,
                           title: 'Errors per Second',
@@ -246,9 +265,48 @@ class _DashboardScreenState extends ConsumerState<DashboardScreen> {
           ],
         ),
 
-        // Right side: Connection status
-        _buildConnectionStatus(metricsState.connectionState, metricsState.isStale),
+        // Right side: Timeframe selector + Connection status
+        Row(
+          children: [
+            _buildTimeframeSelector(),
+            const SizedBox(width: 16),
+            _buildConnectionStatus(metricsState.connectionState, metricsState.isStale),
+          ],
+        ),
       ],
+    );
+  }
+
+  Widget _buildTimeframeSelector() {
+    return Container(
+      decoration: BoxDecoration(
+        color: Colors.grey[850],
+        borderRadius: BorderRadius.circular(8),
+      ),
+      child: Row(
+        mainAxisSize: MainAxisSize.min,
+        children: _timeframeOptions.map((opt) {
+          final isSelected = _displayPoints == opt.points;
+          return GestureDetector(
+            onTap: () => setState(() => _displayPoints = opt.points),
+            child: Container(
+              padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
+              decoration: BoxDecoration(
+                color: isSelected ? Colors.blue.withAlpha(50) : Colors.transparent,
+                borderRadius: BorderRadius.circular(6),
+              ),
+              child: Text(
+                opt.label,
+                style: TextStyle(
+                  color: isSelected ? Colors.blue : Colors.grey[400],
+                  fontWeight: isSelected ? FontWeight.w600 : FontWeight.normal,
+                  fontSize: 13,
+                ),
+              ),
+            ),
+          );
+        }).toList(),
+      ),
     );
   }
 

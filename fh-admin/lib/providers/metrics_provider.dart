@@ -459,7 +459,7 @@ class RealTimeMetricsState {
     this.latestTick,
     this.isStale = true,
     this.lastTickTime,
-  }) : tickBuffer = tickBuffer ?? RingBuffer<MetricsTick>(120); // 2 minutes of history
+  }) : tickBuffer = tickBuffer ?? RingBuffer<MetricsTick>(900); // 15 minutes of history
 
   RealTimeMetricsState copyWith({
     MetricsConnectionState? connectionState,

@@ -32,6 +32,15 @@ class _WallMonitorScreenState extends ConsumerState<WallMonitorScreen> {
   bool _cursorVisible = true;
   Timer? _cursorTimer;
 
+  /// Wall monitor shows 2 minutes of history
+  static const _maxPoints = 120;
+
+  /// Slice history to match display points
+  List<double> _sliceHistory(List<double> history) {
+    if (history.length <= _maxPoints) return history;
+    return history.sublist(history.length - _maxPoints);
+  }
+
   @override
   void initState() {
     super.initState();
@@ -112,7 +121,8 @@ class _WallMonitorScreenState extends ConsumerState<WallMonitorScreen> {
                           Expanded(
                             flex: 2,
                             child: FlowingTimeSeriesChart(
-                              data: metricsState.rpsHistory,
+                              data: _sliceHistory(metricsState.rpsHistory),
+                              maxPoints: _maxPoints,
                               lineColor: const Color(0xFF3B82F6), // Blue
                               isStale: metricsState.isStale,
                               title: 'Requests per Second',
@@ -129,7 +139,8 @@ class _WallMonitorScreenState extends ConsumerState<WallMonitorScreen> {
                           Expanded(
                             flex: 2,
                             child: FlowingTimeSeriesChart(
-                              data: metricsState.epsHistory,
+                              data: _sliceHistory(metricsState.epsHistory),
+                              maxPoints: _maxPoints,
                               lineColor: const Color(0xFFEF4444), // Red
                               isStale: metricsState.isStale,
                               title: 'Errors per Second',
