@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:go_router/go_router.dart';
 
 import '../../../providers/auth_provider.dart';
 import '../../../providers/metrics_provider.dart';
@@ -80,6 +81,17 @@ class _MetricsDashboardScreenState
               ),
               if (_selectedTenantId != null) ...[
                 _buildPeriodSelector(isDark),
+                const SizedBox(width: 12),
+                FilledButton.icon(
+                  onPressed: () {
+                    context.push('/metrics/wall/$_selectedTenantId');
+                  },
+                  icon: const Icon(Icons.monitor, size: 18),
+                  label: const Text('Wall Monitor'),
+                  style: FilledButton.styleFrom(
+                    backgroundColor: isDark ? Colors.blue[700] : Colors.blue,
+                  ),
+                ),
                 const SizedBox(width: 12),
                 IconButton(
                   icon: const Icon(Icons.refresh),

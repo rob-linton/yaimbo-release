@@ -1,7 +1,10 @@
 import 'dart:async';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
+import '../models/metrics_tick.dart';
 import '../services/api_client.dart';
+import '../services/metrics_stream_service.dart';
+import '../utils/ring_buffer.dart';
 import 'auth_provider.dart';
 
 // Metrics summary data
@@ -244,6 +247,11 @@ class MetricsState {
   final String? error;
   final DateTime? lastUpdated;
 
+  // Real-time streaming state
+  final MetricsConnectionState connectionState;
+  final MetricsTick? latestTick;
+  final bool isStale;
+
   const MetricsState({
     this.summary,
     this.requestsTimeSeries = const [],
@@ -254,6 +262,10 @@ class MetricsState {
     this.isLoading = false,
     this.error,
     this.lastUpdated,
+    // Real-time defaults
+    this.connectionState = MetricsConnectionState.disconnected,
+    this.latestTick,
+    this.isStale = true,
   });
 
   MetricsState copyWith({
@@ -266,6 +278,10 @@ class MetricsState {
     bool? isLoading,
     String? error,
     DateTime? lastUpdated,
+    // Real-time fields
+    MetricsConnectionState? connectionState,
+    MetricsTick? latestTick,
+    bool? isStale,
   }) {
     return MetricsState(
       summary: summary ?? this.summary,
@@ -277,6 +293,9 @@ class MetricsState {
       isLoading: isLoading ?? this.isLoading,
       error: error,
       lastUpdated: lastUpdated ?? this.lastUpdated,
+      connectionState: connectionState ?? this.connectionState,
+      latestTick: latestTick ?? this.latestTick,
+      isStale: isStale ?? this.isStale,
     );
   }
 }
@@ -421,3 +440,156 @@ String formatBytes(int bytes) {
   }
   return '$bytes B';
 }
+
+// Real-time metrics state for WebSocket streaming
+class RealTimeMetricsState {
+  final MetricsConnectionState connectionState;
+  final RingBuffer<MetricsTick> tickBuffer;
+  final MetricsTick? latestTick;
+  final bool isStale;
+  final DateTime? lastTickTime;
+
+  RealTimeMetricsState({
+    this.connectionState = MetricsConnectionState.disconnected,
+    RingBuffer<MetricsTick>? tickBuffer,
+    this.latestTick,
+    this.isStale = true,
+    this.lastTickTime,
+  }) : tickBuffer = tickBuffer ?? RingBuffer<MetricsTick>(120); // 2 minutes of history
+
+  RealTimeMetricsState copyWith({
+    MetricsConnectionState? connectionState,
+    RingBuffer<MetricsTick>? tickBuffer,
+    MetricsTick? latestTick,
+    bool? isStale,
+    DateTime? lastTickTime,
+  }) {
+    return RealTimeMetricsState(
+      connectionState: connectionState ?? this.connectionState,
+      tickBuffer: tickBuffer ?? this.tickBuffer,
+      latestTick: latestTick ?? this.latestTick,
+      isStale: isStale ?? this.isStale,
+      lastTickTime: lastTickTime ?? this.lastTickTime,
+    );
+  }
+
+  // Convenience getters for chart data
+  List<double> get rpsHistory => tickBuffer.extractDoubles((t) => t.rps);
+  List<double> get epsHistory => tickBuffer.extractDoubles((t) => t.eps);
+  List<double> get latencyHistory => tickBuffer.extractDoubles((t) => t.avgLatencyMs);
+  List<double> get connectionsHistory => tickBuffer.extractDoubles((t) => t.connections.toDouble());
+  List<double> get websocketsHistory => tickBuffer.extractDoubles((t) => t.websockets.toDouble());
+}
+
+class RealTimeMetricsNotifier extends StateNotifier<RealTimeMetricsState> {
+  final String baseUrl;
+  final String token;
+  final String tenantId;
+
+  MetricsStreamService? _streamService;
+  StreamSubscription<MetricsTick>? _tickSubscription;
+  StreamSubscription<MetricsConnectionState>? _stateSubscription;
+  Timer? _staleCheckTimer;
+
+  RealTimeMetricsNotifier({
+    required this.baseUrl,
+    required this.token,
+    required this.tenantId,
+  }) : super(RealTimeMetricsState());
+
+  /// Connect to the WebSocket and start receiving real-time metrics
+  void connect() {
+    if (_streamService != null) {
+      return; // Already connected
+    }
+
+    _streamService = MetricsStreamService(
+      baseUrl: baseUrl,
+      token: token,
+    );
+
+    // Listen to connection state changes
+    _stateSubscription = _streamService!.connectionStateStream.listen((connState) {
+      state = state.copyWith(connectionState: connState);
+    });
+
+    // Connect and subscribe to metrics ticks
+    _tickSubscription = _streamService!.connect(tenantId).listen(_onTick);
+
+    // Start stale check timer
+    _startStaleCheckTimer();
+  }
+
+  void _onTick(MetricsTick tick) {
+    // Add tick to the ring buffer
+    state.tickBuffer.add(tick);
+
+    // Update state with latest tick
+    state = state.copyWith(
+      latestTick: tick,
+      isStale: false,
+      lastTickTime: DateTime.now(),
+    );
+  }
+
+  void _startStaleCheckTimer() {
+    _staleCheckTimer?.cancel();
+    _staleCheckTimer = Timer.periodic(const Duration(seconds: 1), (_) {
+      if (state.lastTickTime != null) {
+        final elapsed = DateTime.now().difference(state.lastTickTime!);
+        final shouldBeStale = elapsed > MetricsStreamService.staleThreshold;
+        if (shouldBeStale != state.isStale) {
+          state = state.copyWith(isStale: shouldBeStale);
+        }
+      }
+    });
+  }
+
+  /// Disconnect from the WebSocket
+  void disconnect() {
+    _tickSubscription?.cancel();
+    _tickSubscription = null;
+    _stateSubscription?.cancel();
+    _stateSubscription = null;
+    _staleCheckTimer?.cancel();
+    _staleCheckTimer = null;
+    _streamService?.disconnect();
+    _streamService = null;
+
+    state = state.copyWith(
+      connectionState: MetricsConnectionState.disconnected,
+    );
+  }
+
+  /// Manually trigger a reconnection attempt
+  void reconnect() {
+    _streamService?.reconnect();
+  }
+
+  @override
+  void dispose() {
+    disconnect();
+    super.dispose();
+  }
+}
+
+/// Provider for real-time metrics streaming
+///
+/// Usage:
+/// ```dart
+/// final realTimeMetrics = ref.watch(realTimeMetricsProvider(tenantId));
+/// final notifier = ref.read(realTimeMetricsProvider(tenantId).notifier);
+/// notifier.connect();
+/// ```
+final realTimeMetricsProvider = StateNotifierProvider.family<
+    RealTimeMetricsNotifier, RealTimeMetricsState, String>(
+  (ref, tenantId) {
+    final apiClient = ref.watch(apiClientProvider);
+
+    return RealTimeMetricsNotifier(
+      baseUrl: apiClient.baseUrl,
+      token: apiClient.token ?? '',
+      tenantId: tenantId,
+    );
+  },
+);

@@ -13,9 +13,11 @@ import 'handlers/route_handlers.dart';
 import 'handlers/config_handlers.dart';
 import 'handlers/metrics_handlers.dart';
 import 'handlers/raw_handlers.dart';
+import 'handlers/websocket_handlers.dart';
 import 'middleware/cors_middleware.dart';
 import 'middleware/auth_middleware.dart';
 import 'redis_service.dart';
+import 'services/metrics_stream_service.dart';
 
 class ServerConfig {
   final String redisUrl;
@@ -73,6 +75,17 @@ Future<void> startServer(ServerConfig config) async {
     authService: authService,
   );
 
+  // Create real-time metrics streaming service
+  final metricsStreamService = MetricsStreamService(
+    redisService: redisService,
+    authService: authService,
+  );
+
+  final websocketHandlers = WebSocketHandlers(
+    metricsStreamService: metricsStreamService,
+    authService: authService,
+  );
+
   // Build API router
   final apiRouter = Router();
 
@@ -88,6 +101,9 @@ Future<void> startServer(ServerConfig config) async {
       headers: {'content-type': 'application/json'},
     );
   });
+
+  // WebSocket route for real-time metrics (auth handled in WebSocket handler)
+  apiRouter.get('/api/ws/metrics', websocketHandlers.createHandler());
 
   // Protected routes - wrapped with auth middleware
   final protectedRouter = Router();
@@ -209,6 +225,7 @@ Future<void> startServer(ServerConfig config) async {
   // Handle shutdown
   ProcessSignal.sigint.watch().listen((_) async {
     print('\nShutting down...');
+    metricsStreamService.dispose();
     await redisService.close();
     await server.close();
     exit(0);

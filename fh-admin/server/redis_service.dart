@@ -46,6 +46,14 @@ class RedisService {
     return result as String?;
   }
 
+  /// Batch get multiple keys in a single round-trip (MGET)
+  Future<List<String?>> mget(List<String> keys) async {
+    if (keys.isEmpty) return [];
+    final result = await _send(['MGET', ...keys]);
+    if (result == null) return List.filled(keys.length, null);
+    return (result as List).map((e) => e as String?).toList();
+  }
+
   Future<void> set(String key, String value, {int? expireSeconds}) async {
     if (expireSeconds != null) {
       await _send(['SET', key, value, 'EX', expireSeconds]);

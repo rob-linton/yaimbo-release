@@ -1,0 +1,311 @@
+import 'dart:async';
+
+import '../redis_service.dart';
+import '../auth_service.dart';
+
+/// Real-time metrics tick sent to WebSocket clients
+class MetricsTick {
+  final int timestamp;
+  final double rps; // requests per second
+  final double eps; // errors per second
+  final int connections;
+  final int websockets;
+  final double avgLatencyMs;
+  final Map<String, int> statusCodes;
+  final int bytesIn;
+  final int bytesOut;
+
+  MetricsTick({
+    required this.timestamp,
+    required this.rps,
+    required this.eps,
+    required this.connections,
+    required this.websockets,
+    required this.avgLatencyMs,
+    required this.statusCodes,
+    required this.bytesIn,
+    required this.bytesOut,
+  });
+
+  Map<String, dynamic> toJson() => {
+        'type': 'tick',
+        'ts': timestamp,
+        'rps': rps,
+        'eps': eps,
+        'connections': connections,
+        'websockets': websockets,
+        'latency_ms': avgLatencyMs,
+        'status_codes': statusCodes,
+        'bytes_in': bytesIn,
+        'bytes_out': bytesOut,
+      };
+}
+
+/// Snapshot of previous metrics for delta calculation
+class _MetricsSnapshot {
+  final int totalRequests;
+  final int totalErrors;
+  final int latencySum;
+  final int latencyCount;
+  final Map<String, int> statusCodes;
+  final int bytesIn;
+  final int bytesOut;
+
+  _MetricsSnapshot({
+    required this.totalRequests,
+    required this.totalErrors,
+    required this.latencySum,
+    required this.latencyCount,
+    required this.statusCodes,
+    required this.bytesIn,
+    required this.bytesOut,
+  });
+}
+
+/// Manages real-time metrics streaming with per-tenant polling
+class MetricsStreamService {
+  final RedisService redisService;
+  final AuthService authService;
+
+  /// Per-tenant stream controllers for broadcasting
+  final Map<String, StreamController<MetricsTick>> _tenantControllers = {};
+
+  /// Per-tenant subscriber counts (reference counting)
+  final Map<String, int> _subscriberCounts = {};
+
+  /// Per-tenant polling timers
+  final Map<String, Timer> _pollTimers = {};
+
+  /// Per-tenant last snapshots for rate calculation
+  final Map<String, _MetricsSnapshot> _lastSnapshots = {};
+
+  /// Per-tenant last tick timestamp (to detect stale data)
+  final Map<String, int> _lastTickTimes = {};
+
+  MetricsStreamService({
+    required this.redisService,
+    required this.authService,
+  });
+
+  /// Subscribe to real-time metrics for a tenant
+  /// Returns a stream of MetricsTick events
+  Stream<MetricsTick> subscribe(String tenantId, AuthSession session) {
+    // Validate access
+    if (!session.isSuperAdmin && session.tenantId != tenantId) {
+      throw Exception('Access denied to tenant $tenantId');
+    }
+
+    // Create controller if needed
+    if (!_tenantControllers.containsKey(tenantId)) {
+      _tenantControllers[tenantId] = StreamController<MetricsTick>.broadcast(
+        onCancel: () => _onLastUnsubscribe(tenantId),
+      );
+    }
+
+    // Increment subscriber count
+    _subscriberCounts[tenantId] = (_subscriberCounts[tenantId] ?? 0) + 1;
+
+    // Start polling if this is the first subscriber
+    if (_subscriberCounts[tenantId] == 1) {
+      _startPolling(tenantId);
+    }
+
+    return _tenantControllers[tenantId]!.stream;
+  }
+
+  /// Called when a subscriber disconnects
+  void unsubscribe(String tenantId) {
+    final count = _subscriberCounts[tenantId] ?? 0;
+    if (count <= 1) {
+      _subscriberCounts.remove(tenantId);
+      _stopPolling(tenantId);
+    } else {
+      _subscriberCounts[tenantId] = count - 1;
+    }
+  }
+
+  void _onLastUnsubscribe(String tenantId) {
+    // Cleanup when no more listeners
+    if (_subscriberCounts[tenantId] == 0) {
+      _tenantControllers.remove(tenantId)?.close();
+      _lastSnapshots.remove(tenantId);
+      _lastTickTimes.remove(tenantId);
+    }
+  }
+
+  void _startPolling(String tenantId) {
+    // Cancel existing timer if any
+    _pollTimers[tenantId]?.cancel();
+
+    // Take initial snapshot for rate calculation
+    _fetchSnapshot(tenantId).then((snapshot) {
+      _lastSnapshots[tenantId] = snapshot;
+    });
+
+    // Start 1-second polling
+    _pollTimers[tenantId] = Timer.periodic(
+      const Duration(seconds: 1),
+      (_) => _pollTenant(tenantId),
+    );
+
+    print('[MetricsStream] Started polling for tenant: $tenantId');
+  }
+
+  void _stopPolling(String tenantId) {
+    _pollTimers[tenantId]?.cancel();
+    _pollTimers.remove(tenantId);
+    print('[MetricsStream] Stopped polling for tenant: $tenantId');
+  }
+
+  Future<void> _pollTenant(String tenantId) async {
+    try {
+      final controller = _tenantControllers[tenantId];
+      if (controller == null || controller.isClosed) {
+        _stopPolling(tenantId);
+        return;
+      }
+
+      final currentSnapshot = await _fetchSnapshot(tenantId);
+      final previousSnapshot = _lastSnapshots[tenantId];
+
+      // Calculate rates (delta per second)
+      double rps = 0;
+      double eps = 0;
+      double avgLatency = 0;
+
+      if (previousSnapshot != null) {
+        final requestDelta =
+            currentSnapshot.totalRequests - previousSnapshot.totalRequests;
+        final errorDelta =
+            currentSnapshot.totalErrors - previousSnapshot.totalErrors;
+        final latencyDelta =
+            currentSnapshot.latencySum - previousSnapshot.latencySum;
+        final latencyCountDelta =
+            currentSnapshot.latencyCount - previousSnapshot.latencyCount;
+
+        rps = requestDelta.toDouble();
+        eps = errorDelta.toDouble();
+
+        if (latencyCountDelta > 0) {
+          avgLatency = latencyDelta / latencyCountDelta;
+        }
+      }
+
+      // Fetch gauges (current values, not deltas)
+      final gauges = await _fetchGauges(tenantId);
+
+      final tick = MetricsTick(
+        timestamp: DateTime.now().millisecondsSinceEpoch ~/ 1000,
+        rps: rps,
+        eps: eps,
+        connections: gauges['connections'] ?? 0,
+        websockets: gauges['websockets'] ?? 0,
+        avgLatencyMs: avgLatency,
+        statusCodes: currentSnapshot.statusCodes,
+        bytesIn: currentSnapshot.bytesIn,
+        bytesOut: currentSnapshot.bytesOut,
+      );
+
+      // Update last snapshot
+      _lastSnapshots[tenantId] = currentSnapshot;
+      _lastTickTimes[tenantId] = tick.timestamp;
+
+      // Broadcast to all subscribers
+      controller.add(tick);
+    } catch (e) {
+      print('[MetricsStream] Error polling tenant $tenantId: $e');
+    }
+  }
+
+  /// Fetch cumulative counters using MGET for efficiency
+  Future<_MetricsSnapshot> _fetchSnapshot(String tenantId) async {
+    final prefix = 'fh:tenant:$tenantId:metrics';
+
+    // Build list of predictable keys
+    final keys = [
+      '$prefix:latency:sum',
+      '$prefix:latency:count',
+      '$prefix:errors:proxy',
+      '$prefix:status:1xx',
+      '$prefix:status:2xx',
+      '$prefix:status:3xx',
+      '$prefix:status:4xx',
+      '$prefix:status:5xx',
+      '$prefix:bytes:in',
+      '$prefix:bytes:out',
+    ];
+
+    final values = await redisService.mget(keys);
+
+    int parseOrZero(String? v) => int.tryParse(v ?? '') ?? 0;
+
+    // Calculate total requests from status codes
+    final status1xx = parseOrZero(values[3]);
+    final status2xx = parseOrZero(values[4]);
+    final status3xx = parseOrZero(values[5]);
+    final status4xx = parseOrZero(values[6]);
+    final status5xx = parseOrZero(values[7]);
+
+    final totalRequests = status1xx + status2xx + status3xx + status4xx + status5xx;
+    final totalErrors = status4xx + status5xx + parseOrZero(values[2]);
+
+    return _MetricsSnapshot(
+      totalRequests: totalRequests,
+      totalErrors: totalErrors,
+      latencySum: parseOrZero(values[0]),
+      latencyCount: parseOrZero(values[1]),
+      statusCodes: {
+        '1xx': status1xx,
+        '2xx': status2xx,
+        '3xx': status3xx,
+        '4xx': status4xx,
+        '5xx': status5xx,
+      },
+      bytesIn: parseOrZero(values[8]),
+      bytesOut: parseOrZero(values[9]),
+    );
+  }
+
+  /// Fetch current gauge values (connections, websockets)
+  Future<Map<String, int>> _fetchGauges(String tenantId) async {
+    final prefix = 'fh:tenant:$tenantId:metrics';
+
+    final keys = [
+      '$prefix:connections',
+      '$prefix:websockets',
+    ];
+
+    final values = await redisService.mget(keys);
+
+    int parseOrZero(String? v) => int.tryParse(v ?? '') ?? 0;
+
+    return {
+      'connections': parseOrZero(values[0]),
+      'websockets': parseOrZero(values[1]),
+    };
+  }
+
+  /// Get the last tick timestamp for a tenant (for stale detection)
+  int? getLastTickTime(String tenantId) => _lastTickTimes[tenantId];
+
+  /// Check if a tenant has active subscribers
+  bool hasSubscribers(String tenantId) =>
+      (_subscriberCounts[tenantId] ?? 0) > 0;
+
+  /// Cleanup all resources
+  void dispose() {
+    for (final timer in _pollTimers.values) {
+      timer.cancel();
+    }
+    _pollTimers.clear();
+
+    for (final controller in _tenantControllers.values) {
+      controller.close();
+    }
+    _tenantControllers.clear();
+
+    _subscriberCounts.clear();
+    _lastSnapshots.clear();
+    _lastTickTimes.clear();
+  }
+}
