@@ -17,6 +17,13 @@ use crate::health::{check_and_update_upstream, HealthChecker};
 use crate::loadbalancer::Upstream;
 use crate::routes::Route;
 
+/// Result of a proxy request including body size metrics
+pub struct ProxyResult {
+    pub response: Response<BoxBody<Bytes, hyper::Error>>,
+    pub bytes_in: u64,
+    pub bytes_out: Option<u64>, // None if Content-Length not present (chunked/streaming)
+}
+
 /// Type alias for HTTPS connector
 type HttpsConnector = hyper_rustls::HttpsConnector<HttpConnector>;
 
@@ -60,11 +67,11 @@ pub fn empty_response(status: StatusCode) -> Response<BoxBody<Bytes, hyper::Erro
 }
 
 /// Buffer an incoming request body with size limit
-/// Returns the buffered bytes, or an error response if the body is too large
+/// Returns the buffered bytes and size, or an error response if the body is too large
 pub async fn buffer_body(
     body: Incoming,
     max_size: usize,
-) -> Result<Bytes, Response<BoxBody<Bytes, hyper::Error>>> {
+) -> Result<(Bytes, u64), Response<BoxBody<Bytes, hyper::Error>>> {
     let collected = match body.collect().await {
         Ok(c) => c,
         Err(e) => {
@@ -94,7 +101,8 @@ pub async fn buffer_body(
         ));
     }
 
-    Ok(bytes)
+    let size = bytes.len() as u64;
+    Ok((bytes, size))
 }
 
 /// HTTPS-capable client type with Full<Bytes> body (for connection pooling with buffered bodies)
@@ -131,29 +139,34 @@ impl ProxyClient {
 
     /// Proxy a request using load balancing with retry
     /// Buffers the request body to enable retry on failover
+    /// Returns ProxyResult with response and body size metrics
     pub async fn proxy_request(
         &self,
         req: Request<Incoming>,
         route: &Route,
         max_body_size: usize,
         client_addr: SocketAddr,
-    ) -> Result<Response<BoxBody<Bytes, hyper::Error>>, Box<dyn std::error::Error + Send + Sync>>
+    ) -> Result<ProxyResult, Box<dyn std::error::Error + Send + Sync>>
     {
         let lb = &route.load_balancer;
 
         // Split request into parts and body
         let (parts, body) = req.into_parts();
 
-        // Buffer the body (enables retry on failover)
-        let body_bytes = match buffer_body(body, max_body_size).await {
-            Ok(bytes) => bytes,
-            Err(error_response) => return Ok(error_response),
+        // Buffer the body (enables retry on failover) and capture size for metrics
+        let (body_bytes, bytes_in) = match buffer_body(body, max_body_size).await {
+            Ok(result) => result,
+            Err(error_response) => return Ok(ProxyResult {
+                response: error_response,
+                bytes_in: 0,
+                bytes_out: Some(0), // Error responses have small known size
+            }),
         };
 
-        if !body_bytes.is_empty() {
+        if bytes_in > 0 {
             info!(
                 "Buffered request body: {} bytes for {} {}",
-                body_bytes.len(),
+                bytes_in,
                 parts.method,
                 parts.uri
             );
@@ -164,10 +177,11 @@ impl ProxyClient {
             Some(u) => u,
             None => {
                 error!("No upstreams available for route {}", route.path_prefix);
-                return Ok(error_response(
-                    StatusCode::BAD_GATEWAY,
-                    "No upstream servers available",
-                ));
+                return Ok(ProxyResult {
+                    response: error_response(StatusCode::BAD_GATEWAY, "No upstream servers available"),
+                    bytes_in,
+                    bytes_out: Some(0),
+                });
             }
         };
 
@@ -178,10 +192,10 @@ impl ProxyClient {
 
         // Try the request with the buffered body
         match self.do_proxy_request(&parts, &body_bytes, &upstream, client_addr).await {
-            Ok(response) => {
+            Ok((response, bytes_out)) => {
                 // Success - mark upstream healthy and return
                 upstream.mark_success();
-                Ok(response)
+                Ok(ProxyResult { response, bytes_in, bytes_out })
             }
             Err(e) => {
                 warn!(
@@ -218,10 +232,11 @@ impl ProxyClient {
                     Some(u) => u,
                     None => {
                         warn!("No other upstreams available for failover");
-                        return Ok(error_response(
-                            StatusCode::BAD_GATEWAY,
-                            "All upstream servers are unavailable",
-                        ));
+                        return Ok(ProxyResult {
+                            response: error_response(StatusCode::BAD_GATEWAY, "All upstream servers are unavailable"),
+                            bytes_in,
+                            bytes_out: Some(0),
+                        });
                     }
                 };
 
@@ -232,9 +247,9 @@ impl ProxyClient {
 
                 // Retry on the next upstream - body_bytes can be reused since it's cloneable
                 match self.do_proxy_request(&parts, &body_bytes, &next_upstream, client_addr).await {
-                    Ok(response) => {
+                    Ok((response, bytes_out)) => {
                         next_upstream.mark_success();
-                        Ok(response)
+                        Ok(ProxyResult { response, bytes_in, bytes_out })
                     }
                     Err(retry_err) => {
                         warn!(
@@ -243,10 +258,11 @@ impl ProxyClient {
                         );
                         next_upstream.mark_failure();
 
-                        Ok(error_response(
-                            StatusCode::BAD_GATEWAY,
-                            "All upstream servers failed",
-                        ))
+                        Ok(ProxyResult {
+                            response: error_response(StatusCode::BAD_GATEWAY, "All upstream servers failed"),
+                            bytes_in,
+                            bytes_out: Some(0),
+                        })
                     }
                 }
             }
@@ -254,13 +270,14 @@ impl ProxyClient {
     }
 
     /// Internal method to send a request to a specific upstream with buffered body
+    /// Returns the response and bytes_out (from Content-Length if available)
     async fn do_proxy_request(
         &self,
         parts: &http::request::Parts,
         body_bytes: &Bytes,
         upstream: &Arc<Upstream>,
         client_addr: SocketAddr,
-    ) -> Result<Response<BoxBody<Bytes, hyper::Error>>, Box<dyn std::error::Error + Send + Sync>>
+    ) -> Result<(Response<BoxBody<Bytes, hyper::Error>>, Option<u64>), Box<dyn std::error::Error + Send + Sync>>
     {
         // Parse upstream URL
         let upstream_uri: Uri = upstream.url.parse()?;
@@ -345,6 +362,13 @@ impl ProxyClient {
 
         // Build the response, removing hop-by-hop headers
         let (resp_parts, body) = response.into_parts();
+
+        // Extract Content-Length for bytes_out metric (None for chunked/streaming responses)
+        let bytes_out = resp_parts.headers
+            .get(hyper::header::CONTENT_LENGTH)
+            .and_then(|v| v.to_str().ok())
+            .and_then(|s| s.parse::<u64>().ok());
+
         let mut response_builder = Response::builder().status(resp_parts.status);
 
         for (key, value) in resp_parts.headers.iter() {
@@ -355,19 +379,20 @@ impl ProxyClient {
 
         let response = response_builder.body(body.map_err(|e| e).boxed())?;
 
-        Ok(response)
+        Ok((response, bytes_out))
     }
 }
 
 /// Proxy an HTTP request to an upstream server (simple version without LB)
 /// This is kept for backward compatibility but uses the first upstream from load balancer
+/// Returns ProxyResult with response and body size metrics
 pub async fn proxy_request(
     req: Request<Incoming>,
     route: &Route,
     health_checker: Arc<HealthChecker>,
     max_body_size: usize,
     client_addr: SocketAddr,
-) -> Result<Response<BoxBody<Bytes, hyper::Error>>, Box<dyn std::error::Error + Send + Sync>> {
+) -> Result<ProxyResult, Box<dyn std::error::Error + Send + Sync>> {
     let client = ProxyClient::new(health_checker);
     client.proxy_request(req, route, max_body_size, client_addr).await
 }

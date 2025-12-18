@@ -229,7 +229,8 @@ async fn handle_request(
     }
 
     // Check if this is a WebSocket upgrade request
-    let (response, is_error, error_msg, upstream_url) = if websocket::is_websocket_upgrade(&req) {
+    // Returns: (response, is_error, error_msg, upstream_url, bytes_in, bytes_out)
+    let (response, is_error, error_msg, upstream_url, bytes_in, bytes_out) = if websocket::is_websocket_upgrade(&req) {
         // For WebSocket, select a healthy upstream (prefers Healthy over Suspected, never Dead)
         let upstream = match route.load_balancer.select_for_websocket() {
             Some(u) => u,
@@ -274,14 +275,17 @@ async fn handle_request(
             }
         });
 
-        (proxy::empty_response(StatusCode::SWITCHING_PROTOCOLS), false, None, upstream_url_for_metrics)
+        // WebSocket: no body size metrics (connection is upgraded, not proxied)
+        (proxy::empty_response(StatusCode::SWITCHING_PROTOCOLS), false, None, upstream_url_for_metrics, 0u64, Some(0u64))
     } else {
         // Regular HTTP proxy with load balancing
         // Use per-tenant max_body_size from route's load balancer config
         let max_body_size = route.load_balancer.max_body_size;
 
         match proxy::proxy_request(req, &route, health_checker, max_body_size, remote_addr).await {
-            Ok(response) => (response, false, None, String::new()),
+            Ok(proxy::ProxyResult { response, bytes_in, bytes_out }) => {
+                (response, false, None, String::new(), bytes_in, bytes_out)
+            }
             Err(e) => {
                 let error_msg = e.to_string();
                 error!("Proxy error: {}", error_msg);
@@ -290,6 +294,8 @@ async fn handle_request(
                     true,
                     Some(error_msg),
                     String::new(), // Upstream URL not available without modifying proxy API
+                    0u64,          // bytes_in unknown on error before buffering
+                    Some(0u64),    // Error response is small
                 )
             }
         }
@@ -336,8 +342,8 @@ async fn handle_request(
             route_id,
             method,
             status_code,
-            bytes_in: 0,  // Request body already consumed by proxy
-            bytes_out: 0, // Response body streaming, size unknown here
+            bytes_in,
+            bytes_out: bytes_out.unwrap_or(0), // 0 if Content-Length not present (chunked)
             latency_ms,
             is_error,
             error_info,
