@@ -361,9 +361,9 @@ class _FlowingChartPainter extends CustomPainter {
     // Draw the line using Catmull-Rom splines
     _drawSplineLine(canvas, size, points);
 
-    // Draw the current point indicator (if not stale)
+    // Draw the current point indicator at right edge (if not stale)
     if (!isStale && points.isNotEmpty) {
-      _drawCurrentPointIndicator(canvas, points.last);
+      _drawCurrentPointIndicator(canvas, Offset(size.width, points.last.dy));
     }
 
     // Draw fade effect on left edge
@@ -440,7 +440,9 @@ class _FlowingChartPainter extends CustomPainter {
       }
     }
 
-    fillPath.lineTo(points.last.dx, size.height);
+    // Extend horizontally to right edge, then down to bottom-right
+    fillPath.lineTo(size.width, points.last.dy);
+    fillPath.lineTo(size.width, size.height);
     fillPath.close();
 
     final fillColor = isStale ? Colors.grey : lineColor;
@@ -484,6 +486,11 @@ class _FlowingChartPainter extends CustomPainter {
       );
 
       linePath.cubicTo(cp1.dx, cp1.dy, cp2.dx, cp2.dy, p2.dx, p2.dy);
+    }
+
+    // Extend line horizontally to right edge
+    if (points.last.dx < size.width) {
+      linePath.lineTo(size.width, points.last.dy);
     }
 
     final lineColorFinal = isStale ? Colors.grey : lineColor;
