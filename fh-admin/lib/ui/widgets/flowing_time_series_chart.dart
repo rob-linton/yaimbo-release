@@ -69,10 +69,13 @@ class FlowingTimeSeriesChart extends StatefulWidget {
 class _FlowingTimeSeriesChartState extends State<FlowingTimeSeriesChart>
     with SingleTickerProviderStateMixin {
   late Ticker _ticker;
-  double _scrollOffset = 0.0;
+  double _fractionalSecond = 0.0; // Continuous 0.0-1.0, wraps smoothly - never reset
   DateTime _lastTickTime = DateTime.now();
   List<double> _previousData = [];
   double _pulseAnimation = 0.0;
+
+  /// Maximum points to display (2 minutes of history at 1 point/second)
+  static const int maxPoints = 120;
 
   @override
   void initState() {
@@ -88,13 +91,15 @@ class _FlowingTimeSeriesChartState extends State<FlowingTimeSeriesChart>
   void didUpdateWidget(FlowingTimeSeriesChart oldWidget) {
     super.didUpdateWidget(oldWidget);
 
-    // Detect new data point added
-    if (widget.data.length > _previousData.length ||
+    // When new data arrives, wrap the scroll offset
+    // This synchronizes the reset with the new point appearing
+    // Math: old point's age increases by 1, compensating for scroll wrap
+    // Example: scrollOffset 1.2 → 0.2, old point at W-1.2*pw stays at W-0.2*pw-1*pw = W-1.2*pw
+    if (widget.data.length != _previousData.length ||
         (widget.data.isNotEmpty &&
             _previousData.isNotEmpty &&
             widget.data.last != _previousData.last)) {
-      // Reset scroll offset for new data
-      _scrollOffset = 0.0;
+      _fractionalSecond = _fractionalSecond % 1.0;  // Wrap here, synchronized with data!
       _previousData = List.from(widget.data);
     }
 
@@ -112,9 +117,10 @@ class _FlowingTimeSeriesChartState extends State<FlowingTimeSeriesChart>
     _lastTickTime = now;
 
     setState(() {
-      // Scroll offset increases over time, resets when new data arrives
+      // Let scroll position grow continuously - NO modulo here!
+      // The wrap happens in didUpdateWidget() when new data arrives
       final scrollSpeed = 1.0 / widget.scrollDuration.inMilliseconds * 1000;
-      _scrollOffset = (_scrollOffset + dt * scrollSpeed).clamp(0.0, 1.0);
+      _fractionalSecond += dt * scrollSpeed;
 
       // Pulse animation for the live indicator
       _pulseAnimation = (_pulseAnimation + dt * 2.0) % (2.0 * math.pi);
@@ -203,7 +209,8 @@ class _FlowingTimeSeriesChartState extends State<FlowingTimeSeriesChart>
                   painter: _FlowingChartPainter(
                     data: widget.data,
                     lineColor: widget.lineColor,
-                    scrollOffset: _scrollOffset,
+                    fractionalSecond: _fractionalSecond,
+                    maxPoints: maxPoints,
                     pulseAnimation: _pulseAnimation,
                     isStale: widget.isStale,
                     showGrid: widget.showGrid,
@@ -292,7 +299,8 @@ class _FlowingTimeSeriesChartState extends State<FlowingTimeSeriesChart>
 class _FlowingChartPainter extends CustomPainter {
   final List<double> data;
   final Color lineColor;
-  final double scrollOffset;
+  final double fractionalSecond;
+  final int maxPoints;
   final double pulseAnimation;
   final bool isStale;
   final bool showGrid;
@@ -303,7 +311,8 @@ class _FlowingChartPainter extends CustomPainter {
   _FlowingChartPainter({
     required this.data,
     required this.lineColor,
-    required this.scrollOffset,
+    required this.fractionalSecond,
+    required this.maxPoints,
     required this.pulseAnimation,
     required this.isStale,
     required this.showGrid,
@@ -331,14 +340,17 @@ class _FlowingChartPainter extends CustomPainter {
       _drawGrid(canvas, size, yMin, yMax);
     }
 
-    // Calculate points with scroll offset
+    // Calculate points using continuous time-based positioning
+    // Fixed spacing based on maxPoints ensures consistent velocity regardless of data.length
     final points = <Offset>[];
-    final pointWidth = size.width / (data.length - 1).clamp(1, double.infinity);
+    final pointWidth = size.width / maxPoints;
 
     for (var i = 0; i < data.length; i++) {
-      // Apply scroll offset - points move left over time
-      final x = (i / (data.length - 1).clamp(1, double.infinity)) * size.width -
-          scrollOffset * pointWidth;
+      // Position based on age from newest point
+      // Newest point (last in array) starts at right edge and moves left
+      // Each older point is one pointWidth further left
+      final age = data.length - 1 - i; // 0 for newest, higher for older
+      final x = size.width - fractionalSecond * pointWidth - age * pointWidth;
       final y = size.height - ((data[i] - yMin) / yRange) * size.height;
       points.add(Offset(x, y.clamp(0.0, size.height)));
     }
@@ -540,7 +552,7 @@ class _FlowingChartPainter extends CustomPainter {
   @override
   bool shouldRepaint(_FlowingChartPainter oldDelegate) {
     return oldDelegate.data != data ||
-        oldDelegate.scrollOffset != scrollOffset ||
+        oldDelegate.fractionalSecond != fractionalSecond ||
         oldDelegate.pulseAnimation != pulseAnimation ||
         oldDelegate.isStale != isStale;
   }
