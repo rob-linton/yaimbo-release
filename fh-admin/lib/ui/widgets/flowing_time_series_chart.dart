@@ -94,10 +94,13 @@ class _FlowingTimeSeriesChartState extends State<FlowingTimeSeriesChart>
 
     // When new data arrives, reset the data arrival timestamp
     // This ensures the new point starts at the right edge immediately
+    // Check BOTH first and last: when buffer is full and sliced, first changes
+    // (oldest dropped) even if last happens to have same value as before
     if (widget.data.length != _previousData.length ||
         (widget.data.isNotEmpty &&
             _previousData.isNotEmpty &&
-            widget.data.last != _previousData.last)) {
+            (widget.data.first != _previousData.first ||
+                widget.data.last != _previousData.last))) {
       _lastDataTime = DateTime.now();
       _currentFractionalSecond = 0.0; // Sync cached value with new timestamp
       _previousData = List.from(widget.data);

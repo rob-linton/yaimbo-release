@@ -31,7 +31,6 @@ class _DashboardScreenState extends ConsumerState<DashboardScreen> {
 
   /// Timeframe options: (label, points)
   static const _timeframeOptions = [
-    (label: '1m', points: 60),
     (label: '2m', points: 120),
     (label: '5m', points: 300),
     (label: '15m', points: 900),
