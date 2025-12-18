@@ -1,11 +1,16 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
-import 'package:go_router/go_router.dart';
 
+import '../../models/metrics_tick.dart';
 import '../../providers/auth_provider.dart';
 import '../../providers/metrics_provider.dart';
-import '../theme/app_theme.dart';
+import '../../providers/tenant_provider.dart';
+import '../widgets/flowing_time_series_chart.dart';
 
+/// Dashboard screen with embedded real-time metrics wall monitor.
+///
+/// - Tenant users: See metrics for their tenant
+/// - Super admin: See global metrics by default, with dropdown to select individual tenant
 class DashboardScreen extends ConsumerStatefulWidget {
   const DashboardScreen({super.key});
 
@@ -14,167 +19,339 @@ class DashboardScreen extends ConsumerStatefulWidget {
 }
 
 class _DashboardScreenState extends ConsumerState<DashboardScreen> {
+  /// Selected tenant ID for metrics display
+  /// null means global metrics (for super admin)
+  String? _selectedTenantId;
+
+  /// Track if we've initialized
+  bool _initialized = false;
+
   @override
   void initState() {
     super.initState();
     WidgetsBinding.instance.addPostFrameCallback((_) {
-      final authState = ref.read(authProvider);
-      // Load metrics for tenant admins
-      if (!authState.isSuperAdmin && authState.tenantId != null) {
-        ref.read(metricsProvider(authState.tenantId!).notifier).loadAllMetrics();
-      }
+      _initialize();
     });
+  }
+
+  void _initialize() {
+    if (_initialized) return;
+    _initialized = true;
+
+    final authState = ref.read(authProvider);
+
+    if (authState.isSuperAdmin) {
+      // Super admin: default to global metrics, load tenant list for dropdown
+      setState(() {
+        _selectedTenantId = null; // null = global
+      });
+      ref.read(tenantListProvider.notifier).loadTenants();
+    } else if (authState.tenantId != null) {
+      // Tenant user: use their tenant
+      setState(() {
+        _selectedTenantId = authState.tenantId;
+      });
+    }
+
+    // Connect to metrics stream
+    _connectToMetrics();
+  }
+
+  String get _effectiveTenantId =>
+      _selectedTenantId ?? globalMetricsTenantId;
+
+  void _connectToMetrics() {
+    ref.read(realTimeMetricsProvider(_effectiveTenantId).notifier).connect();
+  }
+
+  void _disconnectFromMetrics() {
+    ref.read(realTimeMetricsProvider(_effectiveTenantId).notifier).disconnect();
+  }
+
+  void _onTenantSelected(String? tenantId) {
+    if (tenantId == _selectedTenantId) return;
+
+    _disconnectFromMetrics();
+    setState(() {
+      _selectedTenantId = tenantId;
+    });
+    _connectToMetrics();
+  }
+
+  @override
+  void dispose() {
+    _disconnectFromMetrics();
+    super.dispose();
   }
 
   @override
   Widget build(BuildContext context) {
     final authState = ref.watch(authProvider);
-    final isDark = Theme.of(context).brightness == Brightness.dark;
+    final metricsState = ref.watch(realTimeMetricsProvider(_effectiveTenantId));
+    final latestTick = metricsState.latestTick;
 
-    // Get metrics if tenant admin
-    MetricsState? metricsState;
-    if (!authState.isSuperAdmin && authState.tenantId != null) {
-      metricsState = ref.watch(metricsProvider(authState.tenantId!));
-    }
+    return Theme(
+      // Force dark theme for wall monitor style
+      data: ThemeData.dark().copyWith(
+        scaffoldBackgroundColor: const Color(0xFF0D1117),
+      ),
+      child: Scaffold(
+        backgroundColor: const Color(0xFF0D1117),
+        body: SafeArea(
+          child: Padding(
+            padding: const EdgeInsets.all(24),
+            child: Column(
+              children: [
+                // Header with tenant selector (super admin) or tenant name
+                _buildHeader(authState, metricsState),
+                const SizedBox(height: 24),
 
-    return SingleChildScrollView(
-      padding: const EdgeInsets.all(24),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          // Welcome header
-          Text(
-            authState.isSuperAdmin
-                ? 'Welcome, Super Admin'
-                : 'Welcome back',
-            style: Theme.of(context).textTheme.displaySmall,
-          ),
-          const SizedBox(height: 8),
-          Text(
-            authState.isSuperAdmin
-                ? 'Manage all tenants, domains, and routes'
-                : 'Manage your tenant: ${authState.tenantId}',
-            style: Theme.of(context).textTheme.bodyLarge?.copyWith(
-                  color: isDark
-                      ? AppTheme.darkTextSecondary
-                      : AppTheme.lightTextSecondary,
-                ),
-          ),
-          const SizedBox(height: 32),
-
-          // Stat cards
-          Wrap(
-            spacing: 16,
-            runSpacing: 16,
-            children: [
-              _StatCard(
-                title: 'Total Requests',
-                value: _formatNumber(metricsState?.summary?.totalRequests ?? 0),
-                icon: Icons.sync_alt,
-                color: AppTheme.primary,
-                isLoading: metricsState?.isLoading ?? false,
-                showPlaceholder: authState.isSuperAdmin,
-              ),
-              _StatCard(
-                title: 'Active Connections',
-                value: _formatNumber(metricsState?.summary?.activeConnections ?? 0),
-                icon: Icons.cable,
-                color: AppTheme.success,
-                isLoading: metricsState?.isLoading ?? false,
-                showPlaceholder: authState.isSuperAdmin,
-              ),
-              _StatCard(
-                title: 'Error Rate',
-                value: metricsState?.summary != null
-                    ? '${metricsState!.summary!.errorRate.toStringAsFixed(1)}%'
-                    : '0%',
-                icon: Icons.error_outline,
-                color: AppTheme.warning,
-                isLoading: metricsState?.isLoading ?? false,
-                showPlaceholder: authState.isSuperAdmin,
-              ),
-              _StatCard(
-                title: 'Avg Latency',
-                value: metricsState?.summary != null
-                    ? '${metricsState!.summary!.avgLatencyMs.toStringAsFixed(0)}ms'
-                    : '0ms',
-                icon: Icons.speed,
-                color: AppTheme.info,
-                isLoading: metricsState?.isLoading ?? false,
-                showPlaceholder: authState.isSuperAdmin,
-              ),
-            ],
-          ),
-          const SizedBox(height: 32),
-
-          // Quick actions
-          Text(
-            'Quick Actions',
-            style: Theme.of(context).textTheme.titleLarge,
-          ),
-          const SizedBox(height: 16),
-          Wrap(
-            spacing: 12,
-            runSpacing: 12,
-            children: [
-              if (authState.isSuperAdmin)
-                OutlinedButton.icon(
-                  onPressed: () => context.go('/tenants/create'),
-                  icon: const Icon(Icons.add_business),
-                  label: const Text('Create Tenant'),
-                ),
-              OutlinedButton.icon(
-                onPressed: () => context.go('/domains'),
-                icon: const Icon(Icons.add_link),
-                label: const Text('Add Domain'),
-              ),
-              OutlinedButton.icon(
-                onPressed: () => context.go('/routes'),
-                icon: const Icon(Icons.route),
-                label: const Text('Create Route'),
-              ),
-              OutlinedButton.icon(
-                onPressed: () => context.go('/metrics'),
-                icon: const Icon(Icons.analytics),
-                label: const Text('View Metrics'),
-              ),
-            ],
-          ),
-          const SizedBox(height: 32),
-
-          // Getting started card
-          Card(
-            child: Padding(
-              padding: const EdgeInsets.all(24),
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  Row(
+                // Main content
+                Expanded(
+                  child: Column(
                     children: [
-                      Icon(
-                        Icons.info_outline,
-                        color: AppTheme.info,
+                      // RPS Chart
+                      Expanded(
+                        flex: 2,
+                        child: FlowingTimeSeriesChart(
+                          data: metricsState.rpsHistory,
+                          lineColor: const Color(0xFF3B82F6), // Blue
+                          isStale: metricsState.isStale,
+                          title: 'Requests per Second',
+                          currentValue: latestTick != null
+                              ? _formatNumber(latestTick.rps)
+                              : '--',
+                          unit: 'req/s',
+                          height: double.infinity,
+                        ),
                       ),
-                      const SizedBox(width: 8),
-                      Text(
-                        'Getting Started',
-                        style: Theme.of(context).textTheme.titleMedium,
+                      const SizedBox(height: 16),
+
+                      // EPS Chart
+                      Expanded(
+                        flex: 2,
+                        child: FlowingTimeSeriesChart(
+                          data: metricsState.epsHistory,
+                          lineColor: const Color(0xFFEF4444), // Red
+                          isStale: metricsState.isStale,
+                          title: 'Errors per Second',
+                          currentValue: latestTick != null
+                              ? _formatNumber(latestTick.eps)
+                              : '--',
+                          unit: 'err/s',
+                          height: double.infinity,
+                        ),
+                      ),
+                      const SizedBox(height: 16),
+
+                      // Bottom metrics row
+                      SizedBox(
+                        height: 140,
+                        child: Row(
+                          children: [
+                            Expanded(
+                              child: _buildMetricCard(
+                                label: 'Connections',
+                                value: latestTick?.connections.toDouble() ?? 0,
+                                icon: Icons.link,
+                                color: const Color(0xFF10B981), // Green
+                                isStale: metricsState.isStale,
+                              ),
+                            ),
+                            const SizedBox(width: 16),
+                            Expanded(
+                              child: _buildMetricCard(
+                                label: 'WebSockets',
+                                value: latestTick?.websockets.toDouble() ?? 0,
+                                icon: Icons.sync_alt,
+                                color: const Color(0xFF8B5CF6), // Purple
+                                isStale: metricsState.isStale,
+                              ),
+                            ),
+                            const SizedBox(width: 16),
+                            Expanded(
+                              child: _buildMetricCard(
+                                label: 'Avg Latency',
+                                value: latestTick?.avgLatencyMs ?? 0,
+                                unit: 'ms',
+                                icon: Icons.speed,
+                                color: const Color(0xFFF59E0B), // Amber
+                                isStale: metricsState.isStale,
+                              ),
+                            ),
+                            const SizedBox(width: 16),
+                            Expanded(
+                              child: _buildStatusCodesSummary(
+                                latestTick,
+                                metricsState.isStale,
+                              ),
+                            ),
+                          ],
+                        ),
                       ),
                     ],
                   ),
-                  const SizedBox(height: 16),
-                  Text(
-                    'This dashboard is connected to your Redis database. '
-                    'Use the sidebar to navigate between sections:\n\n'
-                    '${authState.isSuperAdmin ? '• Tenants - Manage tenant accounts\n' : ''}'
-                    '• Domains - Register and verify domains\n'
-                    '• Routes - Configure routing rules\n'
-                    '• Metrics - View traffic metrics and errors'
-                    '${authState.isSuperAdmin ? '\n• Raw Keys - Direct Redis access' : ''}',
-                    style: Theme.of(context).textTheme.bodyMedium,
-                  ),
+                ),
+              ],
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+
+  Widget _buildHeader(AuthState authState, RealTimeMetricsState metricsState) {
+    return Row(
+      mainAxisAlignment: MainAxisAlignment.spaceBetween,
+      children: [
+        // Left side: Tenant selector or tenant name
+        Row(
+          children: [
+            if (authState.isSuperAdmin) ...[
+              // Super admin: dropdown to select tenant
+              _buildTenantDropdown(),
+            ] else ...[
+              // Tenant user: show tenant name
+              Container(
+                padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
+                decoration: BoxDecoration(
+                  color: Colors.grey[850],
+                  borderRadius: BorderRadius.circular(8),
+                ),
+                child: Row(
+                  children: [
+                    const Icon(Icons.apartment, size: 16, color: Colors.grey),
+                    const SizedBox(width: 8),
+                    Text(
+                      authState.tenantId ?? 'Unknown',
+                      style: const TextStyle(
+                        color: Colors.white,
+                        fontWeight: FontWeight.w500,
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+            ],
+            const SizedBox(width: 16),
+            // Last update time
+            if (metricsState.lastTickTime != null)
+              Text(
+                'Last update: ${_formatTime(metricsState.lastTickTime!)}',
+                style: TextStyle(
+                  color: metricsState.isStale ? Colors.amber : Colors.grey,
+                  fontSize: 12,
+                ),
+              ),
+          ],
+        ),
+
+        // Right side: Connection status
+        _buildConnectionStatus(metricsState.connectionState, metricsState.isStale),
+      ],
+    );
+  }
+
+  Widget _buildTenantDropdown() {
+    final tenantListState = ref.watch(tenantListProvider);
+    final tenantIds = tenantListState.tenantIds;
+
+    return Container(
+      padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 4),
+      decoration: BoxDecoration(
+        color: Colors.grey[850],
+        borderRadius: BorderRadius.circular(8),
+      ),
+      child: DropdownButtonHideUnderline(
+        child: DropdownButton<String?>(
+          value: _selectedTenantId,
+          dropdownColor: Colors.grey[850],
+          icon: const Icon(Icons.arrow_drop_down, color: Colors.grey),
+          style: const TextStyle(
+            color: Colors.white,
+            fontWeight: FontWeight.w500,
+          ),
+          items: [
+            // Global option (default)
+            const DropdownMenuItem<String?>(
+              value: null,
+              child: Row(
+                children: [
+                  Icon(Icons.public, size: 16, color: Colors.blue),
+                  SizedBox(width: 8),
+                  Text('All Tenants (Global)'),
                 ],
               ),
+            ),
+            // Individual tenants
+            ...tenantIds.map((tenantId) => DropdownMenuItem<String?>(
+                  value: tenantId,
+                  child: Row(
+                    children: [
+                      const Icon(Icons.apartment, size: 16, color: Colors.grey),
+                      const SizedBox(width: 8),
+                      Text(tenantId),
+                    ],
+                  ),
+                )),
+          ],
+          onChanged: _onTenantSelected,
+        ),
+      ),
+    );
+  }
+
+  Widget _buildConnectionStatus(MetricsConnectionState state, bool isStale) {
+    Color color;
+    String label;
+    IconData icon;
+    bool showPulse = false;
+
+    switch (state) {
+      case MetricsConnectionState.connected:
+        color = isStale ? Colors.amber : Colors.green;
+        label = isStale ? 'Stale' : 'Live';
+        icon = isStale ? Icons.warning_amber : Icons.circle;
+        showPulse = !isStale;
+        break;
+      case MetricsConnectionState.connecting:
+        color = Colors.amber;
+        label = 'Connecting...';
+        icon = Icons.sync;
+        break;
+      case MetricsConnectionState.reconnecting:
+        color = Colors.amber;
+        label = 'Reconnecting...';
+        icon = Icons.sync;
+        break;
+      case MetricsConnectionState.disconnected:
+        color = Colors.red;
+        label = 'Offline';
+        icon = Icons.cloud_off;
+        break;
+    }
+
+    return Container(
+      padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
+      decoration: BoxDecoration(
+        color: color.withAlpha(30),
+        borderRadius: BorderRadius.circular(8),
+        border: Border.all(color: color.withAlpha(100)),
+      ),
+      child: Row(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          if (showPulse)
+            _PulsingDot(color: color)
+          else
+            Icon(icon, size: 12, color: color),
+          const SizedBox(width: 8),
+          Text(
+            label,
+            style: TextStyle(
+              color: color,
+              fontWeight: FontWeight.w500,
+              fontSize: 13,
             ),
           ),
         ],
@@ -182,95 +359,250 @@ class _DashboardScreenState extends ConsumerState<DashboardScreen> {
     );
   }
 
-  String _formatNumber(int value) {
-    if (value >= 1000000) {
-      return '${(value / 1000000).toStringAsFixed(1)}M';
-    } else if (value >= 1000) {
-      return '${(value / 1000).toStringAsFixed(1)}K';
-    }
-    return value.toString();
-  }
-}
+  Widget _buildMetricCard({
+    required String label,
+    required double value,
+    String? unit,
+    required IconData icon,
+    required Color color,
+    required bool isStale,
+  }) {
+    final displayColor = isStale ? Colors.grey : color;
 
-class _StatCard extends StatelessWidget {
-  final String title;
-  final String value;
-  final IconData icon;
-  final Color color;
-  final bool isLoading;
-  final bool showPlaceholder;
-
-  const _StatCard({
-    required this.title,
-    required this.value,
-    required this.icon,
-    required this.color,
-    this.isLoading = false,
-    this.showPlaceholder = false,
-  });
-
-  @override
-  Widget build(BuildContext context) {
-    return SizedBox(
-      width: 200,
-      child: Card(
-        child: Padding(
-          padding: const EdgeInsets.all(16),
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.start,
+    return Container(
+      padding: const EdgeInsets.all(16),
+      decoration: BoxDecoration(
+        color: Colors.grey[900],
+        borderRadius: BorderRadius.circular(12),
+        border: Border.all(color: Colors.grey[800]!),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        mainAxisAlignment: MainAxisAlignment.center,
+        children: [
+          Row(
             children: [
-              Row(
-                children: [
-                  Container(
-                    padding: const EdgeInsets.all(8),
-                    decoration: BoxDecoration(
-                      color: color.withAlpha(25),
-                      borderRadius: BorderRadius.circular(8),
-                    ),
-                    child: Icon(
-                      icon,
-                      color: color,
-                      size: 20,
-                    ),
-                  ),
-                  const Spacer(),
-                  if (isLoading)
-                    SizedBox(
-                      width: 16,
-                      height: 16,
-                      child: CircularProgressIndicator(
-                        strokeWidth: 2,
-                        color: color,
-                      ),
-                    ),
-                ],
-              ),
-              const SizedBox(height: 12),
+              Icon(icon, size: 16, color: displayColor),
+              const SizedBox(width: 8),
               Text(
-                showPlaceholder ? '—' : value,
-                style: Theme.of(context).textTheme.headlineMedium?.copyWith(
-                      fontWeight: FontWeight.bold,
-                    ),
+                label,
+                style: TextStyle(
+                  color: Colors.grey[400],
+                  fontSize: 12,
+                ),
               ),
-              const SizedBox(height: 4),
+            ],
+          ),
+          const SizedBox(height: 12),
+          Row(
+            crossAxisAlignment: CrossAxisAlignment.baseline,
+            textBaseline: TextBaseline.alphabetic,
+            children: [
               Text(
-                title,
-                style: Theme.of(context).textTheme.bodySmall,
+                _formatNumber(value),
+                style: TextStyle(
+                  color: displayColor,
+                  fontSize: 28,
+                  fontWeight: FontWeight.bold,
+                ),
               ),
-              if (showPlaceholder) ...[
-                const SizedBox(height: 4),
+              if (unit != null) ...[
+                const SizedBox(width: 4),
                 Text(
-                  'Select a tenant',
-                  style: Theme.of(context).textTheme.bodySmall?.copyWith(
-                        color: AppTheme.info,
-                        fontSize: 10,
-                      ),
+                  unit,
+                  style: TextStyle(
+                    color: Colors.grey[500],
+                    fontSize: 14,
+                  ),
                 ),
               ],
             ],
           ),
-        ),
+        ],
       ),
+    );
+  }
+
+  Widget _buildStatusCodesSummary(MetricsTick? tick, bool isStale) {
+    final codes = tick?.statusCodes ?? {};
+
+    int get2xx() => codes.entries
+        .where((e) => e.key.startsWith('2'))
+        .fold(0, (sum, e) => sum + e.value);
+    int get4xx() => codes.entries
+        .where((e) => e.key.startsWith('4'))
+        .fold(0, (sum, e) => sum + e.value);
+    int get5xx() => codes.entries
+        .where((e) => e.key.startsWith('5'))
+        .fold(0, (sum, e) => sum + e.value);
+
+    return Container(
+      padding: const EdgeInsets.all(16),
+      decoration: BoxDecoration(
+        color: Colors.grey[900],
+        borderRadius: BorderRadius.circular(12),
+        border: Border.all(color: Colors.grey[800]!),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        mainAxisAlignment: MainAxisAlignment.center,
+        children: [
+          Row(
+            children: [
+              Icon(
+                Icons.http,
+                size: 16,
+                color: isStale ? Colors.grey : Colors.blue,
+              ),
+              const SizedBox(width: 8),
+              Text(
+                'Status Codes',
+                style: TextStyle(
+                  color: Colors.grey[400],
+                  fontSize: 12,
+                ),
+              ),
+            ],
+          ),
+          const SizedBox(height: 12),
+          Row(
+            mainAxisAlignment: MainAxisAlignment.spaceAround,
+            children: [
+              _buildStatusBadge(
+                '2xx',
+                get2xx(),
+                isStale ? Colors.grey : Colors.green,
+              ),
+              _buildStatusBadge(
+                '4xx',
+                get4xx(),
+                isStale ? Colors.grey : Colors.amber,
+              ),
+              _buildStatusBadge(
+                '5xx',
+                get5xx(),
+                isStale ? Colors.grey : Colors.red,
+              ),
+            ],
+          ),
+        ],
+      ),
+    );
+  }
+
+  Widget _buildStatusBadge(String label, int count, Color color) {
+    return Column(
+      children: [
+        Text(
+          _formatNumber(count.toDouble()),
+          style: TextStyle(
+            color: color,
+            fontSize: 18,
+            fontWeight: FontWeight.bold,
+          ),
+        ),
+        Text(
+          label,
+          style: TextStyle(
+            color: Colors.grey[500],
+            fontSize: 11,
+          ),
+        ),
+      ],
+    );
+  }
+
+  String _formatNumber(double value) {
+    if (value >= 1000000) {
+      return '${(value / 1000000).toStringAsFixed(1)}M';
+    } else if (value >= 1000) {
+      return '${(value / 1000).toStringAsFixed(1)}K';
+    } else if (value == value.truncateToDouble()) {
+      return value.toInt().toString();
+    }
+    return value.toStringAsFixed(1);
+  }
+
+  String _formatTime(DateTime time) {
+    final now = DateTime.now();
+    final diff = now.difference(time);
+
+    if (diff.inSeconds < 5) {
+      return 'just now';
+    } else if (diff.inSeconds < 60) {
+      return '${diff.inSeconds}s ago';
+    } else if (diff.inMinutes < 60) {
+      return '${diff.inMinutes}m ago';
+    } else {
+      return '${diff.inHours}h ago';
+    }
+  }
+}
+
+/// Pulsing dot animation for live indicator
+class _PulsingDot extends StatefulWidget {
+  final Color color;
+
+  const _PulsingDot({required this.color});
+
+  @override
+  State<_PulsingDot> createState() => _PulsingDotState();
+}
+
+class _PulsingDotState extends State<_PulsingDot>
+    with SingleTickerProviderStateMixin {
+  late AnimationController _controller;
+
+  @override
+  void initState() {
+    super.initState();
+    _controller = AnimationController(
+      duration: const Duration(milliseconds: 1500),
+      vsync: this,
+    )..repeat();
+  }
+
+  @override
+  void dispose() {
+    _controller.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return AnimatedBuilder(
+      animation: _controller,
+      builder: (context, child) {
+        final scale = 1.0 + 0.3 * _controller.value;
+        final opacity = 1.0 - _controller.value * 0.5;
+
+        return Stack(
+          alignment: Alignment.center,
+          children: [
+            // Pulse ring
+            Transform.scale(
+              scale: scale,
+              child: Container(
+                width: 12,
+                height: 12,
+                decoration: BoxDecoration(
+                  shape: BoxShape.circle,
+                  color: widget.color.withAlpha((opacity * 100).round()),
+                ),
+              ),
+            ),
+            // Center dot
+            Container(
+              width: 8,
+              height: 8,
+              decoration: BoxDecoration(
+                shape: BoxShape.circle,
+                color: widget.color,
+              ),
+            ),
+          ],
+        );
+      },
     );
   }
 }

@@ -7,6 +7,10 @@ import '../services/metrics_stream_service.dart';
 import '../utils/ring_buffer.dart';
 import 'auth_provider.dart';
 
+/// Special tenant ID for global metrics (aggregated across all tenants)
+/// Only accessible to super admins
+const globalMetricsTenantId = '__global__';
+
 // Metrics summary data
 class MetricsSummary {
   final int totalRequests;

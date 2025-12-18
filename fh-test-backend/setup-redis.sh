@@ -13,8 +13,8 @@ set -e
 TENANT_ID="test"
 TIMESTAMP=$(date +%s)
 
-# bcrypt hash for password "changeme" (cost 12)
-PASSWORD_HASH='$2b$12$LQv3c1yqBWVHxkd0LHAkCOYz6TtxMQJqhN8/X4.M2EQNQMQQ6QQu'
+# bcrypt hash for password "changeme" (cost 10)
+PASSWORD_HASH='$2b$10$dMrbmNNtRNA08KjnaNEUhuYlxNkAYF9iEWTxPMbXT8kKt9m0VbfXm'
 
 # Check for --clean flag
 if [ "$1" == "--clean" ]; then

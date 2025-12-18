@@ -87,11 +87,18 @@ class MetricsStreamService {
     required this.authService,
   });
 
+  /// Special tenant ID for global metrics (aggregated across all tenants)
+  static const globalTenantId = '__global__';
+
   /// Subscribe to real-time metrics for a tenant
   /// Returns a stream of MetricsTick events
   Stream<MetricsTick> subscribe(String tenantId, AuthSession session) {
-    // Validate access
-    if (!session.isSuperAdmin && session.tenantId != tenantId) {
+    // Validate access - global metrics require super admin
+    if (tenantId == globalTenantId) {
+      if (!session.isSuperAdmin) {
+        throw Exception('Access denied: global metrics require super admin');
+      }
+    } else if (!session.isSuperAdmin && session.tenantId != tenantId) {
       throw Exception('Access denied to tenant $tenantId');
     }
 
@@ -138,7 +145,8 @@ class MetricsStreamService {
     _pollTimers[tenantId]?.cancel();
 
     // Take initial snapshot for rate calculation
-    _fetchSnapshot(tenantId).then((snapshot) {
+    final isGlobal = tenantId == globalTenantId;
+    (isGlobal ? _fetchGlobalSnapshot() : _fetchSnapshot(tenantId)).then((snapshot) {
       _lastSnapshots[tenantId] = snapshot;
     });
 
@@ -165,7 +173,10 @@ class MetricsStreamService {
         return;
       }
 
-      final currentSnapshot = await _fetchSnapshot(tenantId);
+      final isGlobal = tenantId == globalTenantId;
+      final currentSnapshot = isGlobal
+          ? await _fetchGlobalSnapshot()
+          : await _fetchSnapshot(tenantId);
       final previousSnapshot = _lastSnapshots[tenantId];
 
       // Calculate rates (delta per second)
@@ -192,7 +203,9 @@ class MetricsStreamService {
       }
 
       // Fetch gauges (current values, not deltas)
-      final gauges = await _fetchGauges(tenantId);
+      final gauges = isGlobal
+          ? await _fetchGlobalGauges()
+          : await _fetchGauges(tenantId);
 
       final tick = MetricsTick(
         timestamp: DateTime.now().millisecondsSinceEpoch ~/ 1000,
@@ -279,6 +292,57 @@ class MetricsStreamService {
 
     int parseOrZero(String? v) => int.tryParse(v ?? '') ?? 0;
 
+    return {
+      'connections': parseOrZero(values[0]),
+      'websockets': parseOrZero(values[1]),
+    };
+  }
+
+  /// Fetch cumulative counters for global metrics (aggregated across all tenants)
+  Future<_MetricsSnapshot> _fetchGlobalSnapshot() async {
+    final keys = [
+      'fh:metrics:total:status:1xx',
+      'fh:metrics:total:status:2xx',
+      'fh:metrics:total:status:3xx',
+      'fh:metrics:total:status:4xx',
+      'fh:metrics:total:status:5xx',
+      'fh:metrics:total:bytes:in',
+      'fh:metrics:total:bytes:out',
+    ];
+
+    final values = await redisService.mget(keys);
+    int parseOrZero(String? v) => int.tryParse(v ?? '') ?? 0;
+
+    final status1xx = parseOrZero(values[0]);
+    final status2xx = parseOrZero(values[1]);
+    final status3xx = parseOrZero(values[2]);
+    final status4xx = parseOrZero(values[3]);
+    final status5xx = parseOrZero(values[4]);
+
+    return _MetricsSnapshot(
+      totalRequests: status1xx + status2xx + status3xx + status4xx + status5xx,
+      totalErrors: status4xx + status5xx,
+      latencySum: 0, // Global latency not tracked by fh-client yet
+      latencyCount: 0,
+      statusCodes: {
+        '1xx': status1xx,
+        '2xx': status2xx,
+        '3xx': status3xx,
+        '4xx': status4xx,
+        '5xx': status5xx,
+      },
+      bytesIn: parseOrZero(values[5]),
+      bytesOut: parseOrZero(values[6]),
+    );
+  }
+
+  /// Fetch global gauge values (connections, websockets)
+  Future<Map<String, int>> _fetchGlobalGauges() async {
+    final values = await redisService.mget([
+      'fh:metrics:total:connections',
+      'fh:metrics:total:websockets',
+    ]);
+    int parseOrZero(String? v) => int.tryParse(v ?? '') ?? 0;
     return {
       'connections': parseOrZero(values[0]),
       'websockets': parseOrZero(values[1]),
