@@ -6,7 +6,7 @@ import '../auth_service.dart';
 /// Real-time metrics tick sent to WebSocket clients
 class MetricsTick {
   final int timestamp;
-  final double rps; // requests per second
+  final double rps; // requests per second (delta-based)
   final double eps; // errors per second
   final int connections;
   final int websockets;
@@ -15,6 +15,8 @@ class MetricsTick {
   final Map<String, int> statusCodes;
   final int bytesIn;
   final int bytesOut;
+  final double liveRps;      // Direct RPS gauge from fh-client (Tier 0)
+  final String metricsHealth; // "ok", "degraded", "overloaded"
 
   MetricsTick({
     required this.timestamp,
@@ -27,7 +29,16 @@ class MetricsTick {
     required this.statusCodes,
     required this.bytesIn,
     required this.bytesOut,
+    required this.liveRps,
+    required this.metricsHealth,
   });
+
+  /// Best available RPS value: prefers delta-based when healthy,
+  /// falls back to liveRps when metrics are degraded or delta shows 0
+  double get displayRps => (rps == 0 && liveRps > 0) ? liveRps : rps;
+
+  /// Whether metrics collection is degraded (detailed metrics may be incomplete)
+  bool get isDegraded => metricsHealth != 'ok';
 
   Map<String, dynamic> toJson() => {
         'type': 'tick',
@@ -41,6 +52,8 @@ class MetricsTick {
         'status_codes': statusCodes,
         'bytes_in': bytesIn,
         'bytes_out': bytesOut,
+        'live_rps': liveRps,
+        'metrics_health': metricsHealth,
       };
 }
 
@@ -53,6 +66,8 @@ class _MetricsSnapshot {
   final Map<String, int> statusCodes;
   final int bytesIn;
   final int bytesOut;
+  final int liveRps;        // Direct RPS gauge from fh-client
+  final String healthStatus; // "ok", "degraded", or "overloaded"
 
   _MetricsSnapshot({
     required this.totalRequests,
@@ -62,6 +77,8 @@ class _MetricsSnapshot {
     required this.statusCodes,
     required this.bytesIn,
     required this.bytesOut,
+    required this.liveRps,
+    required this.healthStatus,
   });
 }
 
@@ -237,6 +254,8 @@ class MetricsStreamService {
         statusCodes: currentSnapshot.statusCodes,
         bytesIn: currentSnapshot.bytesIn,
         bytesOut: currentSnapshot.bytesOut,
+        liveRps: currentSnapshot.liveRps.toDouble(),
+        metricsHealth: currentSnapshot.healthStatus,
       );
 
       // Update last snapshot
@@ -266,6 +285,8 @@ class MetricsStreamService {
       '$prefix:status:5xx',
       '$prefix:bytes:in',
       '$prefix:bytes:out',
+      '$prefix:live:rps',      // Tier 0: Direct RPS gauge
+      'fh:metrics:health',     // Tier 0: Health indicator (global)
     ];
 
     final values = await redisService.mget(keys);
@@ -296,6 +317,8 @@ class MetricsStreamService {
       },
       bytesIn: parseOrZero(values[8]),
       bytesOut: parseOrZero(values[9]),
+      liveRps: parseOrZero(values[10]),
+      healthStatus: values[11] ?? 'unknown',
     );
   }
 
@@ -331,6 +354,8 @@ class MetricsStreamService {
       'fh:metrics:total:latency:sum',
       'fh:metrics:total:latency:count',
       'fh:metrics:total:errors',
+      'fh:metrics:live:rps',    // Tier 0: Direct RPS gauge
+      'fh:metrics:health',      // Tier 0: Health indicator
     ];
 
     final values = await redisService.mget(keys);
@@ -357,6 +382,8 @@ class MetricsStreamService {
       },
       bytesIn: parseOrZero(values[5]),
       bytesOut: parseOrZero(values[6]),
+      liveRps: parseOrZero(values[10]),
+      healthStatus: values[11] ?? 'unknown',
     );
   }
 

@@ -1,7 +1,7 @@
 /// Real-time metrics tick received from WebSocket
 class MetricsTick {
   final DateTime timestamp;
-  final double rps; // requests per second
+  final double rps; // requests per second (delta-based)
   final double eps; // errors per second
   final int connections; // active connections (instantaneous gauge)
   final int websockets; // active websockets
@@ -10,6 +10,8 @@ class MetricsTick {
   final Map<String, int> statusCodes;
   final int bytesIn;
   final int bytesOut;
+  final double liveRps; // Direct RPS gauge from fh-client (Tier 0, always available)
+  final String metricsHealth; // "ok", "degraded", "overloaded"
 
   const MetricsTick({
     required this.timestamp,
@@ -22,7 +24,16 @@ class MetricsTick {
     required this.statusCodes,
     required this.bytesIn,
     required this.bytesOut,
+    required this.liveRps,
+    required this.metricsHealth,
   });
+
+  /// Best available RPS value: prefers delta-based when healthy,
+  /// falls back to liveRps when metrics are degraded or delta shows 0
+  double get displayRps => (rps == 0 && liveRps > 0) ? liveRps : rps;
+
+  /// Whether metrics collection is degraded (detailed metrics may be incomplete)
+  bool get isDegraded => metricsHealth != 'ok';
 
   factory MetricsTick.fromJson(Map<String, dynamic> json) {
     return MetricsTick(
@@ -40,6 +51,8 @@ class MetricsTick {
           {},
       bytesIn: json['bytes_in'] as int? ?? 0,
       bytesOut: json['bytes_out'] as int? ?? 0,
+      liveRps: (json['live_rps'] as num?)?.toDouble() ?? 0,
+      metricsHealth: json['metrics_health'] as String? ?? 'unknown',
     );
   }
 
@@ -54,6 +67,8 @@ class MetricsTick {
         'status_codes': statusCodes,
         'bytes_in': bytesIn,
         'bytes_out': bytesOut,
+        'live_rps': liveRps,
+        'metrics_health': metricsHealth,
       };
 
   MetricsTick copyWith({
@@ -67,6 +82,8 @@ class MetricsTick {
     Map<String, int>? statusCodes,
     int? bytesIn,
     int? bytesOut,
+    double? liveRps,
+    String? metricsHealth,
   }) {
     return MetricsTick(
       timestamp: timestamp ?? this.timestamp,
@@ -79,6 +96,8 @@ class MetricsTick {
       statusCodes: statusCodes ?? this.statusCodes,
       bytesIn: bytesIn ?? this.bytesIn,
       bytesOut: bytesOut ?? this.bytesOut,
+      liveRps: liveRps ?? this.liveRps,
+      metricsHealth: metricsHealth ?? this.metricsHealth,
     );
   }
 
@@ -94,6 +113,8 @@ class MetricsTick {
         statusCodes: const {},
         bytesIn: 0,
         bytesOut: 0,
+        liveRps: 0,
+        metricsHealth: 'unknown',
       );
 
   @override

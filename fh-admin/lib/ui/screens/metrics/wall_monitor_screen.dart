@@ -110,7 +110,7 @@ class _WallMonitorScreenState extends ConsumerState<WallMonitorScreen> {
                 child: Column(
                   children: [
                     // Header with connection status
-                    _buildHeader(metricsState),
+                    _buildHeader(metricsState, latestTick),
                     const SizedBox(height: 24),
 
                     // Main content
@@ -128,7 +128,7 @@ class _WallMonitorScreenState extends ConsumerState<WallMonitorScreen> {
                               isStale: metricsState.isStale,
                               title: 'Requests per Second',
                               currentValue: latestTick != null
-                                  ? _formatNumber(latestTick.rps)
+                                  ? _formatNumber(latestTick.displayRps)
                                   : '--',
                               unit: 'req/s',
                               height: double.infinity,
@@ -213,7 +213,7 @@ class _WallMonitorScreenState extends ConsumerState<WallMonitorScreen> {
     );
   }
 
-  Widget _buildHeader(RealTimeMetricsState state) {
+  Widget _buildHeader(RealTimeMetricsState state, MetricsTick? latestTick) {
     return Row(
       mainAxisAlignment: MainAxisAlignment.spaceBetween,
       children: [
@@ -253,9 +253,50 @@ class _WallMonitorScreenState extends ConsumerState<WallMonitorScreen> {
           ],
         ),
 
-        // Connection status
-        _buildConnectionStatus(state.connectionState, state.isStale),
+        // Connection status + Health badge
+        Row(
+          children: [
+            _buildConnectionStatus(state.connectionState, state.isStale),
+            if (latestTick?.isDegraded == true) ...[
+              const SizedBox(width: 8),
+              _buildHealthBadge(latestTick!.metricsHealth),
+            ],
+          ],
+        ),
       ],
+    );
+  }
+
+  Widget _buildHealthBadge(String health) {
+    final color = health == 'degraded' ? Colors.amber : Colors.red;
+    final label = health == 'degraded' ? 'Degraded' : 'Overloaded';
+
+    return Container(
+      padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
+      decoration: BoxDecoration(
+        color: color.withAlpha(30),
+        borderRadius: BorderRadius.circular(6),
+        border: Border.all(color: color.withAlpha(100)),
+      ),
+      child: Row(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          Icon(
+            health == 'degraded' ? Icons.warning_amber : Icons.error_outline,
+            size: 12,
+            color: color,
+          ),
+          const SizedBox(width: 4),
+          Text(
+            label,
+            style: TextStyle(
+              color: color,
+              fontWeight: FontWeight.w500,
+              fontSize: 11,
+            ),
+          ),
+        ],
+      ),
     );
   }
 

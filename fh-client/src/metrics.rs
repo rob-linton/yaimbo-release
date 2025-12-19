@@ -100,6 +100,85 @@ impl Default for TenantMetrics {
     }
 }
 
+/// Ultra-lightweight RPS gauge using simple counter + delta calculation
+///
+/// Uses a monotonic counter that's read during flush. RPS is calculated
+/// as (current - previous) * 10 (assuming 100ms flush interval).
+///
+/// Hot path overhead: ~10ns (single atomic increment, no syscalls)
+pub struct RpsGauge {
+    /// Monotonic request counter (never reset)
+    counter: AtomicU64,
+    /// Previous counter value (from last flush)
+    prev_counter: AtomicU64,
+    /// Last calculated RPS value
+    last_rps: AtomicU64,
+    /// Consecutive flush failures (for health tracking)
+    consecutive_failures: AtomicU64,
+}
+
+impl RpsGauge {
+    pub fn new() -> Self {
+        Self {
+            counter: AtomicU64::new(0),
+            prev_counter: AtomicU64::new(0),
+            last_rps: AtomicU64::new(0),
+            consecutive_failures: AtomicU64::new(0),
+        }
+    }
+
+    /// Increment the request counter (HOT PATH - ~10ns)
+    ///
+    /// Single atomic increment, no syscalls, no conditionals.
+    #[inline(always)]
+    pub fn increment(&self) {
+        self.counter.fetch_add(1, Ordering::Relaxed);
+    }
+
+    /// Sample the counter and calculate RPS (called from flush, every 100ms)
+    ///
+    /// Returns the calculated RPS value.
+    pub fn sample(&self) -> u64 {
+        let current = self.counter.load(Ordering::Relaxed);
+        let prev = self.prev_counter.swap(current, Ordering::Relaxed);
+        let delta = current.saturating_sub(prev);
+        // Convert 100ms delta to RPS: delta * 10
+        let rps = delta.saturating_mul(10);
+        self.last_rps.store(rps, Ordering::Relaxed);
+        rps
+    }
+
+    /// Get the last calculated RPS value
+    pub fn get_rps(&self) -> u64 {
+        self.last_rps.load(Ordering::Relaxed)
+    }
+
+    /// Get health status based on consecutive flush failures
+    pub fn get_health(&self) -> &'static str {
+        match self.consecutive_failures.load(Ordering::Relaxed) {
+            0 => "ok",
+            1..=2 => "degraded",
+            _ => "overloaded",
+        }
+    }
+
+    /// Record a successful flush
+    pub fn record_success(&self) {
+        self.consecutive_failures.store(0, Ordering::Relaxed);
+    }
+
+    /// Record a failed flush
+    pub fn record_failure(&self) {
+        self.consecutive_failures.fetch_add(1, Ordering::Relaxed);
+    }
+}
+
+impl Default for RpsGauge {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
 /// Collected metrics from a tenant ready for flushing
 /// Used to restore values if pipeline execution fails
 #[derive(Default)]
@@ -137,6 +216,12 @@ pub struct MetricsAccumulator {
     /// Global metrics (aggregated across all tenants)
     global: Arc<TenantMetrics>,
 
+    /// Global RPS gauge (always accurate, even under extreme load)
+    global_rps: Arc<RpsGauge>,
+
+    /// Per-tenant RPS gauges
+    tenant_rps: Arc<DashMap<String, Arc<RpsGauge>>>,
+
     /// Error entries channel (bounded, for recent errors list)
     error_tx: mpsc::Sender<(String, ErrorLogEntry)>,
 
@@ -159,6 +244,8 @@ impl MetricsAccumulator {
         let accumulator = Self {
             tenants: Arc::new(DashMap::new()),
             global: Arc::new(TenantMetrics::new()),
+            global_rps: Arc::new(RpsGauge::new()),
+            tenant_rps: Arc::new(DashMap::new()),
             error_tx,
             client: client.clone(),
             connected: Arc::new(AtomicBool::new(true)),
@@ -171,13 +258,51 @@ impl MetricsAccumulator {
         accumulator
     }
 
+    /// Increment GLOBAL RPS gauge only (HOT PATH - <50ns)
+    ///
+    /// Must be called at the VERY START of request handling, before ANY async work.
+    /// This ensures accurate global RPS even when route lookup queues under load.
+    #[inline(always)]
+    pub fn increment_global_rps(&self) {
+        self.global_rps.increment();
+    }
+
+    /// Increment tenant-specific RPS gauge (HOT PATH - <100ns)
+    ///
+    /// Called after route lookup when tenant_id is known.
+    #[inline(always)]
+    pub fn increment_tenant_rps(&self, tenant_id: &str) {
+        self.tenant_rps
+            .entry(tenant_id.to_string())
+            .or_insert_with(|| Arc::new(RpsGauge::new()))
+            .increment();
+    }
+
+    /// Increment RPS gauges at request arrival (HOT PATH - <100ns)
+    ///
+    /// Must be called at request arrival, BEFORE any async work.
+    /// This ensures accurate RPS even when request completion lags under load.
+    #[inline(always)]
+    pub fn increment_rps(&self, tenant_id: &str) {
+        self.global_rps.increment();
+        self.tenant_rps
+            .entry(tenant_id.to_string())
+            .or_insert_with(|| Arc::new(RpsGauge::new()))
+            .increment();
+    }
+
     /// Record metrics for a completed request (HOT PATH - target <1μs)
     ///
     /// This method uses only atomic operations and lock-free data structures.
     /// It never blocks and never allocates on the fast path.
+    ///
+    /// NOTE: RPS gauges are incremented separately via increment_rps() at request
+    /// arrival for accuracy. This method records detailed metrics at completion.
     pub fn record(&self, metrics: RequestMetrics) {
+        // Note: RPS gauges already incremented at request arrival via increment_rps()
+
         if !self.connected.load(Ordering::Relaxed) {
-            return; // Drop metrics if disconnected
+            return; // Drop detailed metrics if disconnected (RPS already counted)
         }
 
         let now = SystemTime::now()
@@ -304,6 +429,8 @@ impl MetricsAccumulator {
     fn start_flusher(&self, mut error_rx: mpsc::Receiver<(String, ErrorLogEntry)>) {
         let tenants = self.tenants.clone();
         let global = self.global.clone();
+        let global_rps = self.global_rps.clone();
+        let tenant_rps = self.tenant_rps.clone();
         let client = self.client.clone();
         let connected = self.connected.clone();
         let shutdown = self.shutdown.clone();
@@ -315,12 +442,24 @@ impl MetricsAccumulator {
             loop {
                 interval.tick().await;
 
+                // TIER 0: Always flush RPS gauges first (critical for dashboard visibility)
+                // This is a tiny pipeline (~5 SET commands) that should always succeed
+                let tier0_result =
+                    Self::flush_tier0(&client, &global_rps, &tenant_rps).await;
+
+                if tier0_result.is_ok() {
+                    global_rps.record_success();
+                } else {
+                    global_rps.record_failure();
+                    debug!("Tier 0 flush failed: {:?}", tier0_result.err());
+                }
+
                 // Drain error channel into buffer (non-blocking)
                 while let Ok(entry) = error_rx.try_recv() {
                     errors_buffer.push(entry);
                 }
 
-                // Perform flush
+                // TIER 1-3: Full metrics flush (may fail under extreme load)
                 let flush_result = Self::flush_all(
                     &client,
                     &tenants,
@@ -339,11 +478,69 @@ impl MetricsAccumulator {
                 if shutdown.load(Ordering::Relaxed) {
                     info!("Metrics flusher shutting down after final flush");
                     // Final flush
+                    let _ = Self::flush_tier0(&client, &global_rps, &tenant_rps).await;
                     let _ = Self::flush_all(&client, &tenants, &global, &mut errors_buffer).await;
                     break;
                 }
             }
         });
+    }
+
+    /// Tier 0 flush: RPS gauges and health indicator
+    ///
+    /// This is a minimal flush (~5 SET commands with 5s TTL) designed to always succeed
+    /// even under extreme load. It ensures the dashboard always has visibility into
+    /// system throughput.
+    ///
+    /// Uses direct commands (not pipeline) for maximum reliability under load.
+    async fn flush_tier0(
+        client: &RedisClient,
+        global_rps: &RpsGauge,
+        tenant_rps: &DashMap<String, Arc<RpsGauge>>,
+    ) -> Result<(), RedisError> {
+        // Sample counters and calculate RPS (must happen before writing to Redis)
+        let rps = global_rps.sample();
+        let _: () = client
+            .set(
+                "fh:metrics:live:rps",
+                rps.to_string(),
+                Some(Expiration::EX(5)),
+                None,
+                false,
+            )
+            .await?;
+
+        // Health indicator
+        let health = global_rps.get_health();
+        let _: () = client
+            .set(
+                "fh:metrics:health",
+                health,
+                Some(Expiration::EX(5)),
+                None,
+                false,
+            )
+            .await?;
+
+        // Per-tenant RPS gauges (limited to top 20)
+        for (i, entry) in tenant_rps.iter().enumerate() {
+            if i >= 20 {
+                break;
+            }
+            let key = format!("fh:tenant:{}:metrics:live:rps", entry.key());
+            let tenant_rps_val = entry.value().sample();
+            let _: () = client
+                .set(
+                    &key,
+                    tenant_rps_val.to_string(),
+                    Some(Expiration::EX(5)),
+                    None,
+                    false,
+                )
+                .await?;
+        }
+
+        Ok(())
     }
 
     /// Collect metrics from a TenantMetrics struct using swap

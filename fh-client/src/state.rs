@@ -155,6 +155,23 @@ impl RedisState {
         });
     }
 
+    /// Increment GLOBAL RPS gauge at very start of request (HOT PATH - <50ns)
+    ///
+    /// MUST be called at the VERY START of request handling, BEFORE any async work.
+    /// This ensures accurate global RPS even when route lookup queues under load.
+    #[inline(always)]
+    pub fn increment_global_rps(&self) {
+        self.metrics.increment_global_rps();
+    }
+
+    /// Increment tenant-specific RPS gauge (HOT PATH - <100ns)
+    ///
+    /// Called after route lookup when tenant_id is known.
+    #[inline(always)]
+    pub fn increment_tenant_rps(&self, tenant_id: &str) {
+        self.metrics.increment_tenant_rps(tenant_id);
+    }
+
     /// Record metrics for a completed request (HOT PATH)
     ///
     /// Uses batched accumulator - only atomic increments, no async, no spawns.

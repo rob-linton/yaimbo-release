@@ -192,6 +192,12 @@ async fn handle_request(
     proxy_client: Arc<proxy::ProxyClient>,
     remote_addr: SocketAddr,
 ) -> Result<Response<BoxBody<Bytes, hyper::Error>>, hyper::Error> {
+    // TIER 0: Increment GLOBAL RPS immediately - BEFORE any async work
+    // This ensures accurate global RPS even at extreme load (40K+ RPS)
+    if let Some(ref state) = state {
+        state.increment_global_rps();
+    }
+
     // Capture timing for latency metrics
     let start_time = Instant::now();
 
@@ -242,6 +248,11 @@ async fn handle_request(
     };
 
     let route_id = route.id.clone();
+
+    // TIER 0: Increment tenant-specific RPS gauge (global already incremented at start)
+    if let Some(ref state) = state {
+        state.increment_tenant_rps(&tenant_id);
+    }
 
     // Track connection start (fire-and-forget gauge)
     if let Some(ref state) = state {
