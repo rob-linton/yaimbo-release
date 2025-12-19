@@ -21,7 +21,7 @@ use std::path::Path;
 use std::sync::Arc;
 use std::time::Instant;
 use tokio::net::TcpListener;
-use tracing::{error, info, warn, Level};
+use tracing::{debug, error, info, warn, Level};
 use tracing_subscriber::FmtSubscriber;
 
 use config::{new_shared_config, watch_config, Config, SharedConfig};
@@ -213,7 +213,7 @@ async fn handle_request(
         .unwrap_or("localhost")
         .to_string();
 
-    info!("{} {} {} {}", remote_addr, method, host, path);
+    debug!("{} {} {} {}", remote_addr, method, host, path);
 
     // Domain-first route lookup (with lazy loading)
     let route_result = shared_routes.find_route_for_request(
