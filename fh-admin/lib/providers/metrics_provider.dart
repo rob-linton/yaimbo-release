@@ -514,6 +514,7 @@ class RealTimeMetricsNotifier extends StateNotifier<RealTimeMetricsState> {
 
     // Listen to connection state changes
     _stateSubscription = _streamService!.connectionStateStream.listen((connState) {
+      if (!mounted) return;
       state = state.copyWith(connectionState: connState);
     });
 
@@ -525,6 +526,9 @@ class RealTimeMetricsNotifier extends StateNotifier<RealTimeMetricsState> {
   }
 
   void _onTick(MetricsTick tick) {
+    // Guard against updates after disposal
+    if (!mounted) return;
+
     // Add tick to the ring buffer
     state.tickBuffer.add(tick);
 
@@ -539,6 +543,8 @@ class RealTimeMetricsNotifier extends StateNotifier<RealTimeMetricsState> {
   void _startStaleCheckTimer() {
     _staleCheckTimer?.cancel();
     _staleCheckTimer = Timer.periodic(const Duration(seconds: 1), (_) {
+      if (!mounted) return;
+
       if (state.lastTickTime != null) {
         final elapsed = DateTime.now().difference(state.lastTickTime!);
         final shouldBeStale = elapsed > MetricsStreamService.staleThreshold;
@@ -560,9 +566,12 @@ class RealTimeMetricsNotifier extends StateNotifier<RealTimeMetricsState> {
     _streamService?.disconnect();
     _streamService = null;
 
-    state = state.copyWith(
-      connectionState: MetricsConnectionState.disconnected,
-    );
+    // Only update state if still mounted
+    if (mounted) {
+      state = state.copyWith(
+        connectionState: MetricsConnectionState.disconnected,
+      );
+    }
   }
 
   /// Manually trigger a reconnection attempt
