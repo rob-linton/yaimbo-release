@@ -82,33 +82,7 @@ impl RedisState {
         &self.connection_string
     }
 
-    // --- Connection gauges (real-time tracking) ---
-
-    /// Increment active connections for a tenant
-    pub async fn increment_connections(&self, tenant_id: &str) -> Result<i64, RedisError> {
-        let key = format!("fh:tenant:{}:metrics:connections", tenant_id);
-        self.client.incr(&key).await
-    }
-
-    /// Decrement active connections for a tenant
-    pub async fn decrement_connections(&self, tenant_id: &str) -> Result<i64, RedisError> {
-        let key = format!("fh:tenant:{}:metrics:connections", tenant_id);
-        self.client.decr(&key).await
-    }
-
-    /// Increment WebSocket connections for a tenant
-    pub async fn increment_websocket_connections(&self, tenant_id: &str) -> Result<i64, RedisError> {
-        let key = format!("fh:tenant:{}:metrics:websockets", tenant_id);
-        self.client.incr(&key).await
-    }
-
-    /// Decrement WebSocket connections for a tenant
-    pub async fn decrement_websocket_connections(&self, tenant_id: &str) -> Result<i64, RedisError> {
-        let key = format!("fh:tenant:{}:metrics:websockets", tenant_id);
-        self.client.decr(&key).await
-    }
-
-    // --- Fire-and-forget versions (for resilience) ---
+    // --- Fire-and-forget connection gauges (for resilience) ---
     // These use tokio::spawn to avoid blocking the request path
 
     /// Fire-and-forget connection increment (tenant + global)
