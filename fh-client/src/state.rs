@@ -109,53 +109,92 @@ impl RedisState {
     }
 
     // --- Fire-and-forget versions (for resilience) ---
+    // These use tokio::spawn to avoid blocking the request path
 
     /// Fire-and-forget connection increment (tenant + global)
-    pub async fn try_increment_connections(&self, tenant_id: &str) {
-        if self.is_connected() {
-            if let Err(e) = self.increment_connections(tenant_id).await {
+    /// Spawns async task - does NOT block the caller
+    pub fn try_increment_connections(&self, tenant_id: &str) {
+        if !self.is_connected() {
+            return;
+        }
+        let client = self.client.clone();
+        let connected = self.connected.clone();
+        let tenant_key = format!("fh:tenant:{}:metrics:connections", tenant_id);
+
+        tokio::spawn(async move {
+            // Increment tenant counter
+            if let Err(e) = client.incr::<i64, _>(&tenant_key).await {
                 warn!("Failed to increment connections: {}", e);
-                self.set_disconnected();
+                connected.store(false, std::sync::atomic::Ordering::Relaxed);
+                return;
             }
             // Also increment global counter
-            let _: Result<i64, _> = self.client.incr("fh:metrics:total:connections").await;
-        }
+            let _: Result<i64, _> = client.incr("fh:metrics:total:connections").await;
+        });
     }
 
     /// Fire-and-forget connection decrement (tenant + global)
-    pub async fn try_decrement_connections(&self, tenant_id: &str) {
-        if self.is_connected() {
-            if let Err(e) = self.decrement_connections(tenant_id).await {
+    /// Spawns async task - does NOT block the caller
+    pub fn try_decrement_connections(&self, tenant_id: &str) {
+        if !self.is_connected() {
+            return;
+        }
+        let client = self.client.clone();
+        let connected = self.connected.clone();
+        let tenant_key = format!("fh:tenant:{}:metrics:connections", tenant_id);
+
+        tokio::spawn(async move {
+            // Decrement tenant counter
+            if let Err(e) = client.decr::<i64, _>(&tenant_key).await {
                 warn!("Failed to decrement connections: {}", e);
-                self.set_disconnected();
+                connected.store(false, std::sync::atomic::Ordering::Relaxed);
+                return;
             }
             // Also decrement global counter
-            let _: Result<i64, _> = self.client.decr("fh:metrics:total:connections").await;
-        }
+            let _: Result<i64, _> = client.decr("fh:metrics:total:connections").await;
+        });
     }
 
     /// Fire-and-forget WebSocket connection increment (tenant + global)
-    pub async fn try_increment_websocket_connections(&self, tenant_id: &str) {
-        if self.is_connected() {
-            if let Err(e) = self.increment_websocket_connections(tenant_id).await {
+    /// Spawns async task - does NOT block the caller
+    pub fn try_increment_websocket_connections(&self, tenant_id: &str) {
+        if !self.is_connected() {
+            return;
+        }
+        let client = self.client.clone();
+        let connected = self.connected.clone();
+        let tenant_key = format!("fh:tenant:{}:metrics:websockets", tenant_id);
+
+        tokio::spawn(async move {
+            if let Err(e) = client.incr::<i64, _>(&tenant_key).await {
                 warn!("Failed to increment websocket connections: {}", e);
-                self.set_disconnected();
+                connected.store(false, std::sync::atomic::Ordering::Relaxed);
+                return;
             }
             // Also increment global counter
-            let _: Result<i64, _> = self.client.incr("fh:metrics:total:websockets").await;
-        }
+            let _: Result<i64, _> = client.incr("fh:metrics:total:websockets").await;
+        });
     }
 
     /// Fire-and-forget WebSocket connection decrement (tenant + global)
-    pub async fn try_decrement_websocket_connections(&self, tenant_id: &str) {
-        if self.is_connected() {
-            if let Err(e) = self.decrement_websocket_connections(tenant_id).await {
+    /// Spawns async task - does NOT block the caller
+    pub fn try_decrement_websocket_connections(&self, tenant_id: &str) {
+        if !self.is_connected() {
+            return;
+        }
+        let client = self.client.clone();
+        let connected = self.connected.clone();
+        let tenant_key = format!("fh:tenant:{}:metrics:websockets", tenant_id);
+
+        tokio::spawn(async move {
+            if let Err(e) = client.decr::<i64, _>(&tenant_key).await {
                 warn!("Failed to decrement websocket connections: {}", e);
-                self.set_disconnected();
+                connected.store(false, std::sync::atomic::Ordering::Relaxed);
+                return;
             }
             // Also decrement global counter
-            let _: Result<i64, _> = self.client.decr("fh:metrics:total:websockets").await;
-        }
+            let _: Result<i64, _> = client.decr("fh:metrics:total:websockets").await;
+        });
     }
 
     /// Fire-and-forget: record all metrics for a completed request

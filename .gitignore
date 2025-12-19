@@ -1,2 +1,4 @@
 .test-pids
 fh-test-backend/.dart_tool
+loadtest/results/
+loadtest/backend-go/backend-go

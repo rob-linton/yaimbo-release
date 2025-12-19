@@ -129,6 +129,9 @@ async fn main() -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
         health_checker.clone().start_background_checks(load_balancers).await;
     }
 
+    // Create shared proxy client with connection pooling (ONCE for all requests)
+    let proxy_client = Arc::new(proxy::ProxyClient::new(health_checker.clone()));
+
     // Parse listen address
     let addr: SocketAddr = config.server.listen_address.parse()?;
 
@@ -144,15 +147,15 @@ async fn main() -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
         let config = shared_config.clone();
         let state = redis_state.clone();
         let routes = shared_routes.clone();
-        let health_checker = health_checker.clone();
+        let proxy_client = proxy_client.clone();
 
         tokio::spawn(async move {
             let service = service_fn(move |req: Request<Incoming>| {
                 let config = config.clone();
                 let state = state.clone();
                 let routes = routes.clone();
-                let health_checker = health_checker.clone();
-                async move { handle_request(req, config, state, routes, health_checker, remote_addr).await }
+                let proxy_client = proxy_client.clone();
+                async move { handle_request(req, config, state, routes, proxy_client, remote_addr).await }
             });
 
             if let Err(e) = http1::Builder::new()
@@ -171,7 +174,7 @@ async fn handle_request(
     _shared_config: SharedConfig,
     state: Option<SharedState>,
     shared_routes: SharedRoutes,
-    health_checker: Arc<HealthChecker>,
+    proxy_client: Arc<proxy::ProxyClient>,
     remote_addr: SocketAddr,
 ) -> Result<Response<BoxBody<Bytes, hyper::Error>>, hyper::Error> {
     // Capture timing for latency metrics
@@ -227,7 +230,7 @@ async fn handle_request(
 
     // Track connection start (fire-and-forget gauge)
     if let Some(ref state) = state {
-        state.try_increment_connections(&tenant_id).await;
+        state.try_increment_connections(&tenant_id);
     }
 
     // Check if this is a WebSocket upgrade request
@@ -240,7 +243,7 @@ async fn handle_request(
                 warn!("No healthy upstream available for WebSocket connection");
                 // Decrement connection counter before early return
                 if let Some(ref state) = state {
-                    state.try_decrement_connections(&tenant_id).await;
+                    state.try_decrement_connections(&tenant_id);
                 }
                 return Ok(proxy::error_response(
                     StatusCode::SERVICE_UNAVAILABLE,
@@ -255,7 +258,7 @@ async fn handle_request(
                 Ok(s) => s.to_string(),
                 Err(_) => {
                     if let Some(ref state) = state {
-                        state.try_decrement_connections(&tenant_id).await;
+                        state.try_decrement_connections(&tenant_id);
                     }
                     return Ok(proxy::error_response(
                         StatusCode::BAD_REQUEST,
@@ -265,7 +268,7 @@ async fn handle_request(
             },
             None => {
                 if let Some(ref state) = state {
-                    state.try_decrement_connections(&tenant_id).await;
+                    state.try_decrement_connections(&tenant_id);
                 }
                 return Ok(proxy::error_response(
                     StatusCode::BAD_REQUEST,
@@ -307,7 +310,7 @@ async fn handle_request(
             upstream.increment_websocket();
 
             if let Some(ref state) = state_clone {
-                state.try_increment_websocket_connections(&tenant_id_clone).await;
+                state.try_increment_websocket_connections(&tenant_id_clone);
             }
 
             // Wait for the upgrade to complete (happens after response is sent)
@@ -324,7 +327,7 @@ async fn handle_request(
             upstream.decrement_websocket();
 
             if let Some(ref state) = state_clone {
-                state.try_decrement_websocket_connections(&tenant_id_clone).await;
+                state.try_decrement_websocket_connections(&tenant_id_clone);
             }
 
             // Log errors (but don't mark upstream as failed - WebSocket disconnects are expected)
@@ -340,7 +343,9 @@ async fn handle_request(
         // Use per-tenant max_body_size from route's load balancer config
         let max_body_size = route.load_balancer.max_body_size;
 
-        match proxy::proxy_request(req, &route, health_checker, max_body_size, remote_addr).await {
+        let result = proxy::proxy_request(req, &route, &proxy_client, max_body_size, remote_addr).await;
+
+        match result {
             Ok(proxy::ProxyResult { response, bytes_in, bytes_out }) => {
                 (response, false, None, String::new(), bytes_in, bytes_out)
             }
@@ -410,7 +415,7 @@ async fn handle_request(
 
     // Track connection end (fire-and-forget gauge)
     if let Some(ref state) = state {
-        state.try_decrement_connections(&tenant_id).await;
+        state.try_decrement_connections(&tenant_id);
     }
 
     Ok(response)

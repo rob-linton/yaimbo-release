@@ -118,9 +118,10 @@ impl ProxyClient {
             .build();
 
         // Build client with connection pooling
+        // NOTE: pool_max_idle_per_host increased from 10 to 200 for high RPS load testing
         let client = Client::builder(TokioExecutor::new())
-            .pool_idle_timeout(Duration::from_secs(30))
-            .pool_max_idle_per_host(10)
+            .pool_idle_timeout(Duration::from_secs(90))
+            .pool_max_idle_per_host(200)
             .build(https);
 
         Self {
@@ -183,7 +184,9 @@ impl ProxyClient {
         );
 
         // Try the request with the buffered body
-        match self.do_proxy_request(&parts, &body_bytes, &upstream, client_addr).await {
+        let result = self.do_proxy_request(&parts, &body_bytes, &upstream, client_addr).await;
+
+        match result {
             Ok((response, bytes_out)) => {
                 // Success - mark upstream healthy and return
                 upstream.mark_success();
@@ -375,16 +378,15 @@ impl ProxyClient {
     }
 }
 
-/// Proxy an HTTP request to an upstream server (simple version without LB)
-/// This is kept for backward compatibility but uses the first upstream from load balancer
+/// Proxy an HTTP request to an upstream server using a shared ProxyClient
+/// The client should be created once during startup and reused for all requests
 /// Returns ProxyResult with response and body size metrics
 pub async fn proxy_request(
     req: Request<Incoming>,
     route: &Route,
-    health_checker: Arc<HealthChecker>,
+    client: &ProxyClient,
     max_body_size: usize,
     client_addr: SocketAddr,
 ) -> Result<ProxyResult, Box<dyn std::error::Error + Send + Sync>> {
-    let client = ProxyClient::new(health_checker);
     client.proxy_request(req, route, max_body_size, client_addr).await
 }
