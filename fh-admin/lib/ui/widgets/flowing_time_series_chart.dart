@@ -359,9 +359,12 @@ class _FlowingChartPainter extends CustomPainter {
     }
 
     // Use visible data for Y bounds, fallback to full data if nothing visible
+    // Filter out negative values (can occur during metrics reset)
     final dataForBounds = visibleData.isNotEmpty ? visibleData : data;
-    final dataMin = dataForBounds.reduce(math.min);
-    final dataMax = dataForBounds.reduce(math.max);
+    final positiveData = dataForBounds.where((v) => v >= 0).toList();
+    final validData = positiveData.isNotEmpty ? positiveData : [0.0];
+    final dataMin = validData.reduce(math.min);
+    final dataMax = validData.reduce(math.max);
     final yMin = minY ?? (dataMin - (dataMax - dataMin) * 0.1).clamp(0.0, double.infinity);
     final yMax = maxY ?? (dataMax + (dataMax - dataMin) * 0.1).clamp(yMin + 0.1, double.infinity);
     final yRange = yMax - yMin;

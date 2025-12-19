@@ -197,8 +197,10 @@ class MetricsStreamService {
         final errorDelta =
             currentSnapshot.totalErrors - previousSnapshot.totalErrors;
 
-        rps = requestDelta.toDouble();
-        eps = errorDelta.toDouble();
+        // Clamp to 0 - negative deltas can occur when metrics are reset/cleared
+        // (e.g., start-test.sh clears Redis, causing current < previous)
+        rps = requestDelta > 0 ? requestDelta.toDouble() : 0;
+        eps = errorDelta > 0 ? errorDelta.toDouble() : 0;
 
         // Calculate current average latency (delta-based, like RPS)
         final latencySumDelta =
