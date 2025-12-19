@@ -8,11 +8,13 @@ mod websocket;
 
 use bytes::Bytes;
 use http_body_util::combinators::BoxBody;
+use http_body_util::{BodyExt, Empty};
 use hyper::body::Incoming;
 use hyper::server::conn::http1;
 use hyper::service::service_fn;
 use hyper::{Request, Response, StatusCode};
 use hyper_util::rt::TokioIo;
+use tokio_tungstenite::tungstenite::handshake::derive_accept_key;
 use std::net::SocketAddr;
 use std::path::Path;
 use std::sync::Arc;
@@ -247,11 +249,59 @@ async fn handle_request(
             }
         };
 
+        // Extract Sec-WebSocket-Key for the handshake response (BEFORE moving req)
+        let sec_key = match req.headers().get("sec-websocket-key") {
+            Some(key) => match key.to_str() {
+                Ok(s) => s.to_string(),
+                Err(_) => {
+                    if let Some(ref state) = state {
+                        state.try_decrement_connections(&tenant_id).await;
+                    }
+                    return Ok(proxy::error_response(
+                        StatusCode::BAD_REQUEST,
+                        "Invalid Sec-WebSocket-Key header",
+                    ));
+                }
+            },
+            None => {
+                if let Some(ref state) = state {
+                    state.try_decrement_connections(&tenant_id).await;
+                }
+                return Ok(proxy::error_response(
+                    StatusCode::BAD_REQUEST,
+                    "Missing Sec-WebSocket-Key header",
+                ));
+            }
+        };
+
+        // Extract path/query for upstream URL (BEFORE moving req)
+        let path_and_query = req
+            .uri()
+            .path_and_query()
+            .map(|pq| pq.to_string())
+            .unwrap_or_else(|| "/".to_string());
+
         let upstream_url = upstream.url.clone();
         let upstream_url_for_metrics = upstream_url.clone();
         let state_clone = state.clone();
         let tenant_id_clone = tenant_id.clone();
 
+        // Get the upgrade future BEFORE moving req - this registers for upgrade
+        let on_upgrade = hyper::upgrade::on(req);
+
+        // Compute the Sec-WebSocket-Accept header value
+        let accept_key = derive_accept_key(sec_key.as_bytes());
+
+        // Build proper WebSocket upgrade response with required headers
+        let ws_response = Response::builder()
+            .status(StatusCode::SWITCHING_PROTOCOLS)
+            .header("Upgrade", "websocket")
+            .header("Connection", "Upgrade")
+            .header("Sec-WebSocket-Accept", accept_key)
+            .body(Empty::<Bytes>::new().map_err(|never| match never {}).boxed())
+            .unwrap();
+
+        // Spawn task to handle the WebSocket connection after upgrade completes
         tokio::spawn(async move {
             // Track WebSocket connection on upstream
             upstream.increment_websocket();
@@ -260,7 +310,15 @@ async fn handle_request(
                 state.try_increment_websocket_connections(&tenant_id_clone).await;
             }
 
-            let result = websocket::handle_websocket_with_upstream(req, &upstream_url, state_clone.clone()).await;
+            // Wait for the upgrade to complete (happens after response is sent)
+            let result = match on_upgrade.await {
+                Ok(upgraded) => {
+                    websocket::handle_websocket_upgraded(upgraded, &upstream_url, &path_and_query).await
+                }
+                Err(e) => {
+                    Err(format!("Upgrade failed: {}", e).into())
+                }
+            };
 
             // Decrement WebSocket counter
             upstream.decrement_websocket();
@@ -275,8 +333,8 @@ async fn handle_request(
             }
         });
 
-        // WebSocket: no body size metrics (connection is upgraded, not proxied)
-        (proxy::empty_response(StatusCode::SWITCHING_PROTOCOLS), false, None, upstream_url_for_metrics, 0u64, Some(0u64))
+        // Return the proper 101 response - this triggers the upgrade
+        (ws_response, false, None, upstream_url_for_metrics, 0u64, Some(0u64))
     } else {
         // Regular HTTP proxy with load balancing
         // Use per-tenant max_body_size from route's load balancer config

@@ -2,12 +2,16 @@
 #
 # start-test.sh - Generate HTTP traffic to fh-client for testing metrics
 #
-# Usage: ./start-test.sh [requests_per_second]
+# Usage: ./start-test.sh [options] [requests_per_second]
+#
+# Options:
+#   --ws, --websocket   Enable WebSocket connections (requires websocat)
 #
 # Examples:
-#   ./start-test.sh        # 1 request per second (default)
-#   ./start-test.sh 10     # 10 requests per second
-#   ./start-test.sh 100    # 100 requests per second
+#   ./start-test.sh           # 1 request per second (default)
+#   ./start-test.sh 10        # 10 requests per second
+#   ./start-test.sh --ws 10   # 10 req/s + WebSocket connections
+#   ./start-test.sh 100 --ws  # 100 req/s + WebSocket connections
 #
 # Press Ctrl+C to stop and show summary.
 
@@ -21,7 +25,26 @@ NC='\033[0m' # No Color
 
 # Configuration
 PROXY_URL="http://localhost:8080"
-RPS="${1:-1}"  # Requests per second, default 1
+WS_ENABLED=false
+RPS=1
+
+# Parse arguments
+while [[ $# -gt 0 ]]; do
+    case "$1" in
+        --ws|--websocket)
+            WS_ENABLED=true
+            shift
+            ;;
+        -h|--help)
+            head -17 "$0" | tail -16
+            exit 0
+            ;;
+        *)
+            RPS="$1"
+            shift
+            ;;
+    esac
+done
 
 # Validate RPS
 if ! [[ "$RPS" =~ ^[0-9]+$ ]] || [[ "$RPS" -lt 1 ]]; then
@@ -75,6 +98,19 @@ METHODS=(
     "DELETE"
 )
 
+# Check for websocat if WebSocket enabled
+WEBSOCAT_AVAILABLE=false
+if command -v websocat &>/dev/null; then
+    WEBSOCAT_AVAILABLE=true
+fi
+
+if [[ "$WS_ENABLED" == true ]] && [[ "$WEBSOCAT_AVAILABLE" == false ]]; then
+    echo -e "${RED}Error: WebSocket testing requires websocat${NC}"
+    echo "Install with: brew install websocat"
+    echo "         or: cargo install websocat"
+    exit 1
+fi
+
 # Counters
 REQUEST_COUNT=0
 SUCCESS_COUNT=0
@@ -83,10 +119,17 @@ STATUS_2XX=0
 STATUS_3XX=0
 STATUS_4XX=0
 STATUS_5XX=0
+WS_COUNT=0
+WS_ACTIVE=0
 START_TIME=$(date +%s)
 
 # Cleanup function
 cleanup() {
+    # Kill any background WebSocket processes
+    if [[ "$WS_ENABLED" == true ]]; then
+        pkill -P $$ websocat 2>/dev/null || true
+    fi
+
     local END_TIME=$(date +%s)
     local DURATION=$((END_TIME - START_TIME))
 
@@ -108,6 +151,10 @@ cleanup() {
     echo -e "  ${YELLOW}4xx:${NC} $STATUS_4XX"
     echo -e "  ${RED}5xx:${NC} $STATUS_5XX"
     echo -e "  ${RED}Errors:${NC} $ERROR_COUNT (connection failures)"
+    if [[ "$WS_ENABLED" == true ]]; then
+        echo ""
+        echo -e "  ${CYAN}WebSockets:${NC} $WS_COUNT connections spawned"
+    fi
     echo ""
 
     exit 0
@@ -123,6 +170,9 @@ echo ""
 echo -e "  Target:     ${CYAN}$PROXY_URL${NC}"
 echo -e "  Rate:       ${CYAN}$RPS${NC} requests/second"
 echo -e "  Interval:   ${CYAN}${INTERVAL}s${NC}"
+if [[ "$WS_ENABLED" == true ]]; then
+    echo -e "  WebSocket:  ${CYAN}enabled${NC} (new connection every ~10 requests)"
+fi
 echo ""
 
 # Check if proxy is reachable
@@ -136,6 +186,28 @@ fi
 echo -e "${GREEN}Starting traffic generation...${NC}"
 echo -e "${YELLOW}Press Ctrl+C to stop${NC}"
 echo ""
+
+# WebSocket connection function
+# Spawns a background WebSocket that sends messages for a random duration
+spawn_websocket() {
+    local HOST="${1:-api.test.local}"
+    local DURATION=$((RANDOM % 10 + 5))  # 5-15 seconds
+
+    # Run websocat in background
+    # Note: websocat -n exits when stdin closes, so no timeout needed
+    (
+        # Send a few messages over the connection lifetime
+        for i in $(seq 1 3); do
+            echo "hello from traffic generator ($i)"
+            sleep $((DURATION / 3))
+        done
+        echo "goodbye"
+    ) | websocat -n \
+        "ws://${HOST}:8080/ws" \
+        2>/dev/null &
+
+    WS_COUNT=$((WS_COUNT + 1))
+}
 
 # Progress update interval (every N requests)
 PROGRESS_INTERVAL=10
@@ -166,6 +238,12 @@ while true; do
 
     REQUEST_COUNT=$((REQUEST_COUNT + 1))
 
+    # Spawn WebSocket connection every ~10 requests
+    if [[ "$WS_ENABLED" == true ]] && [[ $((REQUEST_COUNT % 10)) -eq 0 ]]; then
+        WS_HOST=${HOSTS[$RANDOM % ${#HOSTS[@]}]}
+        spawn_websocket "$WS_HOST"
+    fi
+
     # Categorize response
     case "$HTTP_CODE" in
         2*)
@@ -191,11 +269,15 @@ while true; do
     # Progress update
     if [[ $((REQUEST_COUNT % PROGRESS_INTERVAL)) -eq 0 ]]; then
         ELAPSED=$(($(date +%s) - START_TIME))
+        WS_INFO=""
+        if [[ "$WS_ENABLED" == true ]]; then
+            WS_INFO=" ws:$WS_COUNT"
+        fi
         if [[ "$ELAPSED" -gt 0 ]]; then
             CURRENT_RPS=$((REQUEST_COUNT / ELAPSED))
-            echo -e "${CYAN}[$REQUEST_COUNT]${NC} ${GREEN}2xx:$STATUS_2XX${NC} ${YELLOW}4xx:$STATUS_4XX${NC} ${RED}5xx:$STATUS_5XX err:$ERROR_COUNT${NC} (${CURRENT_RPS} req/s)"
+            echo -e "${CYAN}[$REQUEST_COUNT]${NC} ${GREEN}2xx:$STATUS_2XX${NC} ${YELLOW}4xx:$STATUS_4XX${NC} ${RED}5xx:$STATUS_5XX err:$ERROR_COUNT${NC}${WS_INFO} (${CURRENT_RPS} req/s)"
         else
-            echo -e "${CYAN}[$REQUEST_COUNT]${NC} ${GREEN}2xx:$STATUS_2XX${NC} ${YELLOW}4xx:$STATUS_4XX${NC} ${RED}5xx:$STATUS_5XX err:$ERROR_COUNT${NC}"
+            echo -e "${CYAN}[$REQUEST_COUNT]${NC} ${GREEN}2xx:$STATUS_2XX${NC} ${YELLOW}4xx:$STATUS_4XX${NC} ${RED}5xx:$STATUS_5XX err:$ERROR_COUNT${NC}${WS_INFO}"
         fi
     fi
 

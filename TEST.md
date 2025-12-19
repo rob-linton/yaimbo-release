@@ -8,10 +8,19 @@ This document describes how to test the FrontHouse system locally.
 - **Rust** toolchain (for fh-client)
 - **Dart SDK** (for test backends)
 - **VS Code** with CodeLLDB extension (optional, for debugging)
+- **websocat** (optional, for WebSocket testing) - install via `brew install websocat` or `cargo install websocat`
 
 ## Quick Start
 
 ```bash
+# Terminal 1: Start the full test environment (recommended)
+./start-test-servers.sh
+
+# Terminal 2: Generate test traffic
+./start-test.sh 10              # 10 requests/second
+./start-test.sh --ws 10         # With WebSocket connections
+
+# Or manual setup:
 # Terminal 1: Setup Redis and start test backends
 cd fh-test-backend
 ./setup-redis.sh
@@ -25,6 +34,132 @@ cargo run --release
 # Terminal 3: Test requests
 curl -H "Host: api.test.local" http://localhost:8080/health
 ```
+
+---
+
+## Test Scripts
+
+### start-test-servers.sh
+
+The `start-test-servers.sh` script automates the complete test environment setup.
+
+**What it does:**
+
+1. **Checks dependencies** - Verifies `redis-cli`, `dart`, and `cargo` are installed
+2. **Verifies Redis** - Ensures Redis is running and accessible
+3. **Sets up test data** - Runs `setup-redis.sh` to populate Redis with test tenants, domains, and routes
+4. **Installs Dart deps** - Runs `dart pub get` if `.dart_tool` doesn't exist
+5. **Starts backends** - Launches two Dart test servers on ports 8001 and 8002
+6. **Builds fh-client** - Compiles the Rust proxy in release mode
+7. **Starts proxy** - Launches fh-client on port 8080 with `RUST_LOG=info`
+8. **Manages PIDs** - Tracks all processes in `.test-pids` for clean shutdown
+
+**Usage:**
+```bash
+./start-test-servers.sh
+# Press Ctrl+C to stop all processes
+```
+
+**What gets started:**
+
+| Process | Port | PID Tracking |
+|---------|------|--------------|
+| backend-1 (Dart) | 8001 | Yes |
+| backend-2 (Dart) | 8002 | Yes |
+| fh-client (Rust) | 8080 | Yes |
+
+**Cleanup behavior:**
+- Ctrl+C triggers the cleanup trap
+- Reads PIDs from `.test-pids` and kills each process
+- Also runs `pkill` to catch any orphaned processes
+- Removes the PID file
+
+---
+
+### start-test.sh
+
+The `start-test.sh` script generates continuous HTTP (and optionally WebSocket) traffic to the proxy for testing real-time metrics.
+
+**Usage:**
+```bash
+./start-test.sh [options] [requests_per_second]
+
+Options:
+  --ws, --websocket   Enable WebSocket connections (requires websocat)
+  -h, --help          Show help
+
+Examples:
+  ./start-test.sh           # 1 request per second (default)
+  ./start-test.sh 10        # 10 requests per second
+  ./start-test.sh --ws 10   # 10 req/s + WebSocket connections
+  ./start-test.sh 100 --ws  # 100 req/s + WebSocket connections
+```
+
+**How it works:**
+
+1. **Rate limiting** - Calculates sleep interval as `1 / RPS` using `bc` for decimal precision
+2. **Random selection** - Each request uses:
+   - Random host from weighted list (test.local, api.test.local, unknown.local, bad-backend.test.local)
+   - Random path from weighted list (/health, /ping, /api/*, /error/*, etc.)
+   - Random method from weighted list (mostly GET, some POST/PUT/DELETE)
+3. **Request execution** - Uses `curl` with 5-second timeout, captures HTTP status code
+4. **Response tracking** - Categorizes responses into 2xx, 3xx, 4xx, 5xx, and connection errors
+5. **Progress output** - Shows running totals every N requests (10, 50, or 100 based on RPS)
+
+**WebSocket mode (`--ws`):**
+
+When enabled, the script spawns background WebSocket connections:
+
+- **Frequency**: New connection every ~10 HTTP requests
+- **Duration**: Each WebSocket stays open 5-15 seconds (random)
+- **Messages**: Sends 3 "hello" messages during lifetime, then "goodbye"
+- **Tool**: Uses `websocat` with `-n` flag (don't wait for server close)
+- **Host selection**: Random from the same weighted host list
+
+**WebSocket connection flow:**
+```
+spawn_websocket() {
+  (
+    echo "hello from traffic generator (1)"
+    sleep N
+    echo "hello from traffic generator (2)"
+    sleep N
+    echo "hello from traffic generator (3)"
+    sleep N
+    echo "goodbye"
+  ) | timeout $((DURATION+2)) websocat -n ws://localhost:8080/ws -H "Host: $HOST" &
+}
+```
+
+**Summary output (Ctrl+C):**
+```
+======================================
+  Traffic Generation Summary
+======================================
+
+  Duration:     30s
+  Total:        300 requests
+  Target rate:  10 req/s
+  Actual rate:  10 req/s
+
+  2xx: 250
+  3xx: 10
+  4xx: 30
+  5xx: 5
+  Errors: 5 (connection failures)
+
+  WebSockets: 30 connections spawned   # Only shown if --ws enabled
+```
+
+**Traffic distribution (weighted):**
+
+| Category | Weight | Examples |
+|----------|--------|----------|
+| Hosts | 4:3:1:1 | test.local(4), api.test.local(3), unknown.local(1), bad-backend(1) |
+| Paths | Varied | /health(3), /ping(2), /(2), /api/*(4), /error/*(7), /redirect(1) |
+| Methods | 8:2:1:1 | GET(8), POST(2), PUT(1), DELETE(1) |
+
+---
 
 ## Test Environment
 
@@ -230,6 +365,10 @@ The Dart test backends provide these endpoints:
 | `/health` | GET | JSON status with server name |
 | `/ping` | GET | `pong from {server-name}` |
 | `/info` | GET | Detailed server info |
+| `/error/<code>` | ANY | Returns specified HTTP status code (400, 500, etc.) |
+| `/redirect` | GET | Returns 301 or 302 redirect to /health |
+| `/ws` | WS | WebSocket echo - sends back messages with server name |
+| `/ws/hold` | WS | WebSocket hold - keeps connection alive, responds to `ping` |
 | `/*` | ANY | Echo request details |
 
 ### Example Responses
@@ -253,6 +392,14 @@ curl -H "Host: api.test.local" http://localhost:8080/api/v1/users
     ...
   }
 }
+
+# WebSocket echo (requires websocat)
+echo "hello" | websocat ws://localhost:8080/ws -H "Host: api.test.local"
+echo from backend-1: hello
+
+# WebSocket hold (ping/pong)
+echo "ping" | websocat ws://localhost:8080/ws/hold -H "Host: api.test.local"
+pong from backend-1
 ```
 
 ## Metrics Verification

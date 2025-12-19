@@ -5,6 +5,8 @@ import 'package:args/args.dart';
 import 'package:shelf/shelf.dart';
 import 'package:shelf/shelf_io.dart' as io;
 import 'package:shelf_router/shelf_router.dart';
+import 'package:shelf_web_socket/shelf_web_socket.dart';
+import 'package:web_socket_channel/web_socket_channel.dart';
 
 late String serverName;
 late int serverPort;
@@ -46,6 +48,12 @@ void main(List<String> args) async {
   // Redirect simulation - returns 301/302
   app.get('/redirect', _redirectHandler);
 
+  // WebSocket echo endpoint - echoes messages back with server info
+  app.get('/ws', _wsEchoHandler);
+
+  // WebSocket hold endpoint - keeps connection alive for testing gauges
+  app.get('/ws/hold', _wsHoldHandler);
+
   // Echo endpoint - returns all request details (catch-all, must be last)
   app.all('/<path|.*>', _echoHandler);
 
@@ -61,10 +69,12 @@ void main(List<String> args) async {
   print('  Listening on: http://${server.address.host}:${server.port}');
   print('');
   print('Endpoints:');
-  print('  GET /health  - Health check (JSON)');
-  print('  GET /ping    - Simple ping (text)');
-  print('  GET /info    - Server info (JSON)');
-  print('  *   /*       - Echo request details (JSON)');
+  print('  GET  /health   - Health check (JSON)');
+  print('  GET  /ping     - Simple ping (text)');
+  print('  GET  /info     - Server info (JSON)');
+  print('  GET  /ws       - WebSocket echo (sends back messages)');
+  print('  GET  /ws/hold  - WebSocket hold (keeps connection alive)');
+  print('  *    /*        - Echo request details (JSON)');
   print('');
 }
 
@@ -182,3 +192,42 @@ Future<Response> _echoHandler(Request request) async {
 Map<String, String> _headersToMap(Map<String, dynamic> headers) {
   return headers.map((key, value) => MapEntry(key, value.toString()));
 }
+
+/// WebSocket echo handler - echoes messages back with server name
+Handler get _wsEchoHandler => webSocketHandler((WebSocketChannel webSocket) {
+      print('[WebSocket] Client connected to /ws');
+
+      webSocket.stream.listen(
+        (message) {
+          print('[WebSocket] Received: $message');
+          // Echo back with server info
+          webSocket.sink.add('echo from $serverName: $message');
+        },
+        onDone: () {
+          print('[WebSocket] Client disconnected from /ws');
+        },
+        onError: (error) {
+          print('[WebSocket] Error: $error');
+        },
+      );
+    });
+
+/// WebSocket hold handler - keeps connection open for testing connection gauges
+Handler get _wsHoldHandler => webSocketHandler((WebSocketChannel webSocket) {
+      print('[WebSocket] Hold connection opened');
+
+      webSocket.stream.listen(
+        (message) {
+          // Respond to ping messages
+          if (message == 'ping') {
+            webSocket.sink.add('pong from $serverName');
+          }
+        },
+        onDone: () {
+          print('[WebSocket] Hold connection closed');
+        },
+        onError: (error) {
+          print('[WebSocket] Hold error: $error');
+        },
+      );
+    });

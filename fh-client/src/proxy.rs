@@ -1,5 +1,5 @@
 use bytes::Bytes;
-use http_body_util::{combinators::BoxBody, BodyExt, Empty, Full};
+use http_body_util::{combinators::BoxBody, BodyExt, Full};
 use hyper::body::Incoming;
 use hyper::header::HOST;
 use hyper::{Request, Response, StatusCode, Uri};
@@ -55,14 +55,6 @@ pub fn error_response(status: StatusCode, message: &str) -> Response<BoxBody<Byt
                 .map_err(|never| match never {})
                 .boxed(),
         )
-        .unwrap()
-}
-
-/// Create an empty response
-pub fn empty_response(status: StatusCode) -> Response<BoxBody<Bytes, hyper::Error>> {
-    Response::builder()
-        .status(status)
-        .body(Empty::<Bytes>::new().map_err(|never| match never {}).boxed())
         .unwrap()
 }
 

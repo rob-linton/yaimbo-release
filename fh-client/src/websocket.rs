@@ -8,8 +8,6 @@ use tokio_tungstenite::tungstenite::Message;
 use tokio_tungstenite::{connect_async, WebSocketStream};
 use tracing::{debug, error, info};
 
-use crate::state::SharedState;
-
 /// Check if a request is a WebSocket upgrade request
 pub fn is_websocket_upgrade(req: &Request<Incoming>) -> bool {
     req.headers()
@@ -18,12 +16,12 @@ pub fn is_websocket_upgrade(req: &Request<Incoming>) -> bool {
         .unwrap_or(false)
 }
 
-/// Handle WebSocket upgrade and proxy with a specific upstream URL
-/// Note: WebSocket connection tracking is handled by the caller (main.rs)
-pub async fn handle_websocket_with_upstream(
-    req: Request<Incoming>,
+/// Handle WebSocket connection after upgrade has completed
+/// Takes an already-upgraded connection and relays to upstream
+pub async fn handle_websocket_upgraded(
+    upgraded: Upgraded,
     upstream_url: &str,
-    _state: Option<SharedState>,
+    path_and_query: &str,
 ) -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
     // Parse upstream URL and convert to WebSocket URL
     let upstream_uri: Uri = upstream_url.parse()?;
@@ -41,21 +39,12 @@ pub async fn handle_websocket_with_upstream(
         }
     });
 
-    let path_and_query = req
-        .uri()
-        .path_and_query()
-        .map(|pq| pq.as_str())
-        .unwrap_or("/");
-
     let ws_url = format!(
         "{}://{}:{}{}",
         ws_scheme, upstream_host, upstream_port, path_and_query
     );
 
-    info!("WebSocket upgrade to: {}", ws_url);
-
-    // Upgrade the client connection
-    let upgraded = hyper::upgrade::on(req).await?;
+    info!("WebSocket relay to: {}", ws_url);
 
     // Connect to upstream WebSocket
     let (upstream_ws, _) = connect_async(&ws_url).await?;

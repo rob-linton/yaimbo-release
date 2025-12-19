@@ -41,6 +41,9 @@ class FlowingTimeSeriesChart extends StatefulWidget {
   /// Whether to show grid lines
   final bool showGrid;
 
+  /// Whether to show Y-axis with value labels
+  final bool showYAxis;
+
   /// Height of the chart
   final double height;
 
@@ -64,6 +67,7 @@ class FlowingTimeSeriesChart extends StatefulWidget {
     this.minY,
     this.maxY,
     this.showGrid = true,
+    this.showYAxis = true,
     this.height = 200,
     this.scrollDuration = const Duration(seconds: 1),
     this.maxPoints = 120,
@@ -218,6 +222,7 @@ class _FlowingTimeSeriesChartState extends State<FlowingTimeSeriesChart>
                     pulseAnimation: _pulseAnimation,
                     isStale: widget.isStale,
                     showGrid: widget.showGrid,
+                    showYAxis: widget.showYAxis,
                     minY: widget.minY,
                     maxY: widget.maxY,
                     isDark: isDark,
@@ -308,9 +313,13 @@ class _FlowingChartPainter extends CustomPainter {
   final double pulseAnimation;
   final bool isStale;
   final bool showGrid;
+  final bool showYAxis;
   final double? minY;
   final double? maxY;
   final bool isDark;
+
+  /// Width reserved for Y-axis labels
+  static const double yAxisWidth = 45.0;
 
   _FlowingChartPainter({
     required this.data,
@@ -320,6 +329,7 @@ class _FlowingChartPainter extends CustomPainter {
     required this.pulseAnimation,
     required this.isStale,
     required this.showGrid,
+    required this.showYAxis,
     this.minY,
     this.maxY,
     required this.isDark,
@@ -327,8 +337,12 @@ class _FlowingChartPainter extends CustomPainter {
 
   @override
   void paint(Canvas canvas, Size size) {
+    // Calculate chart area (offset for Y-axis if shown)
+    final leftOffset = showYAxis ? yAxisWidth : 0.0;
+    final chartRect = Rect.fromLTWH(leftOffset, 0, size.width - leftOffset, size.height);
+
     if (data.isEmpty) {
-      _drawEmptyState(canvas, size);
+      _drawEmptyState(canvas, chartRect);
       return;
     }
 
@@ -339,53 +353,58 @@ class _FlowingChartPainter extends CustomPainter {
     final yMax = maxY ?? (dataMax + (dataMax - dataMin) * 0.1).clamp(yMin + 0.1, double.infinity);
     final yRange = yMax - yMin;
 
+    // Draw Y-axis labels
+    if (showYAxis) {
+      _drawYAxis(canvas, size, chartRect, yMin, yMax);
+    }
+
     // Draw grid
     if (showGrid) {
-      _drawGrid(canvas, size, yMin, yMax);
+      _drawGrid(canvas, chartRect, yMin, yMax);
     }
 
     // Calculate points using continuous time-based positioning
     // Fixed spacing based on maxPoints ensures consistent velocity regardless of data.length
     final points = <Offset>[];
-    final pointWidth = size.width / maxPoints;
+    final pointWidth = chartRect.width / maxPoints;
 
     for (var i = 0; i < data.length; i++) {
       // Position based on age from newest point
       // Newest point (last in array) starts at right edge and moves left
       // Each older point is one pointWidth further left
       final age = data.length - 1 - i; // 0 for newest, higher for older
-      final x = size.width - fractionalSecond * pointWidth - age * pointWidth;
-      final y = size.height - ((data[i] - yMin) / yRange) * size.height;
-      points.add(Offset(x, y.clamp(0.0, size.height)));
+      final x = chartRect.right - fractionalSecond * pointWidth - age * pointWidth;
+      final y = chartRect.height - ((data[i] - yMin) / yRange) * chartRect.height;
+      points.add(Offset(x, y.clamp(0.0, chartRect.height)));
     }
 
     // Draw gradient fill
-    _drawGradientFill(canvas, size, points);
+    _drawGradientFill(canvas, chartRect, points);
 
     // Draw the line using Catmull-Rom splines
-    _drawSplineLine(canvas, size, points);
+    _drawSplineLine(canvas, chartRect, points);
 
     // Draw the current point indicator at right edge (if not stale)
     if (!isStale && points.isNotEmpty) {
-      _drawCurrentPointIndicator(canvas, Offset(size.width, points.last.dy));
+      _drawCurrentPointIndicator(canvas, Offset(chartRect.right, points.last.dy));
     }
 
     // Draw fade effect on left edge
-    _drawLeftFade(canvas, size);
+    _drawLeftFade(canvas, chartRect);
   }
 
-  void _drawEmptyState(Canvas canvas, Size size) {
+  void _drawEmptyState(Canvas canvas, Rect chartRect) {
     final paint = Paint()
       ..color = (isDark ? Colors.grey[700] : Colors.grey[300])!
       ..strokeWidth = 1
       ..style = PaintingStyle.stroke;
 
     // Draw dashed horizontal line in center
-    final y = size.height / 2;
+    final y = chartRect.height / 2;
     const dashWidth = 5.0;
     const dashSpace = 3.0;
-    var x = 0.0;
-    while (x < size.width) {
+    var x = chartRect.left;
+    while (x < chartRect.right) {
       canvas.drawLine(
         Offset(x, y),
         Offset(x + dashWidth, y),
@@ -395,29 +414,62 @@ class _FlowingChartPainter extends CustomPainter {
     }
   }
 
-  void _drawGrid(Canvas canvas, Size size, double yMin, double yMax) {
+  void _drawYAxis(Canvas canvas, Size size, Rect chartRect, double yMin, double yMax) {
+    final textStyle = TextStyle(
+      color: isDark ? Colors.grey[500] : Colors.grey[600],
+      fontSize: 10,
+    );
+
+    // Format the max value
+    String label;
+    if (yMax >= 1000) {
+      label = '${(yMax / 1000).toStringAsFixed(1)}k';
+    } else if (yMax >= 100) {
+      label = yMax.toStringAsFixed(0);
+    } else if (yMax >= 10) {
+      label = yMax.toStringAsFixed(1);
+    } else if (yMax >= 1) {
+      label = yMax.toStringAsFixed(1);
+    } else {
+      label = yMax.toStringAsFixed(2);
+    }
+
+    final textSpan = TextSpan(text: label, style: textStyle);
+    final textPainter = TextPainter(
+      text: textSpan,
+      textDirection: ui.TextDirection.ltr,
+    );
+    textPainter.layout();
+
+    // Right-align the label at the top (keep fully visible)
+    final textX = chartRect.left - textPainter.width - 6;
+    final textY = 0.0;
+    textPainter.paint(canvas, Offset(textX, textY));
+  }
+
+  void _drawGrid(Canvas canvas, Rect chartRect, double yMin, double yMax) {
     final gridPaint = Paint()
       ..color = (isDark ? Colors.grey[800] : Colors.grey[200])!
       ..strokeWidth = 0.5;
 
     // Horizontal lines (4 divisions)
     for (var i = 0; i <= 4; i++) {
-      final y = size.height * (i / 4);
-      canvas.drawLine(Offset(0, y), Offset(size.width, y), gridPaint);
+      final y = chartRect.height * (i / 4);
+      canvas.drawLine(Offset(chartRect.left, y), Offset(chartRect.right, y), gridPaint);
     }
 
     // Vertical lines (time markers)
     for (var i = 0; i <= 4; i++) {
-      final x = size.width * (i / 4);
-      canvas.drawLine(Offset(x, 0), Offset(x, size.height), gridPaint);
+      final x = chartRect.left + chartRect.width * (i / 4);
+      canvas.drawLine(Offset(x, 0), Offset(x, chartRect.height), gridPaint);
     }
   }
 
-  void _drawGradientFill(Canvas canvas, Size size, List<Offset> points) {
+  void _drawGradientFill(Canvas canvas, Rect chartRect, List<Offset> points) {
     if (points.length < 2) return;
 
     final fillPath = Path();
-    fillPath.moveTo(points.first.dx, size.height);
+    fillPath.moveTo(points.first.dx, chartRect.height);
     fillPath.lineTo(points.first.dx, points.first.dy);
 
     // Use Catmull-Rom spline for smooth fill path
@@ -445,14 +497,14 @@ class _FlowingChartPainter extends CustomPainter {
     }
 
     // Extend horizontally to right edge, then down to bottom-right
-    fillPath.lineTo(size.width, points.last.dy);
-    fillPath.lineTo(size.width, size.height);
+    fillPath.lineTo(chartRect.right, points.last.dy);
+    fillPath.lineTo(chartRect.right, chartRect.height);
     fillPath.close();
 
     final fillColor = isStale ? Colors.grey : lineColor;
     final gradient = ui.Gradient.linear(
       Offset(0, 0),
-      Offset(0, size.height),
+      Offset(0, chartRect.height),
       [
         fillColor.withAlpha(77),  // 0.3 * 255
         fillColor.withAlpha(13),  // 0.05 * 255
@@ -467,7 +519,7 @@ class _FlowingChartPainter extends CustomPainter {
     );
   }
 
-  void _drawSplineLine(Canvas canvas, Size size, List<Offset> points) {
+  void _drawSplineLine(Canvas canvas, Rect chartRect, List<Offset> points) {
     if (points.length < 2) return;
 
     final linePath = Path();
@@ -493,8 +545,8 @@ class _FlowingChartPainter extends CustomPainter {
     }
 
     // Extend line horizontally to right edge
-    if (points.last.dx < size.width) {
-      linePath.lineTo(size.width, points.last.dy);
+    if (points.last.dx < chartRect.right) {
+      linePath.lineTo(chartRect.right, points.last.dy);
     }
 
     final lineColorFinal = isStale ? Colors.grey : lineColor;
@@ -542,12 +594,12 @@ class _FlowingChartPainter extends CustomPainter {
     );
   }
 
-  void _drawLeftFade(Canvas canvas, Size size) {
-    final fadeWidth = size.width * 0.1;
+  void _drawLeftFade(Canvas canvas, Rect chartRect) {
+    final fadeWidth = chartRect.width * 0.1;
     final bgColor = (isDark ? Colors.grey[900] : Colors.grey[50])!;
     final fadeGradient = ui.Gradient.linear(
-      Offset(0, 0),
-      Offset(fadeWidth, 0),
+      Offset(chartRect.left, 0),
+      Offset(chartRect.left + fadeWidth, 0),
       [
         bgColor,
         bgColor.withAlpha(0),
@@ -555,7 +607,7 @@ class _FlowingChartPainter extends CustomPainter {
     );
 
     canvas.drawRect(
-      Rect.fromLTWH(0, 0, fadeWidth, size.height),
+      Rect.fromLTWH(chartRect.left, 0, fadeWidth, chartRect.height),
       Paint()..shader = fadeGradient,
     );
   }
@@ -566,6 +618,7 @@ class _FlowingChartPainter extends CustomPainter {
         oldDelegate.fractionalSecond != fractionalSecond ||
         oldDelegate.pulseAnimation != pulseAnimation ||
         oldDelegate.isStale != isStale ||
-        oldDelegate.maxPoints != maxPoints;
+        oldDelegate.maxPoints != maxPoints ||
+        oldDelegate.showYAxis != showYAxis;
   }
 }
