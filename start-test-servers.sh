@@ -5,8 +5,8 @@
 # Usage: ./start-test-servers.sh
 #
 # This script starts:
-#   - backend-1 (Dart test server on port 8001)
-#   - backend-2 (Dart test server on port 8002)
+#   - backend-1 (Go test server on port 8001)
+#   - backend-2 (Go test server on port 8002)
 #   - fh-client (Rust proxy on port 8080)
 #
 # Press Ctrl+C to stop all processes.
@@ -39,7 +39,7 @@ cleanup() {
     fi
 
     # Also kill any lingering processes by name
-    pkill -f "server.dart.*--port 800[12]" 2>/dev/null || true
+    pkill -f "backend-go.*--port 800[12]" 2>/dev/null || true
     pkill -f "fh-client" 2>/dev/null || true
 
     echo -e "${GREEN}Test environment stopped.${NC}"
@@ -62,8 +62,8 @@ if ! command -v redis-cli &>/dev/null; then
     exit 1
 fi
 
-if ! command -v dart &>/dev/null; then
-    echo -e "${RED}Error: dart not found. Please install Dart SDK.${NC}"
+if ! command -v go &>/dev/null; then
+    echo -e "${RED}Error: go not found. Please install Go.${NC}"
     exit 1
 fi
 
@@ -73,7 +73,7 @@ if ! command -v cargo &>/dev/null; then
 fi
 
 echo -e "  ${GREEN}redis-cli${NC} - OK"
-echo -e "  ${GREEN}dart${NC} - OK"
+echo -e "  ${GREEN}go${NC} - OK"
 echo -e "  ${GREEN}cargo${NC} - OK"
 echo ""
 
@@ -103,31 +103,29 @@ else
 fi
 echo ""
 
-# Install Dart dependencies if needed
-echo -e "${YELLOW}Checking Dart dependencies...${NC}"
-if [[ ! -d ".dart_tool" ]]; then
-    echo -e "  Running dart pub get..."
-    dart pub get
-fi
-echo -e "  ${GREEN}Dart dependencies OK${NC}"
+# Build Go backends
+echo -e "${YELLOW}Building Go test backends...${NC}"
+cd "$SCRIPT_DIR/loadtest/backend-go"
+go build -o backend-go
+echo -e "  ${GREEN}Build complete${NC}"
 echo ""
 
 # Start backend-1
 echo -e "${YELLOW}Starting backend-1 on port 8001...${NC}"
-dart run bin/server.dart --port 8001 --name backend-1 &
+"$SCRIPT_DIR/loadtest/backend-go/backend-go" --port 8001 --name backend-1 &
 BACKEND1_PID=$!
 echo "$BACKEND1_PID" >> "$PID_FILE"
 echo -e "  ${GREEN}backend-1 started (PID: $BACKEND1_PID)${NC}"
 
 # Start backend-2
 echo -e "${YELLOW}Starting backend-2 on port 8002...${NC}"
-dart run bin/server.dart --port 8002 --name backend-2 &
+"$SCRIPT_DIR/loadtest/backend-go/backend-go" --port 8002 --name backend-2 &
 BACKEND2_PID=$!
 echo "$BACKEND2_PID" >> "$PID_FILE"
 echo -e "  ${GREEN}backend-2 started (PID: $BACKEND2_PID)${NC}"
 
 # Wait for backends to start
-sleep 2
+sleep 1
 
 # Build fh-client
 echo ""
@@ -160,6 +158,11 @@ echo ""
 echo -e "Test domains:"
 echo -e "  ${BLUE}test.local${NC}      -> backend-1 (single)"
 echo -e "  ${BLUE}api.test.local${NC}  -> backend-1 + backend-2 (load balanced)"
+echo ""
+echo -e "Test endpoints:"
+echo -e "  /health  - Health check (JSON)"
+echo -e "  /ping    - Simple ping/pong"
+echo -e "  /info    - Server info"
 echo ""
 echo -e "Test credentials:"
 echo -e "  Tenant: ${BLUE}test${NC}"

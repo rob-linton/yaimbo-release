@@ -118,10 +118,10 @@ impl ProxyClient {
             .build();
 
         // Build client with connection pooling
-        // NOTE: pool_max_idle_per_host increased from 10 to 200 for high RPS load testing
+        // NOTE: pool_max_idle_per_host tuned for high RPS (20K+) load testing
         let client = Client::builder(TokioExecutor::new())
             .pool_idle_timeout(Duration::from_secs(90))
-            .pool_max_idle_per_host(200)
+            .pool_max_idle_per_host(500)
             .build(https);
 
         Self {

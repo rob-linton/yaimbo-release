@@ -1,19 +1,26 @@
 #!/bin/bash
 #
-# start-test.sh - Generate HTTP traffic to fh-client for testing metrics
+# start-test.sh - Generate HTTP traffic to fh-client using oha
 #
 # Usage: ./start-test.sh [options] [requests_per_second]
 #
 # Options:
-#   --ws, --websocket   Enable WebSocket connections (requires websocat)
+#   -d, --duration <s>   Test duration in seconds (default: 30)
+#   -c, --connections <n> Number of connections (default: auto)
+#   --host <host>        Host header to use (default: api.test.local)
+#   --path <path>        Path to request (default: /health)
+#   --errors             Include error simulation paths
+#   -q, --quiet          Minimal output (no TUI)
 #
 # Examples:
-#   ./start-test.sh           # 1 request per second (default)
-#   ./start-test.sh 10        # 10 requests per second
-#   ./start-test.sh --ws 10   # 10 req/s + WebSocket connections
-#   ./start-test.sh 100 --ws  # 100 req/s + WebSocket connections
+#   ./start-test.sh           # 100 req/s for 30s (default)
+#   ./start-test.sh 1000      # 1000 req/s for 30s
+#   ./start-test.sh 5000 -d 60  # 5000 req/s for 60s
+#   ./start-test.sh --errors 500  # 500 req/s with error paths
 #
-# Press Ctrl+C to stop and show summary.
+# Press Ctrl+C to stop early.
+
+set -e
 
 # Colors for output
 RED='\033[0;31m'
@@ -21,23 +28,52 @@ GREEN='\033[0;32m'
 YELLOW='\033[1;33m'
 BLUE='\033[0;34m'
 CYAN='\033[0;36m'
-NC='\033[0m' # No Color
+NC='\033[0m'
 
-# Configuration
+# Configuration defaults
 PROXY_URL="http://localhost:8080"
-WS_ENABLED=false
-RPS=1
+HOST="api.test.local"
+PATH_="/health"
+RPS=100
+DURATION=30
+CONNECTIONS=""
+QUIET=false
+ERRORS=false
 
 # Parse arguments
 while [[ $# -gt 0 ]]; do
     case "$1" in
-        --ws|--websocket)
-            WS_ENABLED=true
+        -d|--duration)
+            DURATION="$2"
+            shift 2
+            ;;
+        -c|--connections)
+            CONNECTIONS="$2"
+            shift 2
+            ;;
+        --host)
+            HOST="$2"
+            shift 2
+            ;;
+        --path)
+            PATH_="$2"
+            shift 2
+            ;;
+        --errors)
+            ERRORS=true
+            shift
+            ;;
+        -q|--quiet)
+            QUIET=true
             shift
             ;;
         -h|--help)
-            head -17 "$0" | tail -16
+            head -20 "$0" | tail -19
             exit 0
+            ;;
+        -*)
+            echo -e "${RED}Unknown option: $1${NC}"
+            exit 1
             ;;
         *)
             RPS="$1"
@@ -49,238 +85,138 @@ done
 # Validate RPS
 if ! [[ "$RPS" =~ ^[0-9]+$ ]] || [[ "$RPS" -lt 1 ]]; then
     echo -e "${RED}Error: Invalid requests per second: $RPS${NC}"
-    echo "Usage: $0 [requests_per_second]"
     exit 1
 fi
 
-# Calculate sleep interval (in seconds, with decimals)
-if [[ "$RPS" -ge 1 ]]; then
-    INTERVAL=$(echo "scale=6; 1 / $RPS" | bc)
-else
-    INTERVAL=1
+# Auto-calculate connections if not specified
+# Rule of thumb: connections = max(RPS / 25, 50), capped at 1000
+if [[ -z "$CONNECTIONS" ]]; then
+    CONNECTIONS=$((RPS / 25))
+    [[ $CONNECTIONS -lt 50 ]] && CONNECTIONS=50
+    [[ $CONNECTIONS -gt 1000 ]] && CONNECTIONS=1000
 fi
 
-# Hosts to test (weighted)
-HOSTS=(
-    "test.local" "test.local" "test.local" "test.local"
-    "api.test.local" "api.test.local" "api.test.local"
-    "unknown.local"           # Non-existent domain -> 404
-    "bad-backend.test.local"  # Routes to dead backend -> 502/504
-)
-
-# Paths to test (weighted - more common paths appear multiple times)
-PATHS=(
-    "/health" "/health" "/health"
-    "/ping" "/ping"
-    "/" "/"
-    "/api/test"
-    "/api/v1/users"
-    "/api/v1/data"
-    "/api/v1/metrics"
-    "/static/style.css"
-    "/static/script.js"
-    "/unknown/path"           # 404 - path not found
-    "/error/400"              # 400 Bad Request
-    "/error/401"              # 401 Unauthorized
-    "/error/403"              # 403 Forbidden
-    "/error/404"              # 404 Not Found
-    "/error/500"              # 500 Internal Server Error
-    "/error/502"              # 502 Bad Gateway
-    "/error/503"              # 503 Service Unavailable
-    "/redirect"               # 301/302 Redirect
-)
-
-# Methods (weighted - mostly GET)
-METHODS=(
-    "GET" "GET" "GET" "GET" "GET" "GET" "GET" "GET"
-    "POST" "POST"
-    "PUT"
-    "DELETE"
-)
-
-# Check for websocat if WebSocket enabled
-WEBSOCAT_AVAILABLE=false
-if command -v websocat &>/dev/null; then
-    WEBSOCAT_AVAILABLE=true
-fi
-
-if [[ "$WS_ENABLED" == true ]] && [[ "$WEBSOCAT_AVAILABLE" == false ]]; then
-    echo -e "${RED}Error: WebSocket testing requires websocat${NC}"
-    echo "Install with: brew install websocat"
-    echo "         or: cargo install websocat"
+# Check for oha
+if ! command -v oha &>/dev/null; then
+    echo -e "${RED}Error: oha not found${NC}"
+    echo "Install with: brew install oha"
+    echo "         or: cargo install oha"
     exit 1
 fi
-
-# Counters
-REQUEST_COUNT=0
-SUCCESS_COUNT=0
-ERROR_COUNT=0
-STATUS_2XX=0
-STATUS_3XX=0
-STATUS_4XX=0
-STATUS_5XX=0
-WS_COUNT=0
-WS_ACTIVE=0
-START_TIME=$(date +%s)
-
-# Cleanup function
-cleanup() {
-    # Kill any background WebSocket processes
-    if [[ "$WS_ENABLED" == true ]]; then
-        pkill -P $$ websocat 2>/dev/null || true
-    fi
-
-    local END_TIME=$(date +%s)
-    local DURATION=$((END_TIME - START_TIME))
-
-    echo ""
-    echo -e "${BLUE}======================================${NC}"
-    echo -e "${BLUE}  Traffic Generation Summary${NC}"
-    echo -e "${BLUE}======================================${NC}"
-    echo ""
-    echo -e "  Duration:     ${CYAN}${DURATION}s${NC}"
-    echo -e "  Total:        ${CYAN}${REQUEST_COUNT}${NC} requests"
-    echo -e "  Target rate:  ${CYAN}${RPS}${NC} req/s"
-    if [[ "$DURATION" -gt 0 ]]; then
-        local ACTUAL_RPS=$((REQUEST_COUNT / DURATION))
-        echo -e "  Actual rate:  ${CYAN}${ACTUAL_RPS}${NC} req/s"
-    fi
-    echo ""
-    echo -e "  ${GREEN}2xx:${NC} $STATUS_2XX"
-    echo -e "  ${YELLOW}3xx:${NC} $STATUS_3XX"
-    echo -e "  ${YELLOW}4xx:${NC} $STATUS_4XX"
-    echo -e "  ${RED}5xx:${NC} $STATUS_5XX"
-    echo -e "  ${RED}Errors:${NC} $ERROR_COUNT (connection failures)"
-    if [[ "$WS_ENABLED" == true ]]; then
-        echo ""
-        echo -e "  ${CYAN}WebSockets:${NC} $WS_COUNT connections spawned"
-    fi
-    echo ""
-
-    exit 0
-}
-
-trap cleanup SIGINT SIGTERM
 
 # Print header
 echo -e "${BLUE}======================================${NC}"
 echo -e "${BLUE}  FrontHouse Traffic Generator${NC}"
 echo -e "${BLUE}======================================${NC}"
 echo ""
-echo -e "  Target:     ${CYAN}$PROXY_URL${NC}"
-echo -e "  Rate:       ${CYAN}$RPS${NC} requests/second"
-echo -e "  Interval:   ${CYAN}${INTERVAL}s${NC}"
-if [[ "$WS_ENABLED" == true ]]; then
-    echo -e "  WebSocket:  ${CYAN}enabled${NC} (new connection every ~10 requests)"
-fi
+echo -e "  Target:      ${CYAN}$PROXY_URL$PATH_${NC}"
+echo -e "  Host:        ${CYAN}$HOST${NC}"
+echo -e "  Rate:        ${CYAN}$RPS${NC} requests/second"
+echo -e "  Duration:    ${CYAN}${DURATION}s${NC}"
+echo -e "  Connections: ${CYAN}$CONNECTIONS${NC}"
 echo ""
 
 # Check if proxy is reachable
 echo -e "${YELLOW}Checking proxy connectivity...${NC}"
-if ! curl -s -o /dev/null -w "%{http_code}" -H "Host: api.test.local" "$PROXY_URL/health" &>/dev/null; then
-    echo -e "${RED}Warning: Cannot reach proxy at $PROXY_URL${NC}"
+HTTP_CODE=$(curl -s -o /dev/null -w "%{http_code}" -H "Host: $HOST" "$PROXY_URL/health" 2>/dev/null || echo "000")
+if [[ "$HTTP_CODE" == "000" ]]; then
+    echo -e "${RED}Error: Cannot reach proxy at $PROXY_URL${NC}"
     echo -e "Make sure fh-client is running (./start-test-servers.sh)"
-    echo ""
+    exit 1
+elif [[ "$HTTP_CODE" != "200" ]]; then
+    echo -e "${YELLOW}Warning: Health check returned HTTP $HTTP_CODE${NC}"
+fi
+echo -e "${GREEN}Proxy is reachable${NC}"
+echo ""
+
+# Clear previous metrics for accurate test measurement
+echo -e "${YELLOW}Clearing previous metrics...${NC}"
+redis-cli DEL fh:metrics:total:requests fh:metrics:total:status:2xx fh:metrics:total:status:4xx fh:metrics:total:status:5xx fh:metrics:total:errors > /dev/null 2>&1 || true
+echo ""
+
+# Build oha command
+OHA_CMD="oha -c $CONNECTIONS -z ${DURATION}s -q $RPS -H \"Host: $HOST\" \"$PROXY_URL$PATH_\""
+
+if [[ "$QUIET" == true ]]; then
+    OHA_CMD="$OHA_CMD --no-tui"
 fi
 
-echo -e "${GREEN}Starting traffic generation...${NC}"
+echo -e "${GREEN}Starting load test...${NC}"
 echo -e "${YELLOW}Press Ctrl+C to stop${NC}"
 echo ""
 
-# WebSocket connection function
-# Spawns a background WebSocket that sends messages for a random duration
-spawn_websocket() {
-    local HOST="${1:-api.test.local}"
-    local DURATION=$((RANDOM % 10 + 5))  # 5-15 seconds
+# Run oha
+START_TIME=$(date +%s)
 
-    # Run websocat in background
-    # Note: websocat -n exits when stdin closes, so no timeout needed
-    (
-        # Send a few messages over the connection lifetime
-        for i in $(seq 1 3); do
-            echo "hello from traffic generator ($i)"
-            sleep $((DURATION / 3))
-        done
-        echo "goodbye"
-    ) | websocat -n \
-        "ws://${HOST}:8080/ws" \
-        2>/dev/null &
+if [[ "$ERRORS" == true ]]; then
+    # Run multiple oha instances for different endpoints
+    echo -e "${CYAN}Running mixed workload with error paths...${NC}"
+    echo ""
 
-    WS_COUNT=$((WS_COUNT + 1))
-}
+    # Main traffic (80%)
+    MAIN_RPS=$((RPS * 80 / 100))
+    ERROR_RPS=$((RPS * 20 / 100))
 
-# Progress update interval (every N requests)
-PROGRESS_INTERVAL=10
-if [[ "$RPS" -ge 50 ]]; then
-    PROGRESS_INTERVAL=100
-elif [[ "$RPS" -ge 10 ]]; then
-    PROGRESS_INTERVAL=50
+    # Run main traffic
+    oha -c $((CONNECTIONS * 80 / 100)) -z ${DURATION}s -q $MAIN_RPS \
+        -H "Host: $HOST" \
+        "$PROXY_URL/health" --no-tui &
+    MAIN_PID=$!
+
+    # Run error traffic (various error endpoints)
+    oha -c $((CONNECTIONS * 20 / 100)) -z ${DURATION}s -q $ERROR_RPS \
+        -H "Host: $HOST" \
+        "$PROXY_URL/error/500" --no-tui &
+    ERROR_PID=$!
+
+    # Wait for both
+    wait $MAIN_PID $ERROR_PID 2>/dev/null || true
+else
+    # Single endpoint test
+    if [[ "$QUIET" == true ]]; then
+        oha -c $CONNECTIONS -z ${DURATION}s -q $RPS \
+            -H "Host: $HOST" \
+            "$PROXY_URL$PATH_" --no-tui
+    else
+        oha -c $CONNECTIONS -z ${DURATION}s -q $RPS \
+            -H "Host: $HOST" \
+            "$PROXY_URL$PATH_"
+    fi
 fi
 
-# Main loop
-while true; do
-    # Random host
-    HOST=${HOSTS[$RANDOM % ${#HOSTS[@]}]}
+END_TIME=$(date +%s)
+ACTUAL_DURATION=$((END_TIME - START_TIME))
 
-    # Random path
-    PATH_=${PATHS[$RANDOM % ${#PATHS[@]}]}
+echo ""
+echo -e "${BLUE}======================================${NC}"
+echo -e "${BLUE}  Test Complete${NC}"
+echo -e "${BLUE}======================================${NC}"
+echo ""
 
-    # Random method
-    METHOD=${METHODS[$RANDOM % ${#METHODS[@]}]}
+# Show Redis metrics
+echo -e "${CYAN}Metrics from Redis:${NC}"
+TOTAL=$(redis-cli GET fh:metrics:total:requests 2>/dev/null || echo "0")
+STATUS_2XX=$(redis-cli GET fh:metrics:total:status:2xx 2>/dev/null || echo "0")
+STATUS_4XX=$(redis-cli GET fh:metrics:total:status:4xx 2>/dev/null || echo "0")
+STATUS_5XX=$(redis-cli GET fh:metrics:total:status:5xx 2>/dev/null || echo "0")
+ERRORS_COUNT=$(redis-cli GET fh:metrics:total:errors 2>/dev/null || echo "0")
 
-    # Make request
-    HTTP_CODE=$(curl -s -o /dev/null -w "%{http_code}" \
-        -X "$METHOD" \
-        -H "Host: $HOST" \
-        -H "User-Agent: fh-test-traffic/1.0" \
-        --max-time 5 \
-        "$PROXY_URL$PATH_" 2>/dev/null) || HTTP_CODE="000"
+# Handle null values
+[[ "$TOTAL" == "" ]] && TOTAL="0"
+[[ "$STATUS_2XX" == "" ]] && STATUS_2XX="0"
+[[ "$STATUS_4XX" == "" ]] && STATUS_4XX="0"
+[[ "$STATUS_5XX" == "" ]] && STATUS_5XX="0"
+[[ "$ERRORS_COUNT" == "" ]] && ERRORS_COUNT="0"
 
-    REQUEST_COUNT=$((REQUEST_COUNT + 1))
+echo -e "  Total requests: ${GREEN}$TOTAL${NC}"
+echo -e "  2xx responses:  ${GREEN}$STATUS_2XX${NC}"
+echo -e "  4xx responses:  ${YELLOW}$STATUS_4XX${NC}"
+echo -e "  5xx responses:  ${RED}$STATUS_5XX${NC}"
+echo -e "  Errors:         ${RED}$ERRORS_COUNT${NC}"
 
-    # Spawn WebSocket connection every ~10 requests
-    if [[ "$WS_ENABLED" == true ]] && [[ $((REQUEST_COUNT % 10)) -eq 0 ]]; then
-        WS_HOST=${HOSTS[$RANDOM % ${#HOSTS[@]}]}
-        spawn_websocket "$WS_HOST"
-    fi
-
-    # Categorize response
-    case "$HTTP_CODE" in
-        2*)
-            STATUS_2XX=$((STATUS_2XX + 1))
-            SUCCESS_COUNT=$((SUCCESS_COUNT + 1))
-            ;;
-        3*)
-            STATUS_3XX=$((STATUS_3XX + 1))
-            SUCCESS_COUNT=$((SUCCESS_COUNT + 1))
-            ;;
-        4*)
-            STATUS_4XX=$((STATUS_4XX + 1))
-            SUCCESS_COUNT=$((SUCCESS_COUNT + 1))
-            ;;
-        5*)
-            STATUS_5XX=$((STATUS_5XX + 1))
-            ;;
-        000)
-            ERROR_COUNT=$((ERROR_COUNT + 1))
-            ;;
-    esac
-
-    # Progress update
-    if [[ $((REQUEST_COUNT % PROGRESS_INTERVAL)) -eq 0 ]]; then
-        ELAPSED=$(($(date +%s) - START_TIME))
-        WS_INFO=""
-        if [[ "$WS_ENABLED" == true ]]; then
-            WS_INFO=" ws:$WS_COUNT"
-        fi
-        if [[ "$ELAPSED" -gt 0 ]]; then
-            CURRENT_RPS=$((REQUEST_COUNT / ELAPSED))
-            echo -e "${CYAN}[$REQUEST_COUNT]${NC} ${GREEN}2xx:$STATUS_2XX${NC} ${YELLOW}4xx:$STATUS_4XX${NC} ${RED}5xx:$STATUS_5XX err:$ERROR_COUNT${NC}${WS_INFO} (${CURRENT_RPS} req/s)"
-        else
-            echo -e "${CYAN}[$REQUEST_COUNT]${NC} ${GREEN}2xx:$STATUS_2XX${NC} ${YELLOW}4xx:$STATUS_4XX${NC} ${RED}5xx:$STATUS_5XX err:$ERROR_COUNT${NC}${WS_INFO}"
-        fi
-    fi
-
-    # Sleep for rate limiting
-    sleep "$INTERVAL"
-done
+if [[ "$ACTUAL_DURATION" -gt 0 ]] && [[ "$TOTAL" != "0" ]]; then
+    ACTUAL_RPS=$((TOTAL / ACTUAL_DURATION))
+    echo ""
+    echo -e "  Actual RPS:     ${CYAN}$ACTUAL_RPS${NC} (from Redis)"
+fi
+echo ""

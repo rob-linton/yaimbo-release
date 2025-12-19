@@ -1,6 +1,7 @@
 mod config;
 mod health;
 mod loadbalancer;
+mod metrics;
 mod proxy;
 mod routes;
 mod state;
@@ -138,6 +139,20 @@ async fn main() -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
     // Start TCP listener
     let listener = TcpListener::bind(addr).await?;
     info!("Listening on {}", addr);
+
+    // Setup graceful shutdown handler
+    let shutdown_state = redis_state.clone();
+    tokio::spawn(async move {
+        tokio::signal::ctrl_c().await.ok();
+        info!("Received shutdown signal, flushing metrics...");
+        if let Some(state) = shutdown_state {
+            state.shutdown_metrics();
+            // Give the flusher time to complete final flush
+            tokio::time::sleep(std::time::Duration::from_millis(200)).await;
+        }
+        info!("Shutdown complete");
+        std::process::exit(0);
+    });
 
     // Accept connections
     loop {
