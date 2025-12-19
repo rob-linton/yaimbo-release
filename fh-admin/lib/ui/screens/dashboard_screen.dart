@@ -31,6 +31,7 @@ class _DashboardScreenState extends ConsumerState<DashboardScreen> {
 
   /// Timeframe options: (label, points)
   static const _timeframeOptions = [
+    (label: '1m', points: 60),
     (label: '2m', points: 120),
     (label: '5m', points: 300),
     (label: '15m', points: 900),
@@ -131,6 +132,7 @@ class _DashboardScreenState extends ConsumerState<DashboardScreen> {
                         flex: 2,
                         child: FlowingTimeSeriesChart(
                           data: _sliceHistory(metricsState.rpsHistory),
+                          dataTimestamp: metricsState.lastTickTime,
                           maxPoints: _displayPoints,
                           lineColor: const Color(0xFF3B82F6), // Blue
                           isStale: metricsState.isStale,
@@ -149,6 +151,7 @@ class _DashboardScreenState extends ConsumerState<DashboardScreen> {
                         flex: 2,
                         child: FlowingTimeSeriesChart(
                           data: _sliceHistory(metricsState.epsHistory),
+                          dataTimestamp: metricsState.lastTickTime,
                           maxPoints: _displayPoints,
                           lineColor: const Color(0xFFEF4444), // Red
                           isStale: metricsState.isStale,

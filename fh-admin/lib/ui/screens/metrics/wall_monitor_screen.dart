@@ -122,6 +122,7 @@ class _WallMonitorScreenState extends ConsumerState<WallMonitorScreen> {
                             flex: 2,
                             child: FlowingTimeSeriesChart(
                               data: _sliceHistory(metricsState.rpsHistory),
+                              dataTimestamp: metricsState.lastTickTime,
                               maxPoints: _maxPoints,
                               lineColor: const Color(0xFF3B82F6), // Blue
                               isStale: metricsState.isStale,
@@ -140,6 +141,7 @@ class _WallMonitorScreenState extends ConsumerState<WallMonitorScreen> {
                             flex: 2,
                             child: FlowingTimeSeriesChart(
                               data: _sliceHistory(metricsState.epsHistory),
+                              dataTimestamp: metricsState.lastTickTime,
                               maxPoints: _maxPoints,
                               lineColor: const Color(0xFFEF4444), // Red
                               isStale: metricsState.isStale,

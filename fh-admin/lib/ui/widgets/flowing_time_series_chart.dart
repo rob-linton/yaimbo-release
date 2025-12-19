@@ -50,6 +50,9 @@ class FlowingTimeSeriesChart extends StatefulWidget {
   /// Maximum number of points to display (determines scroll density)
   final int maxPoints;
 
+  /// Timestamp of when the data was last updated (for reliable change detection)
+  final DateTime? dataTimestamp;
+
   const FlowingTimeSeriesChart({
     super.key,
     required this.data,
@@ -64,6 +67,7 @@ class FlowingTimeSeriesChart extends StatefulWidget {
     this.height = 200,
     this.scrollDuration = const Duration(seconds: 1),
     this.maxPoints = 120,
+    this.dataTimestamp,
   });
 
   @override
@@ -92,15 +96,12 @@ class _FlowingTimeSeriesChartState extends State<FlowingTimeSeriesChart>
   void didUpdateWidget(FlowingTimeSeriesChart oldWidget) {
     super.didUpdateWidget(oldWidget);
 
-    // When new data arrives, reset the data arrival timestamp
-    // This ensures the new point starts at the right edge immediately
-    // Check BOTH first and last: when buffer is full and sliced, first changes
-    // (oldest dropped) even if last happens to have same value as before
-    if (widget.data.length != _previousData.length ||
-        (widget.data.isNotEmpty &&
-            _previousData.isNotEmpty &&
-            (widget.data.first != _previousData.first ||
-                widget.data.last != _previousData.last))) {
+    // Detect new data by timestamp, not by comparing values
+    // This is reliable even if consecutive data values are identical
+    final hasNewData = widget.dataTimestamp != null &&
+        widget.dataTimestamp != oldWidget.dataTimestamp;
+
+    if (hasNewData || widget.data.length != _previousData.length) {
       _lastDataTime = DateTime.now();
       _currentFractionalSecond = 0.0; // Sync cached value with new timestamp
       _previousData = List.from(widget.data);
