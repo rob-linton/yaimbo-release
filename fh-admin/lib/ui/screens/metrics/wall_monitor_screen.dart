@@ -162,8 +162,8 @@ class _WallMonitorScreenState extends ConsumerState<WallMonitorScreen> {
                               children: [
                                 Expanded(
                                   child: _buildMetricCard(
-                                    label: 'Connections',
-                                    value: latestTick?.connections.toDouble() ?? 0,
+                                    label: 'Avg Connections',
+                                    value: latestTick?.avgConnections ?? 0,
                                     icon: Icons.link,
                                     color: const Color(0xFF10B981), // Green
                                     isStale: metricsState.isStale,

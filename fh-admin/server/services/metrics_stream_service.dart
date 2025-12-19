@@ -11,6 +11,7 @@ class MetricsTick {
   final int connections;
   final int websockets;
   final double avgLatencyMs;
+  final double avgConnections; // computed: rps × (avgLatencyMs / 1000)
   final Map<String, int> statusCodes;
   final int bytesIn;
   final int bytesOut;
@@ -22,6 +23,7 @@ class MetricsTick {
     required this.connections,
     required this.websockets,
     required this.avgLatencyMs,
+    required this.avgConnections,
     required this.statusCodes,
     required this.bytesIn,
     required this.bytesOut,
@@ -35,6 +37,7 @@ class MetricsTick {
         'connections': connections,
         'websockets': websockets,
         'latency_ms': avgLatencyMs,
+        'avg_connections': avgConnections,
         'status_codes': statusCodes,
         'bytes_in': bytesIn,
         'bytes_out': bytesOut,
@@ -189,23 +192,25 @@ class MetricsStreamService {
             currentSnapshot.totalRequests - previousSnapshot.totalRequests;
         final errorDelta =
             currentSnapshot.totalErrors - previousSnapshot.totalErrors;
-        final latencyDelta =
-            currentSnapshot.latencySum - previousSnapshot.latencySum;
-        final latencyCountDelta =
-            currentSnapshot.latencyCount - previousSnapshot.latencyCount;
 
         rps = requestDelta.toDouble();
         eps = errorDelta.toDouble();
+      }
 
-        if (latencyCountDelta > 0) {
-          avgLatency = latencyDelta / latencyCountDelta;
-        }
+      // Use cumulative average (not delta-based) for latency display
+      // This shows the overall average latency, which is more meaningful
+      if (currentSnapshot.latencyCount > 0) {
+        avgLatency = currentSnapshot.latencySum / currentSnapshot.latencyCount;
       }
 
       // Fetch gauges (current values, not deltas)
       final gauges = isGlobal
           ? await _fetchGlobalGauges()
           : await _fetchGauges(tenantId);
+
+      // Compute average connections using Little's Law: L = λ × W
+      // avgConnections = rps × (avgLatency in seconds)
+      final avgConnections = rps * (avgLatency / 1000.0);
 
       final tick = MetricsTick(
         timestamp: DateTime.now().millisecondsSinceEpoch ~/ 1000,
@@ -214,6 +219,7 @@ class MetricsStreamService {
         connections: gauges['connections'] ?? 0,
         websockets: gauges['websockets'] ?? 0,
         avgLatencyMs: avgLatency,
+        avgConnections: avgConnections,
         statusCodes: currentSnapshot.statusCodes,
         bytesIn: currentSnapshot.bytesIn,
         bytesOut: currentSnapshot.bytesOut,
@@ -308,6 +314,9 @@ class MetricsStreamService {
       'fh:metrics:total:status:5xx',
       'fh:metrics:total:bytes:in',
       'fh:metrics:total:bytes:out',
+      'fh:metrics:total:latency:sum',
+      'fh:metrics:total:latency:count',
+      'fh:metrics:total:errors',
     ];
 
     final values = await redisService.mget(keys);
@@ -318,12 +327,13 @@ class MetricsStreamService {
     final status3xx = parseOrZero(values[2]);
     final status4xx = parseOrZero(values[3]);
     final status5xx = parseOrZero(values[4]);
+    final proxyErrors = parseOrZero(values[9]);
 
     return _MetricsSnapshot(
       totalRequests: status1xx + status2xx + status3xx + status4xx + status5xx,
-      totalErrors: status4xx + status5xx,
-      latencySum: 0, // Global latency not tracked by fh-client yet
-      latencyCount: 0,
+      totalErrors: status4xx + status5xx + proxyErrors,
+      latencySum: parseOrZero(values[7]),
+      latencyCount: parseOrZero(values[8]),
       statusCodes: {
         '1xx': status1xx,
         '2xx': status2xx,

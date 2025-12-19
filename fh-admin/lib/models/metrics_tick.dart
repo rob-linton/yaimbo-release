@@ -3,9 +3,10 @@ class MetricsTick {
   final DateTime timestamp;
   final double rps; // requests per second
   final double eps; // errors per second
-  final int connections; // active connections
+  final int connections; // active connections (instantaneous gauge)
   final int websockets; // active websockets
   final double avgLatencyMs;
+  final double avgConnections; // average concurrent connections (computed: rps × latency)
   final Map<String, int> statusCodes;
   final int bytesIn;
   final int bytesOut;
@@ -17,6 +18,7 @@ class MetricsTick {
     required this.connections,
     required this.websockets,
     required this.avgLatencyMs,
+    required this.avgConnections,
     required this.statusCodes,
     required this.bytesIn,
     required this.bytesOut,
@@ -32,6 +34,7 @@ class MetricsTick {
       connections: json['connections'] as int? ?? 0,
       websockets: json['websockets'] as int? ?? 0,
       avgLatencyMs: (json['latency_ms'] as num?)?.toDouble() ?? 0,
+      avgConnections: (json['avg_connections'] as num?)?.toDouble() ?? 0,
       statusCodes: (json['status_codes'] as Map<String, dynamic>?)
               ?.map((k, v) => MapEntry(k, v as int)) ??
           {},
@@ -47,6 +50,7 @@ class MetricsTick {
         'connections': connections,
         'websockets': websockets,
         'latency_ms': avgLatencyMs,
+        'avg_connections': avgConnections,
         'status_codes': statusCodes,
         'bytes_in': bytesIn,
         'bytes_out': bytesOut,
@@ -59,6 +63,7 @@ class MetricsTick {
     int? connections,
     int? websockets,
     double? avgLatencyMs,
+    double? avgConnections,
     Map<String, int>? statusCodes,
     int? bytesIn,
     int? bytesOut,
@@ -70,6 +75,7 @@ class MetricsTick {
       connections: connections ?? this.connections,
       websockets: websockets ?? this.websockets,
       avgLatencyMs: avgLatencyMs ?? this.avgLatencyMs,
+      avgConnections: avgConnections ?? this.avgConnections,
       statusCodes: statusCodes ?? this.statusCodes,
       bytesIn: bytesIn ?? this.bytesIn,
       bytesOut: bytesOut ?? this.bytesOut,
@@ -84,6 +90,7 @@ class MetricsTick {
         connections: 0,
         websockets: 0,
         avgLatencyMs: 0,
+        avgConnections: 0,
         statusCodes: const {},
         bytesIn: 0,
         bytesOut: 0,

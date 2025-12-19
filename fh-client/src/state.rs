@@ -269,6 +269,14 @@ impl RedisState {
                 .incr_by("fh:metrics:total:bytes:out", metrics.bytes_out as i64)
                 .await
                 .unwrap_or_default();
+            let _: () = pipeline
+                .incr_by("fh:metrics:total:latency:sum", metrics.latency_ms as i64)
+                .await
+                .unwrap_or_default();
+            let _: () = pipeline
+                .incr("fh:metrics:total:latency:count")
+                .await
+                .unwrap_or_default();
 
             // Global time-series
             let g_req_s = format!("fh:metrics:total:ts:req:s:{}", now);
