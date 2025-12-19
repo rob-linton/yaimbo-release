@@ -9,11 +9,12 @@ use dashmap::DashMap;
 use fred::clients::Pipeline;
 use fred::prelude::*;
 use serde::Serialize;
+use std::collections::HashMap;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::Arc;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 use tokio::sync::mpsc;
-use tracing::{debug, info};
+use tracing::{debug, info, warn};
 
 /// Error log entry for recent errors list (matches state.rs)
 #[derive(Serialize, Clone)]
@@ -97,6 +98,32 @@ impl Default for TenantMetrics {
     fn default() -> Self {
         Self::new()
     }
+}
+
+/// Collected metrics from a tenant ready for flushing
+/// Used to restore values if pipeline execution fails
+#[derive(Default)]
+struct CollectedTenantMetrics {
+    routes: HashMap<String, u64>,
+    methods: HashMap<String, u64>,
+    status_1xx: u64,
+    status_2xx: u64,
+    status_3xx: u64,
+    status_4xx: u64,
+    status_5xx: u64,
+    bytes_in: u64,
+    bytes_out: u64,
+    latency_sum: u64,
+    latency_count: u64,
+    errors: u64,
+    ts_requests_sec: HashMap<u64, u64>,
+    ts_errors_sec: HashMap<u64, u64>,
+}
+
+/// All collected metrics for a flush batch
+struct FlushBatch {
+    tenants: HashMap<String, CollectedTenantMetrics>,
+    global: CollectedTenantMetrics,
 }
 
 /// Batched metrics accumulator with background flushing
@@ -319,6 +346,108 @@ impl MetricsAccumulator {
         });
     }
 
+    /// Collect metrics from a TenantMetrics struct using swap
+    fn collect_tenant_metrics(metrics: &TenantMetrics) -> CollectedTenantMetrics {
+        let mut collected = CollectedTenantMetrics::default();
+
+        // Collect route counters
+        for entry in metrics.routes.iter() {
+            let count = entry.value().swap(0, Ordering::Relaxed);
+            if count > 0 {
+                collected.routes.insert(entry.key().clone(), count);
+            }
+        }
+
+        // Collect method counters
+        for entry in metrics.methods.iter() {
+            let count = entry.value().swap(0, Ordering::Relaxed);
+            if count > 0 {
+                collected.methods.insert(entry.key().clone(), count);
+            }
+        }
+
+        // Collect status buckets
+        collected.status_1xx = metrics.status_1xx.swap(0, Ordering::Relaxed);
+        collected.status_2xx = metrics.status_2xx.swap(0, Ordering::Relaxed);
+        collected.status_3xx = metrics.status_3xx.swap(0, Ordering::Relaxed);
+        collected.status_4xx = metrics.status_4xx.swap(0, Ordering::Relaxed);
+        collected.status_5xx = metrics.status_5xx.swap(0, Ordering::Relaxed);
+
+        // Collect bytes and latency
+        collected.bytes_in = metrics.bytes_in.swap(0, Ordering::Relaxed);
+        collected.bytes_out = metrics.bytes_out.swap(0, Ordering::Relaxed);
+        collected.latency_sum = metrics.latency_sum.swap(0, Ordering::Relaxed);
+        collected.latency_count = metrics.latency_count.swap(0, Ordering::Relaxed);
+        collected.errors = metrics.errors.swap(0, Ordering::Relaxed);
+
+        // Collect time-series
+        for entry in metrics.ts_requests_sec.iter() {
+            let count = entry.value().swap(0, Ordering::Relaxed);
+            if count > 0 {
+                collected.ts_requests_sec.insert(*entry.key(), count);
+            }
+        }
+        for entry in metrics.ts_errors_sec.iter() {
+            let count = entry.value().swap(0, Ordering::Relaxed);
+            if count > 0 {
+                collected.ts_errors_sec.insert(*entry.key(), count);
+            }
+        }
+
+        collected
+    }
+
+    /// Restore collected metrics back to a TenantMetrics struct
+    fn restore_tenant_metrics(metrics: &TenantMetrics, collected: &CollectedTenantMetrics) {
+        // Restore route counters
+        for (route_id, count) in &collected.routes {
+            metrics
+                .routes
+                .entry(route_id.clone())
+                .or_insert_with(|| AtomicU64::new(0))
+                .fetch_add(*count, Ordering::Relaxed);
+        }
+
+        // Restore method counters
+        for (method, count) in &collected.methods {
+            metrics
+                .methods
+                .entry(method.clone())
+                .or_insert_with(|| AtomicU64::new(0))
+                .fetch_add(*count, Ordering::Relaxed);
+        }
+
+        // Restore status buckets
+        metrics.status_1xx.fetch_add(collected.status_1xx, Ordering::Relaxed);
+        metrics.status_2xx.fetch_add(collected.status_2xx, Ordering::Relaxed);
+        metrics.status_3xx.fetch_add(collected.status_3xx, Ordering::Relaxed);
+        metrics.status_4xx.fetch_add(collected.status_4xx, Ordering::Relaxed);
+        metrics.status_5xx.fetch_add(collected.status_5xx, Ordering::Relaxed);
+
+        // Restore bytes and latency
+        metrics.bytes_in.fetch_add(collected.bytes_in, Ordering::Relaxed);
+        metrics.bytes_out.fetch_add(collected.bytes_out, Ordering::Relaxed);
+        metrics.latency_sum.fetch_add(collected.latency_sum, Ordering::Relaxed);
+        metrics.latency_count.fetch_add(collected.latency_count, Ordering::Relaxed);
+        metrics.errors.fetch_add(collected.errors, Ordering::Relaxed);
+
+        // Restore time-series
+        for (second, count) in &collected.ts_requests_sec {
+            metrics
+                .ts_requests_sec
+                .entry(*second)
+                .or_insert_with(|| AtomicU64::new(0))
+                .fetch_add(*count, Ordering::Relaxed);
+        }
+        for (second, count) in &collected.ts_errors_sec {
+            metrics
+                .ts_errors_sec
+                .entry(*second)
+                .or_insert_with(|| AtomicU64::new(0))
+                .fetch_add(*count, Ordering::Relaxed);
+        }
+    }
+
     /// Flush all accumulated metrics to Redis
     async fn flush_all(
         client: &RedisClient,
@@ -331,20 +460,32 @@ impl MetricsAccumulator {
             .unwrap_or_default()
             .as_secs();
 
-        let pipeline = client.pipeline();
+        // Phase 1: Collect all metrics (swap to 0)
+        let mut batch = FlushBatch {
+            tenants: HashMap::new(),
+            global: Self::collect_tenant_metrics(global),
+        };
 
-        // Flush each tenant
         for entry in tenants.iter() {
-            let tenant_id = entry.key();
-            let metrics = entry.value();
-            Self::flush_tenant(&pipeline, tenant_id, metrics, now).await;
+            let tenant_id = entry.key().clone();
+            let collected = Self::collect_tenant_metrics(entry.value());
+            batch.tenants.insert(tenant_id, collected);
         }
 
-        // Flush global metrics
-        Self::flush_global(&pipeline, global, now).await;
+        // Phase 2: Build pipeline from collected values
+        let pipeline = client.pipeline();
 
-        // Flush error entries
-        for (tenant_id, error) in errors_buffer.drain(..) {
+        // Add tenant metrics to pipeline
+        for (tenant_id, collected) in &batch.tenants {
+            Self::add_tenant_to_pipeline(&pipeline, tenant_id, collected, now).await;
+        }
+
+        // Add global metrics to pipeline
+        Self::add_global_to_pipeline(&pipeline, &batch.global, now).await;
+
+        // Add error entries
+        let errors_to_flush: Vec<_> = errors_buffer.drain(..).collect();
+        for (tenant_id, error) in &errors_to_flush {
             if let Ok(json) = serde_json::to_string(&error) {
                 let list_key = format!("fh:tenant:{}:metrics:errors:recent", tenant_id);
                 let _: () = pipeline.lpush(&list_key, &json).await.unwrap_or_default();
@@ -352,63 +493,76 @@ impl MetricsAccumulator {
             }
         }
 
-        // Execute all commands in single round-trip
-        pipeline.all::<()>().await?;
+        // Phase 3: Execute pipeline
+        let result = pipeline.all::<()>().await;
 
-        // Clean up old time-series entries (older than 2 minutes)
+        // Phase 4: Handle failure - restore metrics if pipeline failed
+        if result.is_err() {
+            warn!("Pipeline execution failed, restoring {} tenant batches + global", batch.tenants.len());
+
+            // Restore tenant metrics
+            for (tenant_id, collected) in &batch.tenants {
+                if let Some(metrics) = tenants.get(tenant_id) {
+                    Self::restore_tenant_metrics(metrics.value(), collected);
+                }
+            }
+
+            // Restore global metrics
+            Self::restore_tenant_metrics(global, &batch.global);
+
+            // Restore error entries back to buffer
+            for entry in errors_to_flush {
+                errors_buffer.push(entry);
+            }
+
+            return result;
+        }
+
+        // Success - clean up old time-series entries (older than 2 minutes)
         Self::cleanup_old_timeseries(tenants, global, now.saturating_sub(120));
 
         Ok(())
     }
 
-    /// Flush a single tenant's metrics to Redis
-    async fn flush_tenant(
+    /// Add tenant metrics to pipeline (from collected values)
+    async fn add_tenant_to_pipeline(
         pipeline: &Pipeline<RedisClient>,
         tenant_id: &str,
-        metrics: &TenantMetrics,
+        collected: &CollectedTenantMetrics,
         _now: u64,
     ) {
         let t = tenant_id;
 
-        // Flush route counters (swap to 0, get previous value)
-        for entry in metrics.routes.iter() {
-            let route_id = entry.key();
-            let count = entry.value().swap(0, Ordering::Relaxed);
-            if count > 0 {
-                let _: () = pipeline
-                    .incr_by(
-                        format!("fh:tenant:{}:metrics:requests:{}", t, route_id),
-                        count as i64,
-                    )
-                    .await
-                    .unwrap_or_default();
-            }
+        // Route counters
+        for (route_id, count) in &collected.routes {
+            let _: () = pipeline
+                .incr_by(
+                    format!("fh:tenant:{}:metrics:requests:{}", t, route_id),
+                    *count as i64,
+                )
+                .await
+                .unwrap_or_default();
         }
 
-        // Flush method counters
-        for entry in metrics.methods.iter() {
-            let method = entry.key();
-            let count = entry.value().swap(0, Ordering::Relaxed);
-            if count > 0 {
-                let _: () = pipeline
-                    .incr_by(
-                        format!("fh:tenant:{}:metrics:method:{}", t, method),
-                        count as i64,
-                    )
-                    .await
-                    .unwrap_or_default();
-            }
+        // Method counters
+        for (method, count) in &collected.methods {
+            let _: () = pipeline
+                .incr_by(
+                    format!("fh:tenant:{}:metrics:method:{}", t, method),
+                    *count as i64,
+                )
+                .await
+                .unwrap_or_default();
         }
 
-        // Flush status buckets
-        for (bucket, counter) in [
-            ("1xx", &metrics.status_1xx),
-            ("2xx", &metrics.status_2xx),
-            ("3xx", &metrics.status_3xx),
-            ("4xx", &metrics.status_4xx),
-            ("5xx", &metrics.status_5xx),
+        // Status buckets
+        for (bucket, count) in [
+            ("1xx", collected.status_1xx),
+            ("2xx", collected.status_2xx),
+            ("3xx", collected.status_3xx),
+            ("4xx", collected.status_4xx),
+            ("5xx", collected.status_5xx),
         ] {
-            let count = counter.swap(0, Ordering::Relaxed);
             if count > 0 {
                 let _: () = pipeline
                     .incr_by(
@@ -420,148 +574,110 @@ impl MetricsAccumulator {
             }
         }
 
-        // Flush bytes
-        let bytes_in = metrics.bytes_in.swap(0, Ordering::Relaxed);
-        let bytes_out = metrics.bytes_out.swap(0, Ordering::Relaxed);
-        if bytes_in > 0 {
+        // Bytes
+        if collected.bytes_in > 0 {
             let _: () = pipeline
                 .incr_by(
                     format!("fh:tenant:{}:metrics:bytes:in", t),
-                    bytes_in as i64,
+                    collected.bytes_in as i64,
                 )
                 .await
                 .unwrap_or_default();
         }
-        if bytes_out > 0 {
+        if collected.bytes_out > 0 {
             let _: () = pipeline
                 .incr_by(
                     format!("fh:tenant:{}:metrics:bytes:out", t),
-                    bytes_out as i64,
+                    collected.bytes_out as i64,
                 )
                 .await
                 .unwrap_or_default();
         }
 
-        // Flush latency
-        let lat_sum = metrics.latency_sum.swap(0, Ordering::Relaxed);
-        let lat_count = metrics.latency_count.swap(0, Ordering::Relaxed);
-        if lat_count > 0 {
+        // Latency
+        if collected.latency_count > 0 {
             let _: () = pipeline
                 .incr_by(
                     format!("fh:tenant:{}:metrics:latency:sum", t),
-                    lat_sum as i64,
+                    collected.latency_sum as i64,
                 )
                 .await
                 .unwrap_or_default();
             let _: () = pipeline
                 .incr_by(
                     format!("fh:tenant:{}:metrics:latency:count", t),
-                    lat_count as i64,
+                    collected.latency_count as i64,
                 )
                 .await
                 .unwrap_or_default();
         }
 
-        // Flush errors counter
-        let errors = metrics.errors.swap(0, Ordering::Relaxed);
-        if errors > 0 {
+        // Errors
+        if collected.errors > 0 {
             let _: () = pipeline
                 .incr_by(
                     format!("fh:tenant:{}:metrics:errors:proxy", t),
-                    errors as i64,
+                    collected.errors as i64,
                 )
                 .await
                 .unwrap_or_default();
         }
 
-        // Flush per-second time-series (aggregate to minute/hour buckets too)
-        for entry in metrics.ts_requests_sec.iter() {
-            let second = *entry.key();
-            let count = entry.value().swap(0, Ordering::Relaxed);
-            if count > 0 {
-                // Per-second bucket
-                let key_s = format!("fh:tenant:{}:metrics:ts:req:s:{}", t, second);
-                let _: () = pipeline
-                    .incr_by(&key_s, count as i64)
-                    .await
-                    .unwrap_or_default();
-                let _: () = pipeline.expire(&key_s, 120).await.unwrap_or_default();
+        // Time-series requests
+        for (second, count) in &collected.ts_requests_sec {
+            let key_s = format!("fh:tenant:{}:metrics:ts:req:s:{}", t, second);
+            let _: () = pipeline.incr_by(&key_s, *count as i64).await.unwrap_or_default();
+            let _: () = pipeline.expire(&key_s, 120).await.unwrap_or_default();
 
-                // Per-minute bucket
-                let key_m = format!("fh:tenant:{}:metrics:ts:req:m:{}", t, second / 60);
-                let _: () = pipeline
-                    .incr_by(&key_m, count as i64)
-                    .await
-                    .unwrap_or_default();
-                let _: () = pipeline.expire(&key_m, 7200).await.unwrap_or_default();
+            let key_m = format!("fh:tenant:{}:metrics:ts:req:m:{}", t, second / 60);
+            let _: () = pipeline.incr_by(&key_m, *count as i64).await.unwrap_or_default();
+            let _: () = pipeline.expire(&key_m, 7200).await.unwrap_or_default();
 
-                // Per-hour bucket
-                let key_h = format!("fh:tenant:{}:metrics:ts:req:h:{}", t, second / 3600);
-                let _: () = pipeline
-                    .incr_by(&key_h, count as i64)
-                    .await
-                    .unwrap_or_default();
-                let _: () = pipeline.expire(&key_h, 172800).await.unwrap_or_default();
-            }
+            let key_h = format!("fh:tenant:{}:metrics:ts:req:h:{}", t, second / 3600);
+            let _: () = pipeline.incr_by(&key_h, *count as i64).await.unwrap_or_default();
+            let _: () = pipeline.expire(&key_h, 172800).await.unwrap_or_default();
         }
 
-        // Error time-series
-        for entry in metrics.ts_errors_sec.iter() {
-            let second = *entry.key();
-            let count = entry.value().swap(0, Ordering::Relaxed);
-            if count > 0 {
-                let key_s = format!("fh:tenant:{}:metrics:ts:err:s:{}", t, second);
-                let _: () = pipeline
-                    .incr_by(&key_s, count as i64)
-                    .await
-                    .unwrap_or_default();
-                let _: () = pipeline.expire(&key_s, 120).await.unwrap_or_default();
+        // Time-series errors
+        for (second, count) in &collected.ts_errors_sec {
+            let key_s = format!("fh:tenant:{}:metrics:ts:err:s:{}", t, second);
+            let _: () = pipeline.incr_by(&key_s, *count as i64).await.unwrap_or_default();
+            let _: () = pipeline.expire(&key_s, 120).await.unwrap_or_default();
 
-                let key_m = format!("fh:tenant:{}:metrics:ts:err:m:{}", t, second / 60);
-                let _: () = pipeline
-                    .incr_by(&key_m, count as i64)
-                    .await
-                    .unwrap_or_default();
-                let _: () = pipeline.expire(&key_m, 7200).await.unwrap_or_default();
+            let key_m = format!("fh:tenant:{}:metrics:ts:err:m:{}", t, second / 60);
+            let _: () = pipeline.incr_by(&key_m, *count as i64).await.unwrap_or_default();
+            let _: () = pipeline.expire(&key_m, 7200).await.unwrap_or_default();
 
-                let key_h = format!("fh:tenant:{}:metrics:ts:err:h:{}", t, second / 3600);
-                let _: () = pipeline
-                    .incr_by(&key_h, count as i64)
-                    .await
-                    .unwrap_or_default();
-                let _: () = pipeline.expire(&key_h, 172800).await.unwrap_or_default();
-            }
+            let key_h = format!("fh:tenant:{}:metrics:ts:err:h:{}", t, second / 3600);
+            let _: () = pipeline.incr_by(&key_h, *count as i64).await.unwrap_or_default();
+            let _: () = pipeline.expire(&key_h, 172800).await.unwrap_or_default();
         }
     }
 
-    /// Flush global metrics to Redis
-    async fn flush_global(
+    /// Add global metrics to pipeline (from collected values)
+    async fn add_global_to_pipeline(
         pipeline: &Pipeline<RedisClient>,
-        global: &TenantMetrics,
+        collected: &CollectedTenantMetrics,
         _now: u64,
     ) {
         // Total requests
-        let total = global
-            .routes
-            .get("total")
-            .map(|v| v.swap(0, Ordering::Relaxed))
-            .unwrap_or(0);
-        if total > 0 {
-            let _: () = pipeline
-                .incr_by("fh:metrics:total:requests", total as i64)
-                .await
-                .unwrap_or_default();
+        if let Some(&total) = collected.routes.get("total") {
+            if total > 0 {
+                let _: () = pipeline
+                    .incr_by("fh:metrics:total:requests", total as i64)
+                    .await
+                    .unwrap_or_default();
+            }
         }
 
         // Status buckets
-        for (bucket, counter) in [
-            ("1xx", &global.status_1xx),
-            ("2xx", &global.status_2xx),
-            ("3xx", &global.status_3xx),
-            ("4xx", &global.status_4xx),
-            ("5xx", &global.status_5xx),
+        for (bucket, count) in [
+            ("1xx", collected.status_1xx),
+            ("2xx", collected.status_2xx),
+            ("3xx", collected.status_3xx),
+            ("4xx", collected.status_4xx),
+            ("5xx", collected.status_5xx),
         ] {
-            let count = counter.swap(0, Ordering::Relaxed);
             if count > 0 {
                 let _: () = pipeline
                     .incr_by(format!("fh:metrics:total:status:{}", bucket), count as i64)
@@ -571,98 +687,67 @@ impl MetricsAccumulator {
         }
 
         // Bytes
-        let bytes_in = global.bytes_in.swap(0, Ordering::Relaxed);
-        let bytes_out = global.bytes_out.swap(0, Ordering::Relaxed);
-        if bytes_in > 0 {
+        if collected.bytes_in > 0 {
             let _: () = pipeline
-                .incr_by("fh:metrics:total:bytes:in", bytes_in as i64)
+                .incr_by("fh:metrics:total:bytes:in", collected.bytes_in as i64)
                 .await
                 .unwrap_or_default();
         }
-        if bytes_out > 0 {
+        if collected.bytes_out > 0 {
             let _: () = pipeline
-                .incr_by("fh:metrics:total:bytes:out", bytes_out as i64)
+                .incr_by("fh:metrics:total:bytes:out", collected.bytes_out as i64)
                 .await
                 .unwrap_or_default();
         }
 
         // Latency
-        let lat_sum = global.latency_sum.swap(0, Ordering::Relaxed);
-        let lat_count = global.latency_count.swap(0, Ordering::Relaxed);
-        if lat_count > 0 {
+        if collected.latency_count > 0 {
             let _: () = pipeline
-                .incr_by("fh:metrics:total:latency:sum", lat_sum as i64)
+                .incr_by("fh:metrics:total:latency:sum", collected.latency_sum as i64)
                 .await
                 .unwrap_or_default();
             let _: () = pipeline
-                .incr_by("fh:metrics:total:latency:count", lat_count as i64)
+                .incr_by("fh:metrics:total:latency:count", collected.latency_count as i64)
                 .await
                 .unwrap_or_default();
         }
 
         // Errors
-        let errors = global.errors.swap(0, Ordering::Relaxed);
-        if errors > 0 {
+        if collected.errors > 0 {
             let _: () = pipeline
-                .incr_by("fh:metrics:total:errors", errors as i64)
+                .incr_by("fh:metrics:total:errors", collected.errors as i64)
                 .await
                 .unwrap_or_default();
         }
 
-        // Time-series
-        for entry in global.ts_requests_sec.iter() {
-            let second = *entry.key();
-            let count = entry.value().swap(0, Ordering::Relaxed);
-            if count > 0 {
-                let key_s = format!("fh:metrics:total:ts:req:s:{}", second);
-                let _: () = pipeline
-                    .incr_by(&key_s, count as i64)
-                    .await
-                    .unwrap_or_default();
-                let _: () = pipeline.expire(&key_s, 120).await.unwrap_or_default();
+        // Time-series requests
+        for (second, count) in &collected.ts_requests_sec {
+            let key_s = format!("fh:metrics:total:ts:req:s:{}", second);
+            let _: () = pipeline.incr_by(&key_s, *count as i64).await.unwrap_or_default();
+            let _: () = pipeline.expire(&key_s, 120).await.unwrap_or_default();
 
-                let key_m = format!("fh:metrics:total:ts:req:m:{}", second / 60);
-                let _: () = pipeline
-                    .incr_by(&key_m, count as i64)
-                    .await
-                    .unwrap_or_default();
-                let _: () = pipeline.expire(&key_m, 7200).await.unwrap_or_default();
+            let key_m = format!("fh:metrics:total:ts:req:m:{}", second / 60);
+            let _: () = pipeline.incr_by(&key_m, *count as i64).await.unwrap_or_default();
+            let _: () = pipeline.expire(&key_m, 7200).await.unwrap_or_default();
 
-                let key_h = format!("fh:metrics:total:ts:req:h:{}", second / 3600);
-                let _: () = pipeline
-                    .incr_by(&key_h, count as i64)
-                    .await
-                    .unwrap_or_default();
-                let _: () = pipeline.expire(&key_h, 172800).await.unwrap_or_default();
-            }
+            let key_h = format!("fh:metrics:total:ts:req:h:{}", second / 3600);
+            let _: () = pipeline.incr_by(&key_h, *count as i64).await.unwrap_or_default();
+            let _: () = pipeline.expire(&key_h, 172800).await.unwrap_or_default();
         }
 
-        // Error time-series
-        for entry in global.ts_errors_sec.iter() {
-            let second = *entry.key();
-            let count = entry.value().swap(0, Ordering::Relaxed);
-            if count > 0 {
-                let key_s = format!("fh:metrics:total:ts:err:s:{}", second);
-                let _: () = pipeline
-                    .incr_by(&key_s, count as i64)
-                    .await
-                    .unwrap_or_default();
-                let _: () = pipeline.expire(&key_s, 120).await.unwrap_or_default();
+        // Time-series errors
+        for (second, count) in &collected.ts_errors_sec {
+            let key_s = format!("fh:metrics:total:ts:err:s:{}", second);
+            let _: () = pipeline.incr_by(&key_s, *count as i64).await.unwrap_or_default();
+            let _: () = pipeline.expire(&key_s, 120).await.unwrap_or_default();
 
-                let key_m = format!("fh:metrics:total:ts:err:m:{}", second / 60);
-                let _: () = pipeline
-                    .incr_by(&key_m, count as i64)
-                    .await
-                    .unwrap_or_default();
-                let _: () = pipeline.expire(&key_m, 7200).await.unwrap_or_default();
+            let key_m = format!("fh:metrics:total:ts:err:m:{}", second / 60);
+            let _: () = pipeline.incr_by(&key_m, *count as i64).await.unwrap_or_default();
+            let _: () = pipeline.expire(&key_m, 7200).await.unwrap_or_default();
 
-                let key_h = format!("fh:metrics:total:ts:err:h:{}", second / 3600);
-                let _: () = pipeline
-                    .incr_by(&key_h, count as i64)
-                    .await
-                    .unwrap_or_default();
-                let _: () = pipeline.expire(&key_h, 172800).await.unwrap_or_default();
-            }
+            let key_h = format!("fh:metrics:total:ts:err:h:{}", second / 3600);
+            let _: () = pipeline.incr_by(&key_h, *count as i64).await.unwrap_or_default();
+            let _: () = pipeline.expire(&key_h, 172800).await.unwrap_or_default();
         }
     }
 
