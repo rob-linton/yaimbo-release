@@ -85,6 +85,9 @@ class MetricsStreamService {
   /// Per-tenant last tick timestamp (to detect stale data)
   final Map<String, int> _lastTickTimes = {};
 
+  /// Per-tenant last known avg latency (for when no new requests in interval)
+  final Map<String, double> _lastAvgLatency = {};
+
   MetricsStreamService({
     required this.redisService,
     required this.authService,
@@ -140,6 +143,7 @@ class MetricsStreamService {
       _tenantControllers.remove(tenantId)?.close();
       _lastSnapshots.remove(tenantId);
       _lastTickTimes.remove(tenantId);
+      _lastAvgLatency.remove(tenantId);
     }
   }
 
@@ -195,12 +199,20 @@ class MetricsStreamService {
 
         rps = requestDelta.toDouble();
         eps = errorDelta.toDouble();
-      }
 
-      // Use cumulative average (not delta-based) for latency display
-      // This shows the overall average latency, which is more meaningful
-      if (currentSnapshot.latencyCount > 0) {
-        avgLatency = currentSnapshot.latencySum / currentSnapshot.latencyCount;
+        // Calculate current average latency (delta-based, like RPS)
+        final latencySumDelta =
+            currentSnapshot.latencySum - previousSnapshot.latencySum;
+        final latencyCountDelta =
+            currentSnapshot.latencyCount - previousSnapshot.latencyCount;
+
+        if (latencyCountDelta > 0) {
+          avgLatency = latencySumDelta / latencyCountDelta;
+          _lastAvgLatency[tenantId] = avgLatency;
+        } else {
+          // No new requests - use last known value for UI continuity
+          avgLatency = _lastAvgLatency[tenantId] ?? 0;
+        }
       }
 
       // Fetch gauges (current values, not deltas)
@@ -381,5 +393,6 @@ class MetricsStreamService {
     _subscriberCounts.clear();
     _lastSnapshots.clear();
     _lastTickTimes.clear();
+    _lastAvgLatency.clear();
   }
 }
