@@ -478,7 +478,8 @@ class RealTimeMetricsState {
   }
 
   // Convenience getters for chart data
-  List<double> get rpsHistory => tickBuffer.extractDoubles((t) => t.rps);
+  // Use displayRps which falls back to liveRps when delta-based rps is 0 (during overload)
+  List<double> get rpsHistory => tickBuffer.extractDoubles((t) => t.displayRps);
   List<double> get epsHistory => tickBuffer.extractDoubles((t) => t.eps);
   List<double> get latencyHistory => tickBuffer.extractDoubles((t) => t.avgLatencyMs);
   List<double> get connectionsHistory => tickBuffer.extractDoubles((t) => t.connections.toDouble());
