@@ -498,8 +498,25 @@ impl MetricsAccumulator {
         global_rps: &RpsGauge,
         tenant_rps: &DashMap<String, Arc<RpsGauge>>,
     ) -> Result<(), RedisError> {
-        // Sample counters and calculate RPS (must happen before writing to Redis)
+        // IMPORTANT: Collect all data FIRST (no await while holding DashMap locks)
+        // This prevents deadlock between flusher and request handlers
+
+        // Sample global RPS (no locks involved)
         let rps = global_rps.sample();
+        let health = global_rps.get_health();
+
+        // Collect per-tenant RPS values (release DashMap locks before any await)
+        let tenant_samples: Vec<(String, u64)> = tenant_rps
+            .iter()
+            .take(20) // Limit to top 20 tenants
+            .map(|entry| {
+                let tenant_id = entry.key().clone();
+                let rps_val = entry.value().sample();
+                (tenant_id, rps_val)
+            })
+            .collect(); // Collect releases all locks
+
+        // Now do Redis operations (locks are released, safe to await)
         let _: () = client
             .set(
                 "fh:metrics:live:rps",
@@ -510,8 +527,6 @@ impl MetricsAccumulator {
             )
             .await?;
 
-        // Health indicator
-        let health = global_rps.get_health();
         let _: () = client
             .set(
                 "fh:metrics:health",
@@ -522,17 +537,13 @@ impl MetricsAccumulator {
             )
             .await?;
 
-        // Per-tenant RPS gauges (limited to top 20)
-        for (i, entry) in tenant_rps.iter().enumerate() {
-            if i >= 20 {
-                break;
-            }
-            let key = format!("fh:tenant:{}:metrics:live:rps", entry.key());
-            let tenant_rps_val = entry.value().sample();
+        // Per-tenant RPS gauges (data already collected, no locks held)
+        for (tenant_id, rps_val) in tenant_samples {
+            let key = format!("fh:tenant:{}:metrics:live:rps", tenant_id);
             let _: () = client
                 .set(
                     &key,
-                    tenant_rps_val.to_string(),
+                    rps_val.to_string(),
                     Some(Expiration::EX(5)),
                     None,
                     false,
