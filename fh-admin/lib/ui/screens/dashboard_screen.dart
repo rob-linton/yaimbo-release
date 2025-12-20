@@ -267,16 +267,12 @@ class _DashboardScreenState extends ConsumerState<DashboardScreen> {
           ],
         ),
 
-        // Right side: Timeframe selector + Connection status + Health badge
+        // Right side: Timeframe selector + Connection status
         Row(
           children: [
             _buildTimeframeSelector(),
             const SizedBox(width: 16),
             _buildConnectionStatus(metricsState.connectionState, metricsState.isStale),
-            if (latestTick?.isDegraded == true) ...[
-              const SizedBox(width: 8),
-              _buildHealthBadge(latestTick!.metricsHealth, latestTick.liveRps),
-            ],
           ],
         ),
       ],
@@ -361,55 +357,6 @@ class _DashboardScreenState extends ConsumerState<DashboardScreen> {
           ],
           onChanged: _onTenantSelected,
         ),
-      ),
-    );
-  }
-
-  Widget _buildHealthBadge(String health, double liveRps) {
-    final color = health == 'degraded' ? Colors.amber : Colors.red;
-    final label = health == 'degraded' ? 'Degraded' : 'Overloaded';
-    final rpsText = liveRps > 0 ? '~${_formatNumber(liveRps)} req/s' : null;
-
-    return Container(
-      padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
-      decoration: BoxDecoration(
-        color: color.withAlpha(40),
-        borderRadius: BorderRadius.circular(8),
-        border: Border.all(color: color.withAlpha(150), width: 1.5),
-      ),
-      child: Row(
-        mainAxisSize: MainAxisSize.min,
-        children: [
-          Icon(
-            health == 'degraded' ? Icons.warning_amber : Icons.error_outline,
-            size: 16,
-            color: color,
-          ),
-          const SizedBox(width: 6),
-          Column(
-            mainAxisSize: MainAxisSize.min,
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              Text(
-                label,
-                style: TextStyle(
-                  color: color,
-                  fontWeight: FontWeight.w600,
-                  fontSize: 12,
-                ),
-              ),
-              if (rpsText != null)
-                Text(
-                  rpsText,
-                  style: TextStyle(
-                    color: color.withAlpha(200),
-                    fontWeight: FontWeight.w500,
-                    fontSize: 11,
-                  ),
-                ),
-            ],
-          ),
-        ],
       ),
     );
   }

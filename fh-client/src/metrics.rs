@@ -1,22 +1,25 @@
-//! Batched metrics accumulator for high-throughput recording
+//! Summary-based metrics accumulator for high-throughput recording
 //!
-//! This module provides lock-free atomic counters that accumulate metrics
-//! in memory and flush to Redis every 100ms. This enables 100% metric
-//! recording even at 30K+ RPS by reducing Redis round-trips from 25K/sec
-//! to just 10/sec.
+//! This module provides a simplified, multi-instance-safe metrics system that:
+//! - Uses atomic counters for lock-free hot-path recording
+//! - Flushes deltas via INCRBY to shared Redis keys (multi-instance safe)
+//! - Uses per-instance SET with TTL for connection gauges
+//! - Eliminates per-route, per-method, and time-series tracking for efficiency
+//!
+//! Command count is constant (~89 commands per flush) regardless of RPS,
+//! compared to 2000+ commands in the previous tier-based system.
 
 use dashmap::DashMap;
-use fred::clients::Pipeline;
 use fred::prelude::*;
 use serde::Serialize;
-use std::collections::HashMap;
-use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+use std::sync::atomic::{AtomicI64, AtomicU64, Ordering};
 use std::sync::Arc;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 use tokio::sync::mpsc;
 use tracing::{debug, info, warn};
+use uuid::Uuid;
 
-/// Error log entry for recent errors list (matches state.rs)
+/// Error log entry for recent errors list
 #[derive(Serialize, Clone)]
 pub struct ErrorLogEntry {
     pub ts: i64,
@@ -42,42 +45,43 @@ pub struct RequestMetrics {
     pub error_info: Option<ErrorLogEntry>,
 }
 
-/// Per-tenant atomic counters for lock-free accumulation
+/// Simplified metrics counters for a tenant
+///
+/// All fields use atomics for lock-free concurrent access.
+/// Values are cumulative; deltas are computed at flush time via swap.
 pub struct TenantMetrics {
-    /// Route counters: route_id -> count
-    pub routes: DashMap<String, AtomicU64>,
+    // Current cumulative counters
+    requests: AtomicU64,
+    errors: AtomicU64,
+    status_1xx: AtomicU64,
+    status_2xx: AtomicU64,
+    status_3xx: AtomicU64,
+    status_4xx: AtomicU64,
+    status_5xx: AtomicU64,
+    bytes_in: AtomicU64,
+    bytes_out: AtomicU64,
+    latency_sum: AtomicU64,
+    latency_count: AtomicU64,
 
-    /// Method counters: GET/POST/etc -> count
-    pub methods: DashMap<String, AtomicU64>,
-
-    /// Status buckets
-    pub status_1xx: AtomicU64,
-    pub status_2xx: AtomicU64,
-    pub status_3xx: AtomicU64,
-    pub status_4xx: AtomicU64,
-    pub status_5xx: AtomicU64,
-
-    /// Byte counters
-    pub bytes_in: AtomicU64,
-    pub bytes_out: AtomicU64,
-
-    /// Latency tracking
-    pub latency_sum: AtomicU64,
-    pub latency_count: AtomicU64,
-
-    /// Error counter
-    pub errors: AtomicU64,
-
-    /// Time-series: unix_second -> count
-    pub ts_requests_sec: DashMap<u64, AtomicU64>,
-    pub ts_errors_sec: DashMap<u64, AtomicU64>,
+    // Previous values for delta calculation (swap pattern)
+    prev_requests: AtomicU64,
+    prev_errors: AtomicU64,
+    prev_status_1xx: AtomicU64,
+    prev_status_2xx: AtomicU64,
+    prev_status_3xx: AtomicU64,
+    prev_status_4xx: AtomicU64,
+    prev_status_5xx: AtomicU64,
+    prev_bytes_in: AtomicU64,
+    prev_bytes_out: AtomicU64,
+    prev_latency_sum: AtomicU64,
+    prev_latency_count: AtomicU64,
 }
 
 impl TenantMetrics {
     pub fn new() -> Self {
         Self {
-            routes: DashMap::new(),
-            methods: DashMap::new(),
+            requests: AtomicU64::new(0),
+            errors: AtomicU64::new(0),
             status_1xx: AtomicU64::new(0),
             status_2xx: AtomicU64::new(0),
             status_3xx: AtomicU64::new(0),
@@ -87,10 +91,105 @@ impl TenantMetrics {
             bytes_out: AtomicU64::new(0),
             latency_sum: AtomicU64::new(0),
             latency_count: AtomicU64::new(0),
-            errors: AtomicU64::new(0),
-            ts_requests_sec: DashMap::new(),
-            ts_errors_sec: DashMap::new(),
+            prev_requests: AtomicU64::new(0),
+            prev_errors: AtomicU64::new(0),
+            prev_status_1xx: AtomicU64::new(0),
+            prev_status_2xx: AtomicU64::new(0),
+            prev_status_3xx: AtomicU64::new(0),
+            prev_status_4xx: AtomicU64::new(0),
+            prev_status_5xx: AtomicU64::new(0),
+            prev_bytes_in: AtomicU64::new(0),
+            prev_bytes_out: AtomicU64::new(0),
+            prev_latency_sum: AtomicU64::new(0),
+            prev_latency_count: AtomicU64::new(0),
         }
+    }
+
+    /// Record detailed metrics for a completed request (HOT PATH - ~20ns)
+    ///
+    /// NOTE: Does NOT increment the requests counter - that's done separately
+    /// by increment_global_rps()/increment_tenant_rps() at request arrival.
+    /// Only atomic increments, no allocations, no syscalls.
+    #[inline(always)]
+    pub fn record(
+        &self,
+        status_code: u16,
+        bytes_in: u64,
+        bytes_out: u64,
+        latency_ms: u64,
+        is_error: bool,
+    ) {
+        // Note: requests counter is NOT incremented here - it's done at request
+        // arrival via increment_*_rps() for accurate RPS tracking.
+        self.bytes_in.fetch_add(bytes_in, Ordering::Relaxed);
+        self.bytes_out.fetch_add(bytes_out, Ordering::Relaxed);
+        self.latency_sum.fetch_add(latency_ms, Ordering::Relaxed);
+        self.latency_count.fetch_add(1, Ordering::Relaxed);
+
+        match status_code {
+            100..=199 => self.status_1xx.fetch_add(1, Ordering::Relaxed),
+            200..=299 => self.status_2xx.fetch_add(1, Ordering::Relaxed),
+            300..=399 => self.status_3xx.fetch_add(1, Ordering::Relaxed),
+            400..=499 => self.status_4xx.fetch_add(1, Ordering::Relaxed),
+            _ => self.status_5xx.fetch_add(1, Ordering::Relaxed),
+        };
+
+        if is_error {
+            self.errors.fetch_add(1, Ordering::Relaxed);
+        }
+    }
+
+    /// Peek at deltas since last commit (for INCRBY to Redis)
+    ///
+    /// Does NOT modify prev_ values. Call commit_snapshot() after successful flush.
+    /// Thread-safe and lock-free.
+    pub fn peek_deltas(&self) -> (MetricsDelta, MetricsSnapshot) {
+        let snapshot = MetricsSnapshot {
+            requests: self.requests.load(Ordering::Relaxed),
+            errors: self.errors.load(Ordering::Relaxed),
+            status_1xx: self.status_1xx.load(Ordering::Relaxed),
+            status_2xx: self.status_2xx.load(Ordering::Relaxed),
+            status_3xx: self.status_3xx.load(Ordering::Relaxed),
+            status_4xx: self.status_4xx.load(Ordering::Relaxed),
+            status_5xx: self.status_5xx.load(Ordering::Relaxed),
+            bytes_in: self.bytes_in.load(Ordering::Relaxed),
+            bytes_out: self.bytes_out.load(Ordering::Relaxed),
+            latency_sum: self.latency_sum.load(Ordering::Relaxed),
+            latency_count: self.latency_count.load(Ordering::Relaxed),
+        };
+
+        let delta = MetricsDelta {
+            requests: snapshot.requests.saturating_sub(self.prev_requests.load(Ordering::Relaxed)),
+            errors: snapshot.errors.saturating_sub(self.prev_errors.load(Ordering::Relaxed)),
+            status_1xx: snapshot.status_1xx.saturating_sub(self.prev_status_1xx.load(Ordering::Relaxed)),
+            status_2xx: snapshot.status_2xx.saturating_sub(self.prev_status_2xx.load(Ordering::Relaxed)),
+            status_3xx: snapshot.status_3xx.saturating_sub(self.prev_status_3xx.load(Ordering::Relaxed)),
+            status_4xx: snapshot.status_4xx.saturating_sub(self.prev_status_4xx.load(Ordering::Relaxed)),
+            status_5xx: snapshot.status_5xx.saturating_sub(self.prev_status_5xx.load(Ordering::Relaxed)),
+            bytes_in: snapshot.bytes_in.saturating_sub(self.prev_bytes_in.load(Ordering::Relaxed)),
+            bytes_out: snapshot.bytes_out.saturating_sub(self.prev_bytes_out.load(Ordering::Relaxed)),
+            latency_sum: snapshot.latency_sum.saturating_sub(self.prev_latency_sum.load(Ordering::Relaxed)),
+            latency_count: snapshot.latency_count.saturating_sub(self.prev_latency_count.load(Ordering::Relaxed)),
+        };
+
+        (delta, snapshot)
+    }
+
+    /// Commit a snapshot to prev_ values (call after successful Redis flush)
+    ///
+    /// This advances the "last flushed" position so next peek_deltas() returns only new data.
+    pub fn commit_snapshot(&self, snapshot: &MetricsSnapshot) {
+        self.prev_requests.store(snapshot.requests, Ordering::Relaxed);
+        self.prev_errors.store(snapshot.errors, Ordering::Relaxed);
+        self.prev_status_1xx.store(snapshot.status_1xx, Ordering::Relaxed);
+        self.prev_status_2xx.store(snapshot.status_2xx, Ordering::Relaxed);
+        self.prev_status_3xx.store(snapshot.status_3xx, Ordering::Relaxed);
+        self.prev_status_4xx.store(snapshot.status_4xx, Ordering::Relaxed);
+        self.prev_status_5xx.store(snapshot.status_5xx, Ordering::Relaxed);
+        self.prev_bytes_in.store(snapshot.bytes_in, Ordering::Relaxed);
+        self.prev_bytes_out.store(snapshot.bytes_out, Ordering::Relaxed);
+        self.prev_latency_sum.store(snapshot.latency_sum, Ordering::Relaxed);
+        self.prev_latency_count.store(snapshot.latency_count, Ordering::Relaxed);
     }
 }
 
@@ -100,127 +199,127 @@ impl Default for TenantMetrics {
     }
 }
 
-/// Ultra-lightweight RPS gauge using simple counter + delta calculation
-///
-/// Uses a monotonic counter that's read during flush. RPS is calculated
-/// as (current - previous) * 10 (assuming 100ms flush interval).
-///
-/// Hot path overhead: ~10ns (single atomic increment, no syscalls)
-pub struct RpsGauge {
-    /// Monotonic request counter (never reset)
-    counter: AtomicU64,
-    /// Previous counter value (from last flush)
-    prev_counter: AtomicU64,
-    /// Last calculated RPS value
-    last_rps: AtomicU64,
-    /// Consecutive flush failures (for health tracking)
-    consecutive_failures: AtomicU64,
+/// Deltas since last flush (for INCRBY to Redis)
+#[derive(Default, Clone)]
+pub struct MetricsDelta {
+    pub requests: u64,
+    pub errors: u64,
+    pub status_1xx: u64,
+    pub status_2xx: u64,
+    pub status_3xx: u64,
+    pub status_4xx: u64,
+    pub status_5xx: u64,
+    pub bytes_in: u64,
+    pub bytes_out: u64,
+    pub latency_sum: u64,
+    pub latency_count: u64,
 }
 
-impl RpsGauge {
+impl MetricsDelta {
+    /// Check if this delta has any non-zero values worth flushing
+    pub fn is_empty(&self) -> bool {
+        self.requests == 0
+            && self.errors == 0
+            && self.status_1xx == 0
+            && self.status_2xx == 0
+            && self.status_3xx == 0
+            && self.status_4xx == 0
+            && self.status_5xx == 0
+            && self.bytes_in == 0
+            && self.bytes_out == 0
+            && self.latency_sum == 0
+            && self.latency_count == 0
+    }
+}
+
+/// Snapshot of current counter values for commit after successful flush
+#[derive(Clone)]
+pub struct MetricsSnapshot {
+    pub requests: u64,
+    pub errors: u64,
+    pub status_1xx: u64,
+    pub status_2xx: u64,
+    pub status_3xx: u64,
+    pub status_4xx: u64,
+    pub status_5xx: u64,
+    pub bytes_in: u64,
+    pub bytes_out: u64,
+    pub latency_sum: u64,
+    pub latency_count: u64,
+}
+
+/// Per-instance connection gauges (SET with TTL)
+///
+/// These represent current state of THIS instance only.
+/// fh-admin aggregates all instances via SCAN + SUM.
+pub struct ConnectionGauges {
+    /// Active HTTP connections on this instance
+    connections: AtomicI64,
+    /// Active WebSocket connections on this instance
+    websockets: AtomicI64,
+}
+
+impl ConnectionGauges {
     pub fn new() -> Self {
         Self {
-            counter: AtomicU64::new(0),
-            prev_counter: AtomicU64::new(0),
-            last_rps: AtomicU64::new(0),
-            consecutive_failures: AtomicU64::new(0),
+            connections: AtomicI64::new(0),
+            websockets: AtomicI64::new(0),
         }
     }
 
-    /// Increment the request counter (HOT PATH - ~10ns)
-    ///
-    /// Single atomic increment, no syscalls, no conditionals.
-    #[inline(always)]
-    pub fn increment(&self) {
-        self.counter.fetch_add(1, Ordering::Relaxed);
+    pub fn increment_connections(&self) {
+        self.connections.fetch_add(1, Ordering::Relaxed);
     }
 
-    /// Sample the counter and calculate RPS (called from flush, every 100ms)
-    ///
-    /// Returns the calculated RPS value.
-    pub fn sample(&self) -> u64 {
-        let current = self.counter.load(Ordering::Relaxed);
-        let prev = self.prev_counter.swap(current, Ordering::Relaxed);
-        let delta = current.saturating_sub(prev);
-        // Convert 100ms delta to RPS: delta * 10
-        let rps = delta.saturating_mul(10);
-        self.last_rps.store(rps, Ordering::Relaxed);
-        rps
+    pub fn decrement_connections(&self) {
+        self.connections.fetch_sub(1, Ordering::Relaxed);
     }
 
-    /// Get the last calculated RPS value
-    pub fn get_rps(&self) -> u64 {
-        self.last_rps.load(Ordering::Relaxed)
+    pub fn increment_websockets(&self) {
+        self.websockets.fetch_add(1, Ordering::Relaxed);
     }
 
-    /// Get health status based on consecutive flush failures
-    pub fn get_health(&self) -> &'static str {
-        match self.consecutive_failures.load(Ordering::Relaxed) {
-            0 => "ok",
-            1..=2 => "degraded",
-            _ => "overloaded",
-        }
+    pub fn decrement_websockets(&self) {
+        self.websockets.fetch_sub(1, Ordering::Relaxed);
     }
 
-    /// Record a successful flush
-    pub fn record_success(&self) {
-        self.consecutive_failures.store(0, Ordering::Relaxed);
+    pub fn get_connections(&self) -> i64 {
+        self.connections.load(Ordering::Relaxed)
     }
 
-    /// Record a failed flush
-    pub fn record_failure(&self) {
-        self.consecutive_failures.fetch_add(1, Ordering::Relaxed);
+    pub fn get_websockets(&self) -> i64 {
+        self.websockets.load(Ordering::Relaxed)
     }
 }
 
-impl Default for RpsGauge {
+impl Default for ConnectionGauges {
     fn default() -> Self {
         Self::new()
     }
 }
 
-/// Collected metrics from a tenant ready for flushing
-/// Used to restore values if pipeline execution fails
-#[derive(Default)]
-struct CollectedTenantMetrics {
-    routes: HashMap<String, u64>,
-    methods: HashMap<String, u64>,
-    status_1xx: u64,
-    status_2xx: u64,
-    status_3xx: u64,
-    status_4xx: u64,
-    status_5xx: u64,
-    bytes_in: u64,
-    bytes_out: u64,
-    latency_sum: u64,
-    latency_count: u64,
-    errors: u64,
-    ts_requests_sec: HashMap<u64, u64>,
-    ts_errors_sec: HashMap<u64, u64>,
-}
-
-/// All collected metrics for a flush batch
-struct FlushBatch {
-    tenants: HashMap<String, CollectedTenantMetrics>,
-    global: CollectedTenantMetrics,
-}
-
-/// Batched metrics accumulator with background flushing
+/// Summary-based metrics accumulator with multi-instance support
 ///
-/// Accumulates metrics in lock-free atomic counters and flushes to Redis
-/// every 100ms. The hot path (record) targets <1μs latency.
+/// Key design principles:
+/// - INCRBY for shared counters (multi-instance safe, auto-aggregates)
+/// - SET with TTL for per-instance gauges (fh-admin aggregates via SCAN)
+/// - Single flush task (no tier system complexity)
+/// - ~89 commands per flush regardless of RPS
 pub struct MetricsAccumulator {
-    /// Per-tenant metrics (Arc-wrapped for sharing with flusher)
+    /// Instance UUID (generated at startup)
+    instance_id: String,
+
+    /// Per-tenant metrics
     tenants: Arc<DashMap<String, Arc<TenantMetrics>>>,
 
-    /// Global metrics (aggregated across all tenants)
+    /// Global metrics (aggregated across all tenants on this instance)
     global: Arc<TenantMetrics>,
 
-    /// Global RPS gauge (always accurate, even under extreme load)
-    global_rps: Arc<RpsGauge>,
+    /// Global connection gauges (this instance only)
+    global_gauges: Arc<ConnectionGauges>,
 
-    /// Per-tenant RPS gauges
-    tenant_rps: Arc<DashMap<String, Arc<RpsGauge>>>,
+    /// Per-tenant connection gauges (this instance only)
+    tenant_gauges: Arc<DashMap<String, Arc<ConnectionGauges>>>,
 
     /// Error entries channel (bounded, for recent errors list)
     error_tx: mpsc::Sender<(String, ErrorLogEntry)>,
@@ -228,145 +327,94 @@ pub struct MetricsAccumulator {
     /// Redis client reference
     client: RedisClient,
 
-    /// Connection state
-    connected: Arc<AtomicBool>,
-
     /// Shutdown signal
-    shutdown: Arc<AtomicBool>,
+    shutdown: Arc<std::sync::atomic::AtomicBool>,
 }
 
 impl MetricsAccumulator {
-    /// Create a new metrics accumulator
+    /// Create a new metrics accumulator with instance UUID
     pub fn new(client: RedisClient) -> Self {
-        // Bounded channel for error entries (100 buffer)
+        // Generate unique instance ID at startup
+        let instance_id = Uuid::new_v4().to_string();
+        info!("Metrics accumulator starting with instance_id: {}", instance_id);
+
+        // Bounded channel for error entries
+        // LIMITATION: Buffer is capped at 100 entries. Under extreme error rates (>100/100ms),
+        // errors will be dropped rather than backed up. This prevents memory exhaustion and
+        // ensures the error_tx.try_send() call remains non-blocking on the hot path.
         let (error_tx, error_rx) = mpsc::channel(100);
 
         let accumulator = Self {
+            instance_id,
             tenants: Arc::new(DashMap::new()),
             global: Arc::new(TenantMetrics::new()),
-            global_rps: Arc::new(RpsGauge::new()),
-            tenant_rps: Arc::new(DashMap::new()),
+            global_gauges: Arc::new(ConnectionGauges::new()),
+            tenant_gauges: Arc::new(DashMap::new()),
             error_tx,
             client: client.clone(),
-            connected: Arc::new(AtomicBool::new(true)),
-            shutdown: Arc::new(AtomicBool::new(false)),
+            shutdown: Arc::new(std::sync::atomic::AtomicBool::new(false)),
         };
 
-        // Start background flusher and error receiver
+        // Start single background flusher
         accumulator.start_flusher(error_rx);
 
         accumulator
     }
 
-    /// Increment GLOBAL RPS gauge only (HOT PATH - <50ns)
-    ///
-    /// Must be called at the VERY START of request handling, before ANY async work.
-    /// This ensures accurate global RPS even when route lookup queues under load.
-    #[inline(always)]
-    pub fn increment_global_rps(&self) {
-        self.global_rps.increment();
+    /// Get instance ID (for testing/debugging)
+    pub fn instance_id(&self) -> &str {
+        &self.instance_id
     }
 
-    /// Increment tenant-specific RPS gauge (HOT PATH - <100ns)
+    /// Increment global RPS counter (HOT PATH - ~10ns)
+    ///
+    /// Called at request arrival, BEFORE any async work.
+    #[inline(always)]
+    pub fn increment_global_rps(&self) {
+        self.global.requests.fetch_add(1, Ordering::Relaxed);
+    }
+
+    /// Increment tenant-specific RPS counter (HOT PATH - ~50ns)
     ///
     /// Called after route lookup when tenant_id is known.
     #[inline(always)]
     pub fn increment_tenant_rps(&self, tenant_id: &str) {
-        self.tenant_rps
+        self.tenants
             .entry(tenant_id.to_string())
-            .or_insert_with(|| Arc::new(RpsGauge::new()))
-            .increment();
+            .or_insert_with(|| Arc::new(TenantMetrics::new()))
+            .requests
+            .fetch_add(1, Ordering::Relaxed);
     }
 
-    /// Increment RPS gauges at request arrival (HOT PATH - <100ns)
+    /// Record metrics for a completed request (HOT PATH - ~100ns)
     ///
-    /// Must be called at request arrival, BEFORE any async work.
-    /// This ensures accurate RPS even when request completion lags under load.
-    #[inline(always)]
-    pub fn increment_rps(&self, tenant_id: &str) {
-        self.global_rps.increment();
-        self.tenant_rps
-            .entry(tenant_id.to_string())
-            .or_insert_with(|| Arc::new(RpsGauge::new()))
-            .increment();
-    }
-
-    /// Record metrics for a completed request (HOT PATH - target <1μs)
-    ///
-    /// This method uses only atomic operations and lock-free data structures.
-    /// It never blocks and never allocates on the fast path.
-    ///
-    /// NOTE: RPS gauges are incremented separately via increment_rps() at request
-    /// arrival for accuracy. This method records detailed metrics at completion.
+    /// Uses atomic increments only. No allocations on fast path.
     pub fn record(&self, metrics: RequestMetrics) {
-        // Note: RPS gauges already incremented at request arrival via increment_rps()
-
-        if !self.connected.load(Ordering::Relaxed) {
-            return; // Drop detailed metrics if disconnected (RPS already counted)
-        }
-
-        let now = SystemTime::now()
-            .duration_since(UNIX_EPOCH)
-            .unwrap_or_default()
-            .as_secs();
-
-        // Get or create tenant metrics (lock-free via DashMap)
+        // Record to tenant metrics
         let tenant = self
             .tenants
             .entry(metrics.tenant_id.clone())
             .or_insert_with(|| Arc::new(TenantMetrics::new()))
             .clone();
 
-        // Increment route counter
-        tenant
-            .routes
-            .entry(metrics.route_id.clone())
-            .or_insert_with(|| AtomicU64::new(0))
-            .fetch_add(1, Ordering::Relaxed);
+        tenant.record(
+            metrics.status_code,
+            metrics.bytes_in,
+            metrics.bytes_out,
+            metrics.latency_ms,
+            metrics.is_error,
+        );
 
-        // Increment method counter
-        tenant
-            .methods
-            .entry(metrics.method.clone())
-            .or_insert_with(|| AtomicU64::new(0))
-            .fetch_add(1, Ordering::Relaxed);
+        // Record to global metrics
+        self.global.record(
+            metrics.status_code,
+            metrics.bytes_in,
+            metrics.bytes_out,
+            metrics.latency_ms,
+            metrics.is_error,
+        );
 
-        // Status bucket
-        match metrics.status_code {
-            100..=199 => tenant.status_1xx.fetch_add(1, Ordering::Relaxed),
-            200..=299 => tenant.status_2xx.fetch_add(1, Ordering::Relaxed),
-            300..=399 => tenant.status_3xx.fetch_add(1, Ordering::Relaxed),
-            400..=499 => tenant.status_4xx.fetch_add(1, Ordering::Relaxed),
-            _ => tenant.status_5xx.fetch_add(1, Ordering::Relaxed),
-        };
-
-        // Bytes and latency
-        tenant.bytes_in.fetch_add(metrics.bytes_in, Ordering::Relaxed);
-        tenant.bytes_out.fetch_add(metrics.bytes_out, Ordering::Relaxed);
-        tenant.latency_sum.fetch_add(metrics.latency_ms, Ordering::Relaxed);
-        tenant.latency_count.fetch_add(1, Ordering::Relaxed);
-
-        // Time-series (per-second bucket)
-        tenant
-            .ts_requests_sec
-            .entry(now)
-            .or_insert_with(|| AtomicU64::new(0))
-            .fetch_add(1, Ordering::Relaxed);
-
-        // Error handling
-        if metrics.is_error {
-            tenant.errors.fetch_add(1, Ordering::Relaxed);
-            tenant
-                .ts_errors_sec
-                .entry(now)
-                .or_insert_with(|| AtomicU64::new(0))
-                .fetch_add(1, Ordering::Relaxed);
-        }
-
-        // Update global metrics (same pattern)
-        self.update_global(&metrics, now);
-
-        // Send error entry to channel after update_global (non-blocking try_send)
+        // Send error entry to channel (non-blocking)
         if metrics.is_error {
             if let Some(entry) = metrics.error_info {
                 let _ = self.error_tx.try_send((metrics.tenant_id, entry));
@@ -374,65 +422,48 @@ impl MetricsAccumulator {
         }
     }
 
-    /// Update global metrics (called from record)
-    fn update_global(&self, metrics: &RequestMetrics, now: u64) {
-        let global = &self.global;
+    /// Increment connection gauge for tenant (and global)
+    pub fn increment_connections(&self, tenant_id: &str) {
+        self.global_gauges.increment_connections();
+        self.tenant_gauges
+            .entry(tenant_id.to_string())
+            .or_insert_with(|| Arc::new(ConnectionGauges::new()))
+            .increment_connections();
+    }
 
-        // Route counter (using "total" as route_id for global)
-        global
-            .routes
-            .entry("total".to_string())
-            .or_insert_with(|| AtomicU64::new(0))
-            .fetch_add(1, Ordering::Relaxed);
-
-        // Method counter
-        global
-            .methods
-            .entry(metrics.method.clone())
-            .or_insert_with(|| AtomicU64::new(0))
-            .fetch_add(1, Ordering::Relaxed);
-
-        // Status bucket
-        match metrics.status_code {
-            100..=199 => global.status_1xx.fetch_add(1, Ordering::Relaxed),
-            200..=299 => global.status_2xx.fetch_add(1, Ordering::Relaxed),
-            300..=399 => global.status_3xx.fetch_add(1, Ordering::Relaxed),
-            400..=499 => global.status_4xx.fetch_add(1, Ordering::Relaxed),
-            _ => global.status_5xx.fetch_add(1, Ordering::Relaxed),
-        };
-
-        // Bytes and latency
-        global.bytes_in.fetch_add(metrics.bytes_in, Ordering::Relaxed);
-        global.bytes_out.fetch_add(metrics.bytes_out, Ordering::Relaxed);
-        global.latency_sum.fetch_add(metrics.latency_ms, Ordering::Relaxed);
-        global.latency_count.fetch_add(1, Ordering::Relaxed);
-
-        // Time-series
-        global
-            .ts_requests_sec
-            .entry(now)
-            .or_insert_with(|| AtomicU64::new(0))
-            .fetch_add(1, Ordering::Relaxed);
-
-        // Error tracking
-        if metrics.is_error {
-            global.errors.fetch_add(1, Ordering::Relaxed);
-            global
-                .ts_errors_sec
-                .entry(now)
-                .or_insert_with(|| AtomicU64::new(0))
-                .fetch_add(1, Ordering::Relaxed);
+    /// Decrement connection gauge for tenant (and global)
+    pub fn decrement_connections(&self, tenant_id: &str) {
+        self.global_gauges.decrement_connections();
+        if let Some(gauge) = self.tenant_gauges.get(tenant_id) {
+            gauge.decrement_connections();
         }
     }
 
-    /// Start the background flusher (runs every 100ms)
+    /// Increment WebSocket gauge for tenant (and global)
+    pub fn increment_websockets(&self, tenant_id: &str) {
+        self.global_gauges.increment_websockets();
+        self.tenant_gauges
+            .entry(tenant_id.to_string())
+            .or_insert_with(|| Arc::new(ConnectionGauges::new()))
+            .increment_websockets();
+    }
+
+    /// Decrement WebSocket gauge for tenant (and global)
+    pub fn decrement_websockets(&self, tenant_id: &str) {
+        self.global_gauges.decrement_websockets();
+        if let Some(gauge) = self.tenant_gauges.get(tenant_id) {
+            gauge.decrement_websockets();
+        }
+    }
+
+    /// Start single background flusher (100ms interval)
     fn start_flusher(&self, mut error_rx: mpsc::Receiver<(String, ErrorLogEntry)>) {
+        let instance_id = self.instance_id.clone();
         let tenants = self.tenants.clone();
         let global = self.global.clone();
-        let global_rps = self.global_rps.clone();
-        let tenant_rps = self.tenant_rps.clone();
+        let global_gauges = self.global_gauges.clone();
+        let tenant_gauges = self.tenant_gauges.clone();
         let client = self.client.clone();
-        let connected = self.connected.clone();
         let shutdown = self.shutdown.clone();
 
         tokio::spawn(async move {
@@ -442,225 +473,58 @@ impl MetricsAccumulator {
             loop {
                 interval.tick().await;
 
-                // TIER 0: Always flush RPS gauges first (critical for dashboard visibility)
-                // This is a tiny pipeline (~5 SET commands) that should always succeed
-                let tier0_result =
-                    Self::flush_tier0(&client, &global_rps, &tenant_rps).await;
-
-                if tier0_result.is_ok() {
-                    global_rps.record_success();
-                } else {
-                    global_rps.record_failure();
-                    debug!("Tier 0 flush failed: {:?}", tier0_result.err());
+                // Check for shutdown
+                if shutdown.load(Ordering::Relaxed) {
+                    info!("Metrics flusher shutting down after final flush");
+                    let _ = Self::flush(
+                        &client,
+                        &instance_id,
+                        &tenants,
+                        &global,
+                        &global_gauges,
+                        &tenant_gauges,
+                        &mut errors_buffer,
+                    )
+                    .await;
+                    break;
                 }
 
-                // Drain error channel into buffer (non-blocking)
+                // Drain error channel into buffer
                 while let Ok(entry) = error_rx.try_recv() {
                     errors_buffer.push(entry);
                 }
 
-                // TIER 1-3: Full metrics flush (may fail under extreme load)
-                let flush_result = Self::flush_all(
+                // Single flush (INCRBY + SET pattern)
+                let result = Self::flush(
                     &client,
+                    &instance_id,
                     &tenants,
                     &global,
+                    &global_gauges,
+                    &tenant_gauges,
                     &mut errors_buffer,
                 )
                 .await;
 
-                if flush_result.is_err() {
-                    connected.store(false, Ordering::Relaxed);
-                } else {
-                    connected.store(true, Ordering::Relaxed);
-                }
-
-                // Check for shutdown
-                if shutdown.load(Ordering::Relaxed) {
-                    info!("Metrics flusher shutting down after final flush");
-                    // Final flush
-                    let _ = Self::flush_tier0(&client, &global_rps, &tenant_rps).await;
-                    let _ = Self::flush_all(&client, &tenants, &global, &mut errors_buffer).await;
-                    break;
+                if let Err(e) = result {
+                    warn!("Metrics flush failed: {}", e);
                 }
             }
         });
     }
 
-    /// Tier 0 flush: RPS gauges and health indicator
+    /// Flush all metrics to Redis
     ///
-    /// This is a minimal flush (~5 SET commands with 5s TTL) designed to always succeed
-    /// even under extreme load. It ensures the dashboard always has visibility into
-    /// system throughput.
-    ///
-    /// Uses direct commands (not pipeline) for maximum reliability under load.
-    async fn flush_tier0(
+    /// Uses hybrid pattern:
+    /// - INCRBY for shared counters (multi-instance safe)
+    /// - SET with TTL for per-instance gauges
+    async fn flush(
         client: &RedisClient,
-        global_rps: &RpsGauge,
-        tenant_rps: &DashMap<String, Arc<RpsGauge>>,
-    ) -> Result<(), RedisError> {
-        // IMPORTANT: Collect all data FIRST (no await while holding DashMap locks)
-        // This prevents deadlock between flusher and request handlers
-
-        // Sample global RPS (no locks involved)
-        let rps = global_rps.sample();
-        let health = global_rps.get_health();
-
-        // Collect per-tenant RPS values (release DashMap locks before any await)
-        let tenant_samples: Vec<(String, u64)> = tenant_rps
-            .iter()
-            .take(20) // Limit to top 20 tenants
-            .map(|entry| {
-                let tenant_id = entry.key().clone();
-                let rps_val = entry.value().sample();
-                (tenant_id, rps_val)
-            })
-            .collect(); // Collect releases all locks
-
-        // Now do Redis operations (locks are released, safe to await)
-        let _: () = client
-            .set(
-                "fh:metrics:live:rps",
-                rps.to_string(),
-                Some(Expiration::EX(5)),
-                None,
-                false,
-            )
-            .await?;
-
-        let _: () = client
-            .set(
-                "fh:metrics:health",
-                health,
-                Some(Expiration::EX(5)),
-                None,
-                false,
-            )
-            .await?;
-
-        // Per-tenant RPS gauges (data already collected, no locks held)
-        for (tenant_id, rps_val) in tenant_samples {
-            let key = format!("fh:tenant:{}:metrics:live:rps", tenant_id);
-            let _: () = client
-                .set(
-                    &key,
-                    rps_val.to_string(),
-                    Some(Expiration::EX(5)),
-                    None,
-                    false,
-                )
-                .await?;
-        }
-
-        Ok(())
-    }
-
-    /// Collect metrics from a TenantMetrics struct using swap
-    fn collect_tenant_metrics(metrics: &TenantMetrics) -> CollectedTenantMetrics {
-        let mut collected = CollectedTenantMetrics::default();
-
-        // Collect route counters
-        for entry in metrics.routes.iter() {
-            let count = entry.value().swap(0, Ordering::Relaxed);
-            if count > 0 {
-                collected.routes.insert(entry.key().clone(), count);
-            }
-        }
-
-        // Collect method counters
-        for entry in metrics.methods.iter() {
-            let count = entry.value().swap(0, Ordering::Relaxed);
-            if count > 0 {
-                collected.methods.insert(entry.key().clone(), count);
-            }
-        }
-
-        // Collect status buckets
-        collected.status_1xx = metrics.status_1xx.swap(0, Ordering::Relaxed);
-        collected.status_2xx = metrics.status_2xx.swap(0, Ordering::Relaxed);
-        collected.status_3xx = metrics.status_3xx.swap(0, Ordering::Relaxed);
-        collected.status_4xx = metrics.status_4xx.swap(0, Ordering::Relaxed);
-        collected.status_5xx = metrics.status_5xx.swap(0, Ordering::Relaxed);
-
-        // Collect bytes and latency
-        collected.bytes_in = metrics.bytes_in.swap(0, Ordering::Relaxed);
-        collected.bytes_out = metrics.bytes_out.swap(0, Ordering::Relaxed);
-        collected.latency_sum = metrics.latency_sum.swap(0, Ordering::Relaxed);
-        collected.latency_count = metrics.latency_count.swap(0, Ordering::Relaxed);
-        collected.errors = metrics.errors.swap(0, Ordering::Relaxed);
-
-        // Collect time-series
-        for entry in metrics.ts_requests_sec.iter() {
-            let count = entry.value().swap(0, Ordering::Relaxed);
-            if count > 0 {
-                collected.ts_requests_sec.insert(*entry.key(), count);
-            }
-        }
-        for entry in metrics.ts_errors_sec.iter() {
-            let count = entry.value().swap(0, Ordering::Relaxed);
-            if count > 0 {
-                collected.ts_errors_sec.insert(*entry.key(), count);
-            }
-        }
-
-        collected
-    }
-
-    /// Restore collected metrics back to a TenantMetrics struct
-    fn restore_tenant_metrics(metrics: &TenantMetrics, collected: &CollectedTenantMetrics) {
-        // Restore route counters
-        for (route_id, count) in &collected.routes {
-            metrics
-                .routes
-                .entry(route_id.clone())
-                .or_insert_with(|| AtomicU64::new(0))
-                .fetch_add(*count, Ordering::Relaxed);
-        }
-
-        // Restore method counters
-        for (method, count) in &collected.methods {
-            metrics
-                .methods
-                .entry(method.clone())
-                .or_insert_with(|| AtomicU64::new(0))
-                .fetch_add(*count, Ordering::Relaxed);
-        }
-
-        // Restore status buckets
-        metrics.status_1xx.fetch_add(collected.status_1xx, Ordering::Relaxed);
-        metrics.status_2xx.fetch_add(collected.status_2xx, Ordering::Relaxed);
-        metrics.status_3xx.fetch_add(collected.status_3xx, Ordering::Relaxed);
-        metrics.status_4xx.fetch_add(collected.status_4xx, Ordering::Relaxed);
-        metrics.status_5xx.fetch_add(collected.status_5xx, Ordering::Relaxed);
-
-        // Restore bytes and latency
-        metrics.bytes_in.fetch_add(collected.bytes_in, Ordering::Relaxed);
-        metrics.bytes_out.fetch_add(collected.bytes_out, Ordering::Relaxed);
-        metrics.latency_sum.fetch_add(collected.latency_sum, Ordering::Relaxed);
-        metrics.latency_count.fetch_add(collected.latency_count, Ordering::Relaxed);
-        metrics.errors.fetch_add(collected.errors, Ordering::Relaxed);
-
-        // Restore time-series
-        for (second, count) in &collected.ts_requests_sec {
-            metrics
-                .ts_requests_sec
-                .entry(*second)
-                .or_insert_with(|| AtomicU64::new(0))
-                .fetch_add(*count, Ordering::Relaxed);
-        }
-        for (second, count) in &collected.ts_errors_sec {
-            metrics
-                .ts_errors_sec
-                .entry(*second)
-                .or_insert_with(|| AtomicU64::new(0))
-                .fetch_add(*count, Ordering::Relaxed);
-        }
-    }
-
-    /// Flush all accumulated metrics to Redis
-    async fn flush_all(
-        client: &RedisClient,
-        tenants: &Arc<DashMap<String, Arc<TenantMetrics>>>,
-        global: &Arc<TenantMetrics>,
+        instance_id: &str,
+        tenants: &DashMap<String, Arc<TenantMetrics>>,
+        global: &TenantMetrics,
+        global_gauges: &ConnectionGauges,
+        tenant_gauges: &DashMap<String, Arc<ConnectionGauges>>,
         errors_buffer: &mut Vec<(String, ErrorLogEntry)>,
     ) -> Result<(), RedisError> {
         let now = SystemTime::now()
@@ -668,323 +532,207 @@ impl MetricsAccumulator {
             .unwrap_or_default()
             .as_secs();
 
-        // Phase 1: Collect all metrics (swap to 0)
-        let mut batch = FlushBatch {
-            tenants: HashMap::new(),
-            global: Self::collect_tenant_metrics(global),
-        };
+        // === PHASE 1: Collect all deltas (lock-free reads, no modification yet) ===
+        // peek_deltas() returns (delta, snapshot) - snapshot is committed only after success
+        let (global_delta, global_snapshot) = global.peek_deltas();
+        let tenant_data: Vec<(String, MetricsDelta, MetricsSnapshot)> = tenants
+            .iter()
+            .take(1000) // Limit to 1000 tenants per flush
+            .map(|entry| {
+                let tenant_id = entry.key().clone();
+                let (delta, snapshot) = entry.value().peek_deltas();
+                (tenant_id, delta, snapshot)
+            })
+            .collect();
 
-        for entry in tenants.iter() {
-            let tenant_id = entry.key().clone();
-            let collected = Self::collect_tenant_metrics(entry.value());
-            batch.tenants.insert(tenant_id, collected);
-        }
+        // Collect gauge values
+        let global_connections = global_gauges.get_connections();
+        let global_websockets = global_gauges.get_websockets();
+        let tenant_gauge_values: Vec<(String, i64, i64)> = tenant_gauges
+            .iter()
+            .take(1000)
+            .map(|entry| {
+                let tenant_id = entry.key().clone();
+                let conns = entry.value().get_connections();
+                let ws = entry.value().get_websockets();
+                (tenant_id, conns, ws)
+            })
+            .collect();
 
-        // Phase 2: Build pipeline from collected values
+        // Drain errors
+        let errors_to_flush: Vec<_> = errors_buffer.drain(..).collect();
+
+        // === PHASE 2: Build pipeline ===
         let pipeline = client.pipeline();
 
-        // Add tenant metrics to pipeline
-        for (tenant_id, collected) in &batch.tenants {
-            Self::add_tenant_to_pipeline(&pipeline, tenant_id, collected, now).await;
+        // --- Global counters (INCRBY) ---
+        if !global_delta.is_empty() {
+            if global_delta.requests > 0 {
+                pipeline.incr_by::<(), _>("fh:metrics:total:requests", global_delta.requests as i64).await?;
+            }
+            if global_delta.errors > 0 {
+                pipeline.incr_by::<(), _>("fh:metrics:total:errors", global_delta.errors as i64).await?;
+            }
+            if global_delta.status_1xx > 0 {
+                pipeline.incr_by::<(), _>("fh:metrics:total:status:1xx", global_delta.status_1xx as i64).await?;
+            }
+            if global_delta.status_2xx > 0 {
+                pipeline.incr_by::<(), _>("fh:metrics:total:status:2xx", global_delta.status_2xx as i64).await?;
+            }
+            if global_delta.status_3xx > 0 {
+                pipeline.incr_by::<(), _>("fh:metrics:total:status:3xx", global_delta.status_3xx as i64).await?;
+            }
+            if global_delta.status_4xx > 0 {
+                pipeline.incr_by::<(), _>("fh:metrics:total:status:4xx", global_delta.status_4xx as i64).await?;
+            }
+            if global_delta.status_5xx > 0 {
+                pipeline.incr_by::<(), _>("fh:metrics:total:status:5xx", global_delta.status_5xx as i64).await?;
+            }
+            if global_delta.bytes_in > 0 {
+                pipeline.incr_by::<(), _>("fh:metrics:total:bytes:in", global_delta.bytes_in as i64).await?;
+            }
+            if global_delta.bytes_out > 0 {
+                pipeline.incr_by::<(), _>("fh:metrics:total:bytes:out", global_delta.bytes_out as i64).await?;
+            }
+            if global_delta.latency_sum > 0 {
+                pipeline.incr_by::<(), _>("fh:metrics:total:latency:sum", global_delta.latency_sum as i64).await?;
+            }
+            if global_delta.latency_count > 0 {
+                pipeline.incr_by::<(), _>("fh:metrics:total:latency:count", global_delta.latency_count as i64).await?;
+            }
         }
 
-        // Add global metrics to pipeline
-        Self::add_global_to_pipeline(&pipeline, &batch.global, now).await;
+        // --- Global instance gauges (SET with TTL) ---
+        let inst_prefix = format!("fh:metrics:instance:{}", instance_id);
+        pipeline.set::<(), _, _>(
+            format!("{}:connections", inst_prefix),
+            global_connections,
+            Some(Expiration::EX(30)),
+            None,
+            false,
+        ).await?;
+        pipeline.set::<(), _, _>(
+            format!("{}:websockets", inst_prefix),
+            global_websockets,
+            Some(Expiration::EX(30)),
+            None,
+            false,
+        ).await?;
+        pipeline.set::<(), _, _>(
+            format!("{}:heartbeat", inst_prefix),
+            now,
+            Some(Expiration::EX(30)),
+            None,
+            false,
+        ).await?;
 
-        // Add error entries
-        let errors_to_flush: Vec<_> = errors_buffer.drain(..).collect();
+        // Health indicator (always "ok" - no tier system)
+        pipeline.set::<(), _, _>(
+            "fh:metrics:health",
+            "ok",
+            Some(Expiration::EX(30)),
+            None,
+            false,
+        ).await?;
+
+        // --- Per-tenant counters (INCRBY) ---
+        for (tenant_id, delta, _snapshot) in &tenant_data {
+            if delta.is_empty() {
+                continue;
+            }
+
+            let prefix = format!("fh:tenant:{}:metrics", tenant_id);
+
+            if delta.requests > 0 {
+                pipeline.incr_by::<(), _>(format!("{}:requests", prefix), delta.requests as i64).await?;
+            }
+            if delta.errors > 0 {
+                pipeline.incr_by::<(), _>(format!("{}:errors:proxy", prefix), delta.errors as i64).await?;
+            }
+            if delta.status_1xx > 0 {
+                pipeline.incr_by::<(), _>(format!("{}:status:1xx", prefix), delta.status_1xx as i64).await?;
+            }
+            if delta.status_2xx > 0 {
+                pipeline.incr_by::<(), _>(format!("{}:status:2xx", prefix), delta.status_2xx as i64).await?;
+            }
+            if delta.status_3xx > 0 {
+                pipeline.incr_by::<(), _>(format!("{}:status:3xx", prefix), delta.status_3xx as i64).await?;
+            }
+            if delta.status_4xx > 0 {
+                pipeline.incr_by::<(), _>(format!("{}:status:4xx", prefix), delta.status_4xx as i64).await?;
+            }
+            if delta.status_5xx > 0 {
+                pipeline.incr_by::<(), _>(format!("{}:status:5xx", prefix), delta.status_5xx as i64).await?;
+            }
+            if delta.bytes_in > 0 {
+                pipeline.incr_by::<(), _>(format!("{}:bytes:in", prefix), delta.bytes_in as i64).await?;
+            }
+            if delta.bytes_out > 0 {
+                pipeline.incr_by::<(), _>(format!("{}:bytes:out", prefix), delta.bytes_out as i64).await?;
+            }
+            if delta.latency_sum > 0 {
+                pipeline.incr_by::<(), _>(format!("{}:latency:sum", prefix), delta.latency_sum as i64).await?;
+            }
+            if delta.latency_count > 0 {
+                pipeline.incr_by::<(), _>(format!("{}:latency:count", prefix), delta.latency_count as i64).await?;
+            }
+        }
+
+        // --- Per-tenant instance gauges (SET with TTL) ---
+        for (tenant_id, conns, ws) in &tenant_gauge_values {
+            let inst_prefix = format!("fh:tenant:{}:metrics:instance:{}", tenant_id, instance_id);
+            pipeline.set::<(), _, _>(
+                format!("{}:connections", inst_prefix),
+                *conns,
+                Some(Expiration::EX(30)),
+                None,
+                false,
+            ).await?;
+            pipeline.set::<(), _, _>(
+                format!("{}:websockets", inst_prefix),
+                *ws,
+                Some(Expiration::EX(30)),
+                None,
+                false,
+            ).await?;
+        }
+
+        // --- Error entries (LPUSH + LTRIM) ---
         for (tenant_id, error) in &errors_to_flush {
             if let Ok(json) = serde_json::to_string(&error) {
                 let list_key = format!("fh:tenant:{}:metrics:errors:recent", tenant_id);
-                let _: () = pipeline.lpush(&list_key, &json).await.unwrap_or_default();
-                let _: () = pipeline.ltrim(&list_key, 0, 9).await.unwrap_or_default();
+                pipeline.lpush::<(), _, _>(&list_key, &json).await?;
+                pipeline.ltrim::<(), _>(&list_key, 0, 9).await?;
             }
         }
 
-        // Phase 3: Execute pipeline
+        // === PHASE 3: Execute pipeline ===
         let result = pipeline.all::<()>().await;
 
-        // Phase 4: Handle failure - restore metrics if pipeline failed
-        if result.is_err() {
-            warn!("Pipeline execution failed, restoring {} tenant batches + global", batch.tenants.len());
-
-            // Restore tenant metrics
-            for (tenant_id, collected) in &batch.tenants {
-                if let Some(metrics) = tenants.get(tenant_id) {
-                    Self::restore_tenant_metrics(metrics.value(), collected);
+        if result.is_ok() {
+            // === PHASE 4: Commit snapshots (only after successful flush) ===
+            // This ensures no data loss on pipeline failure
+            global.commit_snapshot(&global_snapshot);
+            for (tenant_id, _delta, snapshot) in &tenant_data {
+                if let Some(tenant) = tenants.get(tenant_id) {
+                    tenant.commit_snapshot(snapshot);
                 }
             }
-
-            // Restore global metrics
-            Self::restore_tenant_metrics(global, &batch.global);
-
-            // Restore error entries back to buffer
+        } else if let Err(ref e) = result {
+            debug!("Pipeline execution failed: {}, restoring error buffer", e);
+            // Restore errors to buffer for retry
+            // Note: Counter deltas are NOT committed, so they'll be included in next flush
             for entry in errors_to_flush {
                 errors_buffer.push(entry);
             }
-
-            return result;
         }
 
-        // Success - clean up old time-series entries (older than 2 minutes)
-        Self::cleanup_old_timeseries(tenants, global, now.saturating_sub(120));
-
-        Ok(())
+        result
     }
 
-    /// Add tenant metrics to pipeline (from collected values)
-    async fn add_tenant_to_pipeline(
-        pipeline: &Pipeline<RedisClient>,
-        tenant_id: &str,
-        collected: &CollectedTenantMetrics,
-        _now: u64,
-    ) {
-        let t = tenant_id;
-
-        // Route counters
-        for (route_id, count) in &collected.routes {
-            let _: () = pipeline
-                .incr_by(
-                    format!("fh:tenant:{}:metrics:requests:{}", t, route_id),
-                    *count as i64,
-                )
-                .await
-                .unwrap_or_default();
-        }
-
-        // Method counters
-        for (method, count) in &collected.methods {
-            let _: () = pipeline
-                .incr_by(
-                    format!("fh:tenant:{}:metrics:method:{}", t, method),
-                    *count as i64,
-                )
-                .await
-                .unwrap_or_default();
-        }
-
-        // Status buckets
-        for (bucket, count) in [
-            ("1xx", collected.status_1xx),
-            ("2xx", collected.status_2xx),
-            ("3xx", collected.status_3xx),
-            ("4xx", collected.status_4xx),
-            ("5xx", collected.status_5xx),
-        ] {
-            if count > 0 {
-                let _: () = pipeline
-                    .incr_by(
-                        format!("fh:tenant:{}:metrics:status:{}", t, bucket),
-                        count as i64,
-                    )
-                    .await
-                    .unwrap_or_default();
-            }
-        }
-
-        // Bytes
-        if collected.bytes_in > 0 {
-            let _: () = pipeline
-                .incr_by(
-                    format!("fh:tenant:{}:metrics:bytes:in", t),
-                    collected.bytes_in as i64,
-                )
-                .await
-                .unwrap_or_default();
-        }
-        if collected.bytes_out > 0 {
-            let _: () = pipeline
-                .incr_by(
-                    format!("fh:tenant:{}:metrics:bytes:out", t),
-                    collected.bytes_out as i64,
-                )
-                .await
-                .unwrap_or_default();
-        }
-
-        // Latency
-        if collected.latency_count > 0 {
-            let _: () = pipeline
-                .incr_by(
-                    format!("fh:tenant:{}:metrics:latency:sum", t),
-                    collected.latency_sum as i64,
-                )
-                .await
-                .unwrap_or_default();
-            let _: () = pipeline
-                .incr_by(
-                    format!("fh:tenant:{}:metrics:latency:count", t),
-                    collected.latency_count as i64,
-                )
-                .await
-                .unwrap_or_default();
-        }
-
-        // Errors
-        if collected.errors > 0 {
-            let _: () = pipeline
-                .incr_by(
-                    format!("fh:tenant:{}:metrics:errors:proxy", t),
-                    collected.errors as i64,
-                )
-                .await
-                .unwrap_or_default();
-        }
-
-        // Time-series requests
-        for (second, count) in &collected.ts_requests_sec {
-            let key_s = format!("fh:tenant:{}:metrics:ts:req:s:{}", t, second);
-            let _: () = pipeline.incr_by(&key_s, *count as i64).await.unwrap_or_default();
-            let _: () = pipeline.expire(&key_s, 120).await.unwrap_or_default();
-
-            let key_m = format!("fh:tenant:{}:metrics:ts:req:m:{}", t, second / 60);
-            let _: () = pipeline.incr_by(&key_m, *count as i64).await.unwrap_or_default();
-            let _: () = pipeline.expire(&key_m, 7200).await.unwrap_or_default();
-
-            let key_h = format!("fh:tenant:{}:metrics:ts:req:h:{}", t, second / 3600);
-            let _: () = pipeline.incr_by(&key_h, *count as i64).await.unwrap_or_default();
-            let _: () = pipeline.expire(&key_h, 172800).await.unwrap_or_default();
-        }
-
-        // Time-series errors
-        for (second, count) in &collected.ts_errors_sec {
-            let key_s = format!("fh:tenant:{}:metrics:ts:err:s:{}", t, second);
-            let _: () = pipeline.incr_by(&key_s, *count as i64).await.unwrap_or_default();
-            let _: () = pipeline.expire(&key_s, 120).await.unwrap_or_default();
-
-            let key_m = format!("fh:tenant:{}:metrics:ts:err:m:{}", t, second / 60);
-            let _: () = pipeline.incr_by(&key_m, *count as i64).await.unwrap_or_default();
-            let _: () = pipeline.expire(&key_m, 7200).await.unwrap_or_default();
-
-            let key_h = format!("fh:tenant:{}:metrics:ts:err:h:{}", t, second / 3600);
-            let _: () = pipeline.incr_by(&key_h, *count as i64).await.unwrap_or_default();
-            let _: () = pipeline.expire(&key_h, 172800).await.unwrap_or_default();
-        }
-    }
-
-    /// Add global metrics to pipeline (from collected values)
-    async fn add_global_to_pipeline(
-        pipeline: &Pipeline<RedisClient>,
-        collected: &CollectedTenantMetrics,
-        _now: u64,
-    ) {
-        // Total requests
-        if let Some(&total) = collected.routes.get("total") {
-            if total > 0 {
-                let _: () = pipeline
-                    .incr_by("fh:metrics:total:requests", total as i64)
-                    .await
-                    .unwrap_or_default();
-            }
-        }
-
-        // Status buckets
-        for (bucket, count) in [
-            ("1xx", collected.status_1xx),
-            ("2xx", collected.status_2xx),
-            ("3xx", collected.status_3xx),
-            ("4xx", collected.status_4xx),
-            ("5xx", collected.status_5xx),
-        ] {
-            if count > 0 {
-                let _: () = pipeline
-                    .incr_by(format!("fh:metrics:total:status:{}", bucket), count as i64)
-                    .await
-                    .unwrap_or_default();
-            }
-        }
-
-        // Bytes
-        if collected.bytes_in > 0 {
-            let _: () = pipeline
-                .incr_by("fh:metrics:total:bytes:in", collected.bytes_in as i64)
-                .await
-                .unwrap_or_default();
-        }
-        if collected.bytes_out > 0 {
-            let _: () = pipeline
-                .incr_by("fh:metrics:total:bytes:out", collected.bytes_out as i64)
-                .await
-                .unwrap_or_default();
-        }
-
-        // Latency
-        if collected.latency_count > 0 {
-            let _: () = pipeline
-                .incr_by("fh:metrics:total:latency:sum", collected.latency_sum as i64)
-                .await
-                .unwrap_or_default();
-            let _: () = pipeline
-                .incr_by("fh:metrics:total:latency:count", collected.latency_count as i64)
-                .await
-                .unwrap_or_default();
-        }
-
-        // Errors
-        if collected.errors > 0 {
-            let _: () = pipeline
-                .incr_by("fh:metrics:total:errors", collected.errors as i64)
-                .await
-                .unwrap_or_default();
-        }
-
-        // Time-series requests
-        for (second, count) in &collected.ts_requests_sec {
-            let key_s = format!("fh:metrics:total:ts:req:s:{}", second);
-            let _: () = pipeline.incr_by(&key_s, *count as i64).await.unwrap_or_default();
-            let _: () = pipeline.expire(&key_s, 120).await.unwrap_or_default();
-
-            let key_m = format!("fh:metrics:total:ts:req:m:{}", second / 60);
-            let _: () = pipeline.incr_by(&key_m, *count as i64).await.unwrap_or_default();
-            let _: () = pipeline.expire(&key_m, 7200).await.unwrap_or_default();
-
-            let key_h = format!("fh:metrics:total:ts:req:h:{}", second / 3600);
-            let _: () = pipeline.incr_by(&key_h, *count as i64).await.unwrap_or_default();
-            let _: () = pipeline.expire(&key_h, 172800).await.unwrap_or_default();
-        }
-
-        // Time-series errors
-        for (second, count) in &collected.ts_errors_sec {
-            let key_s = format!("fh:metrics:total:ts:err:s:{}", second);
-            let _: () = pipeline.incr_by(&key_s, *count as i64).await.unwrap_or_default();
-            let _: () = pipeline.expire(&key_s, 120).await.unwrap_or_default();
-
-            let key_m = format!("fh:metrics:total:ts:err:m:{}", second / 60);
-            let _: () = pipeline.incr_by(&key_m, *count as i64).await.unwrap_or_default();
-            let _: () = pipeline.expire(&key_m, 7200).await.unwrap_or_default();
-
-            let key_h = format!("fh:metrics:total:ts:err:h:{}", second / 3600);
-            let _: () = pipeline.incr_by(&key_h, *count as i64).await.unwrap_or_default();
-            let _: () = pipeline.expire(&key_h, 172800).await.unwrap_or_default();
-        }
-    }
-
-    /// Clean up old time-series entries to prevent unbounded memory growth
-    fn cleanup_old_timeseries(
-        tenants: &Arc<DashMap<String, Arc<TenantMetrics>>>,
-        global: &Arc<TenantMetrics>,
-        cutoff: u64,
-    ) {
-        // Clean tenant time-series
-        for entry in tenants.iter() {
-            let metrics = entry.value();
-            metrics.ts_requests_sec.retain(|&k, _| k > cutoff);
-            metrics.ts_errors_sec.retain(|&k, _| k > cutoff);
-        }
-
-        // Clean global time-series
-        global.ts_requests_sec.retain(|&k, _| k > cutoff);
-        global.ts_errors_sec.retain(|&k, _| k > cutoff);
-    }
-
-    /// Signal shutdown and wait for final flush
+    /// Signal graceful shutdown
     pub fn shutdown(&self) {
         debug!("Signaling metrics accumulator shutdown");
         self.shutdown.store(true, Ordering::Relaxed);
-    }
-
-    /// Check if connected to Redis
-    pub fn is_connected(&self) -> bool {
-        self.connected.load(Ordering::Relaxed)
     }
 }

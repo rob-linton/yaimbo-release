@@ -1,7 +1,7 @@
 use fred::prelude::*;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
-use tracing::{info, warn};
+use tracing::info;
 
 use crate::metrics::MetricsAccumulator;
 
@@ -13,7 +13,7 @@ pub struct RedisState {
     client: RedisClient,
     connected: Arc<AtomicBool>,
     connection_string: String,
-    /// Batched metrics accumulator (flushes every 100ms)
+    /// Summary-based metrics accumulator (flushes every 100ms)
     metrics: Arc<MetricsAccumulator>,
 }
 
@@ -29,9 +29,9 @@ impl RedisState {
 
         info!("Connected to Redis");
 
-        // Create batched metrics accumulator (starts background flusher)
+        // Create summary-based metrics accumulator (starts background flusher)
         let metrics = Arc::new(MetricsAccumulator::new(client.clone()));
-        info!("Started batched metrics accumulator (100ms flush interval)");
+        info!("Started summary-based metrics accumulator (100ms flush interval)");
 
         Ok(Self {
             client,
@@ -66,96 +66,39 @@ impl RedisState {
         &self.connection_string
     }
 
-    // --- Fire-and-forget connection gauges (for resilience) ---
-    // These use tokio::spawn to avoid blocking the request path
+    // --- Connection gauges (atomic counters, flushed as per-instance SET) ---
+    // These are now synchronous atomic operations that get flushed to Redis
+    // as per-instance keys with TTL. fh-admin aggregates all instances via SCAN.
 
-    /// Fire-and-forget connection increment (tenant + global)
-    /// Spawns async task - does NOT block the caller
+    /// Increment connection gauge (tenant + global)
+    /// Atomic operation - does NOT spawn a task
+    #[inline(always)]
     pub fn try_increment_connections(&self, tenant_id: &str) {
-        if !self.is_connected() {
-            return;
-        }
-        let client = self.client.clone();
-        let connected = self.connected.clone();
-        let tenant_key = format!("fh:tenant:{}:metrics:connections", tenant_id);
-
-        tokio::spawn(async move {
-            // Increment tenant counter
-            if let Err(e) = client.incr::<i64, _>(&tenant_key).await {
-                warn!("Failed to increment connections: {}", e);
-                connected.store(false, std::sync::atomic::Ordering::Relaxed);
-                return;
-            }
-            // Also increment global counter
-            let _: Result<i64, _> = client.incr("fh:metrics:total:connections").await;
-        });
+        self.metrics.increment_connections(tenant_id);
     }
 
-    /// Fire-and-forget connection decrement (tenant + global)
-    /// Spawns async task - does NOT block the caller
+    /// Decrement connection gauge (tenant + global)
+    /// Atomic operation - does NOT spawn a task
+    #[inline(always)]
     pub fn try_decrement_connections(&self, tenant_id: &str) {
-        if !self.is_connected() {
-            return;
-        }
-        let client = self.client.clone();
-        let connected = self.connected.clone();
-        let tenant_key = format!("fh:tenant:{}:metrics:connections", tenant_id);
-
-        tokio::spawn(async move {
-            // Decrement tenant counter
-            if let Err(e) = client.decr::<i64, _>(&tenant_key).await {
-                warn!("Failed to decrement connections: {}", e);
-                connected.store(false, std::sync::atomic::Ordering::Relaxed);
-                return;
-            }
-            // Also decrement global counter
-            let _: Result<i64, _> = client.decr("fh:metrics:total:connections").await;
-        });
+        self.metrics.decrement_connections(tenant_id);
     }
 
-    /// Fire-and-forget WebSocket connection increment (tenant + global)
-    /// Spawns async task - does NOT block the caller
+    /// Increment WebSocket gauge (tenant + global)
+    /// Atomic operation - does NOT spawn a task
+    #[inline(always)]
     pub fn try_increment_websocket_connections(&self, tenant_id: &str) {
-        if !self.is_connected() {
-            return;
-        }
-        let client = self.client.clone();
-        let connected = self.connected.clone();
-        let tenant_key = format!("fh:tenant:{}:metrics:websockets", tenant_id);
-
-        tokio::spawn(async move {
-            if let Err(e) = client.incr::<i64, _>(&tenant_key).await {
-                warn!("Failed to increment websocket connections: {}", e);
-                connected.store(false, std::sync::atomic::Ordering::Relaxed);
-                return;
-            }
-            // Also increment global counter
-            let _: Result<i64, _> = client.incr("fh:metrics:total:websockets").await;
-        });
+        self.metrics.increment_websockets(tenant_id);
     }
 
-    /// Fire-and-forget WebSocket connection decrement (tenant + global)
-    /// Spawns async task - does NOT block the caller
+    /// Decrement WebSocket gauge (tenant + global)
+    /// Atomic operation - does NOT spawn a task
+    #[inline(always)]
     pub fn try_decrement_websocket_connections(&self, tenant_id: &str) {
-        if !self.is_connected() {
-            return;
-        }
-        let client = self.client.clone();
-        let connected = self.connected.clone();
-        let tenant_key = format!("fh:tenant:{}:metrics:websockets", tenant_id);
-
-        tokio::spawn(async move {
-            if let Err(e) = client.decr::<i64, _>(&tenant_key).await {
-                warn!("Failed to decrement websocket connections: {}", e);
-                connected.store(false, std::sync::atomic::Ordering::Relaxed);
-                return;
-            }
-            // Also decrement global counter
-            let _: Result<i64, _> = client.decr("fh:metrics:total:websockets").await;
-        });
+        self.metrics.decrement_websockets(tenant_id);
     }
 
-    /// Increment GLOBAL RPS gauge at very start of request (HOT PATH - <50ns)
+    /// Increment GLOBAL RPS counter at very start of request (HOT PATH - <50ns)
     ///
     /// MUST be called at the VERY START of request handling, BEFORE any async work.
     /// This ensures accurate global RPS even when route lookup queues under load.
@@ -164,7 +107,7 @@ impl RedisState {
         self.metrics.increment_global_rps();
     }
 
-    /// Increment tenant-specific RPS gauge (HOT PATH - <100ns)
+    /// Increment tenant-specific RPS counter (HOT PATH - <100ns)
     ///
     /// Called after route lookup when tenant_id is known.
     #[inline(always)]
@@ -174,9 +117,9 @@ impl RedisState {
 
     /// Record metrics for a completed request (HOT PATH)
     ///
-    /// Uses batched accumulator - only atomic increments, no async, no spawns.
+    /// Uses summary-based accumulator - only atomic increments, no async, no spawns.
     /// Metrics are flushed to Redis every 100ms by background task.
-    /// Target latency: <1μs (vs ~35μs with previous tokio::spawn approach)
+    /// Target latency: <1μs
     pub fn record_request_metrics(&self, metrics: RequestMetrics) {
         self.metrics.record(metrics);
     }

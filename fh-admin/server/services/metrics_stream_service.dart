@@ -15,8 +15,6 @@ class MetricsTick {
   final Map<String, int> statusCodes;
   final int bytesIn;
   final int bytesOut;
-  final double liveRps;      // Direct RPS gauge from fh-client (Tier 0)
-  final String metricsHealth; // "ok", "degraded", "overloaded"
 
   MetricsTick({
     required this.timestamp,
@@ -29,16 +27,10 @@ class MetricsTick {
     required this.statusCodes,
     required this.bytesIn,
     required this.bytesOut,
-    required this.liveRps,
-    required this.metricsHealth,
   });
 
-  /// Best available RPS value: prefers delta-based when healthy,
-  /// falls back to liveRps when metrics are degraded or delta shows 0
-  double get displayRps => (rps == 0 && liveRps > 0) ? liveRps : rps;
-
-  /// Whether metrics collection is degraded (detailed metrics may be incomplete)
-  bool get isDegraded => metricsHealth != 'ok';
+  /// RPS value for display (delta-based, always accurate)
+  double get displayRps => rps;
 
   Map<String, dynamic> toJson() => {
         'type': 'tick',
@@ -52,8 +44,6 @@ class MetricsTick {
         'status_codes': statusCodes,
         'bytes_in': bytesIn,
         'bytes_out': bytesOut,
-        'live_rps': liveRps,
-        'metrics_health': metricsHealth,
       };
 }
 
@@ -66,8 +56,6 @@ class _MetricsSnapshot {
   final Map<String, int> statusCodes;
   final int bytesIn;
   final int bytesOut;
-  final int liveRps;        // Direct RPS gauge from fh-client
-  final String healthStatus; // "ok", "degraded", or "overloaded"
 
   _MetricsSnapshot({
     required this.totalRequests,
@@ -77,8 +65,6 @@ class _MetricsSnapshot {
     required this.statusCodes,
     required this.bytesIn,
     required this.bytesOut,
-    required this.liveRps,
-    required this.healthStatus,
   });
 }
 
@@ -254,8 +240,6 @@ class MetricsStreamService {
         statusCodes: currentSnapshot.statusCodes,
         bytesIn: currentSnapshot.bytesIn,
         bytesOut: currentSnapshot.bytesOut,
-        liveRps: currentSnapshot.liveRps.toDouble(),
-        metricsHealth: currentSnapshot.healthStatus,
       );
 
       // Update last snapshot
@@ -275,39 +259,34 @@ class MetricsStreamService {
 
     // Build list of predictable keys
     final keys = [
-      '$prefix:latency:sum',
-      '$prefix:latency:count',
-      '$prefix:errors:proxy',
-      '$prefix:status:1xx',
-      '$prefix:status:2xx',
-      '$prefix:status:3xx',
-      '$prefix:status:4xx',
-      '$prefix:status:5xx',
-      '$prefix:bytes:in',
-      '$prefix:bytes:out',
-      '$prefix:live:rps',      // Tier 0: Direct RPS gauge
-      'fh:metrics:health',     // Tier 0: Health indicator (global)
+      '$prefix:requests',       // 0: Total requests (dedicated counter)
+      '$prefix:latency:sum',    // 1
+      '$prefix:latency:count',  // 2
+      '$prefix:errors:proxy',   // 3
+      '$prefix:status:1xx',     // 4
+      '$prefix:status:2xx',     // 5
+      '$prefix:status:3xx',     // 6
+      '$prefix:status:4xx',     // 7
+      '$prefix:status:5xx',     // 8
+      '$prefix:bytes:in',       // 9
+      '$prefix:bytes:out',      // 10
     ];
 
     final values = await redisService.mget(keys);
 
     int parseOrZero(String? v) => int.tryParse(v ?? '') ?? 0;
 
-    // Calculate total requests from status codes
-    final status1xx = parseOrZero(values[3]);
-    final status2xx = parseOrZero(values[4]);
-    final status3xx = parseOrZero(values[5]);
-    final status4xx = parseOrZero(values[6]);
-    final status5xx = parseOrZero(values[7]);
-
-    final totalRequests = status1xx + status2xx + status3xx + status4xx + status5xx;
-    final totalErrors = status4xx + status5xx + parseOrZero(values[2]);
+    final status1xx = parseOrZero(values[4]);
+    final status2xx = parseOrZero(values[5]);
+    final status3xx = parseOrZero(values[6]);
+    final status4xx = parseOrZero(values[7]);
+    final status5xx = parseOrZero(values[8]);
 
     return _MetricsSnapshot(
-      totalRequests: totalRequests,
-      totalErrors: totalErrors,
-      latencySum: parseOrZero(values[0]),
-      latencyCount: parseOrZero(values[1]),
+      totalRequests: parseOrZero(values[0]),  // Read directly from requests key
+      totalErrors: status4xx + status5xx + parseOrZero(values[3]),
+      latencySum: parseOrZero(values[1]),
+      latencyCount: parseOrZero(values[2]),
       statusCodes: {
         '1xx': status1xx,
         '2xx': status2xx,
@@ -315,64 +294,92 @@ class MetricsStreamService {
         '4xx': status4xx,
         '5xx': status5xx,
       },
-      bytesIn: parseOrZero(values[8]),
-      bytesOut: parseOrZero(values[9]),
-      liveRps: parseOrZero(values[10]),
-      healthStatus: values[11] ?? 'unknown',
+      bytesIn: parseOrZero(values[9]),
+      bytesOut: parseOrZero(values[10]),
     );
   }
 
-  /// Fetch current gauge values (connections, websockets)
+  /// Fetch current gauge values (connections, websockets) by aggregating all instances
+  ///
+  /// In multi-instance deployments, each fh-client instance writes its own gauge keys:
+  ///   fh:tenant:{id}:metrics:instance:{uuid}:connections
+  ///   fh:tenant:{id}:metrics:instance:{uuid}:websockets
+  ///
+  /// This method uses SCAN to find all instance keys and sums them up.
+  /// Keys auto-expire after 30s when instances shut down.
   Future<Map<String, int>> _fetchGauges(String tenantId) async {
-    final prefix = 'fh:tenant:$tenantId:metrics';
+    return _fetchAggregatedGauges('fh:tenant:$tenantId:metrics:instance:*');
+  }
 
-    final keys = [
-      '$prefix:connections',
-      '$prefix:websockets',
-    ];
+  /// Aggregate gauge values from per-instance keys
+  ///
+  /// Uses SCAN to find all instance keys matching the pattern, then MGET to fetch
+  /// all values, and finally sums them up.
+  Future<Map<String, int>> _fetchAggregatedGauges(String instancePattern) async {
+    // Find all connection keys for this pattern
+    final connKeys = await redisService.scan('$instancePattern:connections');
 
-    final values = await redisService.mget(keys);
+    if (connKeys.isEmpty) {
+      return {'connections': 0, 'websockets': 0};
+    }
+
+    // Build WebSocket keys from connection keys
+    final wsKeys = connKeys.map((k) => k.replaceAll(':connections', ':websockets')).toList();
+
+    // Fetch all values in two MGET calls
+    final connValues = await redisService.mget(connKeys);
+    final wsValues = await redisService.mget(wsKeys);
 
     int parseOrZero(String? v) => int.tryParse(v ?? '') ?? 0;
 
+    // Sum all instance values
+    int totalConnections = 0;
+    int totalWebsockets = 0;
+
+    for (final v in connValues) {
+      totalConnections += parseOrZero(v);
+    }
+    for (final v in wsValues) {
+      totalWebsockets += parseOrZero(v);
+    }
+
     return {
-      'connections': parseOrZero(values[0]),
-      'websockets': parseOrZero(values[1]),
+      'connections': totalConnections,
+      'websockets': totalWebsockets,
     };
   }
 
   /// Fetch cumulative counters for global metrics (aggregated across all tenants)
   Future<_MetricsSnapshot> _fetchGlobalSnapshot() async {
     final keys = [
-      'fh:metrics:total:status:1xx',
-      'fh:metrics:total:status:2xx',
-      'fh:metrics:total:status:3xx',
-      'fh:metrics:total:status:4xx',
-      'fh:metrics:total:status:5xx',
-      'fh:metrics:total:bytes:in',
-      'fh:metrics:total:bytes:out',
-      'fh:metrics:total:latency:sum',
-      'fh:metrics:total:latency:count',
-      'fh:metrics:total:errors',
-      'fh:metrics:live:rps',    // Tier 0: Direct RPS gauge
-      'fh:metrics:health',      // Tier 0: Health indicator
+      'fh:metrics:total:requests',      // 0: Total requests (dedicated counter)
+      'fh:metrics:total:status:1xx',    // 1
+      'fh:metrics:total:status:2xx',    // 2
+      'fh:metrics:total:status:3xx',    // 3
+      'fh:metrics:total:status:4xx',    // 4
+      'fh:metrics:total:status:5xx',    // 5
+      'fh:metrics:total:bytes:in',      // 6
+      'fh:metrics:total:bytes:out',     // 7
+      'fh:metrics:total:latency:sum',   // 8
+      'fh:metrics:total:latency:count', // 9
+      'fh:metrics:total:errors',        // 10
     ];
 
     final values = await redisService.mget(keys);
     int parseOrZero(String? v) => int.tryParse(v ?? '') ?? 0;
 
-    final status1xx = parseOrZero(values[0]);
-    final status2xx = parseOrZero(values[1]);
-    final status3xx = parseOrZero(values[2]);
-    final status4xx = parseOrZero(values[3]);
-    final status5xx = parseOrZero(values[4]);
-    final proxyErrors = parseOrZero(values[9]);
+    final status1xx = parseOrZero(values[1]);
+    final status2xx = parseOrZero(values[2]);
+    final status3xx = parseOrZero(values[3]);
+    final status4xx = parseOrZero(values[4]);
+    final status5xx = parseOrZero(values[5]);
+    final proxyErrors = parseOrZero(values[10]);
 
     return _MetricsSnapshot(
-      totalRequests: status1xx + status2xx + status3xx + status4xx + status5xx,
+      totalRequests: parseOrZero(values[0]),  // Read directly from requests key
       totalErrors: status4xx + status5xx + proxyErrors,
-      latencySum: parseOrZero(values[7]),
-      latencyCount: parseOrZero(values[8]),
+      latencySum: parseOrZero(values[8]),
+      latencyCount: parseOrZero(values[9]),
       statusCodes: {
         '1xx': status1xx,
         '2xx': status2xx,
@@ -380,24 +387,21 @@ class MetricsStreamService {
         '4xx': status4xx,
         '5xx': status5xx,
       },
-      bytesIn: parseOrZero(values[5]),
-      bytesOut: parseOrZero(values[6]),
-      liveRps: parseOrZero(values[10]),
-      healthStatus: values[11] ?? 'unknown',
+      bytesIn: parseOrZero(values[6]),
+      bytesOut: parseOrZero(values[7]),
     );
   }
 
-  /// Fetch global gauge values (connections, websockets)
+  /// Fetch global gauge values (connections, websockets) by aggregating all instances
+  ///
+  /// In multi-instance deployments, each fh-client instance writes its own gauge keys:
+  ///   fh:metrics:instance:{uuid}:connections
+  ///   fh:metrics:instance:{uuid}:websockets
+  ///
+  /// This method uses SCAN to find all instance keys and sums them up.
+  /// Keys auto-expire after 30s when instances shut down.
   Future<Map<String, int>> _fetchGlobalGauges() async {
-    final values = await redisService.mget([
-      'fh:metrics:total:connections',
-      'fh:metrics:total:websockets',
-    ]);
-    int parseOrZero(String? v) => int.tryParse(v ?? '') ?? 0;
-    return {
-      'connections': parseOrZero(values[0]),
-      'websockets': parseOrZero(values[1]),
-    };
+    return _fetchAggregatedGauges('fh:metrics:instance:*');
   }
 
   /// Get the last tick timestamp for a tenant (for stale detection)

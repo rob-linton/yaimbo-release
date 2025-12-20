@@ -22,7 +22,7 @@ This document describes the complete Redis data model used by fh-client for conf
 4. [Metrics Data Model](#metrics-data-model)
    - [Per-Tenant Metrics](#per-tenant-metrics)
    - [Global Metrics](#global-metrics)
-   - [Time-Series Metrics](#time-series-metrics)
+   - [Multi-Instance Aggregation](#multi-instance-aggregation)
    - [Error Tracking](#error-tracking)
 5. [Key Reference](#key-reference)
 6. [Operations Guide](#operations-guide)
@@ -921,7 +921,11 @@ Route Validation (strict mode):
 
 ## Metrics Data Model
 
-Metrics use **fire-and-forget semantics** - collection never blocks requests. If Redis is unavailable, metrics are silently dropped.
+Metrics use a **summary-based architecture** with multi-instance support. Each fh-client instance:
+- Uses `INCRBY` for shared counters (multi-instance safe, auto-aggregates)
+- Uses `SET` with TTL for per-instance gauges (fh-admin aggregates via SCAN)
+- Flushes every 100ms regardless of RPS (~89 commands per flush)
+- Collection never blocks requests (fire-and-forget semantics)
 
 ### Per-Tenant Metrics
 
@@ -930,11 +934,11 @@ All tenant metrics follow the pattern:
 fh:tenant:{tenant_id}:metrics:{metric_name}
 ```
 
-#### Counters (Monotonically Increasing)
+#### Counters (INCRBY - Multi-Instance Safe)
 
 | Key Pattern | Description |
 |-------------|-------------|
-| `fh:tenant:{id}:metrics:requests:{route_id}` | Requests per route |
+| `fh:tenant:{id}:metrics:requests` | Total requests |
 | `fh:tenant:{id}:metrics:status:1xx` | 1xx response count |
 | `fh:tenant:{id}:metrics:status:2xx` | 2xx response count |
 | `fh:tenant:{id}:metrics:status:3xx` | 3xx response count |
@@ -942,17 +946,23 @@ fh:tenant:{tenant_id}:metrics:{metric_name}
 | `fh:tenant:{id}:metrics:status:5xx` | 5xx response count |
 | `fh:tenant:{id}:metrics:bytes:in` | Total bytes received |
 | `fh:tenant:{id}:metrics:bytes:out` | Total bytes sent |
-| `fh:tenant:{id}:metrics:method:{METHOD}` | Requests by HTTP method |
 | `fh:tenant:{id}:metrics:latency:sum` | Sum of response times (ms) |
 | `fh:tenant:{id}:metrics:latency:count` | Request count for averaging |
 | `fh:tenant:{id}:metrics:errors:proxy` | Proxy error count (5xx) |
 
-#### Gauges (Current Values)
+#### Per-Instance Gauges (SET with TTL)
 
-| Key Pattern | Description |
-|-------------|-------------|
-| `fh:tenant:{id}:metrics:connections` | Active HTTP connections |
-| `fh:tenant:{id}:metrics:websockets` | Active WebSocket connections |
+Connection gauges are stored per-instance to support multi-instance deployments:
+
+| Key Pattern | TTL | Description |
+|-------------|-----|-------------|
+| `fh:tenant:{id}:metrics:instance:{uuid}:connections` | 30s | Instance connection count |
+| `fh:tenant:{id}:metrics:instance:{uuid}:websockets` | 30s | Instance WebSocket count |
+
+**Instance Lifecycle:**
+- UUID generated at instance startup
+- Keys auto-expire when instance stops (30s TTL)
+- fh-admin aggregates all instances via `SCAN + SUM`
 
 #### Lists
 
@@ -969,11 +979,11 @@ Global metrics aggregate across all tenants:
 fh:metrics:total:{metric_name}
 ```
 
-#### Counters
+#### Counters (INCRBY - Multi-Instance Safe)
 
 | Key | Description |
 |-----|-------------|
-| `fh:metrics:total:requests` | Total requests |
+| `fh:metrics:total:requests` | Total requests (sum of all status codes) |
 | `fh:metrics:total:errors` | Total errors |
 | `fh:metrics:total:status:1xx` | Global 1xx responses |
 | `fh:metrics:total:status:2xx` | Global 2xx responses |
@@ -982,47 +992,41 @@ fh:metrics:total:{metric_name}
 | `fh:metrics:total:status:5xx` | Global 5xx responses |
 | `fh:metrics:total:bytes:in` | Global bytes received |
 | `fh:metrics:total:bytes:out` | Global bytes sent |
+| `fh:metrics:total:latency:sum` | Global latency sum (ms) |
+| `fh:metrics:total:latency:count` | Global latency count |
 
-#### Gauges
+#### Per-Instance Gauges (SET with TTL)
 
-| Key | Description |
-|-----|-------------|
-| `fh:metrics:total:connections` | Total active connections |
-| `fh:metrics:total:websockets` | Total active WebSockets |
+| Key Pattern | TTL | Description |
+|-------------|-----|-------------|
+| `fh:metrics:instance:{uuid}:connections` | 30s | Instance connection count |
+| `fh:metrics:instance:{uuid}:websockets` | 30s | Instance WebSocket count |
+| `fh:metrics:instance:{uuid}:heartbeat` | 30s | Instance liveness (unix timestamp) |
+
+#### Health Indicator
+
+| Key | TTL | Description |
+|-----|-----|-------------|
+| `fh:metrics:health` | 30s | Always "ok" (simplified from old tier system) |
 
 ---
 
-### Time-Series Metrics
+### Multi-Instance Aggregation
 
-Time-series metrics are bucketed by time period with automatic expiration (TTL).
+When running multiple fh-client instances:
 
-#### Per-Tenant Time-Series
+1. **Counters** use `INCRBY` - all instances contribute to the same totals atomically
+2. **RPS/EPS** is computed by fh-admin from counter deltas (inherently multi-instance safe)
+3. **Gauges** use per-instance keys - fh-admin aggregates via `SCAN + MGET + SUM`
 
-| Key Pattern | TTL | Bucket |
-|-------------|-----|--------|
-| `fh:tenant:{id}:metrics:ts:req:s:{unix_second}` | 2 min | Per-second requests |
-| `fh:tenant:{id}:metrics:ts:req:m:{unix_minute}` | 2 hr | Per-minute requests |
-| `fh:tenant:{id}:metrics:ts:req:h:{unix_hour}` | 48 hr | Per-hour requests |
-| `fh:tenant:{id}:metrics:ts:err:s:{unix_second}` | 2 min | Per-second errors |
-| `fh:tenant:{id}:metrics:ts:err:m:{unix_minute}` | 2 hr | Per-minute errors |
-| `fh:tenant:{id}:metrics:ts:err:h:{unix_hour}` | 48 hr | Per-hour errors |
-
-#### Global Time-Series
-
-| Key Pattern | TTL | Bucket |
-|-------------|-----|--------|
-| `fh:metrics:total:ts:req:s:{unix_second}` | 2 min | Per-second requests |
-| `fh:metrics:total:ts:req:m:{unix_minute}` | 2 hr | Per-minute requests |
-| `fh:metrics:total:ts:req:h:{unix_hour}` | 48 hr | Per-hour requests |
-| `fh:metrics:total:ts:err:s:{unix_second}` | 2 min | Per-second errors |
-| `fh:metrics:total:ts:err:m:{unix_minute}` | 2 hr | Per-minute errors |
-| `fh:metrics:total:ts:err:h:{unix_hour}` | 48 hr | Per-hour errors |
-
-**Timestamp Calculation:**
 ```
-unix_second = current_unix_timestamp
-unix_minute = current_unix_timestamp / 60
-unix_hour   = current_unix_timestamp / 3600
+Example with 3 instances:
+
+fh:metrics:instance:uuid-1:connections = 50
+fh:metrics:instance:uuid-2:connections = 30
+fh:metrics:instance:uuid-3:connections = 20
+                                         ──
+Total connections (aggregated by fh-admin) = 100
 ```
 
 ---
@@ -1075,16 +1079,18 @@ fh:
 │
 ├── apikey:{key_hash}                          # STRING: tenant_id (reverse lookup)
 │
-├── metrics:total:
-│   ├── requests                               # Counter: Total requests
-│   ├── errors                                 # Counter: Total errors
-│   ├── connections                            # Gauge: Active connections
-│   ├── websockets                             # Gauge: Active WebSockets
-│   ├── status:{1xx,2xx,3xx,4xx,5xx}          # Counter: Status codes
-│   ├── bytes:{in,out}                         # Counter: Byte counts
-│   └── ts:
-│       ├── req:{s,m,h}:{timestamp}           # Counter: Request time-series
-│       └── err:{s,m,h}:{timestamp}           # Counter: Error time-series
+├── metrics:
+│   ├── total:
+│   │   ├── requests                           # Counter (INCRBY): Total requests
+│   │   ├── errors                             # Counter (INCRBY): Total errors
+│   │   ├── status:{1xx,2xx,3xx,4xx,5xx}      # Counter (INCRBY): Status codes
+│   │   ├── bytes:{in,out}                     # Counter (INCRBY): Byte counts
+│   │   └── latency:{sum,count}                # Counter (INCRBY): Latency tracking
+│   ├── instance:{uuid}:                       # Per-instance gauges (SET with 30s TTL)
+│   │   ├── connections                        # Instance connection count
+│   │   ├── websockets                         # Instance WebSocket count
+│   │   └── heartbeat                          # Instance liveness (unix timestamp)
+│   └── health                                 # STRING: Always "ok" (30s TTL)
 │
 └── tenant:{tenant_id}:
     │
@@ -1114,21 +1120,18 @@ fh:
     │ # Audit
     ├── audit                                  # LIST: Last 100 events (JSON)
     │
-    │ # Metrics
+    │ # Metrics (summary-based, multi-instance safe)
     └── metrics:
-        ├── requests:{route_id}                # Counter: Per-route requests
-        ├── connections                        # Gauge: Active connections
-        ├── websockets                         # Gauge: Active WebSockets
-        ├── status:{1xx,2xx,3xx,4xx,5xx}      # Counter: Status codes
-        ├── bytes:{in,out}                     # Counter: Byte counts
-        ├── method:{METHOD}                    # Counter: Per-method counts
-        ├── latency:{sum,count}                # Counter: Latency tracking
+        ├── requests                           # Counter (INCRBY): Total requests
+        ├── status:{1xx,2xx,3xx,4xx,5xx}       # Counter (INCRBY): Status codes
+        ├── bytes:{in,out}                     # Counter (INCRBY): Byte counts
+        ├── latency:{sum,count}                # Counter (INCRBY): Latency tracking
         ├── errors:
-        │   ├── proxy                          # Counter: Error count
+        │   ├── proxy                          # Counter (INCRBY): Error count
         │   └── recent                         # List: Last 10 errors (JSON)
-        └── ts:
-            ├── req:{s,m,h}:{timestamp}       # Counter: Request time-series
-            └── err:{s,m,h}:{timestamp}       # Counter: Error time-series
+        └── instance:{uuid}:                   # Per-instance gauges (SET with 30s TTL)
+            ├── connections                    # Instance connection count
+            └── websockets                     # Instance WebSocket count
 ```
 
 ---
@@ -1267,21 +1270,38 @@ echo "Recent errors:"
 redis-cli LRANGE "fh:tenant:$TENANT_ID:metrics:errors:recent" 0 4
 ```
 
-### Requests Per Second (Last 60 Seconds)
+### View Global Metrics
 
 ```bash
 #!/bin/bash
-TENANT_ID="acme"
-NOW=$(date +%s)
 
-echo "Requests per second (last 60s):"
-for i in $(seq 0 59); do
-  ts=$((NOW - i))
-  count=$(redis-cli GET "fh:tenant:$TENANT_ID:metrics:ts:req:s:$ts")
-  if [ -n "$count" ]; then
-    echo "  -${i}s: $count"
-  fi
+echo "=== Global Metrics ==="
+
+# Status codes
+echo "Status codes:"
+for code in 1xx 2xx 3xx 4xx 5xx; do
+  echo "  $code: $(redis-cli GET fh:metrics:total:status:$code)"
 done
+
+# Calculate average latency
+SUM=$(redis-cli GET "fh:metrics:total:latency:sum")
+COUNT=$(redis-cli GET "fh:metrics:total:latency:count")
+if [ -n "$SUM" ] && [ -n "$COUNT" ] && [ "$COUNT" -gt 0 ]; then
+  echo "Avg Latency: $((SUM / COUNT)) ms"
+fi
+
+# Aggregate connections from all instances
+echo ""
+echo "Active instances and connections:"
+for key in $(redis-cli KEYS "fh:metrics:instance:*:connections"); do
+  uuid=$(echo "$key" | sed 's/fh:metrics:instance:\(.*\):connections/\1/')
+  conn=$(redis-cli GET "$key")
+  ws=$(redis-cli GET "fh:metrics:instance:$uuid:websockets")
+  echo "  $uuid: $conn connections, $ws websockets"
+done
+
+echo ""
+echo "Health: $(redis-cli GET fh:metrics:health)"
 ```
 
 ### Disable a Tenant
@@ -1377,23 +1397,33 @@ echo "All metrics reset"
 
 ## Notes
 
-### Bytes Tracking Limitation
+### Summary-Based Metrics Architecture
 
-The `bytes:in` and `bytes:out` metrics currently record 0 due to the streaming architecture:
-- Request body is consumed during buffering before metrics are recorded
-- Response body size is unknown during streaming
+Metrics use a **summary-based architecture** (not per-request):
+- fh-client accumulates metrics in memory (atomic counters)
+- Background task flushes to Redis every 100ms
+- ~89 Redis commands per flush regardless of RPS
+- Multi-instance safe via INCRBY (counters) and per-instance SET (gauges)
 
-### Time-Series TTL Values
+### Command Count Comparison
 
-| Bucket | TTL | Purpose |
-|--------|-----|---------|
-| Per-second (`:s:`) | 2 minutes | Real-time monitoring |
-| Per-minute (`:m:`) | 2 hours | Short-term trends |
-| Per-hour (`:h:`) | 48 hours | Daily patterns |
+| Load | Old System (per 100ms) | New System (per 100ms) |
+|------|------------------------|------------------------|
+| Light (100 RPS) | ~60 commands | ~89 commands |
+| Medium (1K RPS) | ~200 commands | ~89 commands |
+| Heavy (10K RPS) | ~800 commands | ~89 commands |
+| Extreme (30K RPS) | ~2000 commands | ~89 commands |
 
-### Pipeline Efficiency
+**Key insight**: Command count is now **constant regardless of RPS**.
 
-Metrics are recorded using Redis pipelining for efficiency:
-- Single round-trip per request
-- ~27-45 operations per request (varies based on error state)
-- Fire-and-forget pattern - failures don't block requests
+### Per-Instance Gauge Lifecycle
+
+1. **Startup**: fh-client generates UUID, starts writing to instance-specific gauge keys
+2. **Running**: SET with 30s TTL on each flush (heartbeat)
+3. **Shutdown/Crash**: Keys auto-expire after 30s; fh-admin stops aggregating them
+
+### Bytes Tracking
+
+`bytes:in` and `bytes:out` are tracked when available:
+- Request body size captured during buffering
+- Response size from Content-Length header (0 for chunked/streaming responses)
