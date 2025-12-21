@@ -9,7 +9,15 @@ import (
 	"strconv"
 	"strings"
 	"time"
+
+	"github.com/gorilla/websocket"
 )
+
+var upgrader = websocket.Upgrader{
+	CheckOrigin: func(r *http.Request) bool {
+		return true // Allow all origins for testing
+	},
+}
 
 var serverName string
 var serverPort int
@@ -36,6 +44,12 @@ func main() {
 
 	// Redirect endpoint
 	http.HandleFunc("/redirect", handleRedirect)
+
+	// WebSocket echo endpoint
+	http.HandleFunc("/ws", handleWebSocket)
+
+	// WebSocket hold endpoint (keeps connection alive)
+	http.HandleFunc("/ws/hold", handleWebSocketHold)
 
 	// Catch-all echo endpoint
 	http.HandleFunc("/", handleEcho)
@@ -115,4 +129,70 @@ func handleEcho(w http.ResponseWriter, r *http.Request) {
 		},
 		"timestamp": time.Now().Format(time.RFC3339),
 	})
+}
+
+// handleWebSocket echoes messages back with server info
+func handleWebSocket(w http.ResponseWriter, r *http.Request) {
+	conn, err := upgrader.Upgrade(w, r, nil)
+	if err != nil {
+		log.Printf("[WebSocket] Upgrade error: %v", err)
+		return
+	}
+	defer conn.Close()
+
+	log.Printf("[WebSocket] Client connected to /ws")
+
+	for {
+		messageType, message, err := conn.ReadMessage()
+		if err != nil {
+			if websocket.IsUnexpectedCloseError(err, websocket.CloseGoingAway, websocket.CloseNormalClosure) {
+				log.Printf("[WebSocket] Read error: %v", err)
+			}
+			break
+		}
+
+		log.Printf("[WebSocket] Received: %s", message)
+
+		// Echo back with server info
+		response := fmt.Sprintf("echo from %s: %s", serverName, message)
+		if err := conn.WriteMessage(messageType, []byte(response)); err != nil {
+			log.Printf("[WebSocket] Write error: %v", err)
+			break
+		}
+	}
+
+	log.Printf("[WebSocket] Client disconnected from /ws")
+}
+
+// handleWebSocketHold keeps connection alive for testing gauges
+func handleWebSocketHold(w http.ResponseWriter, r *http.Request) {
+	conn, err := upgrader.Upgrade(w, r, nil)
+	if err != nil {
+		log.Printf("[WebSocket] Hold upgrade error: %v", err)
+		return
+	}
+	defer conn.Close()
+
+	log.Printf("[WebSocket] Hold connection opened")
+
+	for {
+		messageType, message, err := conn.ReadMessage()
+		if err != nil {
+			if websocket.IsUnexpectedCloseError(err, websocket.CloseGoingAway, websocket.CloseNormalClosure) {
+				log.Printf("[WebSocket] Hold read error: %v", err)
+			}
+			break
+		}
+
+		// Respond to ping messages
+		if string(message) == "ping" {
+			response := fmt.Sprintf("pong from %s", serverName)
+			if err := conn.WriteMessage(messageType, []byte(response)); err != nil {
+				log.Printf("[WebSocket] Hold write error: %v", err)
+				break
+			}
+		}
+	}
+
+	log.Printf("[WebSocket] Hold connection closed")
 }
