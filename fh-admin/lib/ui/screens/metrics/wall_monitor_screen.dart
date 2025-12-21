@@ -162,8 +162,8 @@ class _WallMonitorScreenState extends ConsumerState<WallMonitorScreen> {
                               children: [
                                 Expanded(
                                   child: _buildMetricCard(
-                                    label: 'Avg Connections',
-                                    value: latestTick?.avgConnections ?? 0,
+                                    label: 'Connections',
+                                    value: latestTick?.connections.toDouble() ?? 0,
                                     icon: Icons.link,
                                     color: const Color(0xFF10B981), // Green
                                     isStale: metricsState.isStale,
@@ -477,6 +477,9 @@ class _WallMonitorScreenState extends ConsumerState<WallMonitorScreen> {
       return '${(value / 1000).toStringAsFixed(1)}K';
     } else if (value == value.truncateToDouble()) {
       return value.toInt().toString();
+    } else if (value < 1 && value > 0) {
+      // Show 2 decimal places for sub-1 values (e.g., 0.09ms latency)
+      return value.toStringAsFixed(2);
     }
     return value.toStringAsFixed(1);
   }

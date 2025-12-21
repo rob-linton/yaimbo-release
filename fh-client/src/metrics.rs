@@ -40,7 +40,7 @@ pub struct RequestMetrics {
     pub status_code: u16,
     pub bytes_in: u64,
     pub bytes_out: u64,
-    pub latency_ms: u64,
+    pub latency_us: u64,  // Microseconds for sub-millisecond precision
     pub is_error: bool,
     pub error_info: Option<ErrorLogEntry>,
 }
@@ -110,20 +110,21 @@ impl TenantMetrics {
     /// NOTE: Does NOT increment the requests counter - that's done separately
     /// by increment_global_rps()/increment_tenant_rps() at request arrival.
     /// Only atomic increments, no allocations, no syscalls.
+    /// latency_us is in MICROSECONDS for sub-millisecond precision.
     #[inline(always)]
     pub fn record(
         &self,
         status_code: u16,
         bytes_in: u64,
         bytes_out: u64,
-        latency_ms: u64,
+        latency_us: u64,
         is_error: bool,
     ) {
         // Note: requests counter is NOT incremented here - it's done at request
         // arrival via increment_*_rps() for accurate RPS tracking.
         self.bytes_in.fetch_add(bytes_in, Ordering::Relaxed);
         self.bytes_out.fetch_add(bytes_out, Ordering::Relaxed);
-        self.latency_sum.fetch_add(latency_ms, Ordering::Relaxed);
+        self.latency_sum.fetch_add(latency_us, Ordering::Relaxed);
         self.latency_count.fetch_add(1, Ordering::Relaxed);
 
         match status_code {
@@ -401,7 +402,7 @@ impl MetricsAccumulator {
             metrics.status_code,
             metrics.bytes_in,
             metrics.bytes_out,
-            metrics.latency_ms,
+            metrics.latency_us,
             metrics.is_error,
         );
 
@@ -410,7 +411,7 @@ impl MetricsAccumulator {
             metrics.status_code,
             metrics.bytes_in,
             metrics.bytes_out,
-            metrics.latency_ms,
+            metrics.latency_us,
             metrics.is_error,
         );
 

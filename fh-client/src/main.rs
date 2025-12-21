@@ -398,7 +398,7 @@ async fn handle_request(
 
     // Record comprehensive metrics (fire-and-forget - spawns async task)
     if let Some(ref state) = state {
-        let latency_ms = start_time.elapsed().as_millis() as u64;
+        let latency_us = start_time.elapsed().as_micros() as u64;
 
         // Build error info if this was an error
         let error_info = if is_error {
@@ -433,7 +433,7 @@ async fn handle_request(
             status_code,
             bytes_in,
             bytes_out: bytes_out.unwrap_or(0), // 0 if Content-Length not present (chunked)
-            latency_ms,
+            latency_us,
             is_error,
             error_info,
         });

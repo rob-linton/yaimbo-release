@@ -206,13 +206,15 @@ class MetricsStreamService {
         eps = errorDelta > 0 ? errorDelta.toDouble() : 0;
 
         // Calculate current average latency (delta-based, like RPS)
+        // Note: fh-client stores latency in MICROSECONDS for sub-ms precision
         final latencySumDelta =
             currentSnapshot.latencySum - previousSnapshot.latencySum;
         final latencyCountDelta =
             currentSnapshot.latencyCount - previousSnapshot.latencyCount;
 
         if (latencyCountDelta > 0) {
-          avgLatency = latencySumDelta / latencyCountDelta;
+          // Convert from microseconds to milliseconds
+          avgLatency = latencySumDelta / latencyCountDelta / 1000.0;
           _lastAvgLatency[tenantId] = avgLatency;
         } else {
           // No new requests - use last known value for UI continuity

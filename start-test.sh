@@ -155,7 +155,11 @@ echo ""
 
 # Clear previous metrics for accurate test measurement
 echo -e "${YELLOW}Clearing previous metrics...${NC}"
-redis-cli DEL fh:metrics:total:requests fh:metrics:total:status:1xx fh:metrics:total:status:2xx fh:metrics:total:status:3xx fh:metrics:total:status:4xx fh:metrics:total:status:5xx fh:metrics:total:errors > /dev/null 2>&1 || true
+redis-cli DEL fh:metrics:total:requests \
+    fh:metrics:total:status:1xx fh:metrics:total:status:2xx fh:metrics:total:status:3xx \
+    fh:metrics:total:status:4xx fh:metrics:total:status:5xx fh:metrics:total:errors \
+    fh:metrics:total:latency:sum fh:metrics:total:latency:count \
+    fh:metrics:total:bytes:in fh:metrics:total:bytes:out > /dev/null 2>&1 || true
 echo ""
 
 # WebSocket connection management
