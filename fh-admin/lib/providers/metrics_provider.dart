@@ -645,6 +645,10 @@ class ConnectionProfile {
   final bool unusualHeaders;
   final DateTime? firstSeen;
   final DateTime? lastSeen;
+  // Block status
+  final bool isBlocked;
+  final String? blockReason;
+  final DateTime? blockedAt;
 
   const ConnectionProfile({
     required this.ip,
@@ -675,6 +679,9 @@ class ConnectionProfile {
     this.unusualHeaders = false,
     this.firstSeen,
     this.lastSeen,
+    this.isBlocked = false,
+    this.blockReason,
+    this.blockedAt,
   });
 
   factory ConnectionProfile.fromJson(Map<String, dynamic> json) {
@@ -707,6 +714,56 @@ class ConnectionProfile {
       unusualHeaders: json['unusual_headers'] as bool? ?? false,
       firstSeen: _toDateTime(json['first_seen']),
       lastSeen: _toDateTime(json['last_seen']),
+      isBlocked: json['is_blocked'] as bool? ?? false,
+      blockReason: json['block_reason'] as String?,
+      blockedAt: _toDateTime(json['blocked_at']),
+    );
+  }
+
+  /// Create a copy with updated fields
+  ///
+  /// For nullable fields (blockReason, blockedAt), use the `clearXxx` flags
+  /// to explicitly set them to null. The `??` operator alone cannot distinguish
+  /// between "not provided" and "explicitly null".
+  ConnectionProfile copyWith({
+    bool? isBlocked,
+    String? blockReason,
+    DateTime? blockedAt,
+    bool clearBlockReason = false,
+    bool clearBlockedAt = false,
+  }) {
+    return ConnectionProfile(
+      ip: ip,
+      requests: requests,
+      errors4xx: errors4xx,
+      errors5xx: errors5xx,
+      status2xx: status2xx,
+      status3xx: status3xx,
+      status4xx: status4xx,
+      status5xx: status5xx,
+      bytesIn: bytesIn,
+      bytesOut: bytesOut,
+      userAgent: userAgent,
+      uaConsistent: uaConsistent,
+      uniqueUaCount: uniqueUaCount,
+      isKnownBot: isKnownBot,
+      headerFingerprint: headerFingerprint,
+      requestsPerMinute: requestsPerMinute,
+      burstDetected: burstDetected,
+      topRoutes: topRoutes,
+      uniquePaths: uniquePaths,
+      robotsTxtAccessed: robotsTxtAccessed,
+      sitemapAccessed: sitemapAccessed,
+      topParams: topParams,
+      uniqueParams: uniqueParams,
+      headersSeen: headersSeen,
+      headerCount: headerCount,
+      unusualHeaders: unusualHeaders,
+      firstSeen: firstSeen,
+      lastSeen: lastSeen,
+      isBlocked: isBlocked ?? this.isBlocked,
+      blockReason: clearBlockReason ? null : (blockReason ?? this.blockReason),
+      blockedAt: clearBlockedAt ? null : (blockedAt ?? this.blockedAt),
     );
   }
 
@@ -755,11 +812,29 @@ class ConnectionProfile {
   int get totalErrors => errors4xx + errors5xx;
   double get errorRate => requests > 0 ? (totalErrors / requests) * 100 : 0.0;
 
-  // Bot detection heuristics
+  // Bot detection heuristics - header fingerprint bitfield
+  // Bit 0: Accept-Language, Bit 1: Accept-Encoding, Bit 2: Referer
+  // Bit 3: Cookie, Bit 4: DNT, Bit 5: Sec-Fetch-*, Bit 6: Origin
   bool get hasAcceptLanguage => (headerFingerprint & 0x01) != 0;
   bool get hasAcceptEncoding => (headerFingerprint & 0x02) != 0;
   bool get hasReferer => (headerFingerprint & 0x04) != 0;
   bool get hasCookie => (headerFingerprint & 0x08) != 0;
+  bool get hasDNT => (headerFingerprint & 0x10) != 0;
+  bool get hasSecFetch => (headerFingerprint & 0x20) != 0;
+  bool get hasOrigin => (headerFingerprint & 0x40) != 0;
+
+  // Browser score - count of typical browser headers present (out of 7)
+  int get browserHeaderScore {
+    int score = 0;
+    if (hasAcceptLanguage) score++;
+    if (hasAcceptEncoding) score++;
+    if (hasReferer) score++;
+    if (hasCookie) score++;
+    if (hasDNT) score++;
+    if (hasSecFetch) score++;
+    if (hasOrigin) score++;
+    return score;
+  }
 
   // Suspicion indicators
   bool get isSuspiciousUA => !uaConsistent || uniqueUaCount > 1;
@@ -833,6 +908,56 @@ class ConnectionsNotifier extends StateNotifier<ConnectionsState> {
   void setSortBy(String sortBy) {
     if (sortBy != state.sortBy) {
       loadConnections(sortBy: sortBy);
+    }
+  }
+
+  /// Block an IP with optional reason
+  Future<bool> blockIp(String ip, {String? reason}) async {
+    try {
+      await apiClient.blockIp(tenantId, ip, reason: reason);
+
+      // Update local state
+      final connections = state.connections.map((c) {
+        if (c.ip == ip) {
+          return c.copyWith(
+            isBlocked: true,
+            blockReason: reason,
+            blockedAt: DateTime.now(),
+          );
+        }
+        return c;
+      }).toList();
+
+      state = state.copyWith(connections: connections);
+      return true;
+    } catch (e) {
+      state = state.copyWith(error: e.toString());
+      return false;
+    }
+  }
+
+  /// Unblock an IP
+  Future<bool> unblockIp(String ip) async {
+    try {
+      await apiClient.unblockIp(tenantId, ip);
+
+      // Update local state - use clearXxx flags to null out the fields
+      final connections = state.connections.map((c) {
+        if (c.ip == ip) {
+          return c.copyWith(
+            isBlocked: false,
+            clearBlockReason: true,
+            clearBlockedAt: true,
+          );
+        }
+        return c;
+      }).toList();
+
+      state = state.copyWith(connections: connections);
+      return true;
+    } catch (e) {
+      state = state.copyWith(error: e.toString());
+      return false;
     }
   }
 }

@@ -1,4 +1,5 @@
 use arc_swap::ArcSwap;
+use dashmap::DashSet;
 use fred::clients::SubscriberClient;
 use fred::prelude::*;
 use fred::types::Scanner;
@@ -111,6 +112,8 @@ pub struct CachedTenant {
     /// When this tenant was loaded (reserved for cache expiry logic)
     #[allow(dead_code)]
     pub loaded_at: Instant,
+    /// Blocked IP addresses for this tenant
+    pub blocklist: Arc<DashSet<String>>,
 }
 
 impl CachedTenant {
@@ -542,6 +545,26 @@ impl DynamicRoutes {
         // Sort by priority (highest first)
         routes.sort_by(|a, b| b.priority.cmp(&a.priority));
 
+        // Load blocklist for this tenant
+        let blocklist_key = format!("fh:tenant:{}:blocklist", tenant_id);
+        let blocked_ips: Vec<String> = client
+            .smembers(&blocklist_key)
+            .await
+            .unwrap_or_default();
+
+        let blocklist = Arc::new(DashSet::new());
+        for ip in &blocked_ips {
+            blocklist.insert(ip.clone());
+        }
+
+        if !blocked_ips.is_empty() {
+            info!(
+                "Loaded {} blocked IPs for tenant {}",
+                blocked_ips.len(),
+                tenant_id
+            );
+        }
+
         info!("Lazy-loaded {} routes for tenant {}", routes.len(), tenant_id);
 
         Ok(Some(CachedTenant {
@@ -549,6 +572,7 @@ impl DynamicRoutes {
             lb_config: effective_lb_config,
             enabled: true,
             loaded_at: Instant::now(),
+            blocklist,
         }))
     }
 
@@ -656,6 +680,33 @@ impl DynamicRoutes {
         info!("Cleared all tenant caches");
     }
 
+    /// Check if an IP is blocked for a tenant (fast path - memory only)
+    pub fn is_ip_blocked(&self, tenant_id: &str, ip: &str) -> bool {
+        // Check memory cache (O(1) DashSet lookup)
+        if let Some(tenant) = self.tenant_cache.get(tenant_id) {
+            return tenant.blocklist.contains(ip);
+        }
+
+        // If tenant not loaded, no blocklist to check
+        false
+    }
+
+    /// Add an IP to the in-memory blocklist for a tenant
+    pub fn add_to_blocklist(&self, tenant_id: &str, ip: &str) {
+        if let Some(tenant) = self.tenant_cache.get(tenant_id) {
+            tenant.blocklist.insert(ip.to_string());
+            info!("Added {} to blocklist for tenant {}", ip, tenant_id);
+        }
+    }
+
+    /// Remove an IP from the in-memory blocklist for a tenant
+    pub fn remove_from_blocklist(&self, tenant_id: &str, ip: &str) {
+        if let Some(tenant) = self.tenant_cache.get(tenant_id) {
+            tenant.blocklist.remove(ip);
+            info!("Removed {} from blocklist for tenant {}", ip, tenant_id);
+        }
+    }
+
     /// Start the pub/sub subscription for route updates
     pub async fn start_subscription(
         self: Arc<Self>,
@@ -712,6 +763,7 @@ impl DynamicRoutes {
             action: String,
             tenant_id: Option<String>,
             domain: Option<String>,
+            ip: Option<String>,
         }
 
         match serde_json::from_str::<UpdateMessage>(payload) {
@@ -767,6 +819,18 @@ impl DynamicRoutes {
                         }
                         // Clear tenant cache (routes will be lazy-loaded on next request)
                         self.clear_tenant_cache();
+                    }
+
+                    // IP blocklist updates (immediate, in-memory only)
+                    "ip_blocked" => {
+                        if let (Some(tenant_id), Some(ip)) = (&msg.tenant_id, &msg.ip) {
+                            self.add_to_blocklist(tenant_id, ip);
+                        }
+                    }
+                    "ip_unblocked" => {
+                        if let (Some(tenant_id), Some(ip)) = (&msg.tenant_id, &msg.ip) {
+                            self.remove_from_blocklist(tenant_id, ip);
+                        }
                     }
 
                     _ => {

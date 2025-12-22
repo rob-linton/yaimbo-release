@@ -236,6 +236,17 @@ async fn handle_request(
 
     debug!("{} {} {} {}", remote_addr, method, host, path);
 
+    // Check if IP is blocked BEFORE route lookup
+    if let Some(tenant_id) = shared_routes.lookup_tenant(&host) {
+        if shared_routes.is_ip_blocked(&tenant_id, &client_ip) {
+            warn!("Blocked request from {} for tenant {}", client_ip, tenant_id);
+            return Ok(proxy::error_response(
+                StatusCode::FORBIDDEN,
+                "Access denied - IP blocked",
+            ));
+        }
+    }
+
     // Domain-first route lookup (with lazy loading)
     let route_result = shared_routes.find_route_for_request(
         &host,

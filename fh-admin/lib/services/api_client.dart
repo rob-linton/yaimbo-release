@@ -256,6 +256,23 @@ class ApiClient {
     return get('/api/tenants/$tenantId/metrics/connections?limit=$limit&sort=$sortBy');
   }
 
+  // IP Blocking
+  Future<Map<String, dynamic>> getBlockedIps(String tenantId) async {
+    return get('/api/tenants/$tenantId/connections/blocked');
+  }
+
+  Future<Map<String, dynamic>> blockIp(String tenantId, String ip, {String? reason}) async {
+    // URL-encode IP to handle IPv6 addresses with colons
+    final encodedIp = Uri.encodeComponent(ip);
+    return post('/api/tenants/$tenantId/connections/$encodedIp/block', reason != null ? {'reason': reason} : null);
+  }
+
+  Future<Map<String, dynamic>> unblockIp(String tenantId, String ip) async {
+    // URL-encode IP to handle IPv6 addresses with colons
+    final encodedIp = Uri.encodeComponent(ip);
+    return delete('/api/tenants/$tenantId/connections/$encodedIp/block');
+  }
+
   Future<Map<String, dynamic>> deleteMetrics(String tenantId) async {
     return delete('/api/tenants/$tenantId/metrics');
   }

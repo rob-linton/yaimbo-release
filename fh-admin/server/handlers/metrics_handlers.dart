@@ -291,39 +291,56 @@ class MetricsHandlers {
     // Get total tracked IPs count
     final totalTracked = await redisService.zcard('fh:tenant:$id:metrics:ips:requests');
 
+    // Fetch blocklist to check block status for each IP
+    final blockedIps = await redisService.smembers('fh:tenant:$id:blocklist');
+    final blockedSet = blockedIps.toSet();
+
     // Fetch full profile for each IP
     final connections = <Map<String, dynamic>>[];
     for (final (ip, score) in topIps) {
       final profileKey = 'fh:tenant:$id:metrics:ips:profile:$ip';
       final profileJson = await redisService.get(profileKey);
 
+      Map<String, dynamic> profile;
       if (profileJson != null) {
         try {
-          final profile = jsonDecode(profileJson) as Map<String, dynamic>;
+          profile = jsonDecode(profileJson) as Map<String, dynamic>;
           // Add the IP (from ZSET key) and sort value to the profile
           profile['ip'] = ip;
           profile['_sort_value'] = score.toInt();
-          connections.add(profile);
         } catch (_) {
           // If profile JSON is invalid, create minimal entry
-          connections.add({
+          profile = {
             'ip': ip,
             'requests': sortBy == 'requests' ? score.toInt() : 0,
             'errors_4xx': 0,
             'errors_5xx': sortBy == 'errors' ? score.toInt() : 0,
             '_sort_value': score.toInt(),
-          });
+          };
         }
       } else {
         // No profile found, create minimal entry from ZSET score
-        connections.add({
+        profile = {
           'ip': ip,
           'requests': sortBy == 'requests' ? score.toInt() : 0,
           'errors_4xx': 0,
           'errors_5xx': sortBy == 'errors' ? score.toInt() : 0,
           '_sort_value': score.toInt(),
-        });
+        };
       }
+
+      // Add block status to the profile
+      final isBlocked = blockedSet.contains(ip);
+      profile['is_blocked'] = isBlocked;
+
+      if (isBlocked) {
+        // Fetch block metadata
+        final meta = await redisService.hgetall('fh:tenant:$id:blocklist:meta:$ip');
+        profile['block_reason'] = meta['reason'];
+        profile['blocked_at'] = int.tryParse(meta['blocked_at'] ?? '0');
+      }
+
+      connections.add(profile);
     }
 
     return Response.ok(
@@ -333,6 +350,103 @@ class MetricsHandlers {
         'sort_by': sortBy,
         'limit': limit,
       }),
+      headers: {'content-type': 'application/json'},
+    );
+  }
+
+  /// POST /api/tenants/{id}/connections/{ip}/block - Block an IP address
+  ///
+  /// Request body (optional):
+  /// - reason: Human-readable reason for the block
+  Future<Response> blockIp(Request request, String tenantId, String ip) async {
+    final accessCheck = checkTenantAccess(request, tenantId);
+    if (accessCheck != null) return accessCheck;
+
+    // Parse optional reason from body
+    String reason = 'Manually blocked';
+    try {
+      final body = await request.readAsString();
+      if (body.isNotEmpty) {
+        final json = jsonDecode(body) as Map<String, dynamic>;
+        reason = json['reason'] as String? ?? reason;
+      }
+    } catch (_) {}
+
+    final session = getSession(request);
+    final blockedBy = session?.tenantId ?? 'super-admin';
+
+    // Add to blocklist SET
+    await redisService.sadd('fh:tenant:$tenantId:blocklist', ip);
+
+    // Store metadata in a HASH
+    await redisService.hmset('fh:tenant:$tenantId:blocklist:meta:$ip', {
+      'reason': reason,
+      'blocked_at': (DateTime.now().millisecondsSinceEpoch ~/ 1000).toString(),
+      'blocked_by': blockedBy,
+      'auto_expire': 'true',
+      'requests_blocked': '0',
+    });
+
+    // Notify fh-client instances via pub/sub
+    await redisService.publish('fh:routes:updates', jsonEncode({
+      'action': 'ip_blocked',
+      'tenant_id': tenantId,
+      'ip': ip,
+    }));
+
+    return Response.ok(
+      jsonEncode({'blocked': true, 'ip': ip}),
+      headers: {'content-type': 'application/json'},
+    );
+  }
+
+  /// DELETE /api/tenants/{id}/connections/{ip}/block - Unblock an IP address
+  Future<Response> unblockIp(Request request, String tenantId, String ip) async {
+    final accessCheck = checkTenantAccess(request, tenantId);
+    if (accessCheck != null) return accessCheck;
+
+    // Remove from blocklist SET
+    await redisService.srem('fh:tenant:$tenantId:blocklist', ip);
+
+    // Remove metadata
+    await redisService.del('fh:tenant:$tenantId:blocklist:meta:$ip');
+
+    // Notify fh-client instances via pub/sub
+    await redisService.publish('fh:routes:updates', jsonEncode({
+      'action': 'ip_unblocked',
+      'tenant_id': tenantId,
+      'ip': ip,
+    }));
+
+    return Response.ok(
+      jsonEncode({'unblocked': true, 'ip': ip}),
+      headers: {'content-type': 'application/json'},
+    );
+  }
+
+  /// GET /api/tenants/{id}/connections/blocked - Get all blocked IPs
+  Future<Response> getBlockedIps(Request request, String tenantId) async {
+    final accessCheck = checkTenantAccess(request, tenantId);
+    if (accessCheck != null) return accessCheck;
+
+    // Get all blocked IPs
+    final blockedIps = await redisService.smembers('fh:tenant:$tenantId:blocklist');
+
+    final blocks = <Map<String, dynamic>>[];
+    for (final ip in blockedIps) {
+      final meta = await redisService.hgetall('fh:tenant:$tenantId:blocklist:meta:$ip');
+      blocks.add({
+        'ip': ip,
+        'reason': meta['reason'] ?? 'Unknown',
+        'blocked_at': int.tryParse(meta['blocked_at'] ?? '0') ?? 0,
+        'blocked_by': meta['blocked_by'] ?? 'unknown',
+        'auto_expire': meta['auto_expire'] == 'true',
+        'requests_blocked': int.tryParse(meta['requests_blocked'] ?? '0') ?? 0,
+      });
+    }
+
+    return Response.ok(
+      jsonEncode({'blocked': blocks, 'count': blocks.length}),
       headers: {'content-type': 'application/json'},
     );
   }

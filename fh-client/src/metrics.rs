@@ -989,7 +989,11 @@ impl MetricsAccumulator {
         accumulator.start_flusher(error_rx);
 
         // Start connection profile eviction task
-        Self::start_profile_evictor(connection_profiles, accumulator.shutdown.clone());
+        Self::start_profile_evictor(
+            connection_profiles,
+            accumulator.shutdown.clone(),
+            accumulator.client.clone(),
+        );
 
         accumulator
     }
@@ -1177,6 +1181,7 @@ impl MetricsAccumulator {
     fn start_profile_evictor(
         profiles: Arc<DashMap<String, Arc<ConnectionProfile>>>,
         shutdown: Arc<std::sync::atomic::AtomicBool>,
+        client: RedisClient,
     ) {
         tokio::spawn(async move {
             let mut interval = tokio::time::interval(Duration::from_secs(60));
@@ -1192,8 +1197,22 @@ impl MetricsAccumulator {
                 // Count profiles before eviction
                 let before_count = profiles.len();
 
-                // Phase 1: Remove stale entries (idle > 1 hour)
-                profiles.retain(|_, profile| !profile.is_stale());
+                // Phase 1: Collect stale entries (idle > 1 hour)
+                let stale_keys: Vec<String> = profiles
+                    .iter()
+                    .filter(|e| e.value().is_stale())
+                    .map(|e| e.key().clone())
+                    .collect();
+
+                // Remove stale entries and clean up auto-expire blocks
+                for key in &stale_keys {
+                    // Key format is "tenant_id:ip"
+                    if let Some((tenant_id, ip)) = key.split_once(':') {
+                        // Check if this IP has an auto-expire block and clean it up
+                        Self::cleanup_auto_expire_block(&client, tenant_id, ip).await;
+                    }
+                    profiles.remove(key);
+                }
 
                 // Phase 2: If still over limit, remove oldest
                 if profiles.len() > MAX_PROFILE_CACHE_SIZE {
@@ -1209,6 +1228,10 @@ impl MetricsAccumulator {
                     // Remove oldest until at limit
                     let to_remove = profiles.len() - MAX_PROFILE_CACHE_SIZE;
                     for (key, _) in entries.into_iter().take(to_remove) {
+                        // Key format is "tenant_id:ip"
+                        if let Some((tenant_id, ip)) = key.split_once(':') {
+                            Self::cleanup_auto_expire_block(&client, tenant_id, ip).await;
+                        }
                         profiles.remove(&key);
                     }
                 }
@@ -1219,6 +1242,35 @@ impl MetricsAccumulator {
                 }
             }
         });
+    }
+
+    /// Clean up auto-expire block when a profile is evicted
+    async fn cleanup_auto_expire_block(client: &RedisClient, tenant_id: &str, ip: &str) {
+        // Check if this IP has an auto-expire block
+        let meta_key = format!("fh:tenant:{}:blocklist:meta:{}", tenant_id, ip);
+        let auto_expire: Option<String> = match client.hget(&meta_key, "auto_expire").await {
+            Ok(v) => v,
+            Err(_) => return,  // Silent fail - not critical
+        };
+
+        if auto_expire.as_deref() == Some("true") || auto_expire.as_deref() == Some("1") {
+            // Remove the block
+            let blocklist_key = format!("fh:tenant:{}:blocklist", tenant_id);
+            let _: Result<i64, _> = client.srem(&blocklist_key, ip).await;
+
+            // Remove metadata
+            let _: Result<i64, _> = client.del(&meta_key).await;
+
+            // Publish notification
+            let msg = serde_json::json!({
+                "action": "ip_unblocked",
+                "tenant_id": tenant_id,
+                "ip": ip
+            });
+            let _: Result<i64, _> = client.publish("fh:routes:updates", msg.to_string()).await;
+
+            info!("Auto-removed block for {} (profile expired)", ip);
+        }
     }
 
     /// Start single background flusher (100ms interval)
