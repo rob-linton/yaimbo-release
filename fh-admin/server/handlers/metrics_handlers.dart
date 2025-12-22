@@ -190,31 +190,57 @@ class MetricsHandlers {
   }
 
   /// GET /api/tenants/{id}/metrics/routes - Get per-route metrics
+  ///
+  /// Aggregates route data from connection profiles. Each IP's profile tracks
+  /// top routes, and we sum counts across all IPs to get overall top routes.
   Future<Response> getRouteMetrics(Request request, String id) async {
     final accessCheck = checkTenantAccess(request, id);
     if (accessCheck != null) return accessCheck;
 
-    // Scan for per-route request keys (fh-client uses separate STRING key per route)
-    // Key pattern: fh:tenant:{id}:metrics:requests:{route_id}
-    final keys = await redisService.scan('fh:tenant:$id:metrics:requests:*');
+    // Scan for all connection profile keys
+    final profileKeys = await redisService.scan('fh:tenant:$id:metrics:ips:profile:*');
 
-    // Extract route ID from key and get count
-    final routes = <String, int>{};
-    for (final key in keys) {
-      // Extract route_id from end of key (after "requests:")
-      final parts = key.split(':');
-      final routeId = parts.last;
-      final count = await redisService.get(key) ?? '0';
-      routes[routeId] = int.tryParse(count) ?? 0;
+    // Aggregate routes across all connection profiles
+    // Key: "route_id\x00path" (using null byte separator to handle paths with colons)
+    final routeCounts = <String, int>{};
+
+    for (final key in profileKeys) {
+      final profileJson = await redisService.get(key);
+      if (profileJson != null) {
+        try {
+          final profile = jsonDecode(profileJson) as Map<String, dynamic>;
+          final topRoutes = profile['top_routes'] as List<dynamic>? ?? [];
+          for (final route in topRoutes) {
+            if (route is Map<String, dynamic>) {
+              final routeId = route['route_id']?.toString() ?? 'unknown';
+              final path = route['path']?.toString() ?? '/';
+              final count = (route['count'] as num?)?.toInt() ?? 0;
+              final routeKey = '$routeId\x00$path';
+              routeCounts[routeKey] = (routeCounts[routeKey] ?? 0) + count;
+            }
+          }
+        } catch (_) {
+          // Skip invalid profile JSON
+        }
+      }
     }
 
-    // Sort by count descending
-    final sorted = routes.entries.toList()
+    // Sort by count descending, take top 10
+    final sorted = routeCounts.entries.toList()
       ..sort((a, b) => b.value.compareTo(a.value));
+
+    final routes = sorted.take(10).map((e) {
+      final parts = e.key.split('\x00');
+      return {
+        'route': parts[0],
+        'path': parts.length > 1 ? parts[1] : '/',
+        'requests': e.value,
+      };
+    }).toList();
 
     return Response.ok(
       jsonEncode({
-        'routes': sorted.map((e) => {'route': e.key, 'requests': e.value}).toList(),
+        'routes': routes,
       }),
       headers: {'content-type': 'application/json'},
     );
