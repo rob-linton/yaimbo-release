@@ -11,10 +11,12 @@
 
 use dashmap::DashMap;
 use fred::prelude::*;
+use parking_lot::RwLock;
 use serde::Serialize;
-use std::sync::atomic::{AtomicI64, AtomicU64, Ordering};
+use std::collections::HashSet;
+use std::sync::atomic::{AtomicBool, AtomicI64, AtomicU64, Ordering};
 use std::sync::Arc;
-use std::time::{Duration, SystemTime, UNIX_EPOCH};
+use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 use tokio::sync::mpsc;
 use tracing::{debug, info, warn};
 use uuid::Uuid;
@@ -44,6 +46,626 @@ pub struct RequestMetrics {
     pub is_error: bool,
     pub error_info: Option<ErrorLogEntry>,
 }
+
+// ============================================================================
+// Connection Profile System (Per-IP Behavioral Tracking)
+// ============================================================================
+
+/// Maximum number of IPs to track in the profile cache
+const MAX_PROFILE_CACHE_SIZE: usize = 10_000;
+
+/// TTL for profile entries (1 hour)
+const PROFILE_TTL_SECS: u64 = 3600;
+
+/// Maximum User-Agent length to store
+const MAX_UA_LENGTH: usize = 256;
+
+/// Maximum header names to track per IP
+const MAX_HEADER_NAMES: usize = 50;
+
+/// Maximum routes to track per IP
+const MAX_TOP_ROUTES: usize = 10;
+
+/// Maximum query params to track per IP
+const MAX_TOP_PARAMS: usize = 10;
+
+/// Header fingerprint bitfield flags
+pub mod header_flags {
+    pub const HAS_ACCEPT_LANGUAGE: u32 = 1 << 0;
+    pub const HAS_ACCEPT_ENCODING: u32 = 1 << 1;
+    pub const HAS_REFERER: u32 = 1 << 2;
+    pub const HAS_COOKIE: u32 = 1 << 3;
+    pub const HAS_DNT: u32 = 1 << 4;
+    pub const HAS_SEC_FETCH: u32 = 1 << 5;
+    pub const HAS_ORIGIN: u32 = 1 << 6;
+}
+
+/// Route entry with request count
+#[derive(Clone, Serialize)]
+pub struct RouteEntry {
+    pub route_id: String,
+    pub path: String,
+    pub count: u64,
+}
+
+/// Query parameter entry with count
+#[derive(Clone, Serialize)]
+pub struct ParamEntry {
+    pub name: String,
+    pub count: u64,
+}
+
+/// Deltas for connection profile flush (request and error increments)
+pub struct ProfileDeltas {
+    pub requests: u64,
+    pub errors_4xx: u64,
+    pub errors_5xx: u64,
+}
+
+/// Snapshot of connection profile counter values for commit after flush
+///
+/// This must be passed to commit_flush() to avoid race conditions where
+/// requests arriving between peek and commit would be lost.
+pub struct ProfileSnapshot {
+    pub requests: u64,
+    pub errors_4xx: u64,
+    pub errors_5xx: u64,
+}
+
+/// Connection profile for per-IP behavioral tracking
+///
+/// Tracks request patterns, headers, user-agents, and timing data
+/// for bot detection and traffic analysis.
+pub struct ConnectionProfile {
+    // Identity
+    pub tenant_id: String,
+    pub first_seen: Instant,
+    pub last_seen: AtomicU64,  // Unix timestamp for serialization
+
+    // Request counters (atomics for lock-free hot path)
+    pub requests: AtomicU64,
+    pub errors_4xx: AtomicU64,
+    pub errors_5xx: AtomicU64,
+    pub status_1xx: AtomicU64,
+    pub status_2xx: AtomicU64,
+    pub status_3xx: AtomicU64,
+    pub bytes_in: AtomicU64,
+    pub bytes_out: AtomicU64,
+
+    // Previous values for delta calculation
+    prev_requests: AtomicU64,
+    prev_errors_4xx: AtomicU64,
+    prev_errors_5xx: AtomicU64,
+
+    // User-Agent fingerprint (RwLock for rare writes)
+    user_agent: RwLock<String>,
+    ua_consistent: AtomicBool,
+    unique_ua_count: AtomicU64,
+    is_known_bot: AtomicBool,
+
+    // Header fingerprint
+    header_fingerprint: AtomicU64,
+    header_fingerprint_consistent: AtomicBool,
+
+    // Request timing (circular buffer of last 5 timestamps)
+    request_times: RwLock<[u64; 5]>,
+    request_time_index: AtomicU64,
+    burst_detected: AtomicBool,
+
+    // Route tracking (top 10)
+    top_routes: RwLock<Vec<RouteEntry>>,
+    unique_path_count: AtomicU64,
+    robots_txt_accessed: AtomicBool,
+    sitemap_accessed: AtomicBool,
+
+    // Query param tracking (top 10)
+    top_params: RwLock<Vec<ParamEntry>>,
+    unique_param_count: AtomicU64,
+
+    // Header names seen
+    header_names: RwLock<HashSet<String>>,
+    unusual_headers: AtomicBool,
+
+    // Flush tracking
+    needs_flush: AtomicBool,
+}
+
+impl ConnectionProfile {
+    /// Create a new connection profile for an IP
+    pub fn new(tenant_id: String, user_agent: &str, header_fingerprint: u32, header_names: HashSet<String>) -> Self {
+        let now_secs = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .unwrap_or_default()
+            .as_secs();
+
+        let is_bot = Self::detect_known_bot(user_agent);
+        let has_unusual = Self::has_unusual_headers(&header_names);
+
+        Self {
+            tenant_id,
+            first_seen: Instant::now(),
+            last_seen: AtomicU64::new(now_secs),
+            requests: AtomicU64::new(0),  // Will be incremented by record_first_request
+            errors_4xx: AtomicU64::new(0),
+            errors_5xx: AtomicU64::new(0),
+            status_1xx: AtomicU64::new(0),
+            status_2xx: AtomicU64::new(0),
+            status_3xx: AtomicU64::new(0),
+            bytes_in: AtomicU64::new(0),
+            bytes_out: AtomicU64::new(0),
+            prev_requests: AtomicU64::new(0),
+            prev_errors_4xx: AtomicU64::new(0),
+            prev_errors_5xx: AtomicU64::new(0),
+            user_agent: RwLock::new(user_agent.chars().take(MAX_UA_LENGTH).collect()),
+            ua_consistent: AtomicBool::new(true),
+            unique_ua_count: AtomicU64::new(1),
+            is_known_bot: AtomicBool::new(is_bot),
+            header_fingerprint: AtomicU64::new(header_fingerprint as u64),
+            header_fingerprint_consistent: AtomicBool::new(true),
+            request_times: RwLock::new([now_secs; 5]),
+            request_time_index: AtomicU64::new(0),
+            burst_detected: AtomicBool::new(false),
+            top_routes: RwLock::new(Vec::with_capacity(MAX_TOP_ROUTES)),
+            unique_path_count: AtomicU64::new(0),
+            robots_txt_accessed: AtomicBool::new(false),
+            sitemap_accessed: AtomicBool::new(false),
+            top_params: RwLock::new(Vec::with_capacity(MAX_TOP_PARAMS)),
+            unique_param_count: AtomicU64::new(0),
+            header_names: RwLock::new(header_names),
+            unusual_headers: AtomicBool::new(has_unusual),
+            needs_flush: AtomicBool::new(true),
+        }
+    }
+
+    /// Record the first request for a new profile (called right after new())
+    ///
+    /// This records status, bytes, route, and params that aren't captured in new()
+    pub fn record_first_request(
+        &self,
+        status_code: u16,
+        bytes_in: u64,
+        bytes_out: u64,
+        route_id: &str,
+        path: &str,
+        query_params: &[&str],
+    ) {
+        // Increment request counter
+        self.requests.fetch_add(1, Ordering::Relaxed);
+
+        // Record bytes
+        self.bytes_in.fetch_add(bytes_in, Ordering::Relaxed);
+        self.bytes_out.fetch_add(bytes_out, Ordering::Relaxed);
+
+        // Update status counter
+        match status_code {
+            100..=199 => { self.status_1xx.fetch_add(1, Ordering::Relaxed); }
+            200..=299 => { self.status_2xx.fetch_add(1, Ordering::Relaxed); }
+            300..=399 => { self.status_3xx.fetch_add(1, Ordering::Relaxed); }
+            400..=499 => { self.errors_4xx.fetch_add(1, Ordering::Relaxed); }
+            _ => { self.errors_5xx.fetch_add(1, Ordering::Relaxed); }
+        }
+
+        // Record route
+        self.update_route(route_id, path);
+
+        // Check for crawler paths
+        let path_lower = path.to_lowercase();
+        if path_lower.contains("robots.txt") {
+            self.robots_txt_accessed.store(true, Ordering::Relaxed);
+        }
+        if path_lower.contains("sitemap") {
+            self.sitemap_accessed.store(true, Ordering::Relaxed);
+        }
+
+        // Record query params
+        for param in query_params {
+            self.update_param(param);
+        }
+
+        self.needs_flush.store(true, Ordering::Relaxed);
+    }
+
+    /// Record a request from this IP (HOT PATH)
+    #[inline]
+    pub fn record_request(
+        &self,
+        status_code: u16,
+        bytes_in: u64,
+        bytes_out: u64,
+        user_agent: &str,
+        header_fingerprint: u32,
+        new_headers: &HashSet<String>,
+        route_id: &str,
+        path: &str,
+        query_params: &[&str],
+    ) {
+        let now_secs = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .unwrap_or_default()
+            .as_secs();
+
+        // Update last seen
+        self.last_seen.store(now_secs, Ordering::Relaxed);
+
+        // Increment request counter
+        self.requests.fetch_add(1, Ordering::Relaxed);
+
+        // Update bytes
+        self.bytes_in.fetch_add(bytes_in, Ordering::Relaxed);
+        self.bytes_out.fetch_add(bytes_out, Ordering::Relaxed);
+
+        // Update status counters
+        match status_code {
+            100..=199 => { self.status_1xx.fetch_add(1, Ordering::Relaxed); }
+            200..=299 => { self.status_2xx.fetch_add(1, Ordering::Relaxed); }
+            300..=399 => { self.status_3xx.fetch_add(1, Ordering::Relaxed); }
+            400..=499 => { self.errors_4xx.fetch_add(1, Ordering::Relaxed); }
+            _ => { self.errors_5xx.fetch_add(1, Ordering::Relaxed); }
+        }
+
+        // Check User-Agent consistency
+        {
+            let stored_ua = self.user_agent.read();
+            if stored_ua.as_str() != user_agent.chars().take(MAX_UA_LENGTH).collect::<String>() {
+                self.ua_consistent.store(false, Ordering::Relaxed);
+                self.unique_ua_count.fetch_add(1, Ordering::Relaxed);
+            }
+        }
+
+        // Check header fingerprint consistency
+        let stored_fp = self.header_fingerprint.load(Ordering::Relaxed) as u32;
+        if stored_fp != header_fingerprint {
+            self.header_fingerprint_consistent.store(false, Ordering::Relaxed);
+        }
+
+        // Add new header names (up to cap)
+        {
+            let mut headers = self.header_names.write();
+            for h in new_headers {
+                if headers.len() < MAX_HEADER_NAMES {
+                    if headers.insert(h.clone()) && Self::is_unusual_header(h) {
+                        self.unusual_headers.store(true, Ordering::Relaxed);
+                    }
+                }
+            }
+        }
+
+        // Update request timing (circular buffer for burst detection)
+        {
+            let idx = self.request_time_index.fetch_add(1, Ordering::Relaxed) as usize % 5;
+            let mut times = self.request_times.write();
+            times[idx] = now_secs;
+
+            // Check for burst (>10 requests in 1 second)
+            let oldest = times.iter().min().copied().unwrap_or(0);
+            if now_secs - oldest <= 1 && self.requests.load(Ordering::Relaxed) >= 10 {
+                self.burst_detected.store(true, Ordering::Relaxed);
+            }
+        }
+
+        // Update route tracking
+        self.update_route(route_id, path);
+
+        // Check for crawler paths
+        let path_lower = path.to_lowercase();
+        if path_lower.contains("robots.txt") {
+            self.robots_txt_accessed.store(true, Ordering::Relaxed);
+        }
+        if path_lower.contains("sitemap") {
+            self.sitemap_accessed.store(true, Ordering::Relaxed);
+        }
+
+        // Update query param tracking
+        for param in query_params {
+            self.update_param(param);
+        }
+
+        // Mark as needing flush
+        self.needs_flush.store(true, Ordering::Relaxed);
+    }
+
+    /// Update route tracking (top 10 by count)
+    pub fn update_route(&self, route_id: &str, path: &str) {
+        let mut routes = self.top_routes.write();
+
+        // Find existing entry
+        if let Some(entry) = routes.iter_mut().find(|e| e.route_id == route_id && e.path == path) {
+            entry.count += 1;
+            // Re-sort by count descending
+            routes.sort_by(|a, b| b.count.cmp(&a.count));
+            return;
+        }
+
+        // New route
+        self.unique_path_count.fetch_add(1, Ordering::Relaxed);
+
+        if routes.len() < MAX_TOP_ROUTES {
+            // Room to add
+            routes.push(RouteEntry {
+                route_id: route_id.to_string(),
+                path: path.to_string(),
+                count: 1,
+            });
+            routes.sort_by(|a, b| b.count.cmp(&a.count));
+        } else {
+            // Check if we can replace lowest count entry
+            if let Some(last) = routes.last() {
+                if last.count == 1 {
+                    routes.pop();
+                    routes.push(RouteEntry {
+                        route_id: route_id.to_string(),
+                        path: path.to_string(),
+                        count: 1,
+                    });
+                }
+            }
+        }
+    }
+
+    /// Update query param tracking (top 10 by count)
+    pub fn update_param(&self, param_name: &str) {
+        let mut params = self.top_params.write();
+
+        // Find existing entry
+        if let Some(entry) = params.iter_mut().find(|e| e.name == param_name) {
+            entry.count += 1;
+            params.sort_by(|a, b| b.count.cmp(&a.count));
+            return;
+        }
+
+        // New param
+        self.unique_param_count.fetch_add(1, Ordering::Relaxed);
+
+        if params.len() < MAX_TOP_PARAMS {
+            params.push(ParamEntry {
+                name: param_name.to_string(),
+                count: 1,
+            });
+            params.sort_by(|a, b| b.count.cmp(&a.count));
+        } else {
+            if let Some(last) = params.last() {
+                if last.count == 1 {
+                    params.pop();
+                    params.push(ParamEntry {
+                        name: param_name.to_string(),
+                        count: 1,
+                    });
+                }
+            }
+        }
+    }
+
+    /// Detect if User-Agent indicates a known bot
+    fn detect_known_bot(ua: &str) -> bool {
+        let ua_lower = ua.to_lowercase();
+        ua_lower.contains("bot")
+            || ua_lower.contains("crawler")
+            || ua_lower.contains("spider")
+            || ua_lower.contains("curl")
+            || ua_lower.contains("wget")
+            || ua_lower.contains("python")
+            || ua_lower.contains("go-http")
+            || ua_lower.contains("java/")
+            || ua_lower.contains("httpclient")
+    }
+
+    /// Check if a header name is unusual (not standard browser headers)
+    fn is_unusual_header(name: &str) -> bool {
+        let name_lower = name.to_lowercase();
+        name_lower.starts_with("x-bot")
+            || name_lower.starts_with("x-crawler")
+            || (name_lower.starts_with("x-") && !name_lower.starts_with("x-forwarded")
+                && !name_lower.starts_with("x-real")
+                && !name_lower.starts_with("x-request"))
+    }
+
+    /// Check if header set contains unusual headers
+    fn has_unusual_headers(headers: &HashSet<String>) -> bool {
+        headers.iter().any(|h| Self::is_unusual_header(h))
+    }
+
+    /// Get age in seconds since first seen
+    pub fn age_secs(&self) -> u64 {
+        self.first_seen.elapsed().as_secs()
+    }
+
+    /// Get seconds since last request
+    pub fn idle_secs(&self) -> u64 {
+        let now = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .unwrap_or_default()
+            .as_secs();
+        now.saturating_sub(self.last_seen.load(Ordering::Relaxed))
+    }
+
+    /// Check if this profile is stale (no activity for TTL)
+    pub fn is_stale(&self) -> bool {
+        self.idle_secs() > PROFILE_TTL_SECS
+    }
+
+    /// Peek at deltas since last flush, returning (deltas, snapshot)
+    ///
+    /// The snapshot must be passed to commit_flush() after successful Redis write
+    /// to avoid losing data from requests that arrive between peek and commit.
+    pub fn peek_deltas(&self) -> (ProfileDeltas, ProfileSnapshot) {
+        let snapshot = ProfileSnapshot {
+            requests: self.requests.load(Ordering::Relaxed),
+            errors_4xx: self.errors_4xx.load(Ordering::Relaxed),
+            errors_5xx: self.errors_5xx.load(Ordering::Relaxed),
+        };
+
+        let deltas = ProfileDeltas {
+            requests: snapshot.requests.saturating_sub(self.prev_requests.load(Ordering::Relaxed)),
+            errors_4xx: snapshot.errors_4xx.saturating_sub(self.prev_errors_4xx.load(Ordering::Relaxed)),
+            errors_5xx: snapshot.errors_5xx.saturating_sub(self.prev_errors_5xx.load(Ordering::Relaxed)),
+        };
+
+        (deltas, snapshot)
+    }
+
+    /// Commit snapshot values as previous (after successful flush)
+    ///
+    /// IMPORTANT: Must use the snapshot from peek_deltas(), not current values,
+    /// to avoid losing data from requests that arrive between peek and commit.
+    pub fn commit_flush(&self, snapshot: &ProfileSnapshot) {
+        self.prev_requests.store(snapshot.requests, Ordering::Relaxed);
+        self.prev_errors_4xx.store(snapshot.errors_4xx, Ordering::Relaxed);
+        self.prev_errors_5xx.store(snapshot.errors_5xx, Ordering::Relaxed);
+        self.needs_flush.store(false, Ordering::Relaxed);
+    }
+
+    /// Serialize profile to JSON for Redis storage
+    pub fn to_json(&self) -> serde_json::Value {
+        let first_seen = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .unwrap_or_default()
+            .as_secs()
+            .saturating_sub(self.age_secs());
+
+        let requests = self.requests.load(Ordering::Relaxed);
+        let errors_4xx = self.errors_4xx.load(Ordering::Relaxed);
+        let errors_5xx = self.errors_5xx.load(Ordering::Relaxed);
+        let header_fp = self.header_fingerprint.load(Ordering::Relaxed) as u32;
+
+        // Calculate requests per minute based on age
+        let age_secs = self.age_secs();
+        let requests_per_minute = if age_secs > 0 {
+            (requests as f64 / age_secs as f64) * 60.0
+        } else {
+            0.0
+        };
+
+        serde_json::json!({
+            "first_seen": first_seen,
+            "last_seen": self.last_seen.load(Ordering::Relaxed),
+            "requests": requests,
+            "errors_4xx": errors_4xx,
+            "errors_5xx": errors_5xx,
+            "status_1xx": self.status_1xx.load(Ordering::Relaxed),
+            "status_2xx": self.status_2xx.load(Ordering::Relaxed),
+            "status_3xx": self.status_3xx.load(Ordering::Relaxed),
+            "status_4xx": errors_4xx,  // 4xx errors = 4xx status codes
+            "status_5xx": errors_5xx,  // 5xx errors = 5xx status codes
+            "bytes_in": self.bytes_in.load(Ordering::Relaxed),
+            "bytes_out": self.bytes_out.load(Ordering::Relaxed),
+            "user_agent": *self.user_agent.read(),
+            "ua_consistent": self.ua_consistent.load(Ordering::Relaxed),
+            "unique_ua_count": self.unique_ua_count.load(Ordering::Relaxed),
+            "is_known_bot": self.is_known_bot.load(Ordering::Relaxed),
+            "header_fingerprint": header_fp,
+            "has_accept_language": (header_fp & header_flags::HAS_ACCEPT_LANGUAGE) != 0,
+            "has_referer": (header_fp & header_flags::HAS_REFERER) != 0,
+            "requests_per_minute": requests_per_minute,
+            "burst_detected": self.burst_detected.load(Ordering::Relaxed),
+            "top_routes": *self.top_routes.read(),
+            "unique_paths": self.unique_path_count.load(Ordering::Relaxed),
+            "robots_txt_accessed": self.robots_txt_accessed.load(Ordering::Relaxed),
+            "sitemap_accessed": self.sitemap_accessed.load(Ordering::Relaxed),
+            "top_params": *self.top_params.read(),
+            "unique_params": self.unique_param_count.load(Ordering::Relaxed),
+            "headers_seen": self.header_names.read().iter().cloned().collect::<Vec<_>>(),
+            "header_count": self.header_names.read().len(),
+            "unusual_headers": self.unusual_headers.load(Ordering::Relaxed),
+        })
+    }
+}
+
+/// Compute header fingerprint bitfield from request headers
+pub fn compute_header_fingerprint(headers: &[(String, String)]) -> u32 {
+    let mut fingerprint = 0u32;
+
+    for (name, _) in headers {
+        let name_lower = name.to_lowercase();
+        if name_lower == "accept-language" {
+            fingerprint |= header_flags::HAS_ACCEPT_LANGUAGE;
+        } else if name_lower == "accept-encoding" {
+            fingerprint |= header_flags::HAS_ACCEPT_ENCODING;
+        } else if name_lower == "referer" || name_lower == "referrer" {
+            fingerprint |= header_flags::HAS_REFERER;
+        } else if name_lower == "cookie" {
+            fingerprint |= header_flags::HAS_COOKIE;
+        } else if name_lower == "dnt" {
+            fingerprint |= header_flags::HAS_DNT;
+        } else if name_lower.starts_with("sec-fetch") {
+            fingerprint |= header_flags::HAS_SEC_FETCH;
+        } else if name_lower == "origin" {
+            fingerprint |= header_flags::HAS_ORIGIN;
+        }
+    }
+
+    fingerprint
+}
+
+/// Extract client IP from request headers (priority chain)
+///
+/// Returns the real client IP, handling proxies like Cloudflare.
+pub fn extract_client_ip(headers: &[(String, String)], remote_addr: &str) -> String {
+    // Priority 1: CF-Connecting-IP (Cloudflare)
+    for (name, value) in headers {
+        if name.eq_ignore_ascii_case("cf-connecting-ip") {
+            return value.trim().to_string();
+        }
+    }
+
+    // Priority 2: True-Client-IP (Cloudflare Enterprise)
+    for (name, value) in headers {
+        if name.eq_ignore_ascii_case("true-client-ip") {
+            return value.trim().to_string();
+        }
+    }
+
+    // Priority 3: X-Forwarded-For (first IP)
+    for (name, value) in headers {
+        if name.eq_ignore_ascii_case("x-forwarded-for") {
+            if let Some(first_ip) = value.split(',').next() {
+                return first_ip.trim().to_string();
+            }
+        }
+    }
+
+    // Priority 4: X-Real-IP
+    for (name, value) in headers {
+        if name.eq_ignore_ascii_case("x-real-ip") {
+            return value.trim().to_string();
+        }
+    }
+
+    // Fallback: TCP remote address (strip port if present)
+    if let Some(idx) = remote_addr.rfind(':') {
+        // Check if this is IPv6 (contains multiple colons)
+        if remote_addr.matches(':').count() > 1 {
+            // IPv6: [::1]:8080 or ::1
+            if remote_addr.starts_with('[') {
+                if let Some(end) = remote_addr.find(']') {
+                    return remote_addr[1..end].to_string();
+                }
+            }
+            return remote_addr.to_string();
+        }
+        // IPv4: 127.0.0.1:8080
+        return remote_addr[..idx].to_string();
+    }
+    remote_addr.to_string()
+}
+
+/// Extract query parameter names from URL path
+pub fn extract_query_params(path: &str) -> Vec<&str> {
+    if let Some(query_start) = path.find('?') {
+        let query = &path[query_start + 1..];
+        query.split('&')
+            .filter_map(|pair| {
+                let name = pair.split('=').next()?;
+                if name.is_empty() { None } else { Some(name) }
+            })
+            .collect()
+    } else {
+        Vec::new()
+    }
+}
+
+// ============================================================================
+// End Connection Profile System
+// ============================================================================
 
 /// Simplified metrics counters for a tenant
 ///
@@ -322,6 +944,10 @@ pub struct MetricsAccumulator {
     /// Per-tenant connection gauges (this instance only)
     tenant_gauges: Arc<DashMap<String, Arc<ConnectionGauges>>>,
 
+    /// Connection profiles per IP (keyed by "tenant_id:ip")
+    /// Max 10,000 entries with 1-hour TTL eviction
+    connection_profiles: Arc<DashMap<String, Arc<ConnectionProfile>>>,
+
     /// Error entries channel (bounded, for recent errors list)
     error_tx: mpsc::Sender<(String, ErrorLogEntry)>,
 
@@ -345,12 +971,15 @@ impl MetricsAccumulator {
         // ensures the error_tx.try_send() call remains non-blocking on the hot path.
         let (error_tx, error_rx) = mpsc::channel(100);
 
+        let connection_profiles = Arc::new(DashMap::new());
+
         let accumulator = Self {
             instance_id,
             tenants: Arc::new(DashMap::new()),
             global: Arc::new(TenantMetrics::new()),
             global_gauges: Arc::new(ConnectionGauges::new()),
             tenant_gauges: Arc::new(DashMap::new()),
+            connection_profiles: connection_profiles.clone(),
             error_tx,
             client: client.clone(),
             shutdown: Arc::new(std::sync::atomic::AtomicBool::new(false)),
@@ -358,6 +987,9 @@ impl MetricsAccumulator {
 
         // Start single background flusher
         accumulator.start_flusher(error_rx);
+
+        // Start connection profile eviction task
+        Self::start_profile_evictor(connection_profiles, accumulator.shutdown.clone());
 
         accumulator
     }
@@ -457,6 +1089,138 @@ impl MetricsAccumulator {
         }
     }
 
+    /// Record connection profile for an IP address
+    ///
+    /// Creates or updates the behavioral profile for the client IP.
+    /// Called after request completion with full request details.
+    pub fn record_connection(
+        &self,
+        tenant_id: &str,
+        client_ip: &str,
+        status_code: u16,
+        bytes_in: u64,
+        bytes_out: u64,
+        user_agent: &str,
+        headers: &[(String, String)],
+        route_id: &str,
+        path: &str,
+    ) {
+        let cache_key = format!("{}:{}", tenant_id, client_ip);
+
+        // Compute header fingerprint and collect header names
+        let fingerprint = compute_header_fingerprint(headers);
+        let header_names: HashSet<String> = headers.iter().map(|(k, _)| k.clone()).collect();
+        let query_params = extract_query_params(path);
+
+        // Try to get existing profile
+        if let Some(profile) = self.connection_profiles.get(&cache_key) {
+            profile.record_request(
+                status_code,
+                bytes_in,
+                bytes_out,
+                user_agent,
+                fingerprint,
+                &header_names,
+                route_id,
+                path,
+                &query_params,
+            );
+            return;
+        }
+
+        // Check cache size limit before inserting
+        if self.connection_profiles.len() >= MAX_PROFILE_CACHE_SIZE {
+            // Find and remove the oldest entry (highest idle time = longest since last activity)
+            let mut oldest_key = None;
+            let mut oldest_idle = 0u64;  // Start at 0, find the highest idle time
+
+            for entry in self.connection_profiles.iter() {
+                let idle = entry.value().idle_secs();
+                if idle > oldest_idle {
+                    oldest_idle = idle;
+                    oldest_key = Some(entry.key().clone());
+                }
+            }
+
+            if let Some(key) = oldest_key {
+                self.connection_profiles.remove(&key);
+            }
+        }
+
+        // Create new profile (starts with requests=0, we'll increment via record_first_request)
+        let profile = Arc::new(ConnectionProfile::new(
+            tenant_id.to_string(),
+            user_agent,
+            fingerprint,
+            header_names.clone(),
+        ));
+
+        // Record the first request's full data (status, bytes, route, params)
+        profile.record_first_request(
+            status_code,
+            bytes_in,
+            bytes_out,
+            route_id,
+            path,
+            &query_params,
+        );
+
+        self.connection_profiles.insert(cache_key, profile);
+    }
+
+    /// Get connection profiles reference (for flush)
+    pub fn connection_profiles(&self) -> &Arc<DashMap<String, Arc<ConnectionProfile>>> {
+        &self.connection_profiles
+    }
+
+    /// Start background profile eviction task (60s interval)
+    fn start_profile_evictor(
+        profiles: Arc<DashMap<String, Arc<ConnectionProfile>>>,
+        shutdown: Arc<std::sync::atomic::AtomicBool>,
+    ) {
+        tokio::spawn(async move {
+            let mut interval = tokio::time::interval(Duration::from_secs(60));
+
+            loop {
+                interval.tick().await;
+
+                if shutdown.load(Ordering::Relaxed) {
+                    debug!("Profile evictor shutting down");
+                    break;
+                }
+
+                // Count profiles before eviction
+                let before_count = profiles.len();
+
+                // Phase 1: Remove stale entries (idle > 1 hour)
+                profiles.retain(|_, profile| !profile.is_stale());
+
+                // Phase 2: If still over limit, remove oldest
+                if profiles.len() > MAX_PROFILE_CACHE_SIZE {
+                    // Collect keys with idle times
+                    let mut entries: Vec<(String, u64)> = profiles
+                        .iter()
+                        .map(|e| (e.key().clone(), e.value().idle_secs()))
+                        .collect();
+
+                    // Sort by idle time descending (oldest first)
+                    entries.sort_by(|a, b| b.1.cmp(&a.1));
+
+                    // Remove oldest until at limit
+                    let to_remove = profiles.len() - MAX_PROFILE_CACHE_SIZE;
+                    for (key, _) in entries.into_iter().take(to_remove) {
+                        profiles.remove(&key);
+                    }
+                }
+
+                let evicted = before_count.saturating_sub(profiles.len());
+                if evicted > 0 {
+                    debug!("Evicted {} stale connection profiles, {} remaining", evicted, profiles.len());
+                }
+            }
+        });
+    }
+
     /// Start single background flusher (100ms interval)
     fn start_flusher(&self, mut error_rx: mpsc::Receiver<(String, ErrorLogEntry)>) {
         let instance_id = self.instance_id.clone();
@@ -464,6 +1228,7 @@ impl MetricsAccumulator {
         let global = self.global.clone();
         let global_gauges = self.global_gauges.clone();
         let tenant_gauges = self.tenant_gauges.clone();
+        let connection_profiles = self.connection_profiles.clone();
         let client = self.client.clone();
         let shutdown = self.shutdown.clone();
 
@@ -484,6 +1249,7 @@ impl MetricsAccumulator {
                         &global,
                         &global_gauges,
                         &tenant_gauges,
+                        &connection_profiles,
                         &mut errors_buffer,
                     )
                     .await;
@@ -503,6 +1269,7 @@ impl MetricsAccumulator {
                     &global,
                     &global_gauges,
                     &tenant_gauges,
+                    &connection_profiles,
                     &mut errors_buffer,
                 )
                 .await;
@@ -519,6 +1286,8 @@ impl MetricsAccumulator {
     /// Uses hybrid pattern:
     /// - INCRBY for shared counters (multi-instance safe)
     /// - SET with TTL for per-instance gauges
+    /// - ZINCRBY for connection profile rankings
+    /// - SET for connection profile JSON data
     async fn flush(
         client: &RedisClient,
         instance_id: &str,
@@ -526,6 +1295,7 @@ impl MetricsAccumulator {
         global: &TenantMetrics,
         global_gauges: &ConnectionGauges,
         tenant_gauges: &DashMap<String, Arc<ConnectionGauges>>,
+        connection_profiles: &DashMap<String, Arc<ConnectionProfile>>,
         errors_buffer: &mut Vec<(String, ErrorLogEntry)>,
     ) -> Result<(), RedisError> {
         let now = SystemTime::now()
@@ -562,6 +1332,23 @@ impl MetricsAccumulator {
 
         // Drain errors
         let errors_to_flush: Vec<_> = errors_buffer.drain(..).collect();
+
+        // Collect connection profiles that need flushing (limit to 1000 per cycle)
+        // Store (tenant_id, ip, profile, deltas, snapshot) for proper commit pattern
+        let profiles_to_flush: Vec<(String, String, Arc<ConnectionProfile>, ProfileDeltas, ProfileSnapshot)> = connection_profiles
+            .iter()
+            .filter(|e| e.value().needs_flush.load(Ordering::Relaxed))
+            .take(1000)
+            .map(|e| {
+                // key format: "tenant_id:ip"
+                let key = e.key().clone();
+                let parts: Vec<&str> = key.splitn(2, ':').collect();
+                let tenant_id = parts.first().unwrap_or(&"").to_string();
+                let ip = parts.get(1).unwrap_or(&"").to_string();
+                let (deltas, snapshot) = e.value().peek_deltas();
+                (tenant_id, ip, e.value().clone(), deltas, snapshot)
+            })
+            .collect();
 
         // === PHASE 2: Build pipeline ===
         let pipeline = client.pipeline();
@@ -707,6 +1494,44 @@ impl MetricsAccumulator {
             }
         }
 
+        // --- Connection profiles (ZINCRBY for rankings, SET for profile data) ---
+        for (tenant_id, ip, profile, deltas, _snapshot) in &profiles_to_flush {
+            if tenant_id.is_empty() || ip.is_empty() {
+                continue;
+            }
+
+            let req_delta = deltas.requests;
+            let err_delta = deltas.errors_4xx + deltas.errors_5xx;
+
+            // ZINCRBY for request count ranking
+            if req_delta > 0 {
+                pipeline.zincrby::<(), _, _>(
+                    format!("fh:tenant:{}:metrics:ips:requests", tenant_id),
+                    req_delta as f64,
+                    ip.as_str(),
+                ).await?;
+            }
+
+            // ZINCRBY for error count ranking
+            if err_delta > 0 {
+                pipeline.zincrby::<(), _, _>(
+                    format!("fh:tenant:{}:metrics:ips:errors", tenant_id),
+                    err_delta as f64,
+                    ip.as_str(),
+                ).await?;
+            }
+
+            // SET profile JSON (with 2-hour TTL - longer than cache TTL for persistence)
+            let profile_json = profile.to_json().to_string();
+            pipeline.set::<(), _, _>(
+                format!("fh:tenant:{}:metrics:ips:profile:{}", tenant_id, ip),
+                profile_json,
+                Some(Expiration::EX(7200)), // 2 hours
+                None,
+                false,
+            ).await?;
+        }
+
         // === PHASE 3: Execute pipeline ===
         let result = pipeline.all::<()>().await;
 
@@ -718,6 +1543,10 @@ impl MetricsAccumulator {
                 if let Some(tenant) = tenants.get(tenant_id) {
                     tenant.commit_snapshot(snapshot);
                 }
+            }
+            // Commit connection profiles with their snapshots
+            for (_tenant_id, _ip, profile, _deltas, snapshot) in &profiles_to_flush {
+                profile.commit_flush(snapshot);
             }
         } else if let Err(ref e) = result {
             debug!("Pipeline execution failed: {}, restoring error buffer", e);

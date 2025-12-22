@@ -152,6 +152,7 @@ Future<void> startServer(ServerConfig config) async {
   protectedRouter.get('/api/tenants/<id>/metrics/timeseries', metricsHandlers.getTimeSeries);
   protectedRouter.get('/api/tenants/<id>/metrics/routes', metricsHandlers.getRouteMetrics);
   protectedRouter.get('/api/tenants/<id>/metrics/errors', metricsHandlers.getErrors);
+  protectedRouter.get('/api/tenants/<id>/metrics/connections', metricsHandlers.getConnections);
   protectedRouter.delete('/api/tenants/<id>/metrics', metricsHandlers.deleteMetrics);
   protectedRouter.get('/api/metrics/global', metricsHandlers.getGlobalSummary);
 

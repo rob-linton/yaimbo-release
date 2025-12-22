@@ -129,6 +129,37 @@ impl RedisState {
     pub fn shutdown_metrics(&self) {
         self.metrics.shutdown();
     }
+
+    /// Record connection profile for per-IP behavioral tracking (HOT PATH)
+    ///
+    /// Updates the in-memory connection profile for this IP address.
+    /// Profiles are flushed to Redis as ZSET+JSON by the background flusher.
+    /// Target latency: <1μs
+    #[inline(always)]
+    pub fn record_connection_profile(
+        &self,
+        tenant_id: &str,
+        client_ip: &str,
+        status_code: u16,
+        bytes_in: u64,
+        bytes_out: u64,
+        user_agent: &str,
+        headers: &[(String, String)],
+        route_id: &str,
+        path: &str,
+    ) {
+        self.metrics.record_connection(
+            tenant_id,
+            client_ip,
+            status_code,
+            bytes_in,
+            bytes_out,
+            user_agent,
+            headers,
+            route_id,
+            path,
+        );
+    }
 }
 
 /// Shared Redis state

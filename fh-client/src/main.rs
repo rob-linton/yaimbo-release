@@ -28,6 +28,7 @@ use config::{new_shared_config, watch_config, Config, SharedConfig};
 use health::HealthChecker;
 use routes::{new_shared_routes, RouteResult, SharedRoutes};
 use state::{new_shared_state, ErrorLogEntry, RedisState, RequestMetrics, SharedState};
+use metrics::extract_client_ip;
 
 const CONFIG_FILE: &str = "fh-client.config";
 
@@ -212,6 +213,26 @@ async fn handle_request(
         .and_then(|h| h.to_str().ok())
         .unwrap_or("localhost")
         .to_string();
+
+    // Extract headers for connection profiling (before req is consumed)
+    let headers_for_profile: Vec<(String, String)> = req
+        .headers()
+        .iter()
+        .map(|(name, value)| {
+            (name.to_string(), value.to_str().unwrap_or("").to_string())
+        })
+        .collect();
+
+    // Extract user-agent for profiling
+    let user_agent = req
+        .headers()
+        .get("user-agent")
+        .and_then(|h| h.to_str().ok())
+        .unwrap_or("")
+        .to_string();
+
+    // Extract client IP (considers proxy headers like CF-Connecting-IP)
+    let client_ip = extract_client_ip(&headers_for_profile, &remote_addr.ip().to_string());
 
     debug!("{} {} {} {}", remote_addr, method, host, path);
 
@@ -428,7 +449,7 @@ async fn handle_request(
 
         state.record_request_metrics(RequestMetrics {
             tenant_id: tenant_id.clone(),
-            route_id,
+            route_id: route_id.clone(),
             method,
             status_code,
             bytes_in,
@@ -437,6 +458,19 @@ async fn handle_request(
             is_error,
             error_info,
         });
+
+        // Record connection profile for per-IP behavioral tracking
+        state.record_connection_profile(
+            &tenant_id,
+            &client_ip,
+            status_code,
+            bytes_in,
+            bytes_out.unwrap_or(0),
+            &user_agent,
+            &headers_for_profile,
+            &route_id,
+            &path,
+        );
     }
 
     // Track connection end (fire-and-forget gauge)

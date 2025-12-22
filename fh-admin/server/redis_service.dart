@@ -180,6 +180,34 @@ class RedisService {
     await _send(['ZREMRANGEBYSCORE', key, min, max]);
   }
 
+  /// Get top N members from sorted set in descending order with scores
+  /// Returns list of (member, score) pairs
+  Future<List<(String, double)>> zrevrangeWithScores(String key, int start, int stop) async {
+    final result = await _send(['ZREVRANGE', key, start, stop, 'WITHSCORES']);
+    if (result == null) return [];
+    final list = result as List;
+    final pairs = <(String, double)>[];
+    for (var i = 0; i < list.length; i += 2) {
+      final member = list[i] as String;
+      final score = double.tryParse(list[i + 1] as String) ?? 0.0;
+      pairs.add((member, score));
+    }
+    return pairs;
+  }
+
+  /// Get the score of a member in a sorted set
+  Future<double?> zscore(String key, String member) async {
+    final result = await _send(['ZSCORE', key, member]);
+    if (result == null) return null;
+    return double.tryParse(result as String);
+  }
+
+  /// Get the number of members in a sorted set
+  Future<int> zcard(String key) async {
+    final result = await _send(['ZCARD', key]);
+    return result as int? ?? 0;
+  }
+
   // Key scanning
   Future<List<String>> scan(String pattern, {int count = 100}) async {
     final keys = <String>[];

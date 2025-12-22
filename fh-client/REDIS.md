@@ -24,6 +24,7 @@ This document describes the complete Redis data model used by fh-client for conf
    - [Global Metrics](#global-metrics)
    - [Multi-Instance Aggregation](#multi-instance-aggregation)
    - [Error Tracking](#error-tracking)
+   - [Connection Profiles (Per-IP Behavioral Tracking)](#connection-profiles-per-ip-behavioral-tracking)
 5. [Key Reference](#key-reference)
 6. [Operations Guide](#operations-guide)
 
@@ -1065,6 +1066,176 @@ The `errors:recent` list contains the last 10 errors as JSON objects (LIFO order
 
 ---
 
+### Connection Profiles (Per-IP Behavioral Tracking)
+
+Track per-IP behavioral patterns for bot detection and traffic analysis. Profiles are stored in a memory-bounded cache (10,000 IPs max, 1-hour TTL) and flushed to Redis every 100ms.
+
+#### `fh:tenant:{id}:metrics:ips:requests` (Sorted Set)
+
+Sorted set of IP addresses ranked by total request count. Enables efficient "top N by requests" queries.
+
+```
+Type: SORTED SET (ZSET)
+Member: IP address (string)
+Score: Total request count (float64)
+Updated: ZINCRBY on each flush (delta-based)
+```
+
+**Operations:**
+```bash
+# Get top 10 IPs by requests
+redis-cli ZREVRANGE fh:tenant:acme:metrics:ips:requests 0 9 WITHSCORES
+
+# Get total tracked IPs
+redis-cli ZCARD fh:tenant:acme:metrics:ips:requests
+
+# Get request count for specific IP
+redis-cli ZSCORE fh:tenant:acme:metrics:ips:requests "203.0.113.45"
+```
+
+#### `fh:tenant:{id}:metrics:ips:errors` (Sorted Set)
+
+Sorted set of IP addresses ranked by total error count (4xx + 5xx). Enables "top N by errors" queries.
+
+```
+Type: SORTED SET (ZSET)
+Member: IP address (string)
+Score: Total error count (float64)
+Updated: ZINCRBY on each flush (delta-based)
+```
+
+**Operations:**
+```bash
+# Get top 10 IPs by errors
+redis-cli ZREVRANGE fh:tenant:acme:metrics:ips:errors 0 9 WITHSCORES
+```
+
+#### `fh:tenant:{id}:metrics:ips:profile:{ip}` (String)
+
+Full behavioral profile for an IP address, stored as JSON.
+
+```
+Type: STRING (JSON)
+TTL: 7200 seconds (2 hours)
+Updated: SET on each flush (full snapshot)
+```
+
+**Profile JSON Schema:**
+
+```json
+{
+  "first_seen": 1702656000,
+  "last_seen": 1702659600,
+  "requests": 15420,
+  "errors_4xx": 23,
+  "errors_5xx": 0,
+  "status_1xx": 0,
+  "status_2xx": 15200,
+  "status_3xx": 197,
+  "status_4xx": 23,
+  "status_5xx": 0,
+  "bytes_in": 1048576,
+  "bytes_out": 52428800,
+  "user_agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36",
+  "ua_consistent": true,
+  "unique_ua_count": 1,
+  "is_known_bot": false,
+  "header_fingerprint": 7,
+  "has_accept_language": true,
+  "has_referer": true,
+  "requests_per_minute": 8.5,
+  "burst_detected": false,
+  "top_routes": [
+    {"route_id": "api-v1", "path": "/api/v1/users", "count": 8420},
+    {"route_id": "api-v1", "path": "/api/v1/products", "count": 3200}
+  ],
+  "unique_paths": 47,
+  "robots_txt_accessed": false,
+  "sitemap_accessed": false,
+  "top_params": [
+    {"name": "page", "count": 5200},
+    {"name": "limit", "count": 5200}
+  ],
+  "unique_params": 12,
+  "headers_seen": ["Accept", "Accept-Encoding", "Accept-Language", "Host", "User-Agent"],
+  "header_count": 5,
+  "unusual_headers": false
+}
+```
+
+**Profile Fields:**
+
+| Field | Type | Description |
+|-------|------|-------------|
+| `first_seen` | u64 | Unix timestamp when IP first appeared |
+| `last_seen` | u64 | Unix timestamp of last request |
+| `requests` | u64 | Total request count |
+| `errors_4xx` | u64 | Client error count (400-499) |
+| `errors_5xx` | u64 | Server error count (500-599) |
+| `status_1xx` | u64 | Informational responses |
+| `status_2xx` | u64 | Success responses |
+| `status_3xx` | u64 | Redirect responses |
+| `status_4xx` | u64 | Client errors (same as errors_4xx) |
+| `status_5xx` | u64 | Server errors (same as errors_5xx) |
+| `bytes_in` | u64 | Total bytes received |
+| `bytes_out` | u64 | Total bytes sent |
+| `user_agent` | string | Primary User-Agent (max 256 chars) |
+| `ua_consistent` | bool | True if UA never changed |
+| `unique_ua_count` | u64 | Count of distinct UAs seen |
+| `is_known_bot` | bool | UA contains bot/crawler/spider |
+| `header_fingerprint` | u32 | Bitfield of common headers present |
+| `has_accept_language` | bool | Accept-Language header present |
+| `has_referer` | bool | Referer header present |
+| `requests_per_minute` | f64 | Average request rate |
+| `burst_detected` | bool | True if >10 req/sec detected |
+| `top_routes` | array | Top 10 routes by request count |
+| `unique_paths` | u64 | Count of distinct paths accessed |
+| `robots_txt_accessed` | bool | Accessed /robots.txt |
+| `sitemap_accessed` | bool | Accessed /sitemap* |
+| `top_params` | array | Top 10 query param names |
+| `unique_params` | u64 | Count of distinct param names |
+| `headers_seen` | array | List of header names (max 50) |
+| `header_count` | u64 | Total unique headers observed |
+| `unusual_headers` | bool | Non-standard headers detected |
+
+**Header Fingerprint Bitfield:**
+
+| Bit | Value | Header |
+|-----|-------|--------|
+| 0 | 0x01 | Accept-Language |
+| 1 | 0x02 | Accept-Encoding |
+| 2 | 0x04 | Referer |
+| 3 | 0x08 | Cookie |
+| 4 | 0x10 | DNT |
+| 5 | 0x20 | Sec-Fetch-* |
+| 6 | 0x40 | Origin |
+
+**Operations:**
+```bash
+# Get full profile for IP
+redis-cli GET "fh:tenant:acme:metrics:ips:profile:203.0.113.45"
+
+# Delete profile (auto-expires after 2h anyway)
+redis-cli DEL "fh:tenant:acme:metrics:ips:profile:203.0.113.45"
+```
+
+#### Memory Management
+
+Connection profiles use a memory-bounded cache in fh-client:
+
+| Parameter | Value | Description |
+|-----------|-------|-------------|
+| Max IPs | 10,000 | Maximum profiles in memory cache |
+| Idle TTL | 1 hour | Evicted from cache if no requests |
+| Redis TTL | 2 hours | Profiles persist longer than cache for debugging |
+| Eviction | LRU | Oldest by idle time evicted when at capacity |
+
+**Cache Eviction:**
+1. **Background task (60s)**: Removes entries idle > 1 hour
+2. **On insert (at capacity)**: Evicts single oldest entry to make room
+
+---
+
 ## Key Reference
 
 ### Complete Key Hierarchy
@@ -1129,9 +1300,13 @@ fh:
         ├── errors:
         │   ├── proxy                          # Counter (INCRBY): Error count
         │   └── recent                         # List: Last 10 errors (JSON)
-        └── instance:{uuid}:                   # Per-instance gauges (SET with 30s TTL)
-            ├── connections                    # Instance connection count
-            └── websockets                     # Instance WebSocket count
+        ├── instance:{uuid}:                   # Per-instance gauges (SET with 30s TTL)
+        │   ├── connections                    # Instance connection count
+        │   └── websockets                     # Instance WebSocket count
+        └── ips:                               # Connection profiles (per-IP tracking)
+            ├── requests                       # ZSET: IP → request count
+            ├── errors                         # ZSET: IP → error count
+            └── profile:{ip}                   # STRING (JSON): Full behavioral profile (2h TTL)
 ```
 
 ---

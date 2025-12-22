@@ -20,23 +20,21 @@ class MetricsHandlers {
     final accessCheck = checkTenantAccess(request, id);
     if (accessCheck != null) return accessCheck;
 
-    // Get connection/websocket gauges (correct key paths matching fh-client)
-    final connections = await redisService.get('fh:tenant:$id:metrics:connections') ?? '0';
-    final websockets = await redisService.get('fh:tenant:$id:metrics:websockets') ?? '0';
+    // Aggregate connection/websocket gauges from per-instance keys
+    // fh-client writes: fh:tenant:{id}:metrics:instance:{uuid}:connections (with 30s TTL)
+    final gauges = await _aggregateInstanceGauges('fh:tenant:$id:metrics:instance:*');
 
     // Get latency from two separate STRING keys
+    // Note: fh-client stores latency in MICROSECONDS for sub-ms precision
     final latencySum = await redisService.get('fh:tenant:$id:metrics:latency:sum') ?? '0';
     final latencyCountStr = await redisService.get('fh:tenant:$id:metrics:latency:count') ?? '0';
-    final totalLatency = int.tryParse(latencySum) ?? 0;
+    final totalLatencyUs = int.tryParse(latencySum) ?? 0;
     final latencyCount = int.tryParse(latencyCountStr) ?? 0;
 
-    // Get request counts by scanning per-route keys
-    final requestKeys = await redisService.scan('fh:tenant:$id:metrics:requests:*');
-    int totalRequests = 0;
-    for (final key in requestKeys) {
-      final count = await redisService.get(key) ?? '0';
-      totalRequests += int.tryParse(count) ?? 0;
-    }
+    // Get total request count from single counter key
+    // fh-client writes: fh:tenant:{id}:metrics:requests (single cumulative counter)
+    final totalRequestsStr = await redisService.get('fh:tenant:$id:metrics:requests') ?? '0';
+    final totalRequests = int.tryParse(totalRequestsStr) ?? 0;
 
     // Get full status code distribution (1xx, 2xx, 3xx, 4xx, 5xx)
     final statusCodes = <String, int>{};
@@ -46,12 +44,9 @@ class MetricsHandlers {
     }
     final totalErrors = statusCodes['5xx'] ?? 0;
 
-    // Get method distribution
+    // Note: HTTP method tracking is not implemented in fh-client
+    // Return empty map - UI should hide this section
     final methods = <String, int>{};
-    for (final method in ['GET', 'POST', 'PUT', 'DELETE', 'PATCH', 'OPTIONS', 'HEAD']) {
-      final count = await redisService.get('fh:tenant:$id:metrics:method:$method') ?? '0';
-      methods[method] = int.tryParse(count) ?? 0;
-    }
 
     // Get bytes in/out
     final bytesIn = await redisService.get('fh:tenant:$id:metrics:bytes:in') ?? '0';
@@ -60,37 +55,38 @@ class MetricsHandlers {
     // Get proxy errors (distinct from upstream 5xx)
     final proxyErrors = await redisService.get('fh:tenant:$id:metrics:errors:proxy') ?? '0';
 
-    final avgLatency = latencyCount > 0 ? totalLatency ~/ latencyCount : 0;
+    // Convert latency from microseconds to milliseconds
+    final avgLatencyMs = latencyCount > 0 ? totalLatencyUs / latencyCount / 1000.0 : 0.0;
     final errorRate = totalRequests > 0 ? (totalErrors / totalRequests * 100) : 0.0;
 
     // Calculate deltas by comparing to previous snapshot
     final prevRequestsStr = await redisService.get('fh:tenant:$id:metrics:prev:requests') ?? '0';
     final prevLatencyStr = await redisService.get('fh:tenant:$id:metrics:prev:latency') ?? '0';
     final prevRequests = int.tryParse(prevRequestsStr) ?? 0;
-    final prevLatency = int.tryParse(prevLatencyStr) ?? 0;
+    final prevLatency = double.tryParse(prevLatencyStr) ?? 0.0;
 
     final requestsDelta = totalRequests - prevRequests;
-    final latencyDelta = avgLatency - prevLatency;
+    final latencyDelta = avgLatencyMs - prevLatency;
 
     // Store current values as "previous" for next delta calculation
     await redisService.set('fh:tenant:$id:metrics:prev:requests', totalRequests.toString());
-    await redisService.set('fh:tenant:$id:metrics:prev:latency', avgLatency.toString());
+    await redisService.set('fh:tenant:$id:metrics:prev:latency', avgLatencyMs.toString());
 
     return Response.ok(
       jsonEncode({
         'total_requests': totalRequests,
         'total_errors': totalErrors,
         'error_rate': double.parse(errorRate.toStringAsFixed(2)),
-        'avg_latency_ms': avgLatency,
-        'active_connections': int.tryParse(connections) ?? 0,
-        'active_websockets': int.tryParse(websockets) ?? 0,
+        'avg_latency_ms': double.parse(avgLatencyMs.toStringAsFixed(2)),
+        'active_connections': gauges['connections'],
+        'active_websockets': gauges['websockets'],
         'status_codes': statusCodes,
         'methods': methods,
         'bytes_in': int.tryParse(bytesIn) ?? 0,
         'bytes_out': int.tryParse(bytesOut) ?? 0,
         'proxy_errors': int.tryParse(proxyErrors) ?? 0,
         'requests_delta': requestsDelta,
-        'latency_delta': latencyDelta,
+        'latency_delta': double.parse(latencyDelta.toStringAsFixed(2)),
       }),
       headers: {'content-type': 'application/json'},
     );
@@ -242,6 +238,75 @@ class MetricsHandlers {
     );
   }
 
+  /// GET /api/tenants/{id}/metrics/connections - Get per-IP connection profiles
+  ///
+  /// Query params:
+  /// - limit: Number of IPs to return (default 50, max 200)
+  /// - sort: Sort by 'requests' or 'errors' (default: requests)
+  Future<Response> getConnections(Request request, String id) async {
+    final accessCheck = checkTenantAccess(request, id);
+    if (accessCheck != null) return accessCheck;
+
+    final params = request.url.queryParameters;
+    final limit = (int.tryParse(params['limit'] ?? '50') ?? 50).clamp(1, 200);
+    final sortBy = params['sort'] ?? 'requests';
+
+    // Get top IPs from sorted set (by requests or errors)
+    final zsetKey = sortBy == 'errors'
+        ? 'fh:tenant:$id:metrics:ips:errors'
+        : 'fh:tenant:$id:metrics:ips:requests';
+
+    final topIps = await redisService.zrevrangeWithScores(zsetKey, 0, limit - 1);
+
+    // Get total tracked IPs count
+    final totalTracked = await redisService.zcard('fh:tenant:$id:metrics:ips:requests');
+
+    // Fetch full profile for each IP
+    final connections = <Map<String, dynamic>>[];
+    for (final (ip, score) in topIps) {
+      final profileKey = 'fh:tenant:$id:metrics:ips:profile:$ip';
+      final profileJson = await redisService.get(profileKey);
+
+      if (profileJson != null) {
+        try {
+          final profile = jsonDecode(profileJson) as Map<String, dynamic>;
+          // Add the IP (from ZSET key) and sort value to the profile
+          profile['ip'] = ip;
+          profile['_sort_value'] = score.toInt();
+          connections.add(profile);
+        } catch (_) {
+          // If profile JSON is invalid, create minimal entry
+          connections.add({
+            'ip': ip,
+            'requests': sortBy == 'requests' ? score.toInt() : 0,
+            'errors_4xx': 0,
+            'errors_5xx': sortBy == 'errors' ? score.toInt() : 0,
+            '_sort_value': score.toInt(),
+          });
+        }
+      } else {
+        // No profile found, create minimal entry from ZSET score
+        connections.add({
+          'ip': ip,
+          'requests': sortBy == 'requests' ? score.toInt() : 0,
+          'errors_4xx': 0,
+          'errors_5xx': sortBy == 'errors' ? score.toInt() : 0,
+          '_sort_value': score.toInt(),
+        });
+      }
+    }
+
+    return Response.ok(
+      jsonEncode({
+        'connections': connections,
+        'total_tracked': totalTracked,
+        'sort_by': sortBy,
+        'limit': limit,
+      }),
+      headers: {'content-type': 'application/json'},
+    );
+  }
+
   /// DELETE /api/tenants/{id}/metrics - Delete tenant metrics
   Future<Response> deleteMetrics(Request request, String id) async {
     final accessCheck = checkTenantAccess(request, id);
@@ -267,8 +332,9 @@ class MetricsHandlers {
     // Get global counters (fh-client uses fh:metrics:total:* keys as STRING counters)
     final requestsStr = await redisService.get('fh:metrics:total:requests') ?? '0';
     final errorsStr = await redisService.get('fh:metrics:total:errors') ?? '0';
-    final connections = await redisService.get('fh:metrics:total:connections') ?? '0';
-    final websockets = await redisService.get('fh:metrics:total:websockets') ?? '0';
+
+    // Aggregate global connection gauges from per-instance keys
+    final globalGauges = await _aggregateInstanceGauges('fh:metrics:instance:*');
 
     final totalRequests = int.tryParse(requestsStr) ?? 0;
     final totalErrors = int.tryParse(errorsStr) ?? 0;
@@ -291,16 +357,15 @@ class MetricsHandlers {
     for (final tenantId in tenantIds) {
       // Get each tenant's quick summary
       final tenantRequests = await _getTenantTotalRequests(tenantId);
-      final tenantConn = await redisService.get('fh:tenant:$tenantId:metrics:connections') ?? '0';
-      final tenantWs = await redisService.get('fh:tenant:$tenantId:metrics:websockets') ?? '0';
+      final tenantGauges = await _aggregateInstanceGauges('fh:tenant:$tenantId:metrics:instance:*');
       final tenant5xx = await redisService.get('fh:tenant:$tenantId:metrics:status:5xx') ?? '0';
 
       tenantMetrics.add({
         'tenant_id': tenantId,
         'requests': tenantRequests,
         'errors': int.tryParse(tenant5xx) ?? 0,
-        'connections': int.tryParse(tenantConn) ?? 0,
-        'websockets': int.tryParse(tenantWs) ?? 0,
+        'connections': tenantGauges['connections'],
+        'websockets': tenantGauges['websockets'],
       });
     }
 
@@ -314,8 +379,8 @@ class MetricsHandlers {
         'total_requests': totalRequests,
         'total_errors': totalErrors,
         'error_rate': double.parse(errorRate.toStringAsFixed(2)),
-        'active_connections': int.tryParse(connections) ?? 0,
-        'active_websockets': int.tryParse(websockets) ?? 0,
+        'active_connections': globalGauges['connections'],
+        'active_websockets': globalGauges['websockets'],
         'status_codes': statusCodes,
         'bytes_in': int.tryParse(bytesIn) ?? 0,
         'bytes_out': int.tryParse(bytesOut) ?? 0,
@@ -326,14 +391,34 @@ class MetricsHandlers {
     );
   }
 
-  /// Helper to get total requests for a tenant by summing per-route keys
+  /// Helper to get total requests for a tenant from single counter key
   Future<int> _getTenantTotalRequests(String tenantId) async {
-    final keys = await redisService.scan('fh:tenant:$tenantId:metrics:requests:*');
-    int total = 0;
-    for (final key in keys) {
-      final count = await redisService.get(key) ?? '0';
-      total += int.tryParse(count) ?? 0;
+    final count = await redisService.get('fh:tenant:$tenantId:metrics:requests') ?? '0';
+    return int.tryParse(count) ?? 0;
+  }
+
+  /// Aggregate connection/websocket gauges from per-instance keys
+  /// fh-client writes per-instance gauges with 30s TTL, we need to sum all instances
+  Future<Map<String, int>> _aggregateInstanceGauges(String pattern) async {
+    final connKeys = await redisService.scan('$pattern:connections');
+    if (connKeys.isEmpty) {
+      return {'connections': 0, 'websockets': 0};
     }
-    return total;
+
+    final wsKeys = connKeys.map((k) => k.replaceAll(':connections', ':websockets')).toList();
+    final connValues = await redisService.mget(connKeys);
+    final wsValues = await redisService.mget(wsKeys);
+
+    int totalConnections = 0;
+    int totalWebsockets = 0;
+
+    for (final v in connValues) {
+      totalConnections += int.tryParse(v ?? '0') ?? 0;
+    }
+    for (final v in wsValues) {
+      totalWebsockets += int.tryParse(v ?? '0') ?? 0;
+    }
+
+    return {'connections': totalConnections, 'websockets': totalWebsockets};
   }
 }

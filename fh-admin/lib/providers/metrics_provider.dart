@@ -206,14 +206,15 @@ class RecentError {
   });
 
   factory RecentError.fromJson(Map<String, dynamic> json) {
+    // fh-client uses: ts, status, error, route_id, path, upstream
     return RecentError(
       timestamp: DateTime.fromMillisecondsSinceEpoch(
-        _toInt(json['timestamp']) * 1000,
+        _toInt(json['ts']) * 1000,
       ),
       routeId: json['route_id'] as String? ?? '',
       path: json['path'] as String? ?? '',
-      statusCode: _toInt(json['status_code']),
-      message: json['message'] as String? ?? '',
+      statusCode: _toInt(json['status']),
+      message: json['error'] as String? ?? '',
       upstream: json['upstream'] as String?,
     );
   }
@@ -431,6 +432,10 @@ String formatDuration(double ms) {
   if (ms >= 1000) {
     return '${(ms / 1000).toStringAsFixed(1)}s';
   }
+  // Show 2 decimal places for sub-millisecond latencies
+  if (ms < 1 && ms > 0) {
+    return '${ms.toStringAsFixed(2)}ms';
+  }
   return '${ms.toStringAsFixed(0)}ms';
 }
 
@@ -604,5 +609,234 @@ final realTimeMetricsProvider = StateNotifierProvider.family<
       token: apiClient.token ?? '',
       tenantId: tenantId,
     );
+  },
+);
+
+// Connection profile model for per-IP behavioral tracking
+class ConnectionProfile {
+  final String ip;
+  final int requests;
+  final int errors4xx;
+  final int errors5xx;
+  final int status2xx;
+  final int status3xx;
+  final int status4xx;
+  final int status5xx;
+  final int bytesIn;
+  final int bytesOut;
+  final String userAgent;
+  final bool uaConsistent;
+  final int uniqueUaCount;
+  final bool isKnownBot;
+  final int headerFingerprint;
+  final double requestsPerMinute;
+  final bool burstDetected;
+  final List<Map<String, dynamic>> topRoutes;
+  final int uniquePaths;
+  final bool robotsTxtAccessed;
+  final bool sitemapAccessed;
+  final List<Map<String, dynamic>> topParams;
+  final int uniqueParams;
+  final List<String> headersSeen;
+  final int headerCount;
+  final bool unusualHeaders;
+  final DateTime? firstSeen;
+  final DateTime? lastSeen;
+
+  const ConnectionProfile({
+    required this.ip,
+    this.requests = 0,
+    this.errors4xx = 0,
+    this.errors5xx = 0,
+    this.status2xx = 0,
+    this.status3xx = 0,
+    this.status4xx = 0,
+    this.status5xx = 0,
+    this.bytesIn = 0,
+    this.bytesOut = 0,
+    this.userAgent = '',
+    this.uaConsistent = true,
+    this.uniqueUaCount = 1,
+    this.isKnownBot = false,
+    this.headerFingerprint = 0,
+    this.requestsPerMinute = 0.0,
+    this.burstDetected = false,
+    this.topRoutes = const [],
+    this.uniquePaths = 0,
+    this.robotsTxtAccessed = false,
+    this.sitemapAccessed = false,
+    this.topParams = const [],
+    this.uniqueParams = 0,
+    this.headersSeen = const [],
+    this.headerCount = 0,
+    this.unusualHeaders = false,
+    this.firstSeen,
+    this.lastSeen,
+  });
+
+  factory ConnectionProfile.fromJson(Map<String, dynamic> json) {
+    return ConnectionProfile(
+      ip: json['ip'] as String? ?? '',
+      requests: _toInt(json['requests']),
+      errors4xx: _toInt(json['errors_4xx']),
+      errors5xx: _toInt(json['errors_5xx']),
+      status2xx: _toInt(json['status_2xx']),
+      status3xx: _toInt(json['status_3xx']),
+      status4xx: _toInt(json['status_4xx']),
+      status5xx: _toInt(json['status_5xx']),
+      bytesIn: _toInt(json['bytes_in']),
+      bytesOut: _toInt(json['bytes_out']),
+      userAgent: json['user_agent'] as String? ?? '',
+      uaConsistent: json['ua_consistent'] as bool? ?? true,
+      uniqueUaCount: _toInt(json['unique_ua_count']),
+      isKnownBot: json['is_known_bot'] as bool? ?? false,
+      headerFingerprint: _toInt(json['header_fingerprint']),
+      requestsPerMinute: _toDouble(json['requests_per_minute']),
+      burstDetected: json['burst_detected'] as bool? ?? false,
+      topRoutes: _toRoutesList(json['top_routes']),
+      uniquePaths: _toInt(json['unique_paths']),
+      robotsTxtAccessed: json['robots_txt_accessed'] as bool? ?? false,
+      sitemapAccessed: json['sitemap_accessed'] as bool? ?? false,
+      topParams: _toParamsList(json['top_params']),
+      uniqueParams: _toInt(json['unique_params']),
+      headersSeen: _toStringList(json['headers_seen']),
+      headerCount: _toInt(json['header_count']),
+      unusualHeaders: json['unusual_headers'] as bool? ?? false,
+      firstSeen: _toDateTime(json['first_seen']),
+      lastSeen: _toDateTime(json['last_seen']),
+    );
+  }
+
+  static int _toInt(dynamic value) {
+    if (value == null) return 0;
+    if (value is int) return value;
+    if (value is double) return value.toInt();
+    if (value is String) return int.tryParse(value) ?? 0;
+    return 0;
+  }
+
+  static double _toDouble(dynamic value) {
+    if (value == null) return 0.0;
+    if (value is double) return value;
+    if (value is int) return value.toDouble();
+    if (value is String) return double.tryParse(value) ?? 0.0;
+    return 0.0;
+  }
+
+  static List<Map<String, dynamic>> _toRoutesList(dynamic value) {
+    if (value == null) return [];
+    if (value is! List) return [];
+    return value.map((e) => e as Map<String, dynamic>).toList();
+  }
+
+  static List<Map<String, dynamic>> _toParamsList(dynamic value) {
+    if (value == null) return [];
+    if (value is! List) return [];
+    return value.map((e) => e as Map<String, dynamic>).toList();
+  }
+
+  static List<String> _toStringList(dynamic value) {
+    if (value == null) return [];
+    if (value is! List) return [];
+    return value.map((e) => e.toString()).toList();
+  }
+
+  static DateTime? _toDateTime(dynamic value) {
+    if (value == null) return null;
+    if (value is int) return DateTime.fromMillisecondsSinceEpoch(value * 1000);
+    if (value is String) return DateTime.tryParse(value);
+    return null;
+  }
+
+  // Computed properties
+  int get totalErrors => errors4xx + errors5xx;
+  double get errorRate => requests > 0 ? (totalErrors / requests) * 100 : 0.0;
+
+  // Bot detection heuristics
+  bool get hasAcceptLanguage => (headerFingerprint & 0x01) != 0;
+  bool get hasAcceptEncoding => (headerFingerprint & 0x02) != 0;
+  bool get hasReferer => (headerFingerprint & 0x04) != 0;
+  bool get hasCookie => (headerFingerprint & 0x08) != 0;
+
+  // Suspicion indicators
+  bool get isSuspiciousUA => !uaConsistent || uniqueUaCount > 1;
+  bool get isSuspiciousBehavior => !hasAcceptLanguage || burstDetected || errorRate > 10;
+  bool get isLikelyBot => isKnownBot || isSuspiciousBehavior || isSuspiciousUA;
+}
+
+// Connections state for per-IP metrics
+class ConnectionsState {
+  final List<ConnectionProfile> connections;
+  final int totalTracked;
+  final String sortBy;
+  final bool isLoading;
+  final String? error;
+
+  const ConnectionsState({
+    this.connections = const [],
+    this.totalTracked = 0,
+    this.sortBy = 'requests',
+    this.isLoading = false,
+    this.error,
+  });
+
+  ConnectionsState copyWith({
+    List<ConnectionProfile>? connections,
+    int? totalTracked,
+    String? sortBy,
+    bool? isLoading,
+    String? error,
+  }) {
+    return ConnectionsState(
+      connections: connections ?? this.connections,
+      totalTracked: totalTracked ?? this.totalTracked,
+      sortBy: sortBy ?? this.sortBy,
+      isLoading: isLoading ?? this.isLoading,
+      error: error,
+    );
+  }
+}
+
+class ConnectionsNotifier extends StateNotifier<ConnectionsState> {
+  final ApiClient apiClient;
+  final String tenantId;
+
+  ConnectionsNotifier(this.apiClient, this.tenantId) : super(const ConnectionsState());
+
+  Future<void> loadConnections({int limit = 50, String? sortBy}) async {
+    final sort = sortBy ?? state.sortBy;
+    state = state.copyWith(isLoading: true, error: null, sortBy: sort);
+
+    try {
+      final result = await apiClient.getConnections(tenantId, limit: limit, sortBy: sort);
+
+      final connections = <ConnectionProfile>[];
+      if (result['connections'] != null) {
+        for (final item in result['connections'] as List) {
+          connections.add(ConnectionProfile.fromJson(item as Map<String, dynamic>));
+        }
+      }
+
+      state = state.copyWith(
+        connections: connections,
+        totalTracked: result['total_tracked'] as int? ?? 0,
+        isLoading: false,
+      );
+    } catch (e) {
+      state = state.copyWith(isLoading: false, error: e.toString());
+    }
+  }
+
+  void setSortBy(String sortBy) {
+    if (sortBy != state.sortBy) {
+      loadConnections(sortBy: sortBy);
+    }
+  }
+}
+
+final connectionsProvider = StateNotifierProvider.family<ConnectionsNotifier, ConnectionsState, String>(
+  (ref, tenantId) {
+    final apiClient = ref.watch(apiClientProvider);
+    return ConnectionsNotifier(apiClient, tenantId);
   },
 );

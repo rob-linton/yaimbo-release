@@ -7,7 +7,6 @@ import '../../../providers/metrics_provider.dart';
 import '../../../providers/tenant_provider.dart';
 import '../../theme/app_theme.dart';
 import '../../widgets/stat_card.dart';
-import '../../widgets/time_series_chart.dart';
 import '../../widgets/donut_chart.dart';
 
 class MetricsDashboardScreen extends ConsumerStatefulWidget {
@@ -417,24 +416,13 @@ class _MetricsDashboardScreenState
           ),
           const SizedBox(height: 24),
 
-          // Charts row 1 - Requests time series and distribution charts
+          // Charts row - Status code distribution
+          // Note: Time-series charts and HTTP Methods chart are disabled because
+          // fh-client uses summary-based metrics architecture (no per-second buckets or method tracking)
           IntrinsicHeight(
             child: Row(
               crossAxisAlignment: CrossAxisAlignment.stretch,
               children: [
-                // Time series chart
-                Expanded(
-                  flex: 2,
-                  child: TimeSeriesChart(
-                    title: 'Requests Over Time',
-                    data: metricsState.requestsTimeSeries,
-                    color: AppTheme.primary,
-                    valueFormatter: (v) => formatNumber(v),
-                    isLoading: isLoading,
-                    trailing: _buildPeriodSelector(isDark),
-                  ),
-                ),
-                const SizedBox(width: 16),
                 // Status code chart
                 Expanded(
                   child: StatusCodeChart(
@@ -446,38 +434,8 @@ class _MetricsDashboardScreenState
                   ),
                 ),
                 const SizedBox(width: 16),
-                // Method distribution chart
-                Expanded(
-                  child: MethodDistributionChart(
-                    methods: summary?.methods ?? {},
-                    isLoading: isLoading,
-                  ),
-                ),
-              ],
-            ),
-          ),
-          const SizedBox(height: 16),
-
-          // Charts row 2 - Latency time series
-          IntrinsicHeight(
-            child: Row(
-              crossAxisAlignment: CrossAxisAlignment.stretch,
-              children: [
-                Expanded(
-                  flex: 2,
-                  child: TimeSeriesChart(
-                    title: 'Latency Over Time',
-                    data: metricsState.latencyTimeSeries,
-                    color: AppTheme.warning,
-                    valueFormatter: (v) => formatDuration(v),
-                    isLoading: isLoading,
-                  ),
-                ),
-                const SizedBox(width: 16),
                 // Empty slots to maintain grid alignment
-                const Expanded(child: SizedBox()),
-                const SizedBox(width: 16),
-                const Expanded(child: SizedBox()),
+                const Expanded(flex: 2, child: SizedBox()),
               ],
             ),
           ),

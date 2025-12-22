@@ -14,6 +14,7 @@ import 'ui/screens/routes/route_editor_screen.dart';
 import 'ui/screens/routes/route_detail_screen.dart';
 import 'ui/screens/metrics/metrics_dashboard_screen.dart';
 import 'ui/screens/metrics/wall_monitor_screen.dart';
+import 'ui/screens/metrics/connections_screen.dart';
 import 'ui/screens/admin/raw_key_browser_screen.dart';
 import 'ui/screens/admin/global_metrics_screen.dart';
 import 'ui/screens/settings/settings_screen.dart';
@@ -125,6 +126,10 @@ final routerProvider = Provider<GoRouter>((ref) {
               final tenantId = state.pathParameters['tenantId']!;
               return WallMonitorScreen(tenantId: tenantId);
             },
+          ),
+          GoRoute(
+            path: '/connections',
+            builder: (context, state) => const ConnectionsScreen(),
           ),
           GoRoute(
             path: '/settings',

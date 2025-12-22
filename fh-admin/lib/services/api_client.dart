@@ -252,6 +252,10 @@ class ApiClient {
     return get('/api/tenants/$tenantId/metrics/errors');
   }
 
+  Future<Map<String, dynamic>> getConnections(String tenantId, {int limit = 50, String sortBy = 'requests'}) async {
+    return get('/api/tenants/$tenantId/metrics/connections?limit=$limit&sort=$sortBy');
+  }
+
   Future<Map<String, dynamic>> deleteMetrics(String tenantId) async {
     return delete('/api/tenants/$tenantId/metrics');
   }

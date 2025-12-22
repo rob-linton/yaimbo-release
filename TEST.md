@@ -17,6 +17,7 @@ This document describes how to test the FrontHouse system locally.
 ./start-test-servers.sh
 
 # Terminal 2: Generate test traffic
+./start-test.sh 40000 -d 30 --websockets 10
 ./start-test.sh 10              # 10 requests/second
 ./start-test.sh --ws 10         # With WebSocket connections
 
