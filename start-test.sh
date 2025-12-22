@@ -12,6 +12,7 @@
 #   --errors              Include error simulation (400, 500, 503)
 #   --multi-route         Split traffic across multiple routes
 #   --websockets <n>      Maintain N WebSocket connections during test
+#   --multi-ip <n>        Simulate traffic from N different IP addresses
 #   -q, --quiet           Minimal output (no TUI)
 #
 # Examples:
@@ -21,6 +22,7 @@
 #   ./start-test.sh --errors 500 # 500 req/s with error distribution
 #   ./start-test.sh --multi-route --errors 1000  # Full mixed workload
 #   ./start-test.sh --websockets 10 500  # 500 req/s + 10 WebSocket connections
+#   ./start-test.sh --multi-ip 20 500    # 500 req/s from 20 simulated IPs (for connection profiles)
 #
 # Press Ctrl+C to stop early.
 
@@ -45,6 +47,7 @@ QUIET=false
 ERRORS=false
 MULTI_ROUTE=false
 WEBSOCKETS=0
+MULTI_IP=0
 WS_PIDS=()
 
 # Parse arguments
@@ -76,6 +79,10 @@ while [[ $# -gt 0 ]]; do
             ;;
         --websockets)
             WEBSOCKETS="$2"
+            shift 2
+            ;;
+        --multi-ip)
+            MULTI_IP="$2"
             shift 2
             ;;
         -q|--quiet)
@@ -137,6 +144,9 @@ if [[ "$ERRORS" == true ]]; then
 fi
 if [[ "$WEBSOCKETS" -gt 0 ]]; then
     echo -e "  WebSockets:  ${CYAN}$WEBSOCKETS${NC} persistent connections"
+fi
+if [[ "$MULTI_IP" -gt 0 ]]; then
+    echo -e "  Multi-IP:    ${GREEN}$MULTI_IP${NC} simulated client IPs"
 fi
 echo ""
 
@@ -208,6 +218,134 @@ cleanup() {
 }
 trap cleanup EXIT
 
+# Multi-IP test mode using curl with X-Forwarded-For headers
+run_multi_ip_test() {
+    local num_ips=$1
+    local total_requests=$((RPS * DURATION))
+    local requests_per_ip=$((total_requests / num_ips))
+
+    echo -e "${CYAN}Running multi-IP test with $num_ips simulated IPs...${NC}"
+    echo -e "${CYAN}Total requests: ~$total_requests (${requests_per_ip}/IP)${NC}"
+    echo ""
+
+    # Generate test IPs, User-Agents, and header variations
+    declare -a TEST_IPS
+    declare -a USER_AGENTS
+    declare -a PATHS
+
+    # Simulated client IPs (mix of patterns to test bot detection)
+    for i in $(seq 1 $num_ips); do
+        TEST_IPS+=("203.0.113.$((i % 256))")
+    done
+
+    # Mix of User-Agents (some bots, some browsers, some curl-like)
+    USER_AGENTS=(
+        "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 Chrome/120.0"
+        "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) Safari/605.1.15"
+        "Mozilla/5.0 (X11; Linux x86_64; rv:121.0) Gecko/20100101 Firefox/121.0"
+        "curl/8.4.0"
+        "python-requests/2.31.0"
+        "Googlebot/2.1 (+http://www.google.com/bot.html)"
+        "Go-http-client/1.1"
+        "Mozilla/5.0 (compatible; bingbot/2.0; +http://www.bing.com/bingbot.htm)"
+        "Apache-HttpClient/4.5.14"
+        "PostmanRuntime/7.35.0"
+    )
+
+    # Paths with query parameters (to test route and param tracking)
+    PATHS=(
+        "/health"
+        "/info"
+        "/ping"
+        "/api/users?page=1&limit=10"
+        "/api/users?page=2&limit=20"
+        "/api/products?category=electronics&sort=price"
+        "/api/search?q=test&filter=active"
+        "/robots.txt"
+        "/sitemap.xml"
+        "/error/400"
+        "/error/500"
+    )
+
+    # Calculate delay between requests to achieve target RPS
+    # Use bc for floating point, default to 0.01 if RPS is very high
+    local delay
+    if [[ $RPS -gt 100 ]]; then
+        delay="0.01"
+    else
+        delay=$(echo "scale=4; 1 / $RPS" | bc 2>/dev/null || echo "0.01")
+    fi
+
+    # Track start time
+    local start_time=$(date +%s)
+    local end_time=$((start_time + DURATION))
+    local request_count=0
+
+    echo -e "${GREEN}Sending requests (Ctrl+C to stop)...${NC}"
+
+    while [[ $(date +%s) -lt $end_time ]]; do
+        for ip in "${TEST_IPS[@]}"; do
+            [[ $(date +%s) -ge $end_time ]] && break
+
+            # Pick random elements
+            local ua_idx=$((RANDOM % ${#USER_AGENTS[@]}))
+            local path_idx=$((RANDOM % ${#PATHS[@]}))
+            local ua="${USER_AGENTS[$ua_idx]}"
+            local path="${PATHS[$path_idx]}"
+
+            # Vary headers to test fingerprinting
+            # 70% have Accept-Language, 30% don't (bot-like)
+            local extra_headers=()
+            if [[ $((RANDOM % 10)) -lt 7 ]]; then
+                extra_headers+=(-H "Accept-Language: en-US,en;q=0.9")
+            fi
+
+            # 80% have Referer
+            if [[ $((RANDOM % 10)) -lt 8 ]]; then
+                extra_headers+=(-H "Referer: https://example.com/")
+            fi
+
+            # 60% have Cookie
+            if [[ $((RANDOM % 10)) -lt 6 ]]; then
+                extra_headers+=(-H "Cookie: session=abc123")
+            fi
+
+            # 50% have Origin (XHR/fetch requests)
+            if [[ $((RANDOM % 10)) -lt 5 ]]; then
+                extra_headers+=(-H "Origin: https://example.com")
+            fi
+
+            # Send request in background
+            curl -s -o /dev/null \
+                -H "Host: $HOST" \
+                -H "X-Forwarded-For: $ip" \
+                -H "User-Agent: $ua" \
+                -H "Accept: application/json" \
+                -H "Accept-Encoding: gzip, deflate" \
+                "${extra_headers[@]}" \
+                "$PROXY_URL$path" &
+
+            request_count=$((request_count + 1))
+
+            # Rate limiting (simple approach - doesn't handle burst)
+            if [[ $((request_count % 10)) -eq 0 ]]; then
+                sleep 0.1  # Brief pause every 10 requests
+            fi
+        done
+
+        # Show progress every second
+        if [[ $((request_count % RPS)) -eq 0 ]]; then
+            echo -ne "\r  Requests sent: $request_count"
+        fi
+    done
+
+    # Wait for background curl processes
+    wait 2>/dev/null || true
+
+    echo ""
+    echo -e "${GREEN}Multi-IP test complete. Requests sent: $request_count${NC}"
+}
+
 # Build oha command
 OHA_CMD="oha -c $CONNECTIONS -z ${DURATION}s -q $RPS -H \"Host: $HOST\" \"$PROXY_URL$PATH_\""
 
@@ -225,7 +363,11 @@ echo ""
 # Run oha
 START_TIME=$(date +%s)
 
-if [[ "$ERRORS" == true ]] && [[ "$MULTI_ROUTE" == true ]]; then
+if [[ "$MULTI_IP" -gt 0 ]]; then
+    # Multi-IP test mode for connection profiles
+    run_multi_ip_test "$MULTI_IP"
+
+elif [[ "$ERRORS" == true ]] && [[ "$MULTI_ROUTE" == true ]]; then
     # Full mixed workload: multiple routes + errors
     echo -e "${CYAN}Running full mixed workload (multi-route + errors)...${NC}"
     echo ""
@@ -343,6 +485,59 @@ if [[ "$WEBSOCKETS" -gt 0 ]]; then
         WS_TOTAL=$((WS_TOTAL + val))
     done
     echo -e "  Active WS:      ${CYAN}$WS_TOTAL${NC}"
+fi
+
+# Show connection profile stats if we ran multi-IP test
+if [[ "$MULTI_IP" -gt 0 ]]; then
+    echo ""
+    echo -e "${CYAN}Connection Profiles (per-IP tracking):${NC}"
+
+    # Get tracked IPs count from ZSET
+    IP_COUNT=$(redis-cli ZCARD "fh:tenant:test:metrics:ips:requests" 2>/dev/null || echo "0")
+    [[ "$IP_COUNT" == "" ]] && IP_COUNT="0"
+    echo -e "  Tracked IPs:    ${GREEN}$IP_COUNT${NC}"
+
+    # Show top 5 IPs by requests
+    echo ""
+    echo -e "  ${CYAN}Top 5 IPs by requests:${NC}"
+    redis-cli ZREVRANGE "fh:tenant:test:metrics:ips:requests" 0 4 WITHSCORES 2>/dev/null | \
+    while read -r ip && read -r score; do
+        [[ -n "$ip" ]] && echo -e "    $ip: ${GREEN}${score%.*}${NC} requests"
+    done
+
+    # Show top 3 IPs by errors (if any)
+    ERROR_COUNT=$(redis-cli ZCARD "fh:tenant:test:metrics:ips:errors" 2>/dev/null || echo "0")
+    if [[ "$ERROR_COUNT" != "0" ]] && [[ "$ERROR_COUNT" != "" ]]; then
+        echo ""
+        echo -e "  ${CYAN}Top 3 IPs by errors:${NC}"
+        redis-cli ZREVRANGE "fh:tenant:test:metrics:ips:errors" 0 2 WITHSCORES 2>/dev/null | \
+        while read -r ip && read -r score; do
+            [[ -n "$ip" ]] && echo -e "    $ip: ${RED}${score%.*}${NC} errors"
+        done
+    fi
+
+    # Show sample profile details for first IP
+    FIRST_IP=$(redis-cli ZREVRANGE "fh:tenant:test:metrics:ips:requests" 0 0 2>/dev/null)
+    if [[ -n "$FIRST_IP" ]]; then
+        PROFILE=$(redis-cli GET "fh:tenant:test:metrics:ips:profile:$FIRST_IP" 2>/dev/null)
+        if [[ -n "$PROFILE" ]]; then
+            echo ""
+            echo -e "  ${CYAN}Sample profile ($FIRST_IP):${NC}"
+            # Extract key fields using jq if available, otherwise show raw
+            if command -v jq &>/dev/null; then
+                echo "$PROFILE" | jq -r '
+                    "    User-Agent: \(.user_agent // "unknown" | .[0:50])...",
+                    "    Known bot: \(.is_known_bot // false)",
+                    "    Has Accept-Language: \(.has_accept_language // false)",
+                    "    Burst detected: \(.burst_detected // false)",
+                    "    Unique paths: \(.unique_paths // 0)",
+                    "    Unique params: \(.unique_params // 0)"
+                ' 2>/dev/null || echo "    (install jq for detailed output)"
+            else
+                echo "    (install jq for detailed profile output)"
+            fi
+        fi
+    fi
 fi
 
 if [[ "$ACTUAL_DURATION" -gt 0 ]] && [[ "$TOTAL" != "0" ]]; then
