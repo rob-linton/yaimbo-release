@@ -423,3 +423,187 @@ final apiKeysProvider = StateNotifierProvider.family<ApiKeysNotifier, ApiKeysSta
     return ApiKeysNotifier(apiClient, tenantId);
   },
 );
+
+// ============================================================
+// GLOBAL DEFAULTS (Super-Admin Only)
+// ============================================================
+
+// Global Config Defaults State
+class GlobalConfigDefaultsState {
+  final Map<String, String> defaults;
+  final bool isLoading;
+  final String? error;
+  final bool isDirty;
+
+  const GlobalConfigDefaultsState({
+    this.defaults = const {},
+    this.isLoading = false,
+    this.error,
+    this.isDirty = false,
+  });
+
+  GlobalConfigDefaultsState copyWith({
+    Map<String, String>? defaults,
+    bool? isLoading,
+    String? error,
+    bool? isDirty,
+  }) {
+    return GlobalConfigDefaultsState(
+      defaults: defaults ?? this.defaults,
+      isLoading: isLoading ?? this.isLoading,
+      error: error,
+      isDirty: isDirty ?? this.isDirty,
+    );
+  }
+}
+
+class GlobalConfigDefaultsNotifier extends StateNotifier<GlobalConfigDefaultsState> {
+  final ApiClient apiClient;
+
+  GlobalConfigDefaultsNotifier(this.apiClient) : super(const GlobalConfigDefaultsState());
+
+  Future<void> loadDefaults() async {
+    state = state.copyWith(isLoading: true, error: null);
+
+    try {
+      final result = await apiClient.getGlobalConfigDefaults();
+      final defaults = <String, String>{};
+
+      if (result['defaults'] != null) {
+        final data = result['defaults'] as Map<String, dynamic>;
+        data.forEach((key, value) {
+          defaults[key] = value.toString();
+        });
+      }
+
+      state = state.copyWith(defaults: defaults, isLoading: false, isDirty: false);
+    } catch (e) {
+      state = state.copyWith(isLoading: false, error: e.toString());
+    }
+  }
+
+  void setValue(String key, String value) {
+    final newDefaults = Map<String, String>.from(state.defaults);
+    if (value.isEmpty) {
+      newDefaults.remove(key);
+    } else {
+      newDefaults[key] = value;
+    }
+    state = state.copyWith(defaults: newDefaults, isDirty: true);
+  }
+
+  Future<bool> saveDefaults() async {
+    state = state.copyWith(isLoading: true, error: null);
+
+    try {
+      await apiClient.updateGlobalConfigDefaults(state.defaults);
+      state = state.copyWith(isLoading: false, isDirty: false);
+      return true;
+    } catch (e) {
+      state = state.copyWith(isLoading: false, error: e.toString());
+      return false;
+    }
+  }
+
+  void reset() {
+    state = const GlobalConfigDefaultsState();
+  }
+}
+
+final globalConfigDefaultsProvider =
+    StateNotifierProvider<GlobalConfigDefaultsNotifier, GlobalConfigDefaultsState>(
+  (ref) {
+    final apiClient = ref.watch(apiClientProvider);
+    return GlobalConfigDefaultsNotifier(apiClient);
+  },
+);
+
+// Global Quota Defaults State
+class GlobalQuotaDefaultsState {
+  final Map<String, String> defaults;
+  final bool isLoading;
+  final String? error;
+  final bool isDirty;
+
+  const GlobalQuotaDefaultsState({
+    this.defaults = const {},
+    this.isLoading = false,
+    this.error,
+    this.isDirty = false,
+  });
+
+  GlobalQuotaDefaultsState copyWith({
+    Map<String, String>? defaults,
+    bool? isLoading,
+    String? error,
+    bool? isDirty,
+  }) {
+    return GlobalQuotaDefaultsState(
+      defaults: defaults ?? this.defaults,
+      isLoading: isLoading ?? this.isLoading,
+      error: error,
+      isDirty: isDirty ?? this.isDirty,
+    );
+  }
+}
+
+class GlobalQuotaDefaultsNotifier extends StateNotifier<GlobalQuotaDefaultsState> {
+  final ApiClient apiClient;
+
+  GlobalQuotaDefaultsNotifier(this.apiClient) : super(const GlobalQuotaDefaultsState());
+
+  Future<void> loadDefaults() async {
+    state = state.copyWith(isLoading: true, error: null);
+
+    try {
+      final result = await apiClient.getGlobalQuotaDefaults();
+      final defaults = <String, String>{};
+
+      if (result['defaults'] != null) {
+        final data = result['defaults'] as Map<String, dynamic>;
+        data.forEach((key, value) {
+          defaults[key] = value.toString();
+        });
+      }
+
+      state = state.copyWith(defaults: defaults, isLoading: false, isDirty: false);
+    } catch (e) {
+      state = state.copyWith(isLoading: false, error: e.toString());
+    }
+  }
+
+  void setValue(String key, String value) {
+    final newDefaults = Map<String, String>.from(state.defaults);
+    if (value.isEmpty) {
+      newDefaults.remove(key);
+    } else {
+      newDefaults[key] = value;
+    }
+    state = state.copyWith(defaults: newDefaults, isDirty: true);
+  }
+
+  Future<bool> saveDefaults() async {
+    state = state.copyWith(isLoading: true, error: null);
+
+    try {
+      await apiClient.updateGlobalQuotaDefaults(state.defaults);
+      state = state.copyWith(isLoading: false, isDirty: false);
+      return true;
+    } catch (e) {
+      state = state.copyWith(isLoading: false, error: e.toString());
+      return false;
+    }
+  }
+
+  void reset() {
+    state = const GlobalQuotaDefaultsState();
+  }
+}
+
+final globalQuotaDefaultsProvider =
+    StateNotifierProvider<GlobalQuotaDefaultsNotifier, GlobalQuotaDefaultsState>(
+  (ref) {
+    final apiClient = ref.watch(apiClientProvider);
+    return GlobalQuotaDefaultsNotifier(apiClient);
+  },
+);

@@ -85,6 +85,97 @@ fh:routes:updates                  # Pub/sub channel for route updates
 
 ## Configuration Data Model
 
+### Global Configuration Keys
+
+These keys store system-wide defaults that tenants inherit. Super-admin can edit these via fh-admin.
+
+#### `fh:config:defaults` (Hash)
+
+Global load balancer configuration defaults. Tenants inherit these values unless they override in their own config.
+
+```
+Type: HASH
+Fields: Configuration key-value pairs
+```
+
+**Schema:**
+
+| Field | Type | Default | Description |
+|-------|------|---------|-------------|
+| `dead_upstream_cooldown` | u64 | 30 | Seconds before retrying a dead upstream |
+| `failures_until_dead` | u32 | 3 | Consecutive failures before marking upstream dead |
+| `health_check_timeout` | u64 | 5 | Health check request timeout in seconds |
+| `default_health_check_interval` | u64 | 10 | Default health check interval in seconds |
+| `max_retries` | u32 | 1 | Maximum retry attempts per request |
+| `max_body_size` | usize | 10485760 | Maximum request body size in bytes (10MB) |
+
+**Operations:**
+```bash
+# Set global defaults
+redis-cli HSET fh:config:defaults \
+  dead_upstream_cooldown 30 \
+  failures_until_dead 3 \
+  max_body_size 10485760
+
+# Get all defaults
+redis-cli HGETALL fh:config:defaults
+
+# Get specific field
+redis-cli HGET fh:config:defaults max_body_size
+```
+
+#### `fh:quota:defaults` (Hash)
+
+Default quotas applied to new tenants on creation. Existing tenants are NOT affected when these change.
+
+```
+Type: HASH
+Fields: Quota key-value pairs
+```
+
+**Schema:**
+
+| Field | Type | Default | Description |
+|-------|------|---------|-------------|
+| `max_routes` | i64 | 10 | Maximum routes per tenant |
+| `max_domains` | i64 | 5 | Maximum domains per tenant |
+| `max_rps` | i64 | 1000 | Requests per second limit |
+| `max_apikeys` | i64 | 5 | Maximum API keys per tenant |
+| `max_bandwidth_mb` | i64 | 102400 | Monthly bandwidth limit (100GB) |
+
+**Operations:**
+```bash
+# Set quota defaults for new tenants
+redis-cli HSET fh:quota:defaults \
+  max_routes 10 \
+  max_domains 5 \
+  max_rps 1000 \
+  max_apikeys 5 \
+  max_bandwidth_mb 102400
+
+# Get all quota defaults
+redis-cli HGETALL fh:quota:defaults
+```
+
+#### Configuration Resolution Order
+
+When fh-client loads tenant configuration, values are resolved in this priority order:
+
+```
+1. Tenant Config Override (fh:tenant:{id}:config)  ← Highest priority
+   ↓ (if not set, fall back to)
+2. Global Defaults (fh:config:defaults)
+   ↓ (if not set, fall back to)
+3. Hardcoded Defaults (fh-client.config TOML)     ← Lowest priority
+```
+
+This allows:
+- System-wide defaults to be managed centrally
+- Individual tenants to override specific settings
+- TOML file to provide ultimate fallback
+
+---
+
 ### Tenant Registry
 
 The tenant registry tracks all known tenants and their enabled status.
@@ -1244,6 +1335,10 @@ Connection profiles use a memory-bounded cache in fh-client:
 fh:
 ├── tenants                                    # SET: All tenant IDs
 ├── routes:updates                             # CHANNEL: Route reload notifications
+│
+│ # Global Defaults (Super-Admin Only)
+├── config:defaults                            # HASH: Global LB config defaults
+├── quota:defaults                             # HASH: Default quotas for new tenants
 │
 ├── domain:{domain}                            # STRING: tenant_id (ownership)
 ├── domain:{domain}:verified_at                # STRING: Unix timestamp

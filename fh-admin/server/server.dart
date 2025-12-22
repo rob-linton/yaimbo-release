@@ -135,7 +135,13 @@ Future<void> startServer(ServerConfig config) async {
   protectedRouter.delete('/api/tenants/<id>/routes/<rid>', routeHandlers.delete);
   protectedRouter.post('/api/tenants/<id>/routes/reorder', routeHandlers.reorder);
 
-  // Config routes
+  // Global defaults routes (super-admin only)
+  protectedRouter.get('/api/config/defaults', configHandlers.getGlobalConfigDefaults);
+  protectedRouter.put('/api/config/defaults', configHandlers.updateGlobalConfigDefaults);
+  protectedRouter.get('/api/quota/defaults', configHandlers.getGlobalQuotaDefaults);
+  protectedRouter.put('/api/quota/defaults', configHandlers.updateGlobalQuotaDefaults);
+
+  // Config routes (per-tenant)
   protectedRouter.get('/api/tenants/<id>/config', configHandlers.getConfig);
   protectedRouter.put('/api/tenants/<id>/config', configHandlers.updateConfig);
   protectedRouter.get('/api/tenants/<id>/quota', configHandlers.getQuota);

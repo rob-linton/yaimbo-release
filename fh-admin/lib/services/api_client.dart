@@ -202,7 +202,25 @@ class ApiClient {
     return post('/api/tenants/$tenantId/routes/reorder', {'order': order});
   }
 
-  // Config
+  // Global Config Defaults (Super-Admin)
+  Future<Map<String, dynamic>> getGlobalConfigDefaults() async {
+    return get('/api/config/defaults');
+  }
+
+  Future<Map<String, dynamic>> updateGlobalConfigDefaults(Map<String, dynamic> defaults) async {
+    return put('/api/config/defaults', defaults);
+  }
+
+  // Global Quota Defaults (Super-Admin)
+  Future<Map<String, dynamic>> getGlobalQuotaDefaults() async {
+    return get('/api/quota/defaults');
+  }
+
+  Future<Map<String, dynamic>> updateGlobalQuotaDefaults(Map<String, dynamic> defaults) async {
+    return put('/api/quota/defaults', defaults);
+  }
+
+  // Config (per-tenant)
   Future<Map<String, dynamic>> getConfig(String tenantId) async {
     return get('/api/tenants/$tenantId/config');
   }
@@ -211,7 +229,7 @@ class ApiClient {
     return put('/api/tenants/$tenantId/config', config);
   }
 
-  // Quota
+  // Quota (per-tenant)
   Future<Map<String, dynamic>> getQuota(String tenantId) async {
     return get('/api/tenants/$tenantId/quota');
   }

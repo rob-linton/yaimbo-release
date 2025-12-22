@@ -492,14 +492,22 @@ impl DynamicRoutes {
             return Ok(None);
         }
 
+        // Load global config defaults (system-wide)
+        let global_defaults: HashMap<String, String> = client
+            .hgetall("fh:config:defaults")
+            .await
+            .unwrap_or_default();
+
         // Load per-tenant config overrides (if any)
         let tenant_config: HashMap<String, String> = client
             .hgetall(format!("fh:tenant:{}:config", tenant_id))
             .await
             .unwrap_or_default();
 
-        // Merge tenant config with base config
-        let effective_lb_config = self.lb_config.merge_from_redis(&tenant_config);
+        // Merge config with hierarchical resolution:
+        // Priority: Tenant Config > Global Defaults > TOML Config
+        let config_with_global = self.lb_config.merge_from_redis(&global_defaults);
+        let effective_lb_config = config_with_global.merge_from_redis(&tenant_config);
 
         // Load routes for this tenant
         let routes_hash: HashMap<String, String> = client

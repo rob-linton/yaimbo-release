@@ -85,6 +85,21 @@ class TenantHandlers {
         );
       }
 
+      // Apply global quota defaults to new tenant
+      // If quota was provided in request, use that; otherwise use global defaults
+      if (json['quota'] != null) {
+        await redisService.hmset(
+          'fh:tenant:$tenantId:quota',
+          (json['quota'] as Map<String, dynamic>).map((k, v) => MapEntry(k, v.toString())),
+        );
+      } else {
+        // Copy global quota defaults if they exist
+        final globalQuotaDefaults = await redisService.hgetall('fh:quota:defaults');
+        if (globalQuotaDefaults.isNotEmpty) {
+          await redisService.hmset('fh:tenant:$tenantId:quota', globalQuotaDefaults);
+        }
+      }
+
       // Routes hash will be created when first route is added (no initialization needed)
 
       return Response.ok(
