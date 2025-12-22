@@ -1,10 +1,12 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:go_router/go_router.dart';
 
 import '../../../providers/auth_provider.dart';
 import '../../../providers/metrics_provider.dart';
 import '../../../providers/tenant_provider.dart';
 import '../../theme/app_theme.dart';
+import 'block_rules_screen.dart' show permanentBlocksProvider, PermanentBlock;
 
 class ConnectionsScreen extends ConsumerStatefulWidget {
   const ConnectionsScreen({super.key});
@@ -283,6 +285,19 @@ class _ConnectionsScreenState extends ConsumerState<ConnectionsScreen> {
   }
 
   Widget _buildConnectionsList(ConnectionsState state, bool isDark) {
+    // Watch permanent blocks provider for this tenant
+    final permanentBlocksAsync = ref.watch(permanentBlocksProvider(_selectedTenantId!));
+
+    // Build a Set of permanently blocked IPs for O(1) lookup
+    final permanentlyBlockedIps = permanentBlocksAsync.when(
+      data: (blocks) => blocks.map((b) => b.ip).toSet(),
+      loading: () => <String>{},
+      error: (_, __) => <String>{},
+    );
+
+    // Also get the full list for finding metadata when needed
+    final permanentBlocks = permanentBlocksAsync.valueOrNull ?? [];
+
     return ListView.builder(
       itemCount: state.connections.length + 1, // +1 for header
       itemBuilder: (context, index) {
@@ -294,12 +309,18 @@ class _ConnectionsScreenState extends ConsumerState<ConnectionsScreen> {
         final connIndex = index - 1;
         final conn = state.connections[connIndex];
         final isExpanded = _expandedIndex == connIndex;
+        final isPermanentlyBlocked = permanentlyBlockedIps.contains(conn.ip);
+
+        // Find the permanent block metadata if this IP is permanently blocked
+        final permanentBlock = isPermanentlyBlocked
+            ? permanentBlocks.firstWhere((b) => b.ip == conn.ip)
+            : null;
 
         return Column(
           children: [
-            _buildTableRow(conn, connIndex, isExpanded, isDark),
+            _buildTableRow(conn, connIndex, isExpanded, isDark, isPermanentlyBlocked),
             if (isExpanded)
-              _buildExpandedDetails(conn, isDark),
+              _buildExpandedDetails(conn, isDark, isPermanentlyBlocked, permanentBlock),
           ],
         );
       },
@@ -326,17 +347,20 @@ class _ConnectionsScreenState extends ConsumerState<ConnectionsScreen> {
           Expanded(flex: 3, child: Text('User-Agent', style: headerStyle)),
           SizedBox(width: 60, child: Text('Bot?', style: headerStyle, textAlign: TextAlign.center)),
           SizedBox(width: 70, child: Text('Rate/min', style: headerStyle, textAlign: TextAlign.right)),
-          const SizedBox(width: 96), // Actions column (block + expand)
+          const SizedBox(width: 130), // Actions column (session + permanent + expand)
         ],
       ),
     );
   }
 
-  Widget _buildTableRow(ConnectionProfile conn, int index, bool isExpanded, bool isDark) {
+  Widget _buildTableRow(ConnectionProfile conn, int index, bool isExpanded, bool isDark, bool isPermanentlyBlocked) {
     Color? rowColor;
-    if (conn.isBlocked) {
-      // Blocked IPs get red background regardless of other status
-      rowColor = isDark ? Colors.red.withAlpha(40) : Colors.red.withAlpha(25);
+    if (isPermanentlyBlocked) {
+      // Permanent block takes priority - red tint
+      rowColor = isDark ? Colors.red.withAlpha(50) : Colors.red.withAlpha(30);
+    } else if (conn.isBlocked) {
+      // Session block - orange tint
+      rowColor = isDark ? Colors.orange.withAlpha(40) : Colors.orange.withAlpha(25);
     } else if (isExpanded) {
       rowColor = isDark ? Colors.blue.withAlpha(30) : Colors.blue.withAlpha(20);
     } else if (conn.isLikelyBot) {
@@ -396,21 +420,33 @@ class _ConnectionsScreenState extends ConsumerState<ConnectionsScreen> {
             child: Text(conn.requestsPerMinute.toStringAsFixed(1), textAlign: TextAlign.right),
           ),
           SizedBox(
-            width: 96,
+            width: 130,
             child: Row(
               mainAxisAlignment: MainAxisAlignment.end,
               children: [
-                // Block/Unblock button
+                // Session block icon (timer)
                 IconButton(
                   icon: Icon(
-                    conn.isBlocked ? Icons.lock_open : Icons.block,
+                    conn.isBlocked ? Icons.timer_off : Icons.timer_outlined,
                     size: 18,
-                    color: conn.isBlocked ? Colors.green : Colors.red,
+                    color: conn.isBlocked ? Colors.orange : Colors.grey,
                   ),
                   onPressed: () => conn.isBlocked
                       ? _confirmUnblock(conn)
                       : _confirmBlock(conn),
-                  tooltip: conn.isBlocked ? 'Unblock IP' : 'Block IP',
+                  tooltip: conn.isBlocked ? 'Remove Session Block' : 'Session Block (1hr)',
+                ),
+                // Permanent block icon (lock)
+                IconButton(
+                  icon: Icon(
+                    isPermanentlyBlocked ? Icons.lock : Icons.lock_outline,
+                    size: 18,
+                    color: isPermanentlyBlocked ? AppTheme.error : Colors.grey,
+                  ),
+                  onPressed: () => isPermanentlyBlocked
+                      ? _confirmRemovePermanentBlock(conn)
+                      : _confirmPermanentBlock(conn),
+                  tooltip: isPermanentlyBlocked ? 'Remove Permanent Block' : 'Permanent Block',
                 ),
                 // Expand button
                 IconButton(
@@ -436,17 +472,7 @@ class _ConnectionsScreenState extends ConsumerState<ConnectionsScreen> {
   }
 
   Future<void> _confirmBlock(ConnectionProfile conn) async {
-    // Build reason from bot detection signals
-    String suggestedReason = '';
-    if (conn.isKnownBot) {
-      suggestedReason = 'Known bot User-Agent detected';
-    } else if (!conn.hasAcceptLanguage) {
-      suggestedReason = 'Missing Accept-Language header (bot indicator)';
-    } else if (conn.burstDetected) {
-      suggestedReason = 'Burst traffic detected (>10 req/sec)';
-    } else if (conn.errorRate > 10) {
-      suggestedReason = 'High error rate (${conn.errorRate.toStringAsFixed(1)}%)';
-    }
+    final suggestedReason = _computeSuggestedReason(conn);
 
     final result = await showDialog<String?>(
       context: context,
@@ -527,6 +553,124 @@ class _ConnectionsScreenState extends ConsumerState<ConnectionsScreen> {
     }
   }
 
+  String _computeSuggestedReason(ConnectionProfile conn) {
+    if (conn.isKnownBot) {
+      return 'Known bot User-Agent detected';
+    } else if (!conn.hasAcceptLanguage) {
+      return 'Missing Accept-Language header (bot indicator)';
+    } else if (conn.burstDetected) {
+      return 'Burst traffic detected (>10 req/sec)';
+    } else if (conn.errorRate > 10) {
+      return 'High error rate (${conn.errorRate.toStringAsFixed(1)}%)';
+    }
+    return 'Blocked from connections screen';
+  }
+
+  Future<void> _confirmPermanentBlock(ConnectionProfile conn) async {
+    final suggestedReason = _computeSuggestedReason(conn);
+
+    final result = await showDialog<String?>(
+      context: context,
+      builder: (context) => _PermanentBlockDialog(
+        ip: conn.ip,
+        suggestedReason: suggestedReason,
+      ),
+    );
+
+    if (result != null && _selectedTenantId != null) {
+      try {
+        final apiClient = ref.read(apiClientProvider);
+        await apiClient.addPermanentBlock(_selectedTenantId!, conn.ip, reason: result);
+        ref.invalidate(permanentBlocksProvider(_selectedTenantId!));
+
+        if (mounted) {
+          ScaffoldMessenger.of(context).showSnackBar(
+            SnackBar(
+              content: Text('Permanently blocked: ${conn.ip}'),
+              action: SnackBarAction(
+                label: 'View Rules',
+                onPressed: () => context.go('/blocks'),
+              ),
+            ),
+          );
+        }
+      } catch (e) {
+        if (mounted) {
+          ScaffoldMessenger.of(context).showSnackBar(
+            SnackBar(
+              content: Text('Failed to block IP: $e'),
+              backgroundColor: Colors.red,
+            ),
+          );
+        }
+      }
+    }
+  }
+
+  Future<void> _confirmRemovePermanentBlock(ConnectionProfile conn) async {
+    final confirmed = await showDialog<bool>(
+      context: context,
+      builder: (context) => AlertDialog(
+        title: const Row(
+          children: [
+            Icon(Icons.lock_open, color: Colors.green),
+            SizedBox(width: 8),
+            Text('Remove Permanent Block'),
+          ],
+        ),
+        content: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Text('Are you sure you want to remove the permanent block for ${conn.ip}?'),
+            const SizedBox(height: 8),
+            Text(
+              'This IP will be able to access your services again.',
+              style: TextStyle(color: Colors.grey[600], fontSize: 12),
+            ),
+          ],
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(context, false),
+            child: const Text('Cancel'),
+          ),
+          FilledButton(
+            style: FilledButton.styleFrom(backgroundColor: Colors.green),
+            onPressed: () => Navigator.pop(context, true),
+            child: const Text('Remove Block'),
+          ),
+        ],
+      ),
+    );
+
+    if (confirmed == true && _selectedTenantId != null) {
+      try {
+        final apiClient = ref.read(apiClientProvider);
+        await apiClient.removePermanentBlock(_selectedTenantId!, conn.ip);
+        ref.invalidate(permanentBlocksProvider(_selectedTenantId!));
+
+        if (mounted) {
+          ScaffoldMessenger.of(context).showSnackBar(
+            SnackBar(
+              content: Text('Permanent block removed: ${conn.ip}'),
+              backgroundColor: Colors.green,
+            ),
+          );
+        }
+      } catch (e) {
+        if (mounted) {
+          ScaffoldMessenger.of(context).showSnackBar(
+            SnackBar(
+              content: Text('Failed to remove block: $e'),
+              backgroundColor: Colors.red,
+            ),
+          );
+        }
+      }
+    }
+  }
+
   Widget _buildBotIndicator(ConnectionProfile conn, bool isDark) {
     if (conn.isKnownBot) {
       return Tooltip(
@@ -585,7 +729,7 @@ class _ConnectionsScreenState extends ConsumerState<ConnectionsScreen> {
 
   // ===== EXPANDED DETAILS PANEL =====
 
-  Widget _buildExpandedDetails(ConnectionProfile profile, bool isDark) {
+  Widget _buildExpandedDetails(ConnectionProfile profile, bool isDark, bool isPermanentlyBlocked, PermanentBlock? permanentBlock) {
     return Container(
       padding: const EdgeInsets.all(16),
       decoration: BoxDecoration(
@@ -598,9 +742,14 @@ class _ConnectionsScreenState extends ConsumerState<ConnectionsScreen> {
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          // Blocked Card (if blocked)
-          if (profile.isBlocked) ...[
-            _buildBlockedCard(profile, isDark),
+          // Permanent Blocked Card (takes priority)
+          if (isPermanentlyBlocked && permanentBlock != null) ...[
+            _buildPermanentBlockedCard(profile, permanentBlock, isDark),
+            const SizedBox(height: 12),
+          ]
+          // Session Blocked Card (if session blocked but not permanently)
+          else if (profile.isBlocked) ...[
+            _buildSessionBlockedCard(profile, isDark),
             const SizedBox(height: 12),
           ],
           // Bot Detection Summary (full width, prominent)
@@ -664,26 +813,31 @@ class _ConnectionsScreenState extends ConsumerState<ConnectionsScreen> {
     );
   }
 
-  Widget _buildBlockedCard(ConnectionProfile profile, bool isDark) {
+  Widget _buildSessionBlockedCard(ConnectionProfile profile, bool isDark) {
     return Card(
-      color: Colors.red.withAlpha(isDark ? 40 : 25),
+      color: Colors.orange.withAlpha(isDark ? 40 : 25),
       child: Padding(
         padding: const EdgeInsets.all(16),
         child: Row(
           children: [
-            const Icon(Icons.block, color: Colors.red, size: 32),
+            const Icon(Icons.timer_off, color: Colors.orange, size: 32),
             const SizedBox(width: 16),
             Expanded(
               child: Column(
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
                   const Text(
-                    'THIS IP IS BLOCKED',
+                    'SESSION BLOCKED',
                     style: TextStyle(
                       fontWeight: FontWeight.bold,
-                      color: Colors.red,
+                      color: Colors.orange,
                       fontSize: 16,
                     ),
+                  ),
+                  const SizedBox(height: 4),
+                  const Text(
+                    'This block expires after 1 hour of inactivity.',
+                    style: TextStyle(fontSize: 12),
                   ),
                   const SizedBox(height: 4),
                   Text('Reason: ${profile.blockReason ?? "Not specified"}'),
@@ -699,10 +853,65 @@ class _ConnectionsScreenState extends ConsumerState<ConnectionsScreen> {
               ),
             ),
             FilledButton.icon(
-              icon: const Icon(Icons.lock_open),
+              icon: const Icon(Icons.timer),
               label: const Text('Unblock'),
               style: FilledButton.styleFrom(backgroundColor: Colors.green),
               onPressed: () => _confirmUnblock(profile),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+
+  Widget _buildPermanentBlockedCard(ConnectionProfile profile, PermanentBlock permanentBlock, bool isDark) {
+    final blockedAt = DateTime.fromMillisecondsSinceEpoch(permanentBlock.blockedAt * 1000);
+
+    return Card(
+      color: Colors.red.withAlpha(isDark ? 50 : 30),
+      child: Padding(
+        padding: const EdgeInsets.all(16),
+        child: Row(
+          children: [
+            const Icon(Icons.lock, color: Colors.red, size: 32),
+            const SizedBox(width: 16),
+            Expanded(
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  const Text(
+                    'PERMANENTLY BLOCKED',
+                    style: TextStyle(
+                      fontWeight: FontWeight.bold,
+                      color: Colors.red,
+                      fontSize: 16,
+                    ),
+                  ),
+                  const SizedBox(height: 4),
+                  Text('Reason: ${permanentBlock.reasonText}'),
+                  Text(
+                    'Blocked: ${_formatDateTime(blockedAt)} by ${permanentBlock.blockedBy}',
+                    style: TextStyle(
+                      fontSize: 12,
+                      color: isDark ? Colors.white60 : Colors.black54,
+                    ),
+                  ),
+                  if (permanentBlock.requestsBlocked > 0)
+                    Text(
+                      'Requests blocked: ${formatNumber(permanentBlock.requestsBlocked)}',
+                      style: TextStyle(
+                        fontSize: 12,
+                        color: isDark ? Colors.white60 : Colors.black54,
+                      ),
+                    ),
+                ],
+              ),
+            ),
+            FilledButton.icon(
+              icon: const Icon(Icons.lock_open),
+              label: const Text('Unblock'),
+              style: FilledButton.styleFrom(backgroundColor: Colors.green),
+              onPressed: () => _confirmRemovePermanentBlock(profile),
             ),
           ],
         ),
@@ -1533,6 +1742,115 @@ class _BlockDialogState extends State<_BlockDialog> {
           style: FilledButton.styleFrom(backgroundColor: Colors.red),
           onPressed: () => Navigator.pop(context, _reasonController.text),
           child: const Text('Block'),
+        ),
+      ],
+    );
+  }
+}
+
+class _PermanentBlockDialog extends StatefulWidget {
+  final String ip;
+  final String suggestedReason;
+
+  const _PermanentBlockDialog({required this.ip, required this.suggestedReason});
+
+  @override
+  State<_PermanentBlockDialog> createState() => _PermanentBlockDialogState();
+}
+
+class _PermanentBlockDialogState extends State<_PermanentBlockDialog> {
+  late TextEditingController _reasonController;
+
+  @override
+  void initState() {
+    super.initState();
+    _reasonController = TextEditingController(text: widget.suggestedReason);
+  }
+
+  @override
+  void dispose() {
+    _reasonController.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final isDark = Theme.of(context).brightness == Brightness.dark;
+
+    return AlertDialog(
+      title: const Row(
+        children: [
+          Icon(Icons.lock, color: Colors.red),
+          SizedBox(width: 8),
+          Text('Permanent Block'),
+        ],
+      ),
+      content: Column(
+        mainAxisSize: MainAxisSize.min,
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Row(
+            children: [
+              const Text('IP Address: '),
+              Container(
+                padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
+                decoration: BoxDecoration(
+                  color: isDark ? Colors.grey[800] : Colors.grey[200],
+                  borderRadius: BorderRadius.circular(4),
+                ),
+                child: SelectableText(
+                  widget.ip,
+                  style: const TextStyle(fontFamily: 'monospace', fontWeight: FontWeight.bold),
+                ),
+              ),
+            ],
+          ),
+          const SizedBox(height: 12),
+          Container(
+            padding: const EdgeInsets.all(12),
+            decoration: BoxDecoration(
+              color: Colors.orange.withAlpha(30),
+              borderRadius: BorderRadius.circular(8),
+              border: Border.all(color: Colors.orange.withAlpha(100)),
+            ),
+            child: Row(
+              children: [
+                const Icon(Icons.warning_amber, color: Colors.orange, size: 20),
+                const SizedBox(width: 8),
+                Expanded(
+                  child: Text(
+                    'This block is permanent and will remain active until manually removed from the Block Rules screen.',
+                    style: TextStyle(
+                      fontSize: 12,
+                      color: isDark ? Colors.white70 : Colors.black87,
+                    ),
+                  ),
+                ),
+              ],
+            ),
+          ),
+          const SizedBox(height: 16),
+          TextField(
+            controller: _reasonController,
+            decoration: const InputDecoration(
+              labelText: 'Reason',
+              hintText: 'Why is this IP being blocked?',
+              border: OutlineInputBorder(),
+            ),
+            maxLines: 2,
+          ),
+        ],
+      ),
+      actions: [
+        TextButton(
+          onPressed: () => Navigator.pop(context),
+          child: const Text('Cancel'),
+        ),
+        FilledButton.icon(
+          style: FilledButton.styleFrom(backgroundColor: Colors.red),
+          onPressed: () => Navigator.pop(context, _reasonController.text),
+          icon: const Icon(Icons.lock, size: 18),
+          label: const Text('Block Permanently'),
         ),
       ],
     );
