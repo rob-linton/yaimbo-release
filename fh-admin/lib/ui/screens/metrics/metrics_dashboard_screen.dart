@@ -716,11 +716,24 @@ class _MetricsDashboardScreenState
           ),
           const SizedBox(height: 16),
 
-          // Stat cards row 2 - Bytes in/out
+          // Row 2: Response Codes + Bytes In/Out
           IntrinsicHeight(
             child: Row(
               crossAxisAlignment: CrossAxisAlignment.stretch,
               children: [
+                // Status code chart
+                Expanded(
+                  flex: 2,
+                  child: StatusCodeChart(
+                    status2xx: summary?.status2xx ?? 0,
+                    status3xx: summary?.status3xx ?? 0,
+                    status4xx: summary?.status4xx ?? 0,
+                    status5xx: summary?.status5xx ?? 0,
+                    isLoading: isLoading,
+                  ),
+                ),
+                const SizedBox(width: 16),
+                // Bytes In
                 Expanded(
                   child: StatCard(
                     title: 'Bytes In',
@@ -732,6 +745,7 @@ class _MetricsDashboardScreenState
                   ),
                 ),
                 const SizedBox(width: 16),
+                // Bytes Out
                 Expanded(
                   child: StatCard(
                     title: 'Bytes Out',
@@ -742,42 +756,12 @@ class _MetricsDashboardScreenState
                     isLoading: isLoading,
                   ),
                 ),
-                const SizedBox(width: 16),
-                // Empty slots to maintain grid alignment
-                const Expanded(child: SizedBox()),
-                const SizedBox(width: 16),
-                const Expanded(child: SizedBox()),
               ],
             ),
           ),
-          const SizedBox(height: 24),
+          const SizedBox(height: 16),
 
-          // Charts row - Status code distribution
-          // Note: Time-series charts and HTTP Methods chart are disabled because
-          // fh-client uses summary-based metrics architecture (no per-second buckets or method tracking)
-          IntrinsicHeight(
-            child: Row(
-              crossAxisAlignment: CrossAxisAlignment.stretch,
-              children: [
-                // Status code chart
-                Expanded(
-                  child: StatusCodeChart(
-                    status2xx: summary?.status2xx ?? 0,
-                    status3xx: summary?.status3xx ?? 0,
-                    status4xx: summary?.status4xx ?? 0,
-                    status5xx: summary?.status5xx ?? 0,
-                    isLoading: isLoading,
-                  ),
-                ),
-                const SizedBox(width: 16),
-                // Empty slots to maintain grid alignment
-                const Expanded(flex: 2, child: SizedBox()),
-              ],
-            ),
-          ),
-          const SizedBox(height: 24),
-
-          // Bottom row - IntrinsicHeight ensures both panels have same height
+          // Row 3: Top Routes + Recent Errors
           IntrinsicHeight(
             child: Row(
               crossAxisAlignment: CrossAxisAlignment.stretch,
