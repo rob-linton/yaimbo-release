@@ -19,6 +19,7 @@ class MetricsSummary {
   final double avgLatencyMs;
   final int activeConnections;
   final int activeWebSockets;
+  final int trackedIps;
   final Map<String, int> statusCodes;
   final Map<String, int> methods;
   final int bytesIn;
@@ -34,6 +35,7 @@ class MetricsSummary {
     this.avgLatencyMs = 0.0,
     this.activeConnections = 0,
     this.activeWebSockets = 0,
+    this.trackedIps = 0,
     this.statusCodes = const {},
     this.methods = const {},
     this.bytesIn = 0,
@@ -65,6 +67,7 @@ class MetricsSummary {
       avgLatencyMs: _toDouble(json['avg_latency_ms']),
       activeConnections: _toInt(json['active_connections']),
       activeWebSockets: _toInt(json['active_websockets']),
+      trackedIps: _toInt(json['tracked_ips']),
       statusCodes: statusCodes,
       methods: methods,
       bytesIn: _toInt(json['bytes_in']),

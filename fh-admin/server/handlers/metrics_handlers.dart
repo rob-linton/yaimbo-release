@@ -55,6 +55,9 @@ class MetricsHandlers {
     // Get proxy errors (distinct from upstream 5xx)
     final proxyErrors = await redisService.get('fh:tenant:$id:metrics:errors:proxy') ?? '0';
 
+    // Get tracked IPs count from connection profiles
+    final trackedIps = await redisService.zcard('fh:tenant:$id:metrics:ips:requests');
+
     // Convert latency from microseconds to milliseconds
     final avgLatencyMs = latencyCount > 0 ? totalLatencyUs / latencyCount / 1000.0 : 0.0;
     final errorRate = totalRequests > 0 ? (totalErrors / totalRequests * 100) : 0.0;
@@ -85,6 +88,7 @@ class MetricsHandlers {
         'bytes_in': int.tryParse(bytesIn) ?? 0,
         'bytes_out': int.tryParse(bytesOut) ?? 0,
         'proxy_errors': int.tryParse(proxyErrors) ?? 0,
+        'tracked_ips': trackedIps,
         'requests_delta': requestsDelta,
         'latency_delta': double.parse(latencyDelta.toStringAsFixed(2)),
       }),
@@ -353,12 +357,15 @@ class MetricsHandlers {
     // Get tenant count and per-tenant summary
     final tenantIds = await redisService.smembers('fh:tenants');
     final tenantMetrics = <Map<String, dynamic>>[];
+    int globalTrackedIps = 0;
 
     for (final tenantId in tenantIds) {
       // Get each tenant's quick summary
       final tenantRequests = await _getTenantTotalRequests(tenantId);
       final tenantGauges = await _aggregateInstanceGauges('fh:tenant:$tenantId:metrics:instance:*');
       final tenant5xx = await redisService.get('fh:tenant:$tenantId:metrics:status:5xx') ?? '0';
+      final tenantTrackedIps = await redisService.zcard('fh:tenant:$tenantId:metrics:ips:requests');
+      globalTrackedIps += tenantTrackedIps;
 
       tenantMetrics.add({
         'tenant_id': tenantId,
@@ -366,6 +373,7 @@ class MetricsHandlers {
         'errors': int.tryParse(tenant5xx) ?? 0,
         'connections': tenantGauges['connections'],
         'websockets': tenantGauges['websockets'],
+        'tracked_ips': tenantTrackedIps,
       });
     }
 
@@ -381,6 +389,7 @@ class MetricsHandlers {
         'error_rate': double.parse(errorRate.toStringAsFixed(2)),
         'active_connections': globalGauges['connections'],
         'active_websockets': globalGauges['websockets'],
+        'tracked_ips': globalTrackedIps,
         'status_codes': statusCodes,
         'bytes_in': int.tryParse(bytesIn) ?? 0,
         'bytes_out': int.tryParse(bytesOut) ?? 0,

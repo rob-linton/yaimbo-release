@@ -11,6 +11,7 @@ class GlobalMetricsSummary {
   final double errorRate;
   final int activeConnections;
   final int activeWebSockets;
+  final int trackedIps;
   final Map<String, int> statusCodes;
   final int bytesIn;
   final int bytesOut;
@@ -23,6 +24,7 @@ class GlobalMetricsSummary {
     this.errorRate = 0.0,
     this.activeConnections = 0,
     this.activeWebSockets = 0,
+    this.trackedIps = 0,
     this.statusCodes = const {},
     this.bytesIn = 0,
     this.bytesOut = 0,
@@ -51,6 +53,7 @@ class GlobalMetricsSummary {
       errorRate: _toDouble(json['error_rate']),
       activeConnections: _toInt(json['active_connections']),
       activeWebSockets: _toInt(json['active_websockets']),
+      trackedIps: _toInt(json['tracked_ips']),
       statusCodes: statusCodes,
       bytesIn: _toInt(json['bytes_in']),
       bytesOut: _toInt(json['bytes_out']),
@@ -97,6 +100,7 @@ class TenantMetricsSummary {
   final int errors;
   final int connections;
   final int websockets;
+  final int trackedIps;
 
   const TenantMetricsSummary({
     required this.tenantId,
@@ -104,6 +108,7 @@ class TenantMetricsSummary {
     this.errors = 0,
     this.connections = 0,
     this.websockets = 0,
+    this.trackedIps = 0,
   });
 
   factory TenantMetricsSummary.fromJson(Map<String, dynamic> json) {
@@ -113,6 +118,7 @@ class TenantMetricsSummary {
       errors: _toInt(json['errors']),
       connections: _toInt(json['connections']),
       websockets: _toInt(json['websockets']),
+      trackedIps: _toInt(json['tracked_ips']),
     );
   }
 

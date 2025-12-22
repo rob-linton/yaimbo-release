@@ -409,10 +409,10 @@ class _MetricsDashboardScreenState
                 const SizedBox(width: 16),
                 Expanded(
                   child: StatCard(
-                    title: 'Active Connections',
-                    value: '${summary?.activeConnections ?? 0}',
-                    subtitle: '${summary?.activeWebSockets ?? 0} WebSockets',
-                    icon: Icons.cable,
+                    title: 'Active IPs',
+                    value: '${summary?.trackedIps ?? 0}',
+                    subtitle: 'Tracked in last hour',
+                    icon: Icons.people,
                     color: AppTheme.info,
                     isLoading: isLoading,
                   ),
@@ -542,7 +542,7 @@ class _MetricsDashboardScreenState
                     DataColumn(label: Text('Requests'), numeric: true),
                     DataColumn(label: Text('Errors'), numeric: true),
                     DataColumn(label: Text('Error %'), numeric: true),
-                    DataColumn(label: Text('Conn'), numeric: true),
+                    DataColumn(label: Text('IPs'), numeric: true),
                     DataColumn(label: Text('WS'), numeric: true),
                   ],
                   rows: tenants.map((tenant) {
@@ -579,7 +579,7 @@ class _MetricsDashboardScreenState
                             ),
                           ),
                         ),
-                        DataCell(Text('${tenant.connections}')),
+                        DataCell(Text('${tenant.trackedIps}')),
                         DataCell(Text('${tenant.websockets}')),
                       ],
                     );
@@ -703,10 +703,10 @@ class _MetricsDashboardScreenState
                 const SizedBox(width: 16),
                 Expanded(
                   child: StatCard(
-                    title: 'Active Connections',
-                    value: '${summary?.activeConnections ?? 0}',
-                    subtitle: '${summary?.activeWebSockets ?? 0} WebSockets',
-                    icon: Icons.cable,
+                    title: 'Active IPs',
+                    value: '${summary?.trackedIps ?? 0}',
+                    subtitle: 'Tracked in last hour',
+                    icon: Icons.people,
                     color: AppTheme.info,
                     isLoading: isLoading,
                   ),
