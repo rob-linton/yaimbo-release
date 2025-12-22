@@ -3,6 +3,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 
 import '../../../providers/auth_provider.dart';
+import '../../../providers/tenant_provider.dart';
 import '../../theme/app_theme.dart';
 
 // ===== BLOCK RULE TYPES =====
@@ -153,18 +154,30 @@ class BlockRulesScreen extends ConsumerStatefulWidget {
 
 class _BlockRulesScreenState extends ConsumerState<BlockRulesScreen> {
   BlockRuleType? _filterType;
+  String? _selectedTenantId;
+
+  @override
+  void initState() {
+    super.initState();
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      final authState = ref.read(authProvider);
+      if (authState.isSuperAdmin) {
+        ref.read(tenantListProvider.notifier).loadTenants();
+      } else if (authState.tenantId != null) {
+        setState(() => _selectedTenantId = authState.tenantId);
+      }
+    });
+  }
 
   @override
   Widget build(BuildContext context) {
     final authState = ref.watch(authProvider);
     final isDark = Theme.of(context).brightness == Brightness.dark;
 
-    if (authState.tenantId == null) {
-      return const Center(child: Text('Not logged in as tenant'));
-    }
-
-    final tenantId = authState.tenantId!;
-    final blocksAsync = ref.watch(permanentBlocksProvider(tenantId));
+    // Watch blocks for selected tenant (if any)
+    final blocksAsync = _selectedTenantId != null
+        ? ref.watch(permanentBlocksProvider(_selectedTenantId!))
+        : null;
 
     return Padding(
       padding: const EdgeInsets.all(24),
@@ -196,133 +209,146 @@ class _BlockRulesScreenState extends ConsumerState<BlockRulesScreen> {
                   ],
                 ),
               ),
-              FilledButton.icon(
-                onPressed: () => _showAddBlockDialog(context, tenantId),
-                icon: const Icon(Icons.add),
-                label: const Text('Add Rule'),
-              ),
+              // Only show Add Rule button when tenant is selected
+              if (_selectedTenantId != null)
+                FilledButton.icon(
+                  onPressed: () => _showAddBlockDialog(context, _selectedTenantId!),
+                  icon: const Icon(Icons.add),
+                  label: const Text('Add Rule'),
+                ),
             ],
           ),
           const SizedBox(height: 16),
 
-          // Filter Chips
-          _buildFilterChips(isDark),
-          const SizedBox(height: 16),
+          // Tenant selector for super admin
+          if (authState.isSuperAdmin) ...[
+            _buildTenantSelector(isDark),
+            const SizedBox(height: 16),
+          ],
 
-          // Main Content Area
-          Expanded(
-            child: Row(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                // Permanent Blocks Section (Main)
-                Expanded(
-                  flex: 3,
-                  child: Card(
-                    child: Padding(
-                      padding: const EdgeInsets.all(20),
-                      child: Column(
-                        crossAxisAlignment: CrossAxisAlignment.start,
-                        children: [
-                          Row(
-                            children: [
-                              Container(
-                                padding: const EdgeInsets.all(8),
-                                decoration: BoxDecoration(
-                                  color: AppTheme.error.withAlpha(25),
-                                  borderRadius: BorderRadius.circular(8),
+          // Main content - only show when tenant is selected
+          if (_selectedTenantId == null)
+            Expanded(child: _buildSelectTenantMessage(isDark))
+          else ...[
+            // Filter Chips
+            _buildFilterChips(isDark),
+            const SizedBox(height: 16),
+
+            // Main Content Area
+            Expanded(
+              child: Row(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  // Permanent Blocks Section (Main)
+                  Expanded(
+                    flex: 3,
+                    child: Card(
+                      child: Padding(
+                        padding: const EdgeInsets.all(20),
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            Row(
+                              children: [
+                                Container(
+                                  padding: const EdgeInsets.all(8),
+                                  decoration: BoxDecoration(
+                                    color: AppTheme.error.withAlpha(25),
+                                    borderRadius: BorderRadius.circular(8),
+                                  ),
+                                  child: const Icon(Icons.block, color: AppTheme.error, size: 20),
                                 ),
-                                child: const Icon(Icons.block, color: AppTheme.error, size: 20),
+                                const SizedBox(width: 12),
+                                Text(
+                                  'Active Block Rules',
+                                  style: Theme.of(context).textTheme.titleMedium?.copyWith(
+                                        fontWeight: FontWeight.bold,
+                                      ),
+                                ),
+                                const SizedBox(width: 8),
+                                blocksAsync!.when(
+                                  data: (blocks) {
+                                    final filteredCount = _filterBlocks(blocks).length;
+                                    return Container(
+                                      padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 2),
+                                      decoration: BoxDecoration(
+                                        color: isDark ? Colors.white12 : Colors.black12,
+                                        borderRadius: BorderRadius.circular(12),
+                                      ),
+                                      child: Text(
+                                        '$filteredCount',
+                                        style: const TextStyle(fontSize: 12, fontWeight: FontWeight.bold),
+                                      ),
+                                    );
+                                  },
+                                  loading: () => const SizedBox.shrink(),
+                                  error: (_, __) => const SizedBox.shrink(),
+                                ),
+                                const Spacer(),
+                                if (_filterType != null)
+                                  TextButton.icon(
+                                    onPressed: () => setState(() => _filterType = null),
+                                    icon: const Icon(Icons.clear, size: 16),
+                                    label: const Text('Clear filter'),
+                                  ),
+                              ],
+                            ),
+                            const SizedBox(height: 8),
+                            Text(
+                              'These rules are permanent and will not auto-expire. '
+                              'They remain active until manually removed.',
+                              style: TextStyle(
+                                fontSize: 13,
+                                color: isDark ? AppTheme.darkTextSecondary : AppTheme.lightTextSecondary,
                               ),
-                              const SizedBox(width: 12),
-                              Text(
-                                'Active Block Rules',
-                                style: Theme.of(context).textTheme.titleMedium?.copyWith(
-                                      fontWeight: FontWeight.bold,
-                                    ),
-                              ),
-                              const SizedBox(width: 8),
-                              blocksAsync.when(
+                            ),
+                            const SizedBox(height: 16),
+                            // Table Header
+                            _buildTableHeader(isDark),
+                            const SizedBox(height: 8),
+                            const Divider(height: 1),
+                            Expanded(
+                              child: blocksAsync.when(
                                 data: (blocks) {
-                                  final filteredCount = _filterBlocks(blocks).length;
-                                  return Container(
-                                    padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 2),
-                                    decoration: BoxDecoration(
-                                      color: isDark ? Colors.white12 : Colors.black12,
-                                      borderRadius: BorderRadius.circular(12),
-                                    ),
-                                    child: Text(
-                                      '$filteredCount',
-                                      style: const TextStyle(fontSize: 12, fontWeight: FontWeight.bold),
-                                    ),
-                                  );
+                                  final filteredBlocks = _filterBlocks(blocks);
+                                  return filteredBlocks.isEmpty
+                                      ? _buildEmptyState(isDark)
+                                      : _buildBlocksList(filteredBlocks, _selectedTenantId!, isDark);
                                 },
-                                loading: () => const SizedBox.shrink(),
-                                error: (_, __) => const SizedBox.shrink(),
-                              ),
-                              const Spacer(),
-                              if (_filterType != null)
-                                TextButton.icon(
-                                  onPressed: () => setState(() => _filterType = null),
-                                  icon: const Icon(Icons.clear, size: 16),
-                                  label: const Text('Clear filter'),
-                                ),
-                            ],
-                          ),
-                          const SizedBox(height: 8),
-                          Text(
-                            'These rules are permanent and will not auto-expire. '
-                            'They remain active until manually removed.',
-                            style: TextStyle(
-                              fontSize: 13,
-                              color: isDark ? AppTheme.darkTextSecondary : AppTheme.lightTextSecondary,
-                            ),
-                          ),
-                          const SizedBox(height: 16),
-                          // Table Header
-                          _buildTableHeader(isDark),
-                          const SizedBox(height: 8),
-                          const Divider(height: 1),
-                          Expanded(
-                            child: blocksAsync.when(
-                              data: (blocks) {
-                                final filteredBlocks = _filterBlocks(blocks);
-                                return filteredBlocks.isEmpty
-                                    ? _buildEmptyState(isDark)
-                                    : _buildBlocksList(filteredBlocks, tenantId, isDark);
-                              },
-                              loading: () => const Center(child: CircularProgressIndicator()),
-                              error: (error, _) => Center(
-                                child: Column(
-                                  mainAxisSize: MainAxisSize.min,
-                                  children: [
-                                    Icon(Icons.error_outline, color: AppTheme.error, size: 48),
-                                    const SizedBox(height: 16),
-                                    Text('Failed to load blocks: $error'),
-                                    const SizedBox(height: 16),
-                                    FilledButton(
-                                      onPressed: () => ref.invalidate(permanentBlocksProvider(tenantId)),
-                                      child: const Text('Retry'),
-                                    ),
-                                  ],
+                                loading: () => const Center(child: CircularProgressIndicator()),
+                                error: (error, _) => Center(
+                                  child: Column(
+                                    mainAxisSize: MainAxisSize.min,
+                                    children: [
+                                      Icon(Icons.error_outline, color: AppTheme.error, size: 48),
+                                      const SizedBox(height: 16),
+                                      Text('Failed to load blocks: $error'),
+                                      const SizedBox(height: 16),
+                                      FilledButton(
+                                        onPressed: () => ref.invalidate(permanentBlocksProvider(_selectedTenantId!)),
+                                        child: const Text('Retry'),
+                                      ),
+                                    ],
+                                  ),
                                 ),
                               ),
                             ),
-                          ),
-                        ],
+                          ],
+                        ),
                       ),
                     ),
                   ),
-                ),
-                const SizedBox(width: 16),
+                  const SizedBox(width: 16),
 
-                // Session Blocks Sidebar
-                SizedBox(
-                  width: 280,
-                  child: _buildSessionBlocksCard(isDark),
-                ),
-              ],
+                  // Session Blocks Sidebar
+                  SizedBox(
+                    width: 280,
+                    child: _buildSessionBlocksCard(isDark),
+                  ),
+                ],
+              ),
             ),
-          ),
+          ],
         ],
       ),
     );
@@ -358,6 +384,64 @@ class _BlockRulesScreenState extends ConsumerState<BlockRulesScreen> {
               ),
             );
           }),
+        ],
+      ),
+    );
+  }
+
+  Widget _buildTenantSelector(bool isDark) {
+    final tenantsState = ref.watch(tenantListProvider);
+
+    return Card(
+      child: Padding(
+        padding: const EdgeInsets.all(16),
+        child: Row(
+          children: [
+            const Icon(Icons.business),
+            const SizedBox(width: 12),
+            const Text('Select Tenant:'),
+            const SizedBox(width: 16),
+            Expanded(
+              child: DropdownButtonHideUnderline(
+                child: DropdownButton<String>(
+                  value: _selectedTenantId,
+                  hint: const Text('Choose a tenant...'),
+                  isExpanded: true,
+                  items: tenantsState.tenantIds.map((tenantId) {
+                    return DropdownMenuItem(
+                      value: tenantId,
+                      child: Text(tenantId),
+                    );
+                  }).toList(),
+                  onChanged: (value) {
+                    setState(() => _selectedTenantId = value);
+                  },
+                ),
+              ),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+
+  Widget _buildSelectTenantMessage(bool isDark) {
+    return Center(
+      child: Column(
+        mainAxisAlignment: MainAxisAlignment.center,
+        children: [
+          Icon(
+            Icons.block_outlined,
+            size: 64,
+            color: isDark ? AppTheme.darkTextSecondary : AppTheme.lightTextSecondary,
+          ),
+          const SizedBox(height: 16),
+          Text(
+            'Select a tenant to view block rules',
+            style: TextStyle(
+              color: isDark ? AppTheme.darkTextSecondary : AppTheme.lightTextSecondary,
+            ),
+          ),
         ],
       ),
     );
