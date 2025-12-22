@@ -3,11 +3,15 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 
 import '../../../providers/auth_provider.dart';
+import '../../../providers/global_metrics_provider.dart';
 import '../../../providers/metrics_provider.dart';
 import '../../../providers/tenant_provider.dart';
 import '../../theme/app_theme.dart';
 import '../../widgets/stat_card.dart';
 import '../../widgets/donut_chart.dart';
+
+/// Special value for "All Tenants (Global)" selection
+const String _globalSelection = '__global__';
 
 class MetricsDashboardScreen extends ConsumerStatefulWidget {
   const MetricsDashboardScreen({super.key});
@@ -19,27 +23,59 @@ class MetricsDashboardScreen extends ConsumerStatefulWidget {
 
 class _MetricsDashboardScreenState
     extends ConsumerState<MetricsDashboardScreen> {
+  /// Selected tenant ID for metrics display
+  /// _globalSelection means global metrics (for super admin)
+  /// null means not yet initialized
   String? _selectedTenantId;
+
+  bool _initialized = false;
 
   @override
   void initState() {
     super.initState();
     WidgetsBinding.instance.addPostFrameCallback((_) {
-      final authState = ref.read(authProvider);
-      if (authState.isSuperAdmin) {
-        ref.read(tenantListProvider.notifier).loadTenants();
-      } else if (authState.tenantId != null) {
-        setState(() => _selectedTenantId = authState.tenantId);
-        _loadMetrics();
-      }
+      _initialize();
     });
   }
 
-  void _loadMetrics() {
-    if (_selectedTenantId != null) {
+  void _initialize() {
+    if (_initialized) return;
+    _initialized = true;
+
+    final authState = ref.read(authProvider);
+    if (authState.isSuperAdmin) {
+      // Super admin: default to global metrics
+      setState(() => _selectedTenantId = _globalSelection);
+      ref.read(tenantListProvider.notifier).loadTenants();
+      _loadGlobalMetrics();
+    } else if (authState.tenantId != null) {
+      // Tenant user: use their tenant
+      setState(() => _selectedTenantId = authState.tenantId);
+      _loadTenantMetrics();
+    }
+  }
+
+  bool get _isGlobalSelected => _selectedTenantId == _globalSelection;
+
+  void _loadGlobalMetrics() {
+    final notifier = ref.read(globalMetricsProvider.notifier);
+    notifier.loadMetrics();
+    notifier.startAutoRefresh();
+  }
+
+  void _loadTenantMetrics() {
+    if (_selectedTenantId != null && !_isGlobalSelected) {
       final notifier = ref.read(metricsProvider(_selectedTenantId!).notifier);
       notifier.loadAllMetrics();
       notifier.startAutoRefresh();
+    }
+  }
+
+  void _loadMetrics() {
+    if (_isGlobalSelected) {
+      _loadGlobalMetrics();
+    } else {
+      _loadTenantMetrics();
     }
   }
 
@@ -79,30 +115,34 @@ class _MetricsDashboardScreenState
                 ),
               ),
               if (_selectedTenantId != null) ...[
-                _buildPeriodSelector(isDark),
-                const SizedBox(width: 12),
-                FilledButton.icon(
-                  onPressed: () {
-                    context.push('/metrics/wall/$_selectedTenantId');
-                  },
-                  icon: const Icon(Icons.monitor, size: 18),
-                  label: const Text('Wall Monitor'),
-                  style: FilledButton.styleFrom(
-                    backgroundColor: isDark ? Colors.blue[700] : Colors.blue,
+                if (!_isGlobalSelected) ...[
+                  _buildPeriodSelector(isDark),
+                  const SizedBox(width: 12),
+                  FilledButton.icon(
+                    onPressed: () {
+                      context.push('/metrics/wall/$_selectedTenantId');
+                    },
+                    icon: const Icon(Icons.monitor, size: 18),
+                    label: const Text('Wall Monitor'),
+                    style: FilledButton.styleFrom(
+                      backgroundColor: isDark ? Colors.blue[700] : Colors.blue,
+                    ),
                   ),
-                ),
-                const SizedBox(width: 12),
+                  const SizedBox(width: 12),
+                ],
                 IconButton(
                   icon: const Icon(Icons.refresh),
                   onPressed: _loadMetrics,
                   tooltip: 'Refresh',
                 ),
-                const SizedBox(width: 4),
-                IconButton(
-                  icon: Icon(Icons.delete_outline, color: AppTheme.error),
-                  onPressed: () => _showResetMetricsDialog(context, isDark),
-                  tooltip: 'Reset Metrics',
-                ),
+                if (!_isGlobalSelected) ...[
+                  const SizedBox(width: 4),
+                  IconButton(
+                    icon: Icon(Icons.delete_outline, color: AppTheme.error),
+                    onPressed: () => _showResetMetricsDialog(context, isDark),
+                    tooltip: 'Reset Metrics',
+                  ),
+                ],
               ],
             ],
           ),
@@ -118,7 +158,9 @@ class _MetricsDashboardScreenState
           Expanded(
             child: _selectedTenantId == null
                 ? _buildSelectTenantPrompt(isDark)
-                : _buildDashboard(_selectedTenantId!, isDark),
+                : _isGlobalSelected
+                    ? _buildGlobalDashboard(isDark)
+                    : _buildDashboard(_selectedTenantId!, isDark),
           ),
         ],
       ),
@@ -134,12 +176,14 @@ class _MetricsDashboardScreenState
         child: Row(
           children: [
             Icon(
-              Icons.business,
-              color: isDark ? AppTheme.darkTextSecondary : AppTheme.lightTextSecondary,
+              _isGlobalSelected ? Icons.public : Icons.business,
+              color: _isGlobalSelected
+                  ? AppTheme.primary
+                  : (isDark ? AppTheme.darkTextSecondary : AppTheme.lightTextSecondary),
             ),
             const SizedBox(width: 12),
             Text(
-              'Tenant:',
+              'View:',
               style: TextStyle(
                 color: isDark ? AppTheme.darkTextSecondary : AppTheme.lightTextSecondary,
               ),
@@ -160,12 +204,32 @@ class _MetricsDashboardScreenState
                           vertical: 12,
                         ),
                       ),
-                      items: tenantListState.tenantIds.map((id) {
-                        return DropdownMenuItem(
-                          value: id,
-                          child: Text(id),
-                        );
-                      }).toList(),
+                      items: [
+                        // Global option at the top
+                        const DropdownMenuItem(
+                          value: _globalSelection,
+                          child: Row(
+                            children: [
+                              Icon(Icons.public, size: 18, color: Colors.blue),
+                              SizedBox(width: 8),
+                              Text('All Tenants (Global)'),
+                            ],
+                          ),
+                        ),
+                        // Individual tenants
+                        ...tenantListState.tenantIds.map((id) {
+                          return DropdownMenuItem(
+                            value: id,
+                            child: Row(
+                              children: [
+                                const Icon(Icons.apartment, size: 18, color: Colors.grey),
+                                const SizedBox(width: 8),
+                                Text(id),
+                              ],
+                            ),
+                          );
+                        }),
+                      ],
                       onChanged: (value) {
                         if (value != null) {
                           setState(() => _selectedTenantId = value);
@@ -252,6 +316,278 @@ class _MetricsDashboardScreenState
                 ),
           ),
         ],
+      ),
+    );
+  }
+
+  Widget _buildGlobalDashboard(bool isDark) {
+    final metricsState = ref.watch(globalMetricsProvider);
+    final summary = metricsState.summary;
+    final isLoading = metricsState.isLoading;
+
+    return SingleChildScrollView(
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          // Last updated indicator
+          if (metricsState.lastUpdated != null)
+            Padding(
+              padding: const EdgeInsets.only(bottom: 16),
+              child: Row(
+                children: [
+                  Container(
+                    width: 8,
+                    height: 8,
+                    decoration: BoxDecoration(
+                      color: AppTheme.success,
+                      shape: BoxShape.circle,
+                    ),
+                  ),
+                  const SizedBox(width: 8),
+                  Text(
+                    'Last updated: ${_formatTime(metricsState.lastUpdated!)}',
+                    style: TextStyle(
+                      fontSize: 12,
+                      color: isDark
+                          ? AppTheme.darkTextSecondary
+                          : AppTheme.lightTextSecondary,
+                    ),
+                  ),
+                ],
+              ),
+            ),
+
+          // Error message
+          if (metricsState.error != null)
+            Container(
+              margin: const EdgeInsets.only(bottom: 16),
+              padding: const EdgeInsets.all(16),
+              decoration: BoxDecoration(
+                color: AppTheme.error.withAlpha(25),
+                borderRadius: BorderRadius.circular(8),
+                border: Border.all(color: AppTheme.error.withAlpha(50)),
+              ),
+              child: Row(
+                children: [
+                  Icon(Icons.error_outline, color: AppTheme.error),
+                  const SizedBox(width: 12),
+                  Expanded(child: Text(metricsState.error!)),
+                  TextButton(
+                    onPressed: _loadGlobalMetrics,
+                    child: const Text('Retry'),
+                  ),
+                ],
+              ),
+            ),
+
+          // Stat cards row 1 - Main metrics
+          IntrinsicHeight(
+            child: Row(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                Expanded(
+                  child: StatCard(
+                    title: 'Total Requests',
+                    value: formatNumber(summary?.totalRequests ?? 0),
+                    subtitle: 'Across all tenants',
+                    icon: Icons.swap_horiz,
+                    color: AppTheme.primary,
+                    isLoading: isLoading,
+                  ),
+                ),
+                const SizedBox(width: 16),
+                Expanded(
+                  child: StatCard(
+                    title: 'Error Rate',
+                    value: '${(summary?.errorRate ?? 0).toStringAsFixed(2)}%',
+                    subtitle: '${summary?.totalErrors ?? 0} total errors',
+                    icon: Icons.error_outline,
+                    color: AppTheme.error,
+                    isLoading: isLoading,
+                  ),
+                ),
+                const SizedBox(width: 16),
+                Expanded(
+                  child: StatCard(
+                    title: 'Active Connections',
+                    value: '${summary?.activeConnections ?? 0}',
+                    subtitle: '${summary?.activeWebSockets ?? 0} WebSockets',
+                    icon: Icons.cable,
+                    color: AppTheme.info,
+                    isLoading: isLoading,
+                  ),
+                ),
+                const SizedBox(width: 16),
+                Expanded(
+                  child: StatCard(
+                    title: 'Active Tenants',
+                    value: '${summary?.tenantCount ?? 0}',
+                    subtitle: 'Registered tenants',
+                    icon: Icons.business,
+                    color: AppTheme.warning,
+                    isLoading: isLoading,
+                  ),
+                ),
+              ],
+            ),
+          ),
+          const SizedBox(height: 16),
+
+          // Stat cards row 2 - Bytes
+          IntrinsicHeight(
+            child: Row(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                Expanded(
+                  child: StatCard(
+                    title: 'Total Bytes In',
+                    value: formatBytes(summary?.bytesIn ?? 0),
+                    subtitle: 'Global ingress',
+                    icon: Icons.download,
+                    color: const Color(0xFF10B981),
+                    isLoading: isLoading,
+                  ),
+                ),
+                const SizedBox(width: 16),
+                Expanded(
+                  child: StatCard(
+                    title: 'Total Bytes Out',
+                    value: formatBytes(summary?.bytesOut ?? 0),
+                    subtitle: 'Global egress',
+                    icon: Icons.upload,
+                    color: const Color(0xFF8B5CF6),
+                    isLoading: isLoading,
+                  ),
+                ),
+                const SizedBox(width: 16),
+                const Expanded(child: SizedBox()),
+                const SizedBox(width: 16),
+                const Expanded(child: SizedBox()),
+              ],
+            ),
+          ),
+          const SizedBox(height: 24),
+
+          // Charts row - Status code distribution + Tenant comparison
+          IntrinsicHeight(
+            child: Row(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                Expanded(
+                  child: StatusCodeChart(
+                    status2xx: summary?.status2xx ?? 0,
+                    status3xx: summary?.status3xx ?? 0,
+                    status4xx: summary?.status4xx ?? 0,
+                    status5xx: summary?.status5xx ?? 0,
+                    isLoading: isLoading,
+                  ),
+                ),
+                const SizedBox(width: 16),
+                Expanded(
+                  flex: 2,
+                  child: _buildTenantComparisonTable(
+                    summary?.tenants ?? [],
+                    isDark,
+                    isLoading,
+                  ),
+                ),
+              ],
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+
+  Widget _buildTenantComparisonTable(
+    List<TenantMetricsSummary> tenants,
+    bool isDark,
+    bool isLoading,
+  ) {
+    return Card(
+      child: Padding(
+        padding: const EdgeInsets.all(20),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Text(
+              'Tenant Comparison',
+              style: Theme.of(context).textTheme.titleMedium?.copyWith(
+                    fontWeight: FontWeight.bold,
+                  ),
+            ),
+            const SizedBox(height: 16),
+            if (isLoading)
+              const Center(child: CircularProgressIndicator())
+            else if (tenants.isEmpty)
+              Text(
+                'No tenants found',
+                style: TextStyle(
+                  color: isDark
+                      ? AppTheme.darkTextSecondary
+                      : AppTheme.lightTextSecondary,
+                  fontStyle: FontStyle.italic,
+                ),
+              )
+            else
+              SingleChildScrollView(
+                scrollDirection: Axis.horizontal,
+                child: DataTable(
+                  headingTextStyle: TextStyle(
+                    fontWeight: FontWeight.bold,
+                    color: isDark ? Colors.white : Colors.black87,
+                  ),
+                  columns: const [
+                    DataColumn(label: Text('Tenant')),
+                    DataColumn(label: Text('Requests'), numeric: true),
+                    DataColumn(label: Text('Errors'), numeric: true),
+                    DataColumn(label: Text('Error %'), numeric: true),
+                    DataColumn(label: Text('Conn'), numeric: true),
+                    DataColumn(label: Text('WS'), numeric: true),
+                  ],
+                  rows: tenants.map((tenant) {
+                    return DataRow(
+                      cells: [
+                        DataCell(
+                          Text(
+                            tenant.tenantId,
+                            style: const TextStyle(
+                              fontFamily: 'monospace',
+                              fontWeight: FontWeight.w500,
+                            ),
+                          ),
+                        ),
+                        DataCell(
+                          Text(
+                            formatNumber(tenant.requests),
+                            style: TextStyle(color: AppTheme.primary),
+                          ),
+                        ),
+                        DataCell(
+                          Text(
+                            '${tenant.errors}',
+                            style: TextStyle(
+                              color: tenant.errors > 0 ? AppTheme.error : null,
+                            ),
+                          ),
+                        ),
+                        DataCell(
+                          Text(
+                            '${tenant.errorRate.toStringAsFixed(1)}%',
+                            style: TextStyle(
+                              color: tenant.errorRate > 5 ? AppTheme.error : null,
+                            ),
+                          ),
+                        ),
+                        DataCell(Text('${tenant.connections}')),
+                        DataCell(Text('${tenant.websockets}')),
+                      ],
+                    );
+                  }).toList(),
+                ),
+              ),
+          ],
+        ),
       ),
     );
   }

@@ -30,7 +30,6 @@ const sidebarItems = [
   SidebarItem(title: 'Connections', icon: Icons.people, route: '/connections'),
   SidebarItem(title: 'Audit Log', icon: Icons.history, route: '/audit'),
   SidebarItem(title: 'Settings', icon: Icons.settings, route: '/settings', tenantAdminOnly: true),
-  SidebarItem(title: 'Global Metrics', icon: Icons.insights, route: '/admin/global-metrics', superAdminOnly: true),
   SidebarItem(title: 'Raw Keys', icon: Icons.key, route: '/admin/raw', superAdminOnly: true),
 ];
 
