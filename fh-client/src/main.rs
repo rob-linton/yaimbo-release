@@ -1,3 +1,4 @@
+mod blockrules;
 mod config;
 mod health;
 mod loadbalancer;
@@ -236,13 +237,19 @@ async fn handle_request(
 
     debug!("{} {} {} {}", remote_addr, method, host, path);
 
-    // Check if IP is blocked BEFORE route lookup
+    // Check if request is blocked BEFORE route lookup
+    // This checks: IP (exact + CIDR), User-Agent patterns, and Header rules
     if let Some(tenant_id) = shared_routes.lookup_tenant(&host) {
-        if shared_routes.is_ip_blocked(&tenant_id, &client_ip) {
-            warn!("Blocked request from {} for tenant {}", client_ip, tenant_id);
+        if let Some(block_reason) = shared_routes.check_all_blocks(
+            &tenant_id,
+            &client_ip,
+            &user_agent,
+            &headers_for_profile,
+        ) {
+            warn!("Blocked request from {} for tenant {}: {}", client_ip, tenant_id, block_reason);
             return Ok(proxy::error_response(
                 StatusCode::FORBIDDEN,
-                "Access denied - IP blocked",
+                "Access denied",
             ));
         }
     }

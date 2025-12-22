@@ -11,6 +11,7 @@ use std::sync::Arc;
 use std::time::{Duration, Instant};
 use tracing::{error, info, warn};
 
+use crate::blockrules::BlockRuleSet;
 use crate::config::{Config, LoadBalancerConfig, UpstreamConfig};
 use crate::loadbalancer::LoadBalancer;
 use crate::state::SharedState;
@@ -100,7 +101,6 @@ impl Default for DomainRegistry {
 }
 
 /// Cached tenant configuration (lazy-loaded)
-#[derive(Debug)]
 pub struct CachedTenant {
     /// Routes for this tenant
     pub routes: Vec<Route>,
@@ -112,8 +112,12 @@ pub struct CachedTenant {
     /// When this tenant was loaded (reserved for cache expiry logic)
     #[allow(dead_code)]
     pub loaded_at: Instant,
-    /// Blocked IP addresses for this tenant
+    /// Session-based blocked IP addresses (auto-expire with connection profile)
     pub blocklist: Arc<DashSet<String>>,
+    /// Permanently blocked IP addresses (do not auto-expire)
+    pub permanent_blocks: Arc<DashSet<String>>,
+    /// Compiled block rules (CIDR, UA patterns, header rules)
+    pub block_rules: Arc<RwLock<BlockRuleSet>>,
 }
 
 impl CachedTenant {
@@ -545,7 +549,7 @@ impl DynamicRoutes {
         // Sort by priority (highest first)
         routes.sort_by(|a, b| b.priority.cmp(&a.priority));
 
-        // Load blocklist for this tenant
+        // Load session blocklist for this tenant
         let blocklist_key = format!("fh:tenant:{}:blocklist", tenant_id);
         let blocked_ips: Vec<String> = client
             .smembers(&blocklist_key)
@@ -559,9 +563,46 @@ impl DynamicRoutes {
 
         if !blocked_ips.is_empty() {
             info!(
-                "Loaded {} blocked IPs for tenant {}",
+                "Loaded {} session-blocked IPs for tenant {}",
                 blocked_ips.len(),
                 tenant_id
+            );
+        }
+
+        // Load permanent blocks for this tenant
+        let permanent_key = format!("fh:tenant:{}:blocks:permanent", tenant_id);
+        let permanent_ips: Vec<String> = client
+            .smembers(&permanent_key)
+            .await
+            .unwrap_or_default();
+
+        let permanent_blocks = Arc::new(DashSet::new());
+        let mut block_rules = BlockRuleSet::new();
+
+        // Load metadata for each permanent block to determine rule type
+        for pattern in &permanent_ips {
+            let meta_key = format!("fh:tenant:{}:blocks:permanent:meta:{}", tenant_id, pattern);
+            let meta: HashMap<String, String> = client
+                .hgetall(&meta_key)
+                .await
+                .unwrap_or_default();
+
+            let reason = meta.get("reason").map(|s| s.as_str()).unwrap_or("Blocked");
+
+            // Add to block rules set (handles type parsing from reason)
+            block_rules.add_rule(pattern, reason);
+
+            // Also add to permanent_blocks set for quick IP lookup
+            permanent_blocks.insert(pattern.clone());
+        }
+
+        if !permanent_ips.is_empty() {
+            let stats = block_rules.stats();
+            info!(
+                "Loaded {} permanent block rules for tenant {}: {:?}",
+                permanent_ips.len(),
+                tenant_id,
+                stats
             );
         }
 
@@ -573,6 +614,8 @@ impl DynamicRoutes {
             enabled: true,
             loaded_at: Instant::now(),
             blocklist,
+            permanent_blocks,
+            block_rules: Arc::new(RwLock::new(block_rules)),
         }))
     }
 
@@ -681,14 +724,72 @@ impl DynamicRoutes {
     }
 
     /// Check if an IP is blocked for a tenant (fast path - memory only)
-    pub fn is_ip_blocked(&self, tenant_id: &str, ip: &str) -> bool {
+    /// Checks session blocklist, permanent blocks, and CIDR ranges
+    /// Returns Some(reason) if blocked, None if allowed
+    pub fn is_ip_blocked(&self, tenant_id: &str, ip: &str) -> Option<String> {
         // Check memory cache (O(1) DashSet lookup)
         if let Some(tenant) = self.tenant_cache.get(tenant_id) {
-            return tenant.blocklist.contains(ip);
+            // Check session blocklist first (most likely to have recent blocks)
+            if tenant.blocklist.contains(ip) {
+                return Some("Session block".to_string());
+            }
+
+            // Check compiled block rules (includes exact IPs and CIDR ranges)
+            let rules = tenant.block_rules.read();
+            if let Some(reason) = rules.check_ip(ip) {
+                return Some(reason);
+            }
         }
 
         // If tenant not loaded, no blocklist to check
-        false
+        None
+    }
+
+    /// Check if User-Agent is blocked for a tenant
+    /// Returns Some(reason) if blocked, None if allowed
+    pub fn is_ua_blocked(&self, tenant_id: &str, user_agent: &str) -> Option<String> {
+        if let Some(tenant) = self.tenant_cache.get(tenant_id) {
+            let rules = tenant.block_rules.read();
+            return rules.check_user_agent(user_agent);
+        }
+        None
+    }
+
+    /// Check if request headers match any header block rules
+    /// Returns Some(reason) if blocked, None if allowed
+    pub fn are_headers_blocked(&self, tenant_id: &str, headers: &[(String, String)]) -> Option<String> {
+        if let Some(tenant) = self.tenant_cache.get(tenant_id) {
+            let rules = tenant.block_rules.read();
+            return rules.check_headers(headers);
+        }
+        None
+    }
+
+    /// Comprehensive block check: IP, User-Agent, and headers
+    /// Returns Some(reason) if blocked, None if allowed
+    pub fn check_all_blocks(
+        &self,
+        tenant_id: &str,
+        ip: &str,
+        user_agent: &str,
+        headers: &[(String, String)],
+    ) -> Option<String> {
+        // 1. Check IP blocks (session + permanent + CIDR)
+        if let Some(reason) = self.is_ip_blocked(tenant_id, ip) {
+            return Some(reason);
+        }
+
+        // 2. Check User-Agent patterns
+        if let Some(reason) = self.is_ua_blocked(tenant_id, user_agent) {
+            return Some(reason);
+        }
+
+        // 3. Check header rules
+        if let Some(reason) = self.are_headers_blocked(tenant_id, headers) {
+            return Some(reason);
+        }
+
+        None
     }
 
     /// Add an IP to the in-memory blocklist for a tenant
@@ -704,6 +805,66 @@ impl DynamicRoutes {
         if let Some(tenant) = self.tenant_cache.get(tenant_id) {
             tenant.blocklist.remove(ip);
             info!("Removed {} from blocklist for tenant {}", ip, tenant_id);
+        }
+    }
+
+    /// Add a block rule for a tenant (permanent blocks with advanced matching)
+    /// The reason field determines the rule type: "[CIDR]", "[User-Agent]", "[Header]", etc.
+    pub fn add_to_permanent_blocks(&self, tenant_id: &str, pattern: &str, reason: Option<&str>) {
+        if let Some(tenant) = self.tenant_cache.get(tenant_id) {
+            let reason_str = reason.unwrap_or("Blocked");
+
+            // Add to permanent blocks set for IP-based rules
+            if !reason_str.starts_with("[User-Agent]") && !reason_str.starts_with("[Header]") {
+                tenant.permanent_blocks.insert(pattern.to_string());
+            }
+
+            // Add to compiled rules
+            let mut rules = tenant.block_rules.write();
+            rules.add_rule(pattern, reason_str);
+
+            info!(
+                "Added block rule for tenant {}: pattern={}, reason={}",
+                tenant_id, pattern, reason_str
+            );
+        }
+    }
+
+    /// Remove a block rule from a tenant
+    /// For advanced rules (CIDR, UA patterns, headers), this requires cache invalidation
+    pub fn remove_from_permanent_blocks(&self, tenant_id: &str, pattern: &str, reason: Option<&str>) {
+        if let Some(tenant) = self.tenant_cache.get(tenant_id) {
+            let reason_str = reason.unwrap_or("");
+
+            // Remove from permanent blocks set
+            tenant.permanent_blocks.remove(pattern);
+
+            // For exact IP blocks, also remove from the compiled rules
+            let mut rules = tenant.block_rules.write();
+            rules.exact_ips.remove(pattern);
+
+            // For complex rules (CIDR, patterns), we need to invalidate and reload
+            // This is because we store them in Vecs and can't efficiently remove
+            if reason_str.starts_with("[CIDR]") ||
+               reason_str.starts_with("[User-Agent]") ||
+               reason_str.starts_with("[Header]") ||
+               reason_str.starts_with("[Country]") ||
+               reason_str.starts_with("[ASN]") {
+                // Drop the write lock before invalidating
+                drop(rules);
+                // Invalidate cache - will reload all rules on next request
+                self.invalidate_tenant(tenant_id);
+                info!(
+                    "Removed complex block rule for tenant {}, cache invalidated: pattern={}",
+                    tenant_id, pattern
+                );
+                return;
+            }
+
+            info!(
+                "Removed {} from permanent blocks for tenant {}",
+                pattern, tenant_id
+            );
         }
     }
 
@@ -764,6 +925,7 @@ impl DynamicRoutes {
             tenant_id: Option<String>,
             domain: Option<String>,
             ip: Option<String>,
+            reason: Option<String>,
         }
 
         match serde_json::from_str::<UpdateMessage>(payload) {
@@ -821,7 +983,7 @@ impl DynamicRoutes {
                         self.clear_tenant_cache();
                     }
 
-                    // IP blocklist updates (immediate, in-memory only)
+                    // IP blocklist updates (session blocks - immediate, in-memory only)
                     "ip_blocked" => {
                         if let (Some(tenant_id), Some(ip)) = (&msg.tenant_id, &msg.ip) {
                             self.add_to_blocklist(tenant_id, ip);
@@ -830,6 +992,27 @@ impl DynamicRoutes {
                     "ip_unblocked" => {
                         if let (Some(tenant_id), Some(ip)) = (&msg.tenant_id, &msg.ip) {
                             self.remove_from_blocklist(tenant_id, ip);
+                        }
+                    }
+
+                    // Permanent block updates (immediate, in-memory only)
+                    // Reason field determines rule type: "[CIDR]", "[User-Agent]", "[Header]", etc.
+                    "permanent_block_added" => {
+                        if let (Some(tenant_id), Some(pattern)) = (&msg.tenant_id, &msg.ip) {
+                            self.add_to_permanent_blocks(
+                                tenant_id,
+                                pattern,
+                                msg.reason.as_deref(),
+                            );
+                        }
+                    }
+                    "permanent_block_removed" => {
+                        if let (Some(tenant_id), Some(pattern)) = (&msg.tenant_id, &msg.ip) {
+                            self.remove_from_permanent_blocks(
+                                tenant_id,
+                                pattern,
+                                msg.reason.as_deref(),
+                            );
                         }
                     }
 

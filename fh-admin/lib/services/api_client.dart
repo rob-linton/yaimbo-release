@@ -273,6 +273,24 @@ class ApiClient {
     return delete('/api/tenants/$tenantId/connections/$encodedIp/block');
   }
 
+  // Permanent IP Blocking
+  Future<Map<String, dynamic>> getPermanentBlocks(String tenantId) async {
+    return get('/api/tenants/$tenantId/blocks/permanent');
+  }
+
+  Future<Map<String, dynamic>> addPermanentBlock(String tenantId, String ip, {String? reason}) async {
+    return post('/api/tenants/$tenantId/blocks/permanent', {
+      'ip': ip,
+      if (reason != null) 'reason': reason,
+    });
+  }
+
+  Future<Map<String, dynamic>> removePermanentBlock(String tenantId, String ip) async {
+    // URL-encode IP to handle IPv6 addresses with colons
+    final encodedIp = Uri.encodeComponent(ip);
+    return delete('/api/tenants/$tenantId/blocks/permanent/$encodedIp');
+  }
+
   Future<Map<String, dynamic>> deleteMetrics(String tenantId) async {
     return delete('/api/tenants/$tenantId/metrics');
   }

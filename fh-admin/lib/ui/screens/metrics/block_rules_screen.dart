@@ -1,0 +1,1707 @@
+import 'package:flutter/material.dart';
+import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:go_router/go_router.dart';
+
+import '../../../providers/auth_provider.dart';
+import '../../theme/app_theme.dart';
+
+// ===== BLOCK RULE TYPES =====
+
+/// Types of block rules available
+enum BlockRuleType {
+  ip('IP Address', 'IP', Icons.pin_drop, Colors.red),
+  cidr('CIDR Range', 'CIDR', Icons.lan, Colors.orange),
+  country('Country', 'Country', Icons.public, Colors.blue),
+  asn('ASN', 'ASN', Icons.cloud, Colors.purple),
+  uaPattern('User-Agent Pattern', 'User-Agent', Icons.smart_toy, Colors.amber),
+  header('Header Pattern', 'Header', Icons.code, Colors.cyan);
+
+  final String label;
+  final String prefix; // Used in reason field for fh-client to detect rule type
+  final IconData icon;
+  final Color color;
+  const BlockRuleType(this.label, this.prefix, this.icon, this.color);
+}
+
+/// Common countries for blocking (ISO 3166-1 alpha-2)
+const commonCountries = [
+  ('CN', 'China'),
+  ('RU', 'Russia'),
+  ('KP', 'North Korea'),
+  ('IR', 'Iran'),
+  ('VN', 'Vietnam'),
+  ('IN', 'India'),
+  ('BR', 'Brazil'),
+  ('ID', 'Indonesia'),
+  ('PK', 'Pakistan'),
+  ('NG', 'Nigeria'),
+  ('BD', 'Bangladesh'),
+  ('UA', 'Ukraine'),
+  ('TH', 'Thailand'),
+  ('PH', 'Philippines'),
+  ('EG', 'Egypt'),
+  ('TR', 'Turkey'),
+  ('DE', 'Germany'),
+  ('FR', 'France'),
+  ('GB', 'United Kingdom'),
+  ('US', 'United States'),
+  ('CA', 'Canada'),
+  ('AU', 'Australia'),
+  ('JP', 'Japan'),
+  ('KR', 'South Korea'),
+  ('SG', 'Singapore'),
+  ('NL', 'Netherlands'),
+];
+
+/// Common ASNs for blocking (cloud providers, hosting companies)
+const commonAsns = [
+  ('AS14061', 'DigitalOcean', 'Cloud hosting'),
+  ('AS16509', 'Amazon AWS', 'Cloud computing'),
+  ('AS15169', 'Google Cloud', 'Cloud computing'),
+  ('AS8075', 'Microsoft Azure', 'Cloud computing'),
+  ('AS13335', 'Cloudflare', 'CDN/Proxy'),
+  ('AS20473', 'Vultr (Constant)', 'Cloud hosting'),
+  ('AS63949', 'Linode (Akamai)', 'Cloud hosting'),
+  ('AS14618', 'Amazon.com', 'E-commerce'),
+  ('AS36351', 'IBM Cloud (SoftLayer)', 'Cloud computing'),
+  ('AS45102', 'Alibaba Cloud', 'Cloud computing'),
+  ('AS4134', 'China Telecom', 'ISP'),
+  ('AS4837', 'China Unicom', 'ISP'),
+  ('AS9009', 'M247 Ltd', 'Hosting/VPN'),
+  ('AS60068', 'Datacamp Limited', 'Datacenter'),
+  ('AS51167', 'Contabo', 'Hosting'),
+  ('AS24940', 'Hetzner', 'Hosting'),
+  ('AS16276', 'OVH', 'Hosting'),
+  ('AS12876', 'Scaleway', 'Cloud hosting'),
+];
+
+/// Header conditions for header-based blocking
+enum HeaderCondition {
+  missing('Missing (header must not exist)'),
+  present('Present (header must exist)'),
+  equals('Equals (exact value match)'),
+  contains('Contains (value contains text)'),
+  regex('Regex (value matches pattern)');
+
+  final String description;
+  const HeaderCondition(this.description);
+}
+
+/// Model for a permanent block entry
+class PermanentBlock {
+  final String ip;
+  final String reason;
+  final int blockedAt;
+  final String blockedBy;
+  final int requestsBlocked;
+
+  PermanentBlock({
+    required this.ip,
+    required this.reason,
+    required this.blockedAt,
+    required this.blockedBy,
+    required this.requestsBlocked,
+  });
+
+  factory PermanentBlock.fromJson(Map<String, dynamic> json) {
+    return PermanentBlock(
+      ip: json['ip'] as String? ?? '',
+      reason: json['reason'] as String? ?? 'Unknown',
+      blockedAt: json['blocked_at'] as int? ?? 0,
+      blockedBy: json['blocked_by'] as String? ?? 'unknown',
+      requestsBlocked: json['requests_blocked'] as int? ?? 0,
+    );
+  }
+
+  /// Detect rule type from reason prefix
+  /// Reason format: "[Type] description" or plain text for IP blocks
+  BlockRuleType get ruleType {
+    if (reason.startsWith('[CIDR]')) return BlockRuleType.cidr;
+    if (reason.startsWith('[Country]')) return BlockRuleType.country;
+    if (reason.startsWith('[ASN]')) return BlockRuleType.asn;
+    if (reason.startsWith('[User-Agent]')) return BlockRuleType.uaPattern;
+    if (reason.startsWith('[Header]')) return BlockRuleType.header;
+    return BlockRuleType.ip;
+  }
+
+  /// Get the reason text without the type prefix
+  String get reasonText {
+    // Strip the type prefix if present
+    final prefixEnd = reason.indexOf('] ');
+    if (prefixEnd > 0 && reason.startsWith('[')) {
+      return reason.substring(prefixEnd + 2);
+    }
+    return reason;
+  }
+}
+
+/// Provider for permanent blocks
+final permanentBlocksProvider = FutureProvider.autoDispose
+    .family<List<PermanentBlock>, String>((ref, tenantId) async {
+  final apiClient = ref.watch(apiClientProvider);
+  final response = await apiClient.getPermanentBlocks(tenantId);
+  final blocks = response['blocks'] as List<dynamic>? ?? [];
+  return blocks.map((b) => PermanentBlock.fromJson(b as Map<String, dynamic>)).toList();
+});
+
+class BlockRulesScreen extends ConsumerStatefulWidget {
+  const BlockRulesScreen({super.key});
+
+  @override
+  ConsumerState<BlockRulesScreen> createState() => _BlockRulesScreenState();
+}
+
+class _BlockRulesScreenState extends ConsumerState<BlockRulesScreen> {
+  BlockRuleType? _filterType;
+
+  @override
+  Widget build(BuildContext context) {
+    final authState = ref.watch(authProvider);
+    final isDark = Theme.of(context).brightness == Brightness.dark;
+
+    if (authState.tenantId == null) {
+      return const Center(child: Text('Not logged in as tenant'));
+    }
+
+    final tenantId = authState.tenantId!;
+    final blocksAsync = ref.watch(permanentBlocksProvider(tenantId));
+
+    return Padding(
+      padding: const EdgeInsets.all(24),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          // Header
+          Row(
+            children: [
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text(
+                      'Block Rules',
+                      style: Theme.of(context).textTheme.headlineMedium?.copyWith(
+                            fontWeight: FontWeight.bold,
+                          ),
+                    ),
+                    const SizedBox(height: 4),
+                    Text(
+                      'Manage blocking rules and permanently blocked addresses',
+                      style: Theme.of(context).textTheme.bodyMedium?.copyWith(
+                            color: isDark
+                                ? AppTheme.darkTextSecondary
+                                : AppTheme.lightTextSecondary,
+                          ),
+                    ),
+                  ],
+                ),
+              ),
+              FilledButton.icon(
+                onPressed: () => _showAddBlockDialog(context, tenantId),
+                icon: const Icon(Icons.add),
+                label: const Text('Add Rule'),
+              ),
+            ],
+          ),
+          const SizedBox(height: 16),
+
+          // Filter Chips
+          _buildFilterChips(isDark),
+          const SizedBox(height: 16),
+
+          // Main Content Area
+          Expanded(
+            child: Row(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                // Permanent Blocks Section (Main)
+                Expanded(
+                  flex: 3,
+                  child: Card(
+                    child: Padding(
+                      padding: const EdgeInsets.all(20),
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          Row(
+                            children: [
+                              Container(
+                                padding: const EdgeInsets.all(8),
+                                decoration: BoxDecoration(
+                                  color: AppTheme.error.withAlpha(25),
+                                  borderRadius: BorderRadius.circular(8),
+                                ),
+                                child: const Icon(Icons.block, color: AppTheme.error, size: 20),
+                              ),
+                              const SizedBox(width: 12),
+                              Text(
+                                'Active Block Rules',
+                                style: Theme.of(context).textTheme.titleMedium?.copyWith(
+                                      fontWeight: FontWeight.bold,
+                                    ),
+                              ),
+                              const SizedBox(width: 8),
+                              blocksAsync.when(
+                                data: (blocks) {
+                                  final filteredCount = _filterBlocks(blocks).length;
+                                  return Container(
+                                    padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 2),
+                                    decoration: BoxDecoration(
+                                      color: isDark ? Colors.white12 : Colors.black12,
+                                      borderRadius: BorderRadius.circular(12),
+                                    ),
+                                    child: Text(
+                                      '$filteredCount',
+                                      style: const TextStyle(fontSize: 12, fontWeight: FontWeight.bold),
+                                    ),
+                                  );
+                                },
+                                loading: () => const SizedBox.shrink(),
+                                error: (_, __) => const SizedBox.shrink(),
+                              ),
+                              const Spacer(),
+                              if (_filterType != null)
+                                TextButton.icon(
+                                  onPressed: () => setState(() => _filterType = null),
+                                  icon: const Icon(Icons.clear, size: 16),
+                                  label: const Text('Clear filter'),
+                                ),
+                            ],
+                          ),
+                          const SizedBox(height: 8),
+                          Text(
+                            'These rules are permanent and will not auto-expire. '
+                            'They remain active until manually removed.',
+                            style: TextStyle(
+                              fontSize: 13,
+                              color: isDark ? AppTheme.darkTextSecondary : AppTheme.lightTextSecondary,
+                            ),
+                          ),
+                          const SizedBox(height: 16),
+                          // Table Header
+                          _buildTableHeader(isDark),
+                          const SizedBox(height: 8),
+                          const Divider(height: 1),
+                          Expanded(
+                            child: blocksAsync.when(
+                              data: (blocks) {
+                                final filteredBlocks = _filterBlocks(blocks);
+                                return filteredBlocks.isEmpty
+                                    ? _buildEmptyState(isDark)
+                                    : _buildBlocksList(filteredBlocks, tenantId, isDark);
+                              },
+                              loading: () => const Center(child: CircularProgressIndicator()),
+                              error: (error, _) => Center(
+                                child: Column(
+                                  mainAxisSize: MainAxisSize.min,
+                                  children: [
+                                    Icon(Icons.error_outline, color: AppTheme.error, size: 48),
+                                    const SizedBox(height: 16),
+                                    Text('Failed to load blocks: $error'),
+                                    const SizedBox(height: 16),
+                                    FilledButton(
+                                      onPressed: () => ref.invalidate(permanentBlocksProvider(tenantId)),
+                                      child: const Text('Retry'),
+                                    ),
+                                  ],
+                                ),
+                              ),
+                            ),
+                          ),
+                        ],
+                      ),
+                    ),
+                  ),
+                ),
+                const SizedBox(width: 16),
+
+                // Session Blocks Sidebar
+                SizedBox(
+                  width: 280,
+                  child: _buildSessionBlocksCard(isDark),
+                ),
+              ],
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+
+  Widget _buildFilterChips(bool isDark) {
+    return SingleChildScrollView(
+      scrollDirection: Axis.horizontal,
+      child: Row(
+        children: [
+          // All filter
+          Padding(
+            padding: const EdgeInsets.only(right: 8),
+            child: FilterChip(
+              label: const Text('All'),
+              selected: _filterType == null,
+              onSelected: (_) => setState(() => _filterType = null),
+              selectedColor: AppTheme.primary.withAlpha(40),
+              checkmarkColor: AppTheme.primary,
+            ),
+          ),
+          // Type-specific filters
+          ...BlockRuleType.values.map((type) {
+            return Padding(
+              padding: const EdgeInsets.only(right: 8),
+              child: FilterChip(
+                avatar: Icon(type.icon, size: 16, color: _filterType == type ? type.color : null),
+                label: Text(type.label),
+                selected: _filterType == type,
+                onSelected: (_) => setState(() => _filterType = type),
+                selectedColor: type.color.withAlpha(40),
+                checkmarkColor: type.color,
+              ),
+            );
+          }),
+        ],
+      ),
+    );
+  }
+
+  Widget _buildTableHeader(bool isDark) {
+    return Padding(
+      padding: const EdgeInsets.symmetric(vertical: 8),
+      child: Row(
+        children: [
+          SizedBox(
+            width: 40,
+            child: Text(
+              'Type',
+              style: TextStyle(
+                fontWeight: FontWeight.w600,
+                fontSize: 12,
+                color: isDark ? Colors.white54 : Colors.black54,
+              ),
+            ),
+          ),
+          const SizedBox(width: 12),
+          Expanded(
+            flex: 2,
+            child: Text(
+              'Pattern',
+              style: TextStyle(
+                fontWeight: FontWeight.w600,
+                fontSize: 12,
+                color: isDark ? Colors.white54 : Colors.black54,
+              ),
+            ),
+          ),
+          Expanded(
+            flex: 3,
+            child: Text(
+              'Reason',
+              style: TextStyle(
+                fontWeight: FontWeight.w600,
+                fontSize: 12,
+                color: isDark ? Colors.white54 : Colors.black54,
+              ),
+            ),
+          ),
+          SizedBox(
+            width: 80,
+            child: Text(
+              'Created',
+              style: TextStyle(
+                fontWeight: FontWeight.w600,
+                fontSize: 12,
+                color: isDark ? Colors.white54 : Colors.black54,
+              ),
+            ),
+          ),
+          SizedBox(
+            width: 70,
+            child: Text(
+              'Hits',
+              style: TextStyle(
+                fontWeight: FontWeight.w600,
+                fontSize: 12,
+                color: isDark ? Colors.white54 : Colors.black54,
+              ),
+            ),
+          ),
+          const SizedBox(width: 48), // Actions column
+        ],
+      ),
+    );
+  }
+
+  Widget _buildSessionBlocksCard(bool isDark) {
+    return Card(
+      child: Padding(
+        padding: const EdgeInsets.all(16),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Row(
+              children: [
+                Container(
+                  padding: const EdgeInsets.all(6),
+                  decoration: BoxDecoration(
+                    color: Colors.orange.withAlpha(25),
+                    borderRadius: BorderRadius.circular(6),
+                  ),
+                  child: const Icon(Icons.timer, color: Colors.orange, size: 16),
+                ),
+                const SizedBox(width: 8),
+                Expanded(
+                  child: Text(
+                    'Session Blocks',
+                    style: Theme.of(context).textTheme.titleSmall?.copyWith(
+                          fontWeight: FontWeight.bold,
+                        ),
+                  ),
+                ),
+              ],
+            ),
+            const SizedBox(height: 12),
+            Text(
+              'Session blocks are temporary and auto-expire when the IP becomes inactive for 1 hour.',
+              style: TextStyle(
+                fontSize: 12,
+                color: isDark ? Colors.white54 : Colors.black54,
+              ),
+            ),
+            const SizedBox(height: 16),
+            Container(
+              padding: const EdgeInsets.all(12),
+              decoration: BoxDecoration(
+                color: isDark ? Colors.white.withAlpha(5) : Colors.black.withAlpha(5),
+                borderRadius: BorderRadius.circular(8),
+                border: Border.all(
+                  color: isDark ? Colors.white12 : Colors.black12,
+                ),
+              ),
+              child: Column(
+                children: [
+                  Row(
+                    children: [
+                      Icon(Icons.info_outline, size: 16, color: isDark ? Colors.white38 : Colors.black38),
+                      const SizedBox(width: 8),
+                      Expanded(
+                        child: Text(
+                          'View and manage session blocks from the Connections screen.',
+                          style: TextStyle(
+                            fontSize: 12,
+                            color: isDark ? Colors.white54 : Colors.black54,
+                          ),
+                        ),
+                      ),
+                    ],
+                  ),
+                  const SizedBox(height: 12),
+                  SizedBox(
+                    width: double.infinity,
+                    child: OutlinedButton.icon(
+                      onPressed: () => context.go('/connections'),
+                      icon: const Icon(Icons.arrow_forward, size: 16),
+                      label: const Text('View Connections'),
+                    ),
+                  ),
+                ],
+              ),
+            ),
+            const SizedBox(height: 16),
+            const Divider(),
+            const SizedBox(height: 16),
+            // Quick stats
+            Text(
+              'Quick Tips',
+              style: TextStyle(
+                fontWeight: FontWeight.w600,
+                fontSize: 12,
+                color: isDark ? Colors.white70 : Colors.black87,
+              ),
+            ),
+            const SizedBox(height: 8),
+            _buildTip(Icons.timer_off, 'Session blocks expire after 1h of inactivity', isDark),
+            const SizedBox(height: 6),
+            _buildTip(Icons.lock, 'Permanent blocks never expire', isDark),
+            const SizedBox(height: 6),
+            _buildTip(Icons.public, 'Country/ASN rules need GeoIP enabled', isDark),
+            const SizedBox(height: 6),
+            _buildTip(Icons.smart_toy, 'UA patterns use wildcard matching', isDark),
+          ],
+        ),
+      ),
+    );
+  }
+
+  Widget _buildTip(IconData icon, String text, bool isDark) {
+    return Row(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        Icon(icon, size: 14, color: isDark ? Colors.white38 : Colors.black38),
+        const SizedBox(width: 8),
+        Expanded(
+          child: Text(
+            text,
+            style: TextStyle(
+              fontSize: 11,
+              color: isDark ? Colors.white54 : Colors.black54,
+            ),
+          ),
+        ),
+      ],
+    );
+  }
+
+  List<PermanentBlock> _filterBlocks(List<PermanentBlock> blocks) {
+    if (_filterType == null) return blocks;
+
+    // Use the computed ruleType property on the model
+    return blocks.where((block) => block.ruleType == _filterType).toList();
+  }
+
+  Widget _buildEmptyState(bool isDark) {
+    final isFiltered = _filterType != null;
+    return Center(
+      child: Column(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          Icon(
+            isFiltered ? Icons.filter_alt_off : Icons.verified_user_outlined,
+            size: 64,
+            color: isDark ? Colors.white24 : Colors.black26,
+          ),
+          const SizedBox(height: 16),
+          Text(
+            isFiltered ? 'No ${_filterType!.label} rules' : 'No block rules',
+            style: TextStyle(
+              fontSize: 18,
+              fontWeight: FontWeight.w500,
+              color: isDark ? Colors.white54 : Colors.black54,
+            ),
+          ),
+          const SizedBox(height: 8),
+          Text(
+            isFiltered
+                ? 'No rules of this type have been created yet'
+                : 'Add block rules to protect your application',
+            style: TextStyle(
+              fontSize: 14,
+              color: isDark ? Colors.white38 : Colors.black38,
+            ),
+          ),
+          if (isFiltered) ...[
+            const SizedBox(height: 16),
+            TextButton.icon(
+              onPressed: () => setState(() => _filterType = null),
+              icon: const Icon(Icons.clear),
+              label: const Text('Clear filter'),
+            ),
+          ],
+        ],
+      ),
+    );
+  }
+
+  Widget _buildBlocksList(List<PermanentBlock> blocks, String tenantId, bool isDark) {
+    return ListView.separated(
+      itemCount: blocks.length,
+      separatorBuilder: (_, __) => const Divider(height: 1),
+      itemBuilder: (context, index) {
+        final block = blocks[index];
+        return _buildBlockRow(block, tenantId, isDark);
+      },
+    );
+  }
+
+  Widget _buildBlockRow(PermanentBlock block, String tenantId, bool isDark) {
+    final blockedDate = DateTime.fromMillisecondsSinceEpoch(block.blockedAt * 1000);
+    final timeAgo = _formatTimeAgo(blockedDate);
+    final ruleType = block.ruleType;
+    final displayReason = block.reasonText;
+
+    return Padding(
+      padding: const EdgeInsets.symmetric(vertical: 10),
+      child: Row(
+        children: [
+          // Type Icon
+          SizedBox(
+            width: 40,
+            child: Tooltip(
+              message: ruleType.label,
+              child: Container(
+                width: 32,
+                height: 32,
+                decoration: BoxDecoration(
+                  color: ruleType.color.withAlpha(isDark ? 40 : 25),
+                  borderRadius: BorderRadius.circular(6),
+                ),
+                child: Icon(
+                  ruleType.icon,
+                  size: 16,
+                  color: ruleType.color,
+                ),
+              ),
+            ),
+          ),
+          const SizedBox(width: 12),
+
+          // Pattern (IP/CIDR/Country code/etc)
+          Expanded(
+            flex: 2,
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text(
+                  block.ip,
+                  style: TextStyle(
+                    fontWeight: FontWeight.w600,
+                    fontFamily: 'monospace',
+                    fontSize: 13,
+                    color: ruleType.color,
+                  ),
+                ),
+                const SizedBox(height: 2),
+                Text(
+                  'by ${block.blockedBy}',
+                  style: TextStyle(
+                    fontSize: 11,
+                    color: isDark ? AppTheme.darkTextSecondary : AppTheme.lightTextSecondary,
+                  ),
+                ),
+              ],
+            ),
+          ),
+
+          // Reason
+          Expanded(
+            flex: 3,
+            child: Text(
+              displayReason,
+              style: TextStyle(
+                fontSize: 13,
+                color: isDark ? Colors.white70 : Colors.black87,
+              ),
+              maxLines: 2,
+              overflow: TextOverflow.ellipsis,
+            ),
+          ),
+
+          // Time ago
+          SizedBox(
+            width: 80,
+            child: Text(
+              timeAgo,
+              style: TextStyle(
+                fontSize: 12,
+                color: isDark ? AppTheme.darkTextSecondary : AppTheme.lightTextSecondary,
+              ),
+            ),
+          ),
+
+          // Requests blocked (Hits)
+          SizedBox(
+            width: 70,
+            child: Row(
+              children: [
+                Icon(
+                  Icons.shield,
+                  size: 14,
+                  color: block.requestsBlocked > 0 ? AppTheme.success : Colors.grey,
+                ),
+                const SizedBox(width: 4),
+                Text(
+                  _formatHits(block.requestsBlocked),
+                  style: TextStyle(
+                    fontSize: 12,
+                    fontWeight: FontWeight.w500,
+                    color: block.requestsBlocked > 0
+                        ? (isDark ? Colors.white70 : Colors.black87)
+                        : Colors.grey,
+                  ),
+                ),
+              ],
+            ),
+          ),
+
+          // Actions
+          IconButton(
+            icon: const Icon(Icons.delete_outline, size: 20),
+            color: AppTheme.error,
+            tooltip: 'Remove block',
+            onPressed: () => _confirmRemoveBlock(context, tenantId, block),
+          ),
+        ],
+      ),
+    );
+  }
+
+  String _formatHits(int hits) {
+    if (hits >= 1000000) {
+      return '${(hits / 1000000).toStringAsFixed(1)}M';
+    } else if (hits >= 1000) {
+      return '${(hits / 1000).toStringAsFixed(1)}K';
+    }
+    return '$hits';
+  }
+
+  String _formatTimeAgo(DateTime time) {
+    final now = DateTime.now();
+    final diff = now.difference(time);
+
+    if (diff.inDays > 30) {
+      return '${diff.inDays ~/ 30}mo ago';
+    } else if (diff.inDays > 0) {
+      return '${diff.inDays}d ago';
+    } else if (diff.inHours > 0) {
+      return '${diff.inHours}h ago';
+    } else if (diff.inMinutes > 0) {
+      return '${diff.inMinutes}m ago';
+    } else {
+      return 'just now';
+    }
+  }
+
+  Future<void> _showAddBlockDialog(BuildContext context, String tenantId) async {
+    final result = await showDialog<Map<String, dynamic>?>(
+      context: context,
+      builder: (context) => _AddBlockRuleDialog(tenantId: tenantId),
+    );
+
+    if (result != null) {
+      try {
+        final apiClient = ref.read(apiClientProvider);
+        final ruleType = result['type'] as BlockRuleType;
+        final pattern = result['pattern'] as String;
+        final reason = result['reason'] as String?;
+
+        // All rule types are stored as permanent blocks with type prefix in reason
+        // fh-client parses the prefix to determine matching logic
+        if (ruleType == BlockRuleType.ip) {
+          // Plain IP blocks don't need prefix
+          await apiClient.addPermanentBlock(tenantId, pattern, reason: reason);
+        } else {
+          // Other types use prefix format: "[Type] reason text"
+          // This is parsed by fh-client's blockrules module
+          final fullReason = '[${ruleType.prefix}] ${reason ?? "Blocked by rule"}';
+          await apiClient.addPermanentBlock(tenantId, pattern, reason: fullReason);
+        }
+
+        // Refresh the list
+        ref.invalidate(permanentBlocksProvider(tenantId));
+
+        if (mounted) {
+          ScaffoldMessenger.of(context).showSnackBar(
+            SnackBar(
+              content: Text('Added ${ruleType.label} block: $pattern'),
+              backgroundColor: AppTheme.success,
+            ),
+          );
+        }
+      } catch (e) {
+        if (mounted) {
+          ScaffoldMessenger.of(context).showSnackBar(
+            SnackBar(
+              content: Text('Failed to add block: $e'),
+              backgroundColor: AppTheme.error,
+            ),
+          );
+        }
+      }
+    }
+  }
+
+  Future<void> _confirmRemoveBlock(
+    BuildContext context,
+    String tenantId,
+    PermanentBlock block,
+  ) async {
+    final confirmed = await showDialog<bool>(
+      context: context,
+      builder: (context) => AlertDialog(
+        title: const Text('Remove Block'),
+        content: Text(
+          'Are you sure you want to unblock ${block.ip}?\n\n'
+          'This IP was blocked for: ${block.reason}',
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(context, false),
+            child: const Text('Cancel'),
+          ),
+          FilledButton(
+            style: FilledButton.styleFrom(backgroundColor: AppTheme.success),
+            onPressed: () => Navigator.pop(context, true),
+            child: const Text('Unblock'),
+          ),
+        ],
+      ),
+    );
+
+    if (confirmed == true) {
+      try {
+        final apiClient = ref.read(apiClientProvider);
+        await apiClient.removePermanentBlock(tenantId, block.ip);
+
+        // Refresh the list
+        ref.invalidate(permanentBlocksProvider(tenantId));
+
+        if (mounted) {
+          ScaffoldMessenger.of(context).showSnackBar(
+            SnackBar(
+              content: Text('Unblocked ${block.ip}'),
+              backgroundColor: AppTheme.success,
+            ),
+          );
+        }
+      } catch (e) {
+        if (mounted) {
+          ScaffoldMessenger.of(context).showSnackBar(
+            SnackBar(
+              content: Text('Failed to unblock: $e'),
+              backgroundColor: AppTheme.error,
+            ),
+          );
+        }
+      }
+    }
+  }
+}
+
+// ===== ADD BLOCK RULE DIALOG =====
+
+class _AddBlockRuleDialog extends StatefulWidget {
+  final String tenantId;
+
+  const _AddBlockRuleDialog({required this.tenantId});
+
+  @override
+  State<_AddBlockRuleDialog> createState() => _AddBlockRuleDialogState();
+}
+
+class _AddBlockRuleDialogState extends State<_AddBlockRuleDialog> {
+  BlockRuleType _selectedType = BlockRuleType.ip;
+  final _formKey = GlobalKey<FormState>();
+
+  // Common fields
+  final _reasonController = TextEditingController();
+
+  // IP/CIDR fields
+  final _ipController = TextEditingController();
+
+  // Country field
+  String? _selectedCountry;
+  final _countrySearchController = TextEditingController();
+
+  // ASN field
+  String? _selectedAsn;
+  final _asnSearchController = TextEditingController();
+
+  // User-Agent pattern field
+  final _uaPatternController = TextEditingController();
+
+  // Header pattern fields
+  final _headerNameController = TextEditingController();
+  final _headerValueController = TextEditingController();
+  HeaderCondition _headerCondition = HeaderCondition.missing;
+
+  @override
+  void dispose() {
+    _reasonController.dispose();
+    _ipController.dispose();
+    _countrySearchController.dispose();
+    _asnSearchController.dispose();
+    _uaPatternController.dispose();
+    _headerNameController.dispose();
+    _headerValueController.dispose();
+    super.dispose();
+  }
+
+  String? _getPattern() {
+    switch (_selectedType) {
+      case BlockRuleType.ip:
+      case BlockRuleType.cidr:
+        return _ipController.text.trim();
+      case BlockRuleType.country:
+        return _selectedCountry;
+      case BlockRuleType.asn:
+        return _selectedAsn;
+      case BlockRuleType.uaPattern:
+        return _uaPatternController.text.trim();
+      case BlockRuleType.header:
+        final name = _headerNameController.text.trim();
+        final value = _headerValueController.text.trim();
+        if (name.isEmpty) return null;
+        switch (_headerCondition) {
+          case HeaderCondition.missing:
+            return '!$name';
+          case HeaderCondition.present:
+            return '$name:*';
+          case HeaderCondition.equals:
+            return '$name:=$value';
+          case HeaderCondition.contains:
+            return '$name:~$value';
+          case HeaderCondition.regex:
+            return '$name:/$value/';
+        }
+    }
+  }
+
+  bool _isValid() {
+    final pattern = _getPattern();
+    return pattern != null && pattern.isNotEmpty;
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final isDark = Theme.of(context).brightness == Brightness.dark;
+
+    return Dialog(
+      child: Container(
+        width: 600,
+        constraints: const BoxConstraints(maxHeight: 700),
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            // Header
+            Container(
+              padding: const EdgeInsets.all(20),
+              decoration: BoxDecoration(
+                color: _selectedType.color.withAlpha(isDark ? 40 : 25),
+                borderRadius: const BorderRadius.only(
+                  topLeft: Radius.circular(12),
+                  topRight: Radius.circular(12),
+                ),
+              ),
+              child: Row(
+                children: [
+                  Icon(_selectedType.icon, color: _selectedType.color, size: 28),
+                  const SizedBox(width: 12),
+                  Text(
+                    'Add Block Rule',
+                    style: Theme.of(context).textTheme.titleLarge?.copyWith(
+                          fontWeight: FontWeight.bold,
+                        ),
+                  ),
+                  const Spacer(),
+                  IconButton(
+                    icon: const Icon(Icons.close),
+                    onPressed: () => Navigator.pop(context),
+                  ),
+                ],
+              ),
+            ),
+
+            // Content
+            Flexible(
+              child: SingleChildScrollView(
+                padding: const EdgeInsets.all(20),
+                child: Form(
+                  key: _formKey,
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      // Rule Type Selection
+                      Text(
+                        'Rule Type',
+                        style: TextStyle(
+                          fontWeight: FontWeight.w600,
+                          color: isDark ? Colors.white : Colors.black87,
+                        ),
+                      ),
+                      const SizedBox(height: 12),
+                      _buildRuleTypeSelector(isDark),
+                      const SizedBox(height: 24),
+
+                      // Warning for non-IP types (not yet implemented in backend)
+                      if (_selectedType != BlockRuleType.ip) ...[
+                        Container(
+                          padding: const EdgeInsets.all(12),
+                          margin: const EdgeInsets.only(bottom: 16),
+                          decoration: BoxDecoration(
+                            color: Colors.orange.withAlpha(isDark ? 40 : 25),
+                            borderRadius: BorderRadius.circular(8),
+                            border: Border.all(color: Colors.orange.withAlpha(100)),
+                          ),
+                          child: Row(
+                            crossAxisAlignment: CrossAxisAlignment.start,
+                            children: [
+                              const Icon(Icons.warning_amber, color: Colors.orange, size: 20),
+                              const SizedBox(width: 8),
+                              Expanded(
+                                child: Column(
+                                  crossAxisAlignment: CrossAxisAlignment.start,
+                                  children: [
+                                    Text(
+                                      'Coming Soon',
+                                      style: TextStyle(
+                                        fontWeight: FontWeight.bold,
+                                        color: Colors.orange[800],
+                                      ),
+                                    ),
+                                    const SizedBox(height: 4),
+                                    Text(
+                                      _getNotImplementedMessage(),
+                                      style: TextStyle(
+                                        fontSize: 12,
+                                        color: isDark ? Colors.white70 : Colors.black87,
+                                      ),
+                                    ),
+                                  ],
+                                ),
+                              ),
+                            ],
+                          ),
+                        ),
+                      ],
+
+                      // Dynamic form based on type
+                      _buildTypeSpecificForm(isDark),
+                      const SizedBox(height: 24),
+
+                      // Reason field (common to all types)
+                      Text(
+                        'Reason (shown to blocked users)',
+                        style: TextStyle(
+                          fontWeight: FontWeight.w600,
+                          color: isDark ? Colors.white : Colors.black87,
+                        ),
+                      ),
+                      const SizedBox(height: 8),
+                      TextField(
+                        controller: _reasonController,
+                        decoration: InputDecoration(
+                          hintText: _getDefaultReason(),
+                          border: const OutlineInputBorder(),
+                        ),
+                        maxLines: 2,
+                      ),
+                    ],
+                  ),
+                ),
+              ),
+            ),
+
+            // Actions
+            Container(
+              padding: const EdgeInsets.all(20),
+              decoration: BoxDecoration(
+                border: Border(
+                  top: BorderSide(
+                    color: isDark ? Colors.white12 : Colors.black12,
+                  ),
+                ),
+              ),
+              child: Row(
+                mainAxisAlignment: MainAxisAlignment.end,
+                children: [
+                  TextButton(
+                    onPressed: () => Navigator.pop(context),
+                    child: const Text('Cancel'),
+                  ),
+                  const SizedBox(width: 12),
+                  FilledButton.icon(
+                    icon: const Icon(Icons.block),
+                    label: const Text('Create Rule'),
+                    style: FilledButton.styleFrom(
+                      backgroundColor: _selectedType.color,
+                    ),
+                    onPressed: _isValid()
+                        ? () {
+                            Navigator.pop(context, {
+                              'type': _selectedType,
+                              'pattern': _getPattern(),
+                              'reason': _reasonController.text.trim().isEmpty
+                                  ? null
+                                  : _reasonController.text.trim(),
+                            });
+                          }
+                        : null,
+                  ),
+                ],
+              ),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+
+  String _getNotImplementedMessage() {
+    switch (_selectedType) {
+      case BlockRuleType.ip:
+        return ''; // IP is implemented
+      case BlockRuleType.cidr:
+        return 'CIDR range blocking requires pattern matching in the proxy. '
+            'This rule will be saved but won\'t block traffic until the feature is enabled.';
+      case BlockRuleType.country:
+        return 'Country blocking requires GeoIP database integration in the proxy. '
+            'This rule will be saved but won\'t block traffic until GeoIP is enabled.';
+      case BlockRuleType.asn:
+        return 'ASN blocking requires GeoIP ASN database integration in the proxy. '
+            'This rule will be saved but won\'t block traffic until GeoIP is enabled.';
+      case BlockRuleType.uaPattern:
+        return 'User-Agent pattern blocking requires pattern matching in the proxy. '
+            'This rule will be saved but won\'t block traffic until the feature is enabled.';
+      case BlockRuleType.header:
+        return 'Header-based blocking requires header inspection in the proxy. '
+            'This rule will be saved but won\'t block traffic until the feature is enabled.';
+    }
+  }
+
+  String _getDefaultReason() {
+    switch (_selectedType) {
+      case BlockRuleType.ip:
+        return 'IP address blocked';
+      case BlockRuleType.cidr:
+        return 'IP range blocked';
+      case BlockRuleType.country:
+        return 'Access not permitted from your region';
+      case BlockRuleType.asn:
+        return 'Traffic from this network is not allowed';
+      case BlockRuleType.uaPattern:
+        return 'Bot traffic not allowed';
+      case BlockRuleType.header:
+        return 'Request blocked by header policy';
+    }
+  }
+
+  Widget _buildRuleTypeSelector(bool isDark) {
+    return Wrap(
+      spacing: 8,
+      runSpacing: 8,
+      children: BlockRuleType.values.map((type) {
+        final isSelected = _selectedType == type;
+        return InkWell(
+          onTap: () => setState(() => _selectedType = type),
+          borderRadius: BorderRadius.circular(8),
+          child: Container(
+            padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
+            decoration: BoxDecoration(
+              color: isSelected
+                  ? type.color.withAlpha(isDark ? 60 : 40)
+                  : (isDark ? Colors.white10 : Colors.grey[100]),
+              borderRadius: BorderRadius.circular(8),
+              border: Border.all(
+                color: isSelected ? type.color : Colors.transparent,
+                width: 2,
+              ),
+            ),
+            child: Row(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                Icon(
+                  type.icon,
+                  size: 18,
+                  color: isSelected
+                      ? type.color
+                      : (isDark ? Colors.white54 : Colors.black54),
+                ),
+                const SizedBox(width: 8),
+                Text(
+                  type.label,
+                  style: TextStyle(
+                    fontWeight: isSelected ? FontWeight.w600 : FontWeight.normal,
+                    color: isSelected
+                        ? type.color
+                        : (isDark ? Colors.white70 : Colors.black87),
+                  ),
+                ),
+              ],
+            ),
+          ),
+        );
+      }).toList(),
+    );
+  }
+
+  Widget _buildTypeSpecificForm(bool isDark) {
+    switch (_selectedType) {
+      case BlockRuleType.ip:
+        return _buildIpForm(isDark);
+      case BlockRuleType.cidr:
+        return _buildCidrForm(isDark);
+      case BlockRuleType.country:
+        return _buildCountryForm(isDark);
+      case BlockRuleType.asn:
+        return _buildAsnForm(isDark);
+      case BlockRuleType.uaPattern:
+        return _buildUaPatternForm(isDark);
+      case BlockRuleType.header:
+        return _buildHeaderForm(isDark);
+    }
+  }
+
+  Widget _buildIpForm(bool isDark) {
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        Text(
+          'IP Address',
+          style: TextStyle(
+            fontWeight: FontWeight.w600,
+            color: isDark ? Colors.white : Colors.black87,
+          ),
+        ),
+        const SizedBox(height: 8),
+        TextField(
+          controller: _ipController,
+          decoration: const InputDecoration(
+            hintText: 'e.g., 192.168.1.100 or 2001:db8::1',
+            border: OutlineInputBorder(),
+            prefixIcon: Icon(Icons.pin_drop),
+          ),
+          onChanged: (_) => setState(() {}),
+          autofocus: true,
+        ),
+        const SizedBox(height: 8),
+        Text(
+          'Block a single IP address permanently.',
+          style: TextStyle(
+            fontSize: 12,
+            color: isDark ? Colors.white54 : Colors.black54,
+          ),
+        ),
+      ],
+    );
+  }
+
+  Widget _buildCidrForm(bool isDark) {
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        Text(
+          'CIDR Range',
+          style: TextStyle(
+            fontWeight: FontWeight.w600,
+            color: isDark ? Colors.white : Colors.black87,
+          ),
+        ),
+        const SizedBox(height: 8),
+        TextField(
+          controller: _ipController,
+          decoration: const InputDecoration(
+            hintText: 'e.g., 192.168.0.0/24 or 2001:db8::/32',
+            border: OutlineInputBorder(),
+            prefixIcon: Icon(Icons.lan),
+          ),
+          onChanged: (_) => setState(() {}),
+          autofocus: true,
+        ),
+        const SizedBox(height: 8),
+        Text(
+          'Block an entire IP range using CIDR notation.',
+          style: TextStyle(
+            fontSize: 12,
+            color: isDark ? Colors.white54 : Colors.black54,
+          ),
+        ),
+        const SizedBox(height: 8),
+        _buildCidrExamples(isDark),
+      ],
+    );
+  }
+
+  Widget _buildCidrExamples(bool isDark) {
+    final examples = [
+      ('/8', '16.7M IPs', 'e.g., 10.0.0.0/8'),
+      ('/16', '65K IPs', 'e.g., 192.168.0.0/16'),
+      ('/24', '256 IPs', 'e.g., 192.168.1.0/24'),
+      ('/32', '1 IP', 'Single host'),
+    ];
+
+    return Wrap(
+      spacing: 8,
+      runSpacing: 4,
+      children: examples.map((e) {
+        return Chip(
+          label: Text(
+            '${e.$1} = ${e.$2}',
+            style: TextStyle(
+              fontSize: 11,
+              color: isDark ? Colors.white70 : Colors.black87,
+            ),
+          ),
+          backgroundColor: isDark ? Colors.white10 : Colors.grey[200],
+          padding: EdgeInsets.zero,
+          visualDensity: VisualDensity.compact,
+        );
+      }).toList(),
+    );
+  }
+
+  Widget _buildCountryForm(bool isDark) {
+    final filteredCountries = commonCountries.where((c) {
+      final search = _countrySearchController.text.toLowerCase();
+      return c.$1.toLowerCase().contains(search) ||
+          c.$2.toLowerCase().contains(search);
+    }).toList();
+
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        Text(
+          'Country',
+          style: TextStyle(
+            fontWeight: FontWeight.w600,
+            color: isDark ? Colors.white : Colors.black87,
+          ),
+        ),
+        const SizedBox(height: 8),
+        TextField(
+          controller: _countrySearchController,
+          decoration: InputDecoration(
+            hintText: 'Search countries...',
+            border: const OutlineInputBorder(),
+            prefixIcon: const Icon(Icons.search),
+            suffixIcon: _selectedCountry != null
+                ? Chip(
+                    label: Text(_selectedCountry!),
+                    onDeleted: () => setState(() => _selectedCountry = null),
+                    backgroundColor: Colors.blue.withAlpha(40),
+                  )
+                : null,
+          ),
+          onChanged: (_) => setState(() {}),
+          autofocus: true,
+        ),
+        const SizedBox(height: 12),
+        Container(
+          height: 200,
+          decoration: BoxDecoration(
+            border: Border.all(
+              color: isDark ? Colors.white24 : Colors.black12,
+            ),
+            borderRadius: BorderRadius.circular(8),
+          ),
+          child: ListView.builder(
+            itemCount: filteredCountries.length,
+            itemBuilder: (context, index) {
+              final country = filteredCountries[index];
+              final isSelected = _selectedCountry == country.$1;
+              return ListTile(
+                leading: Text(
+                  _getFlagEmoji(country.$1),
+                  style: const TextStyle(fontSize: 24),
+                ),
+                title: Text(country.$2),
+                subtitle: Text(country.$1),
+                trailing: isSelected
+                    ? Icon(Icons.check_circle, color: Colors.blue)
+                    : null,
+                selected: isSelected,
+                selectedTileColor: Colors.blue.withAlpha(20),
+                onTap: () => setState(() => _selectedCountry = country.$1),
+              );
+            },
+          ),
+        ),
+        const SizedBox(height: 8),
+        Text(
+          'Block all traffic from the selected country using GeoIP.',
+          style: TextStyle(
+            fontSize: 12,
+            color: isDark ? Colors.white54 : Colors.black54,
+          ),
+        ),
+      ],
+    );
+  }
+
+  String _getFlagEmoji(String countryCode) {
+    // Convert country code to flag emoji
+    final codePoints = countryCode.toUpperCase().codeUnits.map((c) => c - 0x41 + 0x1F1E6);
+    return String.fromCharCodes(codePoints);
+  }
+
+  Widget _buildAsnForm(bool isDark) {
+    final filteredAsns = commonAsns.where((a) {
+      final search = _asnSearchController.text.toLowerCase();
+      return a.$1.toLowerCase().contains(search) ||
+          a.$2.toLowerCase().contains(search) ||
+          a.$3.toLowerCase().contains(search);
+    }).toList();
+
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        Text(
+          'ASN (Autonomous System Number)',
+          style: TextStyle(
+            fontWeight: FontWeight.w600,
+            color: isDark ? Colors.white : Colors.black87,
+          ),
+        ),
+        const SizedBox(height: 8),
+        TextField(
+          controller: _asnSearchController,
+          decoration: InputDecoration(
+            hintText: 'Search cloud providers, hosting companies...',
+            border: const OutlineInputBorder(),
+            prefixIcon: const Icon(Icons.search),
+            suffixIcon: _selectedAsn != null
+                ? Chip(
+                    label: Text(_selectedAsn!),
+                    onDeleted: () => setState(() => _selectedAsn = null),
+                    backgroundColor: Colors.purple.withAlpha(40),
+                  )
+                : null,
+          ),
+          onChanged: (_) => setState(() {}),
+          autofocus: true,
+        ),
+        const SizedBox(height: 12),
+        Container(
+          height: 200,
+          decoration: BoxDecoration(
+            border: Border.all(
+              color: isDark ? Colors.white24 : Colors.black12,
+            ),
+            borderRadius: BorderRadius.circular(8),
+          ),
+          child: ListView.builder(
+            itemCount: filteredAsns.length,
+            itemBuilder: (context, index) {
+              final asn = filteredAsns[index];
+              final isSelected = _selectedAsn == asn.$1;
+              return ListTile(
+                leading: Icon(
+                  Icons.cloud,
+                  color: isSelected ? Colors.purple : Colors.grey,
+                ),
+                title: Text(asn.$2),
+                subtitle: Text('${asn.$1} • ${asn.$3}'),
+                trailing: isSelected
+                    ? Icon(Icons.check_circle, color: Colors.purple)
+                    : null,
+                selected: isSelected,
+                selectedTileColor: Colors.purple.withAlpha(20),
+                onTap: () => setState(() => _selectedAsn = asn.$1),
+              );
+            },
+          ),
+        ),
+        const SizedBox(height: 8),
+        Text(
+          'Block traffic from specific networks (cloud providers, datacenters, etc.).',
+          style: TextStyle(
+            fontSize: 12,
+            color: isDark ? Colors.white54 : Colors.black54,
+          ),
+        ),
+      ],
+    );
+  }
+
+  Widget _buildUaPatternForm(bool isDark) {
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        Text(
+          'User-Agent Pattern',
+          style: TextStyle(
+            fontWeight: FontWeight.w600,
+            color: isDark ? Colors.white : Colors.black87,
+          ),
+        ),
+        const SizedBox(height: 8),
+        TextField(
+          controller: _uaPatternController,
+          decoration: const InputDecoration(
+            hintText: 'e.g., *bot*, curl/*, python-requests/*',
+            border: OutlineInputBorder(),
+            prefixIcon: Icon(Icons.smart_toy),
+          ),
+          onChanged: (_) => setState(() {}),
+          autofocus: true,
+        ),
+        const SizedBox(height: 8),
+        Text(
+          'Use * for wildcards. Examples:',
+          style: TextStyle(
+            fontSize: 12,
+            color: isDark ? Colors.white54 : Colors.black54,
+          ),
+        ),
+        const SizedBox(height: 8),
+        _buildUaPatternExamples(isDark),
+      ],
+    );
+  }
+
+  Widget _buildUaPatternExamples(bool isDark) {
+    final examples = [
+      ('*bot*', 'Block any UA containing "bot"'),
+      ('curl/*', 'Block curl requests'),
+      ('python-requests/*', 'Block Python requests'),
+      ('Mozilla/4.0*', 'Block old browsers'),
+      ('Googlebot/*', 'Block Googlebot'),
+    ];
+
+    return Wrap(
+      spacing: 8,
+      runSpacing: 8,
+      children: examples.map((e) {
+        return InkWell(
+          onTap: () {
+            _uaPatternController.text = e.$1;
+            setState(() {});
+          },
+          borderRadius: BorderRadius.circular(4),
+          child: Container(
+            padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
+            decoration: BoxDecoration(
+              color: isDark ? Colors.white10 : Colors.grey[200],
+              borderRadius: BorderRadius.circular(4),
+            ),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                Text(
+                  e.$1,
+                  style: TextStyle(
+                    fontFamily: 'monospace',
+                    fontSize: 12,
+                    fontWeight: FontWeight.w600,
+                    color: Colors.amber[700],
+                  ),
+                ),
+                Text(
+                  e.$2,
+                  style: TextStyle(
+                    fontSize: 10,
+                    color: isDark ? Colors.white54 : Colors.black54,
+                  ),
+                ),
+              ],
+            ),
+          ),
+        );
+      }).toList(),
+    );
+  }
+
+  Widget _buildHeaderForm(bool isDark) {
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        Text(
+          'Header Name',
+          style: TextStyle(
+            fontWeight: FontWeight.w600,
+            color: isDark ? Colors.white : Colors.black87,
+          ),
+        ),
+        const SizedBox(height: 8),
+        TextField(
+          controller: _headerNameController,
+          decoration: const InputDecoration(
+            hintText: 'e.g., Accept-Language, X-Forwarded-For',
+            border: OutlineInputBorder(),
+            prefixIcon: Icon(Icons.code),
+          ),
+          onChanged: (_) => setState(() {}),
+          autofocus: true,
+        ),
+        const SizedBox(height: 16),
+        Text(
+          'Condition',
+          style: TextStyle(
+            fontWeight: FontWeight.w600,
+            color: isDark ? Colors.white : Colors.black87,
+          ),
+        ),
+        const SizedBox(height: 8),
+        DropdownButtonFormField<HeaderCondition>(
+          value: _headerCondition,
+          decoration: const InputDecoration(
+            border: OutlineInputBorder(),
+          ),
+          items: HeaderCondition.values.map((c) {
+            return DropdownMenuItem(
+              value: c,
+              child: Text(c.description),
+            );
+          }).toList(),
+          onChanged: (value) {
+            if (value != null) {
+              setState(() => _headerCondition = value);
+            }
+          },
+        ),
+        if (_headerCondition != HeaderCondition.missing &&
+            _headerCondition != HeaderCondition.present) ...[
+          const SizedBox(height: 16),
+          Text(
+            'Value',
+            style: TextStyle(
+              fontWeight: FontWeight.w600,
+              color: isDark ? Colors.white : Colors.black87,
+            ),
+          ),
+          const SizedBox(height: 8),
+          TextField(
+            controller: _headerValueController,
+            decoration: InputDecoration(
+              hintText: _headerCondition == HeaderCondition.regex
+                  ? 'e.g., ^bot.*'
+                  : 'e.g., suspicious-value',
+              border: const OutlineInputBorder(),
+            ),
+            onChanged: (_) => setState(() {}),
+          ),
+        ],
+        const SizedBox(height: 12),
+        _buildHeaderExamples(isDark),
+      ],
+    );
+  }
+
+  Widget _buildHeaderExamples(bool isDark) {
+    final examples = [
+      ('!Accept-Language', 'Block if missing (bots often don\'t send this)'),
+      ('X-Bot-Token:*', 'Block if present (custom bot headers)'),
+      ('User-Agent:=', 'Block empty User-Agent'),
+    ];
+
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        Text(
+          'Common patterns:',
+          style: TextStyle(
+            fontSize: 12,
+            color: isDark ? Colors.white54 : Colors.black54,
+          ),
+        ),
+        const SizedBox(height: 8),
+        ...examples.map((e) => Padding(
+              padding: const EdgeInsets.only(bottom: 4),
+              child: Row(
+                children: [
+                  Icon(Icons.arrow_right, size: 16, color: Colors.cyan),
+                  const SizedBox(width: 4),
+                  Text(
+                    e.$1,
+                    style: TextStyle(
+                      fontFamily: 'monospace',
+                      fontSize: 11,
+                      color: Colors.cyan[400],
+                    ),
+                  ),
+                  const SizedBox(width: 8),
+                  Expanded(
+                    child: Text(
+                      e.$2,
+                      style: TextStyle(
+                        fontSize: 11,
+                        color: isDark ? Colors.white54 : Colors.black54,
+                      ),
+                    ),
+                  ),
+                ],
+              ),
+            )),
+      ],
+    );
+  }
+}

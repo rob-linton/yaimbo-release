@@ -451,6 +451,121 @@ class MetricsHandlers {
     );
   }
 
+  // ===== PERMANENT BLOCKS =====
+
+  /// GET /api/tenants/{id}/blocks/permanent - Get all permanently blocked IPs
+  Future<Response> getPermanentBlocks(Request request, String tenantId) async {
+    final accessCheck = checkTenantAccess(request, tenantId);
+    if (accessCheck != null) return accessCheck;
+
+    // Get all permanently blocked IPs
+    final blockedIps = await redisService.smembers('fh:tenant:$tenantId:blocks:permanent');
+
+    final blocks = <Map<String, dynamic>>[];
+    for (final ip in blockedIps) {
+      final meta = await redisService.hgetall('fh:tenant:$tenantId:blocks:permanent:meta:$ip');
+      blocks.add({
+        'ip': ip,
+        'reason': meta['reason'] ?? 'Unknown',
+        'blocked_at': int.tryParse(meta['blocked_at'] ?? '0') ?? 0,
+        'blocked_by': meta['blocked_by'] ?? 'unknown',
+        'requests_blocked': int.tryParse(meta['requests_blocked'] ?? '0') ?? 0,
+      });
+    }
+
+    // Sort by blocked_at descending (newest first)
+    blocks.sort((a, b) => (b['blocked_at'] as int).compareTo(a['blocked_at'] as int));
+
+    return Response.ok(
+      jsonEncode({'blocks': blocks, 'count': blocks.length}),
+      headers: {'content-type': 'application/json'},
+    );
+  }
+
+  /// POST /api/tenants/{id}/blocks/permanent - Add a permanent IP block
+  ///
+  /// Request body:
+  /// - ip: IP address to block (required)
+  /// - reason: Human-readable reason (optional)
+  Future<Response> addPermanentBlock(Request request, String tenantId) async {
+    final accessCheck = checkTenantAccess(request, tenantId);
+    if (accessCheck != null) return accessCheck;
+
+    // Parse request body
+    String? ip;
+    String reason = 'Permanently blocked';
+    try {
+      final body = await request.readAsString();
+      if (body.isNotEmpty) {
+        final json = jsonDecode(body) as Map<String, dynamic>;
+        ip = json['ip'] as String?;
+        reason = json['reason'] as String? ?? reason;
+      }
+    } catch (_) {}
+
+    if (ip == null || ip.isEmpty) {
+      return Response(400,
+          body: jsonEncode({'error': 'ip is required'}),
+          headers: {'content-type': 'application/json'});
+    }
+
+    final session = getSession(request);
+    final blockedBy = session?.tenantId ?? 'super-admin';
+
+    // Add to permanent blocks SET
+    await redisService.sadd('fh:tenant:$tenantId:blocks:permanent', ip);
+
+    // Store metadata in a HASH
+    await redisService.hmset('fh:tenant:$tenantId:blocks:permanent:meta:$ip', {
+      'reason': reason,
+      'blocked_at': (DateTime.now().millisecondsSinceEpoch ~/ 1000).toString(),
+      'blocked_by': blockedBy,
+      'requests_blocked': '0',
+    });
+
+    // Notify fh-client instances via pub/sub (include reason for rule type detection)
+    await redisService.publish('fh:routes:updates', jsonEncode({
+      'action': 'permanent_block_added',
+      'tenant_id': tenantId,
+      'ip': ip,
+      'reason': reason,
+    }));
+
+    return Response.ok(
+      jsonEncode({'blocked': true, 'ip': ip, 'permanent': true}),
+      headers: {'content-type': 'application/json'},
+    );
+  }
+
+  /// DELETE /api/tenants/{id}/blocks/permanent/{ip} - Remove a permanent IP block
+  Future<Response> removePermanentBlock(Request request, String tenantId, String ip) async {
+    final accessCheck = checkTenantAccess(request, tenantId);
+    if (accessCheck != null) return accessCheck;
+
+    // Get the reason first for rule type detection in pub/sub
+    final meta = await redisService.hgetall('fh:tenant:$tenantId:blocks:permanent:meta:$ip');
+    final reason = meta['reason'] ?? '';
+
+    // Remove from permanent blocks SET
+    await redisService.srem('fh:tenant:$tenantId:blocks:permanent', ip);
+
+    // Remove metadata
+    await redisService.del('fh:tenant:$tenantId:blocks:permanent:meta:$ip');
+
+    // Notify fh-client instances via pub/sub (include reason for rule type detection)
+    await redisService.publish('fh:routes:updates', jsonEncode({
+      'action': 'permanent_block_removed',
+      'tenant_id': tenantId,
+      'ip': ip,
+      'reason': reason,
+    }));
+
+    return Response.ok(
+      jsonEncode({'unblocked': true, 'ip': ip}),
+      headers: {'content-type': 'application/json'},
+    );
+  }
+
   /// DELETE /api/tenants/{id}/metrics - Delete tenant metrics
   Future<Response> deleteMetrics(Request request, String id) async {
     final accessCheck = checkTenantAccess(request, id);

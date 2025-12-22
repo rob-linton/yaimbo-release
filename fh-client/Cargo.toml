@@ -26,3 +26,5 @@ regex = "1"
 parking_lot = "0.12"
 dashmap = "6"
 uuid = { version = "1", features = ["v4"] }
+ipnetwork = "0.20"              # CIDR range parsing and matching
+globset = "0.4.14"               # Glob pattern matching for UA patterns (pinned for compatibility)

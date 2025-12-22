@@ -156,6 +156,12 @@ Future<void> startServer(ServerConfig config) async {
   protectedRouter.get('/api/tenants/<id>/connections/blocked', metricsHandlers.getBlockedIps);
   protectedRouter.post('/api/tenants/<id>/connections/<ip>/block', metricsHandlers.blockIp);
   protectedRouter.delete('/api/tenants/<id>/connections/<ip>/block', metricsHandlers.unblockIp);
+
+  // Permanent block routes
+  protectedRouter.get('/api/tenants/<id>/blocks/permanent', metricsHandlers.getPermanentBlocks);
+  protectedRouter.post('/api/tenants/<id>/blocks/permanent', metricsHandlers.addPermanentBlock);
+  protectedRouter.delete('/api/tenants/<id>/blocks/permanent/<ip>', metricsHandlers.removePermanentBlock);
+
   protectedRouter.delete('/api/tenants/<id>/metrics', metricsHandlers.deleteMetrics);
   protectedRouter.get('/api/metrics/global', metricsHandlers.getGlobalSummary);
 
