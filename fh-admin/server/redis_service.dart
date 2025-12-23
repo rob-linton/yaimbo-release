@@ -157,7 +157,8 @@ class RedisService {
 
   // Sorted set operations
   Future<void> zadd(String key, double score, String member) async {
-    await _send(['ZADD', key, score, member]);
+    // Redis expects score as string representation
+    await _send(['ZADD', key, score.toString(), member]);
   }
 
   Future<List<String>> zrangebyscore(
