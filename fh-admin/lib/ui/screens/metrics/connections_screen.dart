@@ -19,6 +19,10 @@ class _ConnectionsScreenState extends ConsumerState<ConnectionsScreen> {
   String? _selectedTenantId;
   int? _expandedIndex;
 
+  // Sorting state (client-side)
+  String _sortColumn = 'requests'; // Default sort column
+  bool _sortAscending = false; // Default descending (highest first)
+
   @override
   void initState() {
     super.initState();
@@ -37,6 +41,46 @@ class _ConnectionsScreenState extends ConsumerState<ConnectionsScreen> {
     if (_selectedTenantId != null) {
       ref.read(connectionsProvider(_selectedTenantId!).notifier).loadConnections();
     }
+  }
+
+  /// Sort connections based on current sort column and direction
+  List<ConnectionProfile> _getSortedConnections(
+      List<ConnectionProfile> connections) {
+    final sorted = List<ConnectionProfile>.from(connections);
+
+    sorted.sort((a, b) {
+      int compare;
+      switch (_sortColumn) {
+        case 'ip':
+          compare = a.ip.compareTo(b.ip);
+        case 'requests':
+          compare = a.requests.compareTo(b.requests);
+        case 'errors':
+          compare = a.totalErrors.compareTo(b.totalErrors);
+        case 'errorRate':
+          compare = a.errorRate.compareTo(b.errorRate);
+        case 'userAgent':
+          compare =
+              a.userAgent.toLowerCase().compareTo(b.userAgent.toLowerCase());
+        case 'botStatus':
+          compare = _botSortOrder(a).compareTo(_botSortOrder(b));
+        case 'ratePerMin':
+          compare = a.requestsPerMinute.compareTo(b.requestsPerMinute);
+        default:
+          compare = 0;
+      }
+      return _sortAscending ? compare : -compare;
+    });
+
+    return sorted;
+  }
+
+  /// Returns sort priority for bot status: KNOWN BOT (3) > LIKELY BOT (2) > SUS (1) > OK (0)
+  int _botSortOrder(ConnectionProfile conn) {
+    if (conn.isKnownBot) return 3;
+    if (conn.isLikelyBot) return 2;
+    if (conn.isSuspiciousBehavior || conn.isSuspiciousUA) return 1;
+    return 0;
   }
 
   @override
@@ -132,6 +176,9 @@ class _ConnectionsScreenState extends ConsumerState<ConnectionsScreen> {
                     setState(() {
                       _selectedTenantId = value;
                       _expandedIndex = null;
+                      // Reset sort to default when tenant changes
+                      _sortColumn = 'requests';
+                      _sortAscending = false;
                     });
                     if (value != null) {
                       _loadConnections();
@@ -162,8 +209,14 @@ class _ConnectionsScreenState extends ConsumerState<ConnectionsScreen> {
       ],
       selected: {state.sortBy},
       onSelectionChanged: (selected) {
-        ref.read(connectionsProvider(_selectedTenantId!).notifier)
+        ref
+            .read(connectionsProvider(_selectedTenantId!).notifier)
             .setSortBy(selected.first);
+        // Sync client-side sort with server sort
+        setState(() {
+          _sortColumn = selected.first;
+          _sortAscending = false; // Top N always descending
+        });
       },
     );
   }
@@ -286,7 +339,8 @@ class _ConnectionsScreenState extends ConsumerState<ConnectionsScreen> {
 
   Widget _buildConnectionsList(ConnectionsState state, bool isDark) {
     // Watch permanent blocks provider for this tenant
-    final permanentBlocksAsync = ref.watch(permanentBlocksProvider(_selectedTenantId!));
+    final permanentBlocksAsync =
+        ref.watch(permanentBlocksProvider(_selectedTenantId!));
 
     // Build a Set of permanently blocked IPs for O(1) lookup
     final permanentlyBlockedIps = permanentBlocksAsync.when(
@@ -298,8 +352,11 @@ class _ConnectionsScreenState extends ConsumerState<ConnectionsScreen> {
     // Also get the full list for finding metadata when needed
     final permanentBlocks = permanentBlocksAsync.valueOrNull ?? [];
 
+    // Apply client-side sorting
+    final sortedConnections = _getSortedConnections(state.connections);
+
     return ListView.builder(
-      itemCount: state.connections.length + 1, // +1 for header
+      itemCount: sortedConnections.length + 1, // +1 for header
       itemBuilder: (context, index) {
         // Header row
         if (index == 0) {
@@ -307,7 +364,7 @@ class _ConnectionsScreenState extends ConsumerState<ConnectionsScreen> {
         }
 
         final connIndex = index - 1;
-        final conn = state.connections[connIndex];
+        final conn = sortedConnections[connIndex];
         final isExpanded = _expandedIndex == connIndex;
         final isPermanentlyBlocked = permanentlyBlockedIps.contains(conn.ip);
 
@@ -318,12 +375,68 @@ class _ConnectionsScreenState extends ConsumerState<ConnectionsScreen> {
 
         return Column(
           children: [
-            _buildTableRow(conn, connIndex, isExpanded, isDark, isPermanentlyBlocked),
+            _buildTableRow(
+                conn, connIndex, isExpanded, isDark, isPermanentlyBlocked),
             if (isExpanded)
-              _buildExpandedDetails(conn, isDark, isPermanentlyBlocked, permanentBlock),
+              _buildExpandedDetails(
+                  conn, isDark, isPermanentlyBlocked, permanentBlock),
           ],
         );
       },
+    );
+  }
+
+  Widget _buildSortableHeader(
+    String label,
+    String column,
+    bool isDark, {
+    TextAlign align = TextAlign.left,
+  }) {
+    final isActive = _sortColumn == column;
+    final headerColor = isDark ? Colors.white70 : Colors.black87;
+    final activeColor = AppTheme.primary;
+
+    return InkWell(
+      onTap: () {
+        setState(() {
+          if (_sortColumn == column) {
+            // Toggle direction if same column
+            _sortAscending = !_sortAscending;
+          } else {
+            // New column: default to descending for numbers, ascending for text
+            _sortColumn = column;
+            _sortAscending = (column == 'ip' || column == 'userAgent');
+          }
+          // Collapse any expanded row when sort changes
+          _expandedIndex = null;
+        });
+      },
+      child: Row(
+        mainAxisSize: MainAxisSize.min,
+        mainAxisAlignment: align == TextAlign.right
+            ? MainAxisAlignment.end
+            : align == TextAlign.center
+                ? MainAxisAlignment.center
+                : MainAxisAlignment.start,
+        children: [
+          Text(
+            label,
+            style: TextStyle(
+              fontWeight: FontWeight.bold,
+              fontSize: 12,
+              color: isActive ? activeColor : headerColor,
+            ),
+          ),
+          if (isActive) ...[
+            const SizedBox(width: 4),
+            Icon(
+              _sortAscending ? Icons.arrow_upward : Icons.arrow_downward,
+              size: 14,
+              color: activeColor,
+            ),
+          ],
+        ],
+      ),
     );
   }
 
@@ -339,15 +452,50 @@ class _ConnectionsScreenState extends ConsumerState<ConnectionsScreen> {
       padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
       child: Row(
         children: [
+          // # column (not sortable)
           SizedBox(width: 40, child: Text('#', style: headerStyle)),
-          Expanded(flex: 2, child: Text('IP Address', style: headerStyle)),
-          SizedBox(width: 80, child: Text('Requests', style: headerStyle, textAlign: TextAlign.right)),
-          SizedBox(width: 70, child: Text('Errors', style: headerStyle, textAlign: TextAlign.right)),
-          SizedBox(width: 70, child: Text('Error %', style: headerStyle, textAlign: TextAlign.right)),
-          Expanded(flex: 3, child: Text('User-Agent', style: headerStyle)),
-          SizedBox(width: 60, child: Text('Bot?', style: headerStyle, textAlign: TextAlign.center)),
-          SizedBox(width: 70, child: Text('Rate/min', style: headerStyle, textAlign: TextAlign.right)),
-          const SizedBox(width: 130), // Actions column (session + permanent + expand)
+          // IP Address (sortable)
+          Expanded(
+            flex: 2,
+            child: _buildSortableHeader('IP Address', 'ip', isDark),
+          ),
+          // Requests (sortable)
+          SizedBox(
+            width: 80,
+            child: _buildSortableHeader('Requests', 'requests', isDark,
+                align: TextAlign.right),
+          ),
+          // Errors (sortable)
+          SizedBox(
+            width: 70,
+            child: _buildSortableHeader('Errors', 'errors', isDark,
+                align: TextAlign.right),
+          ),
+          // Error % (sortable)
+          SizedBox(
+            width: 70,
+            child: _buildSortableHeader('Error %', 'errorRate', isDark,
+                align: TextAlign.right),
+          ),
+          // User-Agent (sortable)
+          Expanded(
+            flex: 3,
+            child: _buildSortableHeader('User-Agent', 'userAgent', isDark),
+          ),
+          // Bot? (sortable)
+          SizedBox(
+            width: 60,
+            child: _buildSortableHeader('Bot?', 'botStatus', isDark,
+                align: TextAlign.center),
+          ),
+          // Rate/min (sortable)
+          SizedBox(
+            width: 70,
+            child: _buildSortableHeader('Rate/min', 'ratePerMin', isDark,
+                align: TextAlign.right),
+          ),
+          // Actions (not sortable)
+          const SizedBox(width: 130),
         ],
       ),
     );
