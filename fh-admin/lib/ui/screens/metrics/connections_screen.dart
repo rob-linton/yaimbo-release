@@ -156,36 +156,58 @@ class _ConnectionsScreenState extends ConsumerState<ConnectionsScreen> {
         padding: const EdgeInsets.all(16),
         child: Row(
           children: [
-            const Icon(Icons.business),
+            Icon(
+              Icons.business,
+              color: isDark ? AppTheme.darkTextSecondary : AppTheme.lightTextSecondary,
+            ),
             const SizedBox(width: 12),
-            const Text('Select Tenant:'),
-            const SizedBox(width: 16),
-            Expanded(
-              child: DropdownButtonHideUnderline(
-                child: DropdownButton<String>(
-                  value: _selectedTenantId,
-                  hint: const Text('Choose a tenant...'),
-                  isExpanded: true,
-                  items: tenantsState.tenantIds.map((tenantId) {
-                    return DropdownMenuItem(
-                      value: tenantId,
-                      child: Text(tenantId),
-                    );
-                  }).toList(),
-                  onChanged: (value) {
-                    setState(() {
-                      _selectedTenantId = value;
-                      _expandedIndex = null;
-                      // Reset sort to default when tenant changes
-                      _sortColumn = 'requests';
-                      _sortAscending = false;
-                    });
-                    if (value != null) {
-                      _loadConnections();
-                    }
-                  },
-                ),
+            Text(
+              'Tenant:',
+              style: TextStyle(
+                color: isDark ? AppTheme.darkTextSecondary : AppTheme.lightTextSecondary,
               ),
+            ),
+            const SizedBox(width: 12),
+            Expanded(
+              child: tenantsState.isLoading
+                  ? const LinearProgressIndicator()
+                  : DropdownButtonFormField<String>(
+                      initialValue: _selectedTenantId,
+                      decoration: InputDecoration(
+                        hintText: 'Select a tenant',
+                        border: OutlineInputBorder(
+                          borderRadius: BorderRadius.circular(8),
+                        ),
+                        contentPadding: const EdgeInsets.symmetric(
+                          horizontal: 16,
+                          vertical: 12,
+                        ),
+                      ),
+                      items: tenantsState.tenantIds.map((tenantId) {
+                        return DropdownMenuItem(
+                          value: tenantId,
+                          child: Row(
+                            children: [
+                              const Icon(Icons.apartment, size: 18, color: Colors.grey),
+                              const SizedBox(width: 8),
+                              Text(tenantId),
+                            ],
+                          ),
+                        );
+                      }).toList(),
+                      onChanged: (value) {
+                        setState(() {
+                          _selectedTenantId = value;
+                          _expandedIndex = null;
+                          // Reset sort to default when tenant changes
+                          _sortColumn = 'requests';
+                          _sortAscending = false;
+                        });
+                        if (value != null) {
+                          _loadConnections();
+                        }
+                      },
+                    ),
             ),
           ],
         ),
