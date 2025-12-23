@@ -746,15 +746,18 @@ class _ConnectionsScreenState extends ConsumerState<ConnectionsScreen> {
         ref.invalidate(permanentBlocksProvider(_selectedTenantId!));
 
         if (mounted) {
-          ScaffoldMessenger.of(context).showSnackBar(
-            SnackBar(
-              content: Text('Permanently blocked: ${conn.ip}'),
-              action: SnackBarAction(
-                label: 'View Rules',
-                onPressed: () => context.go('/blocks'),
+          ScaffoldMessenger.of(context)
+            ..clearSnackBars()
+            ..showSnackBar(
+              SnackBar(
+                content: Text('Permanently blocked: ${conn.ip}'),
+                duration: const Duration(seconds: 4),
+                action: SnackBarAction(
+                  label: 'View Rules',
+                  onPressed: () => context.go('/blocks'),
+                ),
               ),
-            ),
-          );
+            );
         }
       } catch (e) {
         if (mounted) {

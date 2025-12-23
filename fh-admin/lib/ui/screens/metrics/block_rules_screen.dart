@@ -157,6 +157,10 @@ class _BlockRulesScreenState extends ConsumerState<BlockRulesScreen> {
   BlockRuleType? _filterType;
   String? _selectedTenantId;
 
+  // Sorting state (client-side)
+  String _sortColumn = 'created'; // Default sort column
+  bool _sortAscending = false; // Default descending (newest first)
+
   @override
   void initState() {
     super.initState();
@@ -316,9 +320,10 @@ class _BlockRulesScreenState extends ConsumerState<BlockRulesScreen> {
                               child: blocksAsync.when(
                                 data: (blocks) {
                                   final filteredBlocks = _filterBlocks(blocks);
-                                  return filteredBlocks.isEmpty
+                                  final sortedBlocks = _getSortedBlocks(filteredBlocks);
+                                  return sortedBlocks.isEmpty
                                       ? _buildEmptyState(isDark)
-                                      : _buildBlocksList(filteredBlocks, _selectedTenantId!, isDark);
+                                      : _buildBlocksList(sortedBlocks, _selectedTenantId!, isDark);
                                 },
                                 loading: () => const Center(child: CircularProgressIndicator()),
                                 error: (error, _) => Center(
@@ -556,63 +561,38 @@ class _BlockRulesScreenState extends ConsumerState<BlockRulesScreen> {
       padding: const EdgeInsets.symmetric(vertical: 8),
       child: Row(
         children: [
+          // Type (sortable)
           SizedBox(
-            width: 40,
-            child: Text(
-              'Type',
-              style: TextStyle(
-                fontWeight: FontWeight.w600,
-                fontSize: 12,
-                color: isDark ? Colors.white54 : Colors.black54,
-              ),
-            ),
+            width: 50,
+            child: _buildSortableHeader('Type', 'type', isDark),
           ),
           const SizedBox(width: 12),
+          // Pattern (sortable)
           Expanded(
             flex: 2,
-            child: Text(
-              'Pattern',
-              style: TextStyle(
-                fontWeight: FontWeight.w600,
-                fontSize: 12,
-                color: isDark ? Colors.white54 : Colors.black54,
-              ),
-            ),
+            child: _buildSortableHeader('Pattern', 'pattern', isDark),
           ),
+          const SizedBox(width: 12),
+          // Reason (sortable)
           Expanded(
             flex: 3,
-            child: Text(
-              'Reason',
-              style: TextStyle(
-                fontWeight: FontWeight.w600,
-                fontSize: 12,
-                color: isDark ? Colors.white54 : Colors.black54,
-              ),
-            ),
+            child: _buildSortableHeader('Reason', 'reason', isDark),
           ),
+          const SizedBox(width: 12),
+          // Created (sortable)
           SizedBox(
-            width: 80,
-            child: Text(
-              'Created',
-              style: TextStyle(
-                fontWeight: FontWeight.w600,
-                fontSize: 12,
-                color: isDark ? Colors.white54 : Colors.black54,
-              ),
-            ),
+            width: 90,
+            child: _buildSortableHeader('Created', 'created', isDark),
           ),
+          const SizedBox(width: 12),
+          // Hits (sortable)
           SizedBox(
             width: 70,
-            child: Text(
-              'Hits',
-              style: TextStyle(
-                fontWeight: FontWeight.w600,
-                fontSize: 12,
-                color: isDark ? Colors.white54 : Colors.black54,
-              ),
-            ),
+            child: _buildSortableHeader('Hits', 'hits', isDark),
           ),
-          const SizedBox(width: 48), // Actions column
+          const SizedBox(width: 12),
+          // Actions (not sortable)
+          const SizedBox(width: 48),
         ],
       ),
     );
@@ -745,6 +725,83 @@ class _BlockRulesScreenState extends ConsumerState<BlockRulesScreen> {
     return blocks.where((block) => block.ruleType == _filterType).toList();
   }
 
+  List<PermanentBlock> _getSortedBlocks(List<PermanentBlock> blocks) {
+    final sorted = List<PermanentBlock>.from(blocks);
+
+    sorted.sort((a, b) {
+      int compare;
+      switch (_sortColumn) {
+        case 'type':
+          compare = a.ruleType.index.compareTo(b.ruleType.index);
+        case 'pattern':
+          compare = a.ip.toLowerCase().compareTo(b.ip.toLowerCase());
+        case 'reason':
+          compare = a.reasonText.toLowerCase().compareTo(b.reasonText.toLowerCase());
+        case 'created':
+          compare = a.blockedAt.compareTo(b.blockedAt);
+        case 'hits':
+          compare = a.requestsBlocked.compareTo(b.requestsBlocked);
+        default:
+          compare = 0;
+      }
+      return _sortAscending ? compare : -compare;
+    });
+
+    return sorted;
+  }
+
+  Widget _buildSortableHeader(
+    String label,
+    String column,
+    bool isDark, {
+    TextAlign align = TextAlign.left,
+  }) {
+    final isActive = _sortColumn == column;
+    final headerColor = isDark ? Colors.white54 : Colors.black54;
+    final activeColor = AppTheme.primary;
+
+    return InkWell(
+      onTap: () {
+        setState(() {
+          if (_sortColumn == column) {
+            // Toggle direction if same column
+            _sortAscending = !_sortAscending;
+          } else {
+            // New column: default to descending for numbers, ascending for text
+            _sortColumn = column;
+            _sortAscending = (column == 'pattern' || column == 'reason');
+          }
+        });
+      },
+      child: Row(
+        mainAxisSize: MainAxisSize.min,
+        mainAxisAlignment: align == TextAlign.right
+            ? MainAxisAlignment.end
+            : align == TextAlign.center
+                ? MainAxisAlignment.center
+                : MainAxisAlignment.start,
+        children: [
+          Text(
+            label,
+            style: TextStyle(
+              fontWeight: FontWeight.w600,
+              fontSize: 12,
+              color: isActive ? activeColor : headerColor,
+            ),
+          ),
+          if (isActive) ...[
+            const SizedBox(width: 4),
+            Icon(
+              _sortAscending ? Icons.arrow_upward : Icons.arrow_downward,
+              size: 14,
+              color: activeColor,
+            ),
+          ],
+        ],
+      ),
+    );
+  }
+
   Widget _buildEmptyState(bool isDark) {
     final isFiltered = _filterType != null;
     return Center(
@@ -811,7 +868,7 @@ class _BlockRulesScreenState extends ConsumerState<BlockRulesScreen> {
         children: [
           // Type Icon
           SizedBox(
-            width: 40,
+            width: 50,
             child: Tooltip(
               message: ruleType.label,
               child: Container(
@@ -857,6 +914,7 @@ class _BlockRulesScreenState extends ConsumerState<BlockRulesScreen> {
               ],
             ),
           ),
+          const SizedBox(width: 12),
 
           // Reason
           Expanded(
@@ -871,10 +929,11 @@ class _BlockRulesScreenState extends ConsumerState<BlockRulesScreen> {
               overflow: TextOverflow.ellipsis,
             ),
           ),
+          const SizedBox(width: 12),
 
           // Time ago
           SizedBox(
-            width: 80,
+            width: 90,
             child: Text(
               timeAgo,
               style: TextStyle(
@@ -883,6 +942,7 @@ class _BlockRulesScreenState extends ConsumerState<BlockRulesScreen> {
               ),
             ),
           ),
+          const SizedBox(width: 12),
 
           // Requests blocked (Hits)
           SizedBox(
@@ -908,6 +968,7 @@ class _BlockRulesScreenState extends ConsumerState<BlockRulesScreen> {
               ],
             ),
           ),
+          const SizedBox(width: 12),
 
           // Actions
           IconButton(
