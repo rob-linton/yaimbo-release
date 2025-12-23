@@ -807,8 +807,10 @@ class GeoIpNotifier extends StateNotifier<GeoIpState> {
       final countryEntries = status['country_entries'] as Map<String, dynamic>? ?? {};
       final asnEntries = status['asn_entries'] as Map<String, dynamic>? ?? {};
 
+      final geoStatus = GeoIpStatus.fromString(status['status'] as String?);
+
       state = state.copyWith(
-        status: GeoIpStatus.fromString(status['status'] as String?),
+        status: geoStatus,
         error: status['error'] as String?,
         accountId: settings['account_id'] as String? ?? '',
         hasLicenseKey: settings['has_license_key'] as bool? ?? false,
@@ -822,9 +824,76 @@ class GeoIpNotifier extends StateNotifier<GeoIpState> {
         isLoading: false,
         isDirty: false,
       );
+
+      // If loading is in progress (e.g., page was refreshed), start polling for progress
+      if (geoStatus == GeoIpStatus.loading) {
+        _startProgressPolling();
+      }
     } catch (e) {
       state = state.copyWith(isLoading: false, error: e.toString());
     }
+  }
+
+  /// Track whether we're actively polling for progress
+  bool _isPolling = false;
+
+  /// Start polling for progress updates
+  void _startProgressPolling() {
+    if (_isPolling) return; // Don't start multiple polling loops
+    _isPolling = true;
+
+    state = state.copyWith(isLoadingDb: true);
+
+    _pollProgressLoop();
+  }
+
+  /// Polling loop that continues until loading is complete
+  Future<void> _pollProgressLoop() async {
+    while (_isPolling && mounted) {
+      try {
+        final progress = await apiClient.getGeoIpProgress();
+        final statusStr = progress['status'] as String?;
+        final progressData = progress['progress'] as Map<String, dynamic>?;
+
+        final currentStatus = GeoIpStatus.fromString(statusStr);
+
+        // Update state with progress info
+        if (progressData != null) {
+          final newEntriesLoaded = progressData['entries_loaded'] as int? ?? 0;
+          // Only update if progress increased (guards against out-of-order updates)
+          final entriesLoaded = newEntriesLoaded > state.loadingEntriesLoaded
+              ? newEntriesLoaded
+              : state.loadingEntriesLoaded;
+
+          state = state.copyWith(
+            status: currentStatus,
+            loadingPhase: progressData['phase'] as String?,
+            loadingCurrentDb: progressData['current_db'] as String?,
+            loadingEntriesLoaded: entriesLoaded,
+            loadingExpectedTotal: progressData['expected_total'] as int? ?? state.loadingExpectedTotal,
+          );
+        } else {
+          state = state.copyWith(status: currentStatus);
+        }
+
+        // Stop polling if no longer loading
+        if (currentStatus != GeoIpStatus.loading) {
+          _isPolling = false;
+          state = state.copyWith(isLoadingDb: false);
+
+          // Reload full state to get updated entry counts
+          if (currentStatus == GeoIpStatus.ready) {
+            await load();
+          }
+          break;
+        }
+      } catch (_) {
+        // Ignore polling errors, continue trying
+      }
+
+      await Future.delayed(const Duration(seconds: 1));
+    }
+    _isPolling = false;
   }
 
   /// Update account ID (marks as dirty)
@@ -859,6 +928,11 @@ class GeoIpNotifier extends StateNotifier<GeoIpState> {
 
   /// Download databases from MaxMind
   Future<bool> downloadDatabases() async {
+    // Prevent double-clicking from starting multiple downloads
+    if (state.isDownloading) {
+      return false;
+    }
+
     state = state.copyWith(
       isDownloading: true,
       status: GeoIpStatus.downloading,
@@ -884,6 +958,11 @@ class GeoIpNotifier extends StateNotifier<GeoIpState> {
 
   /// Load databases into Redis with progress polling
   Future<bool> loadDatabases() async {
+    // Prevent double-clicking from starting multiple loads
+    if (state.isLoadingDb) {
+      return false;
+    }
+
     state = state.copyWith(
       isLoadingDb: true,
       status: GeoIpStatus.loading,
@@ -893,35 +972,19 @@ class GeoIpNotifier extends StateNotifier<GeoIpState> {
       loadingEntriesLoaded: 0,
     );
 
-    // Start progress polling in background
-    bool keepPolling = true;
-    _pollProgress() async {
-      while (keepPolling) {
-        await Future.delayed(const Duration(seconds: 1));
-        if (!keepPolling) break;
-        try {
-          final progress = await apiClient.getGeoIpProgress();
-          final progressData = progress['progress'] as Map<String, dynamic>?;
-          if (progressData != null) {
-            state = state.copyWith(
-              loadingPhase: progressData['phase'] as String?,
-              loadingCurrentDb: progressData['current_db'] as String?,
-              loadingEntriesLoaded: progressData['entries_loaded'] as int? ?? 0,
-              loadingExpectedTotal: progressData['expected_total'] as int? ?? state.loadingExpectedTotal,
-            );
-          }
-        } catch (_) {
-          // Ignore polling errors
-        }
-      }
-    }
+    // Start the load request first, then start polling
+    // This ensures the server has set status='loading' before we poll
+    final loadFuture = apiClient.loadGeoIpDatabases();
 
-    // Start polling
-    _pollProgress();
+    // Small delay to let the server process the request and set status
+    await Future.delayed(const Duration(milliseconds: 500));
+
+    // Start progress polling in background
+    _startProgressPolling();
 
     try {
-      final result = await apiClient.loadGeoIpDatabases();
-      keepPolling = false;
+      final result = await loadFuture;
+      _isPolling = false; // Stop background polling
 
       // Parse result counts
       final country = result['country'] as Map<String, dynamic>? ?? {};
@@ -941,7 +1004,7 @@ class GeoIpNotifier extends StateNotifier<GeoIpState> {
       );
       return true;
     } catch (e) {
-      keepPolling = false;
+      _isPolling = false; // Stop background polling
       state = state.copyWith(
         isLoadingDb: false,
         status: GeoIpStatus.error,
@@ -968,6 +1031,7 @@ class GeoIpNotifier extends StateNotifier<GeoIpState> {
   }
 
   void reset() {
+    _isPolling = false; // Stop any active polling
     state = const GeoIpState();
   }
 }

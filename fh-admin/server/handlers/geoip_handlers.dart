@@ -24,6 +24,48 @@ class GeoIpHandlers {
     required this.authService,
   });
 
+  /// Initialize GeoIP state on server startup.
+  /// Resets stale "loading" or "downloading" states from crashed sessions.
+  Future<void> initialize() async {
+    final status = await redisService.get(_statusKey);
+
+    if (status == 'loading' || status == 'downloading') {
+      print('[GeoIP] Resetting stale "$status" state from previous session');
+
+      // Clean up any temp keys from interrupted load
+      await redisService.del(_countryV4TempKey);
+      await redisService.del(_countryV6TempKey);
+      await redisService.del(_asnV4TempKey);
+      await redisService.del(_asnV6TempKey);
+      await redisService.del(_progressKey);
+
+      // Check if we have existing data loaded
+      final countryV4Count = await redisService.zcard(_countryV4Key);
+      final asnV4Count = await redisService.zcard(_asnV4Key);
+
+      if (countryV4Count > 0 && asnV4Count > 0) {
+        // Data exists, set status to ready
+        await redisService.set(_statusKey, 'ready');
+        print('[GeoIP] Reset to "ready" (existing data found: $countryV4Count country, $asnV4Count ASN entries)');
+      } else {
+        // Check if credentials are configured
+        final settings = await redisService.hgetall(_settingsKey);
+        final hasCredentials = (settings['account_id'] ?? '').isNotEmpty &&
+                               (settings['license_key'] ?? '').isNotEmpty;
+
+        if (hasCredentials) {
+          // Credentials set but no data - need to download/load
+          await redisService.set(_statusKey, 'not_configured');
+          await redisService.set(_errorKey, 'Previous load was interrupted. Please download and load again.');
+          print('[GeoIP] Reset to "not_configured" (no data, credentials present)');
+        } else {
+          await redisService.set(_statusKey, 'not_configured');
+          print('[GeoIP] Reset to "not_configured" (no credentials)');
+        }
+      }
+    }
+  }
+
   // Redis key constants
   static const _settingsKey = 'fh:geo:settings';
   static const _statusKey = 'fh:geo:status';
@@ -308,6 +350,9 @@ class GeoIpHandlers {
       await redisService.set(_statusKey, 'loading');
       await redisService.del(_errorKey);
 
+      // Reset progress tracker for new load
+      _lastWrittenProgress = 0;
+
       // Initialize progress tracking
       await redisService.setJson(_progressKey, {
         'phase': 'starting',
@@ -381,6 +426,9 @@ class GeoIpHandlers {
     }
   }
 
+  // Track last written progress to prevent out-of-order updates
+  int _lastWrittenProgress = 0;
+
   /// Update progress in Redis for frontend polling
   Future<void> _updateProgress(String phase, String currentDb, int dbEntriesLoaded) async {
     // Calculate cumulative entries based on which database we're loading
@@ -399,6 +447,12 @@ class GeoIpHandlers {
       totalLoaded = dbEntriesLoaded; // This is the actual total
       expectedTotal = _expectedTotalEntries;
     }
+
+    // Only write if progress increased (prevents out-of-order async writes)
+    if (totalLoaded < _lastWrittenProgress && phase == 'loading') {
+      return; // Skip writing lower values during loading
+    }
+    _lastWrittenProgress = totalLoaded;
 
     await redisService.setJson(_progressKey, {
       'phase': phase,

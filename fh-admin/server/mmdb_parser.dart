@@ -130,6 +130,12 @@ class MmdbParser {
       final state = stack.removeLast();
       nodesVisited++;
 
+      // Yield to event loop periodically to allow progress polling and other requests
+      // Every 10,000 nodes, give the event loop a chance to process other tasks
+      if (nodesVisited % 10000 == 0) {
+        await Future.delayed(Duration.zero);
+      }
+
       if (nodesVisited % 100000 == 0 && debug) {
         print('[MMDB] Progress: $nodesVisited nodes visited, $entriesYielded entries yielded, stack size=${stack.length}');
       }

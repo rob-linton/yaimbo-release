@@ -80,6 +80,9 @@ Future<void> startServer(ServerConfig config) async {
     authService: authService,
   );
 
+  // Initialize GeoIP state (reset stale loading states from crashed sessions)
+  await geoipHandlers.initialize();
+
   // Create real-time metrics streaming service
   final metricsStreamService = MetricsStreamService(
     redisService: redisService,
