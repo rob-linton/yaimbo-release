@@ -50,8 +50,15 @@ class MmdbParser {
     ...utf8.encode('MaxMind.com'),
   ];
 
+  /// Enable debug logging
+  static bool debug = true;
+
   MmdbParser(this._data) {
     _parseMetadata();
+    if (debug) {
+      print('[MMDB] Parsed metadata: nodeCount=$_nodeCount, recordSize=$_recordSize, ipVersion=$_ipVersion');
+      print('[MMDB] searchTreeSize=$_searchTreeSize, dataSectionStart=$_dataSectionStart');
+    }
   }
 
   /// Find and parse the metadata section at the end of the file.
@@ -114,9 +121,18 @@ class MmdbParser {
     stack.add(_TraversalState(nodeIndex: 0, depth: 0, prefix: BigInt.zero));
 
     final maxDepth = _ipVersion == 6 ? 128 : 32;
+    int entriesYielded = 0;
+    int nodesVisited = 0;
+
+    if (debug) print('[MMDB] Starting iteration for $dbType, maxDepth=$maxDepth');
 
     while (stack.isNotEmpty) {
       final state = stack.removeLast();
+      nodesVisited++;
+
+      if (nodesVisited % 100000 == 0 && debug) {
+        print('[MMDB] Progress: $nodesVisited nodes visited, $entriesYielded entries yielded, stack size=${stack.length}');
+      }
 
       if (state.depth >= maxDepth) {
         // Reached maximum depth, shouldn't happen in valid data
@@ -158,6 +174,11 @@ class MmdbParser {
           // Calculate IP range from prefix
           final (startIp, endIp, version) = _prefixToRange(newPrefix, newDepth, maxDepth);
 
+          entriesYielded++;
+          if (entriesYielded <= 5 && debug) {
+            print('[MMDB] Entry $entriesYielded: $code (v$version) $startIp-$endIp');
+          }
+
           yield MmdbEntry(
             startIp: startIp,
             endIp: endIp,
@@ -167,6 +188,10 @@ class MmdbParser {
         }
         // record == _nodeCount means no data, skip
       }
+    }
+
+    if (debug) {
+      print('[MMDB] Iteration complete: $nodesVisited nodes visited, $entriesYielded entries yielded');
     }
   }
 
