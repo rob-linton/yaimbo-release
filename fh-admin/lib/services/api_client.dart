@@ -220,6 +220,32 @@ class ApiClient {
     return put('/api/quota/defaults', defaults);
   }
 
+  // GeoIP Database (Super-Admin, Global Settings)
+  Future<Map<String, dynamic>> getGeoIpSettings() async {
+    return get('/api/geoip/settings');
+  }
+
+  Future<Map<String, dynamic>> updateGeoIpSettings(Map<String, dynamic> settings) async {
+    return put('/api/geoip/settings', settings);
+  }
+
+  Future<Map<String, dynamic>> getGeoIpStatus() async {
+    return get('/api/geoip/status');
+  }
+
+  Future<Map<String, dynamic>> downloadGeoIpDatabases() async {
+    return post('/api/geoip/download');
+  }
+
+  Future<Map<String, dynamic>> loadGeoIpDatabases() async {
+    return post('/api/geoip/load');
+  }
+
+  Future<Map<String, dynamic>> lookupGeoIp(String ip) async {
+    final encodedIp = Uri.encodeComponent(ip);
+    return get('/api/geoip/lookup/$encodedIp');
+  }
+
   // Config (per-tenant)
   Future<Map<String, dynamic>> getConfig(String tenantId) async {
     return get('/api/tenants/$tenantId/config');

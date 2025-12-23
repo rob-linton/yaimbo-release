@@ -304,16 +304,29 @@ impl BlockRuleSet {
         None
     }
 
-    /// Check if country/ASN matches (placeholder for future GeoIP integration)
+    /// Check if country/ASN matches any geo block rules
     /// Returns (country_reason, asn_reason) if blocked
-    #[allow(dead_code)]
-    pub fn check_geo(&self, _country_code: Option<&str>, _asn: Option<&str>) -> (Option<String>, Option<String>) {
-        // NOT YET IMPLEMENTED - requires MaxMind GeoIP database
-        // When implemented:
-        // 1. Load GeoLite2-Country.mmdb and GeoLite2-ASN.mmdb at startup
-        // 2. Lookup country/ASN for each IP in check_ip
-        // 3. Cache results in connection profile
-        (None, None)
+    pub fn check_geo(&self, country_code: Option<&str>, asn: Option<&str>) -> (Option<String>, Option<String>) {
+        let country_match = country_code.and_then(|cc| {
+            self.country_codes
+                .iter()
+                .find(|(code, _)| code.eq_ignore_ascii_case(cc))
+                .map(|(_, reason)| reason.clone())
+        });
+
+        let asn_match = asn.and_then(|a| {
+            self.asns
+                .iter()
+                .find(|(code, _)| code.eq_ignore_ascii_case(a))
+                .map(|(_, reason)| reason.clone())
+        });
+
+        (country_match, asn_match)
+    }
+
+    /// Check if tenant has any geo-based block rules
+    pub fn has_geo_rules(&self) -> bool {
+        !self.country_codes.is_empty() || !self.asns.is_empty()
     }
 
     /// Get statistics about loaded rules

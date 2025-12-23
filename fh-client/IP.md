@@ -1,6 +1,6 @@
-# IP Blocking System - External Integrations
+# IP Blocking System - GeoIP Integration
 
-This document describes the external integrations required for advanced IP blocking features in fh-client.
+This document describes the GeoIP integration for advanced IP blocking features in fh-client.
 
 ## Overview
 
@@ -12,158 +12,162 @@ The fh-client block rules system supports multiple rule types:
 | **CIDR Range** | ✅ Implemented | None |
 | **User-Agent Pattern** | ✅ Implemented | None |
 | **Header Pattern** | ✅ Implemented | None |
-| **Country Block** | ⚠️ Placeholder | MaxMind GeoLite2 Country |
-| **ASN Block** | ⚠️ Placeholder | MaxMind GeoLite2 ASN |
+| **Country Block** | ✅ Implemented | MaxMind GeoLite2 Country (via Redis) |
+| **ASN Block** | ✅ Implemented | MaxMind GeoLite2 ASN (via Redis) |
 
-Country and ASN blocking require external GeoIP databases to map IP addresses to geographic and network information.
+Country and ASN blocking use MaxMind GeoLite2 databases **stored in Redis**, loaded and managed by fh-admin.
 
-## GeoIP Integration (Country/ASN Blocking)
+## Architecture: Redis-Based GeoIP Storage
 
-### Required Databases
+Unlike traditional approaches that use local `.mmdb` files, FrontHouse stores GeoIP data in Redis:
 
-To enable geographic and ASN-based blocking, you need MaxMind GeoLite2 databases:
-
-1. **GeoLite2-Country.mmdb** (~6 MB)
-   - Maps IP addresses to ISO 3166-1 country codes (e.g., US, CN, RU)
-   - Updated monthly by MaxMind
-
-2. **GeoLite2-ASN.mmdb** (~8 MB)
-   - Maps IP addresses to Autonomous System Numbers (e.g., AS14061 = DigitalOcean)
-   - Updated monthly by MaxMind
-
-### Obtaining the Databases
-
-1. **Create a free MaxMind account**: https://www.maxmind.com/en/geolite2/signup
-
-2. **Generate a license key**: Account → Manage License Keys → Generate New License Key
-
-3. **Download databases**:
-   ```bash
-   # Direct download (replace YOUR_LICENSE_KEY)
-   curl -o GeoLite2-Country.mmdb.gz \
-     "https://download.maxmind.com/app/geoip_download?edition_id=GeoLite2-Country&license_key=YOUR_LICENSE_KEY&suffix=tar.gz"
-
-   curl -o GeoLite2-ASN.mmdb.gz \
-     "https://download.maxmind.com/app/geoip_download?edition_id=GeoLite2-ASN&license_key=YOUR_LICENSE_KEY&suffix=tar.gz"
-   ```
-
-4. **Or use geoipupdate tool** (recommended for automatic updates):
-   ```bash
-   # Install geoipupdate
-   # macOS: brew install geoipupdate
-   # Ubuntu: apt install geoipupdate
-
-   # Configure /etc/GeoIP.conf
-   AccountID YOUR_ACCOUNT_ID
-   LicenseKey YOUR_LICENSE_KEY
-   EditionIDs GeoLite2-Country GeoLite2-ASN
-
-   # Run update
-   geoipupdate
-   ```
-
-### Configuration
-
-Add to `fh-client.config`:
-
-```toml
-[geo]
-enabled = true
-country_db = "/etc/fh-client/GeoLite2-Country.mmdb"
-asn_db = "/etc/fh-client/GeoLite2-ASN.mmdb"
+```
+┌─────────────┐    Download & Parse    ┌─────────────┐
+│   MaxMind   │──────────────────────►│  fh-admin   │
+│   Servers   │     (.mmdb files)      │  (backend)  │
+└─────────────┘                        └──────┬──────┘
+                                              │
+                                       Load into Redis
+                                              │
+                                              ▼
+                                       ┌─────────────┐
+                                       │    Redis    │◄───── fh-client
+                                       │  (GeoIP in  │       (lookups)
+                                       │  sorted sets)│
+                                       └─────────────┘
 ```
 
-### Implementation Status
+### Benefits of Redis Storage
 
-The current implementation includes:
+- **Multi-instance deployment**: No file synchronization needed across proxy nodes
+- **Centralized updates**: Update once in fh-admin, all instances pick up changes
+- **Simplified operations**: No file distribution required
+- **Consistent data**: All instances use the same GeoIP data version
 
-1. **Placeholder in blockrules.rs**: Country and ASN rule types are defined and stored, but lookups return `None`
-2. **Data structures ready**: `country_codes` and `asns` vectors in `BlockRuleSet`
-3. **UI support**: Block Rules screen has country/ASN selectors with common values
+## Redis Key Schema
 
-### To Fully Implement GeoIP
+GeoIP data is stored under the `fh:geo:` prefix:
 
-Add the following to fh-client:
+```
+fh:geo:
+├── settings                    # HASH: MaxMind credentials and settings
+│   ├── account_id              # MaxMind account ID
+│   ├── license_key             # MaxMind license key (stored securely)
+│   ├── last_updated            # Unix timestamp of last database update
+│   ├── country_version         # Version string of Country database
+│   └── asn_version             # Version string of ASN database
+│
+├── country:v4                  # ZSET: IPv4 country ranges
+├── country:v6                  # ZSET: IPv6 country ranges
+├── asn:v4                      # ZSET: IPv4 ASN ranges
+├── asn:v6                      # ZSET: IPv6 ASN ranges
+│
+├── status                      # STRING: "ready" | "loading" | "error" | "not_configured"
+└── error                       # STRING: Last error message (if any)
+```
 
-1. **Add dependency** to `Cargo.toml`:
-   ```toml
-   maxminddb = "0.24"
-   ```
+### IP Range Storage Format
 
-2. **Create geo.rs module**:
-   ```rust
-   use maxminddb::{geoip2, Reader};
-   use std::net::IpAddr;
-   use std::sync::Arc;
+IP ranges are stored in sorted sets using this format:
 
-   pub struct GeoLookup {
-       country_reader: Option<Arc<Reader<Vec<u8>>>>,
-       asn_reader: Option<Arc<Reader<Vec<u8>>>>,
-   }
+```
+Member: "start_ip_int:end_ip_int:code"
+Score: end_ip_int (enables ZRANGEBYSCORE lookup)
+```
 
-   impl GeoLookup {
-       pub fn new(country_path: Option<&str>, asn_path: Option<&str>) -> Self {
-           let country_reader = country_path.and_then(|p| {
-               Reader::open_readfile(p).ok().map(Arc::new)
-           });
-           let asn_reader = asn_path.and_then(|p| {
-               Reader::open_readfile(p).ok().map(Arc::new)
-           });
-           Self { country_reader, asn_reader }
-       }
+Example for 192.168.0.0/24 -> US:
+```redis
+ZADD fh:geo:country:v4 3232235775 "3232235520:3232235775:US"
+```
 
-       pub fn lookup_country(&self, ip: IpAddr) -> Option<String> {
-           self.country_reader.as_ref().and_then(|r| {
-               r.lookup::<geoip2::Country>(ip).ok()
-                   .and_then(|c| c.country)
-                   .and_then(|c| c.iso_code)
-                   .map(String::from)
-           })
-       }
+### Lookup Algorithm
 
-       pub fn lookup_asn(&self, ip: IpAddr) -> Option<u32> {
-           self.asn_reader.as_ref().and_then(|r| {
-               r.lookup::<geoip2::Asn>(ip).ok()
-                   .and_then(|a| a.autonomous_system_number)
-           })
-       }
-   }
-   ```
+1. Convert IP address to integer
+2. `ZRANGEBYSCORE fh:geo:country:v4 ip_int +inf LIMIT 0 1`
+3. Parse the member, check if `ip_int >= start_ip_int`
+4. If yes, return the code; if no, IP is not in database
 
-3. **Integrate with blocking logic**:
-   - Cache geo info in connection profiles (lookup once per IP)
-   - Check against blocked countries/ASNs in `check_all_blocks()`
+## Setup Instructions
 
-### Performance Considerations
+### 1. Obtain MaxMind Credentials
 
-- **Lookup speed**: ~1-5μs per IP lookup with mmdb
-- **Memory**: Databases are memory-mapped, ~15 MB total
-- **Caching**: Cache geo info per IP in connection profiles to avoid repeated lookups
+1. **Create a free MaxMind account**: https://www.maxmind.com/en/geolite2/signup
+2. **Generate a license key**: Account → Manage License Keys → Generate New License Key
 
-## Alternative GeoIP Providers
+### 2. Install Python Dependencies on Server
 
-If MaxMind is not suitable, alternatives include:
+The fh-admin backend uses a Python script to parse MaxMind `.mmdb` files:
 
-| Provider | Free Tier | Accuracy | Notes |
-|----------|-----------|----------|-------|
-| **MaxMind GeoLite2** | Yes | Good | Recommended, monthly updates |
-| **IP2Location LITE** | Yes | Good | Similar to MaxMind |
-| **DB-IP Lite** | Yes | Moderate | Monthly updates |
-| **ipinfo.io** | 50K/month | Excellent | API-based, rate-limited |
-| **ip-api.com** | 45/min | Good | API-based, rate-limited |
+```bash
+# Install Python 3 and the maxminddb package
+pip3 install maxminddb
+```
 
-For high-volume production use, local database files (MaxMind/IP2Location) are strongly recommended over API-based solutions.
+The script is located at `fh-admin/scripts/parse_mmdb.py`.
 
-## Redis Storage for Geo Rules
+### 3. Configure via fh-admin UI
 
-Country and ASN rules are stored the same way as other permanent blocks:
+1. Log in to fh-admin as **super-admin**
+2. Go to **Settings** → **Global Settings**
+3. In the **GeoIP Database** card:
+   - Enter your MaxMind **Account ID**
+   - Enter your MaxMind **License Key**
+   - Click **Save**
+4. Click **Download from MaxMind** to download the databases
+5. Click **Load into Redis** to parse and load the data
+
+### 4. Verify Setup
+
+After loading, you should see:
+- **Status**: "GeoIP Ready"
+- **Country Entries**: ~500,000+ for IPv4, ~100,000+ for IPv6
+- **ASN Entries**: ~80,000+ for IPv4, ~50,000+ for IPv6
+
+Use the **Test Lookup** feature to verify lookups are working.
+
+## Automatic Updates
+
+MaxMind updates GeoLite2 databases every Tuesday. To keep your data current, set up a cron job:
+
+### Option 1: Cron Job with API Calls
+
+```bash
+# Weekly GeoIP update (Wednesdays at 3am - MaxMind updates on Tuesdays)
+0 3 * * 3 curl -X POST -H "Authorization: Bearer YOUR_ADMIN_TOKEN" \
+    http://localhost:8888/api/geoip/download && \
+    curl -X POST -H "Authorization: Bearer YOUR_ADMIN_TOKEN" \
+    http://localhost:8888/api/geoip/load
+```
+
+### Option 2: Script-Based Update
+
+```bash
+#!/bin/bash
+# /opt/fh/update-geoip.sh
+
+# Download
+curl -X POST -H "Authorization: Bearer $ADMIN_TOKEN" \
+    http://localhost:8888/api/geoip/download
+
+# Wait for download to complete
+sleep 30
+
+# Load into Redis
+curl -X POST -H "Authorization: Bearer $ADMIN_TOKEN" \
+    http://localhost:8888/api/geoip/load
+```
+
+## Block Rules Configuration
+
+Country and ASN rules are stored with other permanent blocks:
 
 ```
 fh:tenant:{id}:blocks:permanent           # SET containing patterns
 fh:tenant:{id}:blocks:permanent:meta:{pattern}  # HASH with metadata
 ```
 
-Example:
+### Example Redis Data
+
 ```redis
 SADD fh:tenant:acme:blocks:permanent "CN"
 HMSET fh:tenant:acme:blocks:permanent:meta:CN \
@@ -193,6 +197,24 @@ fh-client detects rule types from the reason field prefix:
 | `[User-Agent]` | UA Pattern | Glob pattern matching |
 | `[Header]` | Header Rule | Header condition matching |
 
+## Performance Considerations
+
+### GeoIP Lookups
+
+- **Lookup speed**: ~0.1-1ms per IP lookup via Redis
+- **Memory**: ~50-100 MB in Redis for all databases
+- **Caching**: Results are cached in connection profiles (once per IP per session)
+- **Lazy loading**: Lookups only performed if tenant has geo-based rules
+
+### fh-client Implementation
+
+GeoIP lookups in fh-client:
+
+1. Check if tenant has any country/ASN block rules
+2. If yes, perform Redis lookup (ZRANGEBYSCORE)
+3. Cache result in connection profile for subsequent requests
+4. Check geo info against tenant's block rules
+
 ## Common Use Cases
 
 ### Block High-Risk Countries
@@ -200,6 +222,12 @@ fh-client detects rule types from the reason field prefix:
 ```
 Pattern: CN
 Reason: [Country] Block traffic from China - high fraud rate
+
+Pattern: RU
+Reason: [Country] Block traffic from Russia
+
+Pattern: KP
+Reason: [Country] Block traffic from North Korea
 ```
 
 ### Block Datacenter/VPN Traffic
@@ -210,26 +238,45 @@ Reason: [ASN] Block DigitalOcean - datacenter traffic not expected
 
 Pattern: AS16509
 Reason: [ASN] Block Amazon AWS - block automated traffic
+
+Pattern: AS15169
+Reason: [ASN] Block Google Cloud - datacenter traffic
 ```
 
 ### Block Known Bot Hosting
 
 Common ASNs for VPN/proxy/bot hosting:
-- AS9009 (M247 Ltd) - VPN provider
-- AS60068 (Datacamp Limited) - Datacenter
-- AS51167 (Contabo) - Budget hosting, often abused
-- AS20473 (Vultr/Constant) - Cloud hosting
 
-## Monitoring and Metrics
+| ASN | Provider | Notes |
+|-----|----------|-------|
+| AS9009 | M247 Ltd | VPN provider |
+| AS60068 | Datacamp Limited | Datacenter |
+| AS51167 | Contabo | Budget hosting, often abused |
+| AS20473 | Vultr/Constant | Cloud hosting |
+| AS24940 | Hetzner | Hosting |
+| AS16276 | OVH | Hosting |
 
-When GeoIP is enabled, the following metrics should be tracked:
+## Troubleshooting
 
-- Requests blocked by country (per country code)
-- Requests blocked by ASN (per ASN)
-- GeoIP lookup cache hit rate
-- GeoIP lookup latency
+### GeoIP Not Working
 
-These can be added to the existing metrics pipeline in `metrics.rs`.
+1. **Check status**: Settings → Global Settings → GeoIP Database card
+2. **Verify credentials**: Ensure MaxMind account ID and license key are correct
+3. **Check Redis**: `redis-cli GET fh:geo:status` should return "ready"
+4. **Check entry counts**: `redis-cli ZCARD fh:geo:country:v4` should be >400,000
+
+### Lookups Returning No Results
+
+1. **Test in UI**: Use the Test Lookup feature in Settings
+2. **Check IP format**: Ensure IP is valid IPv4 or IPv6
+3. **Check Redis data**: `redis-cli ZRANGEBYSCORE fh:geo:country:v4 0 +inf LIMIT 0 1`
+
+### Download/Load Failing
+
+1. **Check Python**: Ensure `python3` and `maxminddb` package are installed
+2. **Check credentials**: Verify MaxMind license key is valid
+3. **Check disk space**: Download needs ~50 MB temporary space
+4. **Check logs**: `redis-cli GET fh:geo:error` for error messages
 
 ## Legal Considerations
 
@@ -240,3 +287,16 @@ When implementing geographic blocking:
 3. **Terms of service**: Document your blocking policies in your ToS
 
 Always consult legal counsel before implementing country-level blocks.
+
+## API Reference
+
+### GeoIP Endpoints (Super-Admin Only)
+
+| Method | Endpoint | Description |
+|--------|----------|-------------|
+| GET | `/api/geoip/settings` | Get settings (license key masked) |
+| PUT | `/api/geoip/settings` | Update MaxMind credentials |
+| GET | `/api/geoip/status` | Get database status and entry counts |
+| POST | `/api/geoip/download` | Download databases from MaxMind |
+| POST | `/api/geoip/load` | Parse and load databases into Redis |
+| GET | `/api/geoip/lookup/:ip` | Test lookup for debugging |

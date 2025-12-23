@@ -14,6 +14,7 @@ import 'handlers/config_handlers.dart';
 import 'handlers/metrics_handlers.dart';
 import 'handlers/raw_handlers.dart';
 import 'handlers/websocket_handlers.dart';
+import 'handlers/geoip_handlers.dart';
 import 'middleware/cors_middleware.dart';
 import 'middleware/auth_middleware.dart';
 import 'redis_service.dart';
@@ -71,6 +72,10 @@ Future<void> startServer(ServerConfig config) async {
     authService: authService,
   );
   final rawHandlers = RawHandlers(
+    redisService: redisService,
+    authService: authService,
+  );
+  final geoipHandlers = GeoIpHandlers(
     redisService: redisService,
     authService: authService,
   );
@@ -140,6 +145,14 @@ Future<void> startServer(ServerConfig config) async {
   protectedRouter.put('/api/config/defaults', configHandlers.updateGlobalConfigDefaults);
   protectedRouter.get('/api/quota/defaults', configHandlers.getGlobalQuotaDefaults);
   protectedRouter.put('/api/quota/defaults', configHandlers.updateGlobalQuotaDefaults);
+
+  // GeoIP routes (super-admin only)
+  protectedRouter.get('/api/geoip/settings', geoipHandlers.getSettings);
+  protectedRouter.put('/api/geoip/settings', geoipHandlers.updateSettings);
+  protectedRouter.get('/api/geoip/status', geoipHandlers.getStatus);
+  protectedRouter.post('/api/geoip/download', geoipHandlers.downloadDatabases);
+  protectedRouter.post('/api/geoip/load', geoipHandlers.loadDatabases);
+  protectedRouter.get('/api/geoip/lookup/<ip>', geoipHandlers.lookupIp);
 
   // Config routes (per-tenant)
   protectedRouter.get('/api/tenants/<id>/config', configHandlers.getConfig);

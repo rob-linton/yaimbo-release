@@ -607,3 +607,312 @@ final globalQuotaDefaultsProvider =
     return GlobalQuotaDefaultsNotifier(apiClient);
   },
 );
+
+// ============================================================
+// GEOIP DATABASE (Super-Admin Only, Global Settings)
+// ============================================================
+
+/// Status of the GeoIP database
+enum GeoIpStatus {
+  notConfigured,
+  downloading,
+  downloaded,
+  loading,
+  ready,
+  error;
+
+  static GeoIpStatus fromString(String? value) {
+    switch (value) {
+      case 'downloading':
+        return GeoIpStatus.downloading;
+      case 'downloaded':
+        return GeoIpStatus.downloaded;
+      case 'loading':
+        return GeoIpStatus.loading;
+      case 'ready':
+        return GeoIpStatus.ready;
+      case 'error':
+        return GeoIpStatus.error;
+      default:
+        return GeoIpStatus.notConfigured;
+    }
+  }
+
+  String get displayName {
+    switch (this) {
+      case GeoIpStatus.notConfigured:
+        return 'Not Configured';
+      case GeoIpStatus.downloading:
+        return 'Downloading...';
+      case GeoIpStatus.downloaded:
+        return 'Downloaded';
+      case GeoIpStatus.loading:
+        return 'Loading...';
+      case GeoIpStatus.ready:
+        return 'Ready';
+      case GeoIpStatus.error:
+        return 'Error';
+    }
+  }
+}
+
+/// GeoIP lookup result
+class GeoIpLookupResult {
+  final String ip;
+  final String? countryCode;
+  final String? asn;
+
+  const GeoIpLookupResult({
+    required this.ip,
+    this.countryCode,
+    this.asn,
+  });
+
+  factory GeoIpLookupResult.fromJson(Map<String, dynamic> json) {
+    return GeoIpLookupResult(
+      ip: json['ip'] as String,
+      countryCode: json['country_code'] as String?,
+      asn: json['asn'] as String?,
+    );
+  }
+}
+
+/// GeoIP database state
+class GeoIpState {
+  final GeoIpStatus status;
+  final String? error;
+  final String accountId;
+  final bool hasLicenseKey;
+  final DateTime? lastUpdated;
+  final String? countryVersion;
+  final String? asnVersion;
+  final int countryEntriesV4;
+  final int countryEntriesV6;
+  final int asnEntriesV4;
+  final int asnEntriesV6;
+  final bool isLoading;
+  final bool isDownloading;
+  final bool isLoadingDb;
+  final bool isDirty;
+  final GeoIpLookupResult? lastLookup;
+
+  const GeoIpState({
+    this.status = GeoIpStatus.notConfigured,
+    this.error,
+    this.accountId = '',
+    this.hasLicenseKey = false,
+    this.lastUpdated,
+    this.countryVersion,
+    this.asnVersion,
+    this.countryEntriesV4 = 0,
+    this.countryEntriesV6 = 0,
+    this.asnEntriesV4 = 0,
+    this.asnEntriesV6 = 0,
+    this.isLoading = false,
+    this.isDownloading = false,
+    this.isLoadingDb = false,
+    this.isDirty = false,
+    this.lastLookup,
+  });
+
+  int get totalCountryEntries => countryEntriesV4 + countryEntriesV6;
+  int get totalAsnEntries => asnEntriesV4 + asnEntriesV6;
+
+  GeoIpState copyWith({
+    GeoIpStatus? status,
+    String? error,
+    String? accountId,
+    bool? hasLicenseKey,
+    DateTime? lastUpdated,
+    String? countryVersion,
+    String? asnVersion,
+    int? countryEntriesV4,
+    int? countryEntriesV6,
+    int? asnEntriesV4,
+    int? asnEntriesV6,
+    bool? isLoading,
+    bool? isDownloading,
+    bool? isLoadingDb,
+    bool? isDirty,
+    GeoIpLookupResult? lastLookup,
+  }) {
+    return GeoIpState(
+      status: status ?? this.status,
+      error: error,
+      accountId: accountId ?? this.accountId,
+      hasLicenseKey: hasLicenseKey ?? this.hasLicenseKey,
+      lastUpdated: lastUpdated ?? this.lastUpdated,
+      countryVersion: countryVersion ?? this.countryVersion,
+      asnVersion: asnVersion ?? this.asnVersion,
+      countryEntriesV4: countryEntriesV4 ?? this.countryEntriesV4,
+      countryEntriesV6: countryEntriesV6 ?? this.countryEntriesV6,
+      asnEntriesV4: asnEntriesV4 ?? this.asnEntriesV4,
+      asnEntriesV6: asnEntriesV6 ?? this.asnEntriesV6,
+      isLoading: isLoading ?? this.isLoading,
+      isDownloading: isDownloading ?? this.isDownloading,
+      isLoadingDb: isLoadingDb ?? this.isLoadingDb,
+      isDirty: isDirty ?? this.isDirty,
+      lastLookup: lastLookup ?? this.lastLookup,
+    );
+  }
+}
+
+class GeoIpNotifier extends StateNotifier<GeoIpState> {
+  final ApiClient apiClient;
+
+  GeoIpNotifier(this.apiClient) : super(const GeoIpState());
+
+  /// Load both settings and status
+  Future<void> load() async {
+    state = state.copyWith(isLoading: true, error: null);
+
+    try {
+      // Load settings and status in parallel
+      final results = await Future.wait([
+        apiClient.getGeoIpSettings(),
+        apiClient.getGeoIpStatus(),
+      ]);
+
+      final settings = results[0];
+      final status = results[1];
+
+      // Parse last_updated timestamp
+      DateTime? lastUpdated;
+      final lastUpdatedStr = status['last_updated'] as String?;
+      if (lastUpdatedStr != null) {
+        final timestamp = int.tryParse(lastUpdatedStr);
+        if (timestamp != null) {
+          lastUpdated = DateTime.fromMillisecondsSinceEpoch(timestamp * 1000);
+        }
+      }
+
+      // Parse entry counts
+      final countryEntries = status['country_entries'] as Map<String, dynamic>? ?? {};
+      final asnEntries = status['asn_entries'] as Map<String, dynamic>? ?? {};
+
+      state = state.copyWith(
+        status: GeoIpStatus.fromString(status['status'] as String?),
+        error: status['error'] as String?,
+        accountId: settings['account_id'] as String? ?? '',
+        hasLicenseKey: settings['has_license_key'] as bool? ?? false,
+        lastUpdated: lastUpdated,
+        countryVersion: status['country_version'] as String?,
+        asnVersion: status['asn_version'] as String?,
+        countryEntriesV4: countryEntries['v4'] as int? ?? 0,
+        countryEntriesV6: countryEntries['v6'] as int? ?? 0,
+        asnEntriesV4: asnEntries['v4'] as int? ?? 0,
+        asnEntriesV6: asnEntries['v6'] as int? ?? 0,
+        isLoading: false,
+        isDirty: false,
+      );
+    } catch (e) {
+      state = state.copyWith(isLoading: false, error: e.toString());
+    }
+  }
+
+  /// Update account ID (marks as dirty)
+  void setAccountId(String value) {
+    state = state.copyWith(accountId: value, isDirty: true);
+  }
+
+  /// Save settings (account_id and optionally license_key)
+  Future<bool> saveSettings({String? licenseKey}) async {
+    state = state.copyWith(isLoading: true, error: null);
+
+    try {
+      final settings = <String, dynamic>{
+        'account_id': state.accountId,
+      };
+      if (licenseKey != null && licenseKey.isNotEmpty) {
+        settings['license_key'] = licenseKey;
+      }
+
+      await apiClient.updateGeoIpSettings(settings);
+      state = state.copyWith(
+        isLoading: false,
+        isDirty: false,
+        hasLicenseKey: licenseKey != null && licenseKey.isNotEmpty ? true : state.hasLicenseKey,
+      );
+      return true;
+    } catch (e) {
+      state = state.copyWith(isLoading: false, error: e.toString());
+      return false;
+    }
+  }
+
+  /// Download databases from MaxMind
+  Future<bool> downloadDatabases() async {
+    state = state.copyWith(isDownloading: true, error: null);
+
+    try {
+      await apiClient.downloadGeoIpDatabases();
+      state = state.copyWith(
+        isDownloading: false,
+        status: GeoIpStatus.downloaded,
+      );
+      return true;
+    } catch (e) {
+      state = state.copyWith(
+        isDownloading: false,
+        status: GeoIpStatus.error,
+        error: e.toString(),
+      );
+      return false;
+    }
+  }
+
+  /// Load databases into Redis
+  Future<bool> loadDatabases() async {
+    state = state.copyWith(isLoadingDb: true, error: null);
+
+    try {
+      final result = await apiClient.loadGeoIpDatabases();
+
+      // Parse result counts
+      final country = result['country'] as Map<String, dynamic>? ?? {};
+      final asn = result['asn'] as Map<String, dynamic>? ?? {};
+
+      state = state.copyWith(
+        isLoadingDb: false,
+        status: GeoIpStatus.ready,
+        countryEntriesV4: country['v4'] as int? ?? 0,
+        countryEntriesV6: country['v6'] as int? ?? 0,
+        asnEntriesV4: asn['v4'] as int? ?? 0,
+        asnEntriesV6: asn['v6'] as int? ?? 0,
+        lastUpdated: DateTime.now(),
+      );
+      return true;
+    } catch (e) {
+      state = state.copyWith(
+        isLoadingDb: false,
+        status: GeoIpStatus.error,
+        error: e.toString(),
+      );
+      return false;
+    }
+  }
+
+  /// Lookup an IP address
+  Future<GeoIpLookupResult?> lookupIp(String ip) async {
+    try {
+      final result = await apiClient.lookupGeoIp(ip);
+      final lookup = GeoIpLookupResult.fromJson(result);
+      state = state.copyWith(lastLookup: lookup);
+      return lookup;
+    } catch (e) {
+      state = state.copyWith(error: e.toString());
+      return null;
+    }
+  }
+
+  void reset() {
+    state = const GeoIpState();
+  }
+}
+
+final geoIpProvider = StateNotifierProvider<GeoIpNotifier, GeoIpState>(
+  (ref) {
+    final apiClient = ref.watch(apiClientProvider);
+    return GeoIpNotifier(apiClient);
+  },
+);

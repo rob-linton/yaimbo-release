@@ -3,6 +3,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 
 import '../../../providers/auth_provider.dart';
+import '../../../providers/config_provider.dart';
 import '../../../providers/tenant_provider.dart';
 import '../../theme/app_theme.dart';
 
@@ -163,8 +164,12 @@ class _BlockRulesScreenState extends ConsumerState<BlockRulesScreen> {
       final authState = ref.read(authProvider);
       if (authState.isSuperAdmin) {
         ref.read(tenantListProvider.notifier).loadTenants();
+        // Load GeoIP status for super-admin
+        ref.read(geoIpProvider.notifier).load();
       } else if (authState.tenantId != null) {
         setState(() => _selectedTenantId = authState.tenantId);
+        // Also load GeoIP status for regular users
+        ref.read(geoIpProvider.notifier).load();
       }
     });
   }
@@ -355,10 +360,25 @@ class _BlockRulesScreenState extends ConsumerState<BlockRulesScreen> {
   }
 
   Widget _buildFilterChips(bool isDark) {
+    final geoIpState = ref.watch(geoIpProvider);
+    final isGeoIpReady = geoIpState.status == GeoIpStatus.ready;
+
     return SingleChildScrollView(
       scrollDirection: Axis.horizontal,
       child: Row(
         children: [
+          // GeoIP status indicator
+          Padding(
+            padding: const EdgeInsets.only(right: 16),
+            child: _buildGeoIpStatusChip(geoIpState, isDark),
+          ),
+          // Separator
+          Container(
+            width: 1,
+            height: 24,
+            color: isDark ? Colors.white24 : Colors.black12,
+            margin: const EdgeInsets.only(right: 16),
+          ),
           // All filter
           Padding(
             padding: const EdgeInsets.only(right: 8),
@@ -372,19 +392,103 @@ class _BlockRulesScreenState extends ConsumerState<BlockRulesScreen> {
           ),
           // Type-specific filters
           ...BlockRuleType.values.map((type) {
+            // Grey out Country/ASN if GeoIP not ready
+            final isGeoType = type == BlockRuleType.country || type == BlockRuleType.asn;
+            final isDisabled = isGeoType && !isGeoIpReady;
+
             return Padding(
               padding: const EdgeInsets.only(right: 8),
-              child: FilterChip(
-                avatar: Icon(type.icon, size: 16, color: _filterType == type ? type.color : null),
-                label: Text(type.label),
-                selected: _filterType == type,
-                onSelected: (_) => setState(() => _filterType = type),
-                selectedColor: type.color.withAlpha(40),
-                checkmarkColor: type.color,
+              child: Tooltip(
+                message: isDisabled ? 'Requires GeoIP database to be loaded' : '',
+                child: FilterChip(
+                  avatar: Icon(
+                    type.icon,
+                    size: 16,
+                    color: isDisabled
+                        ? Colors.grey
+                        : (_filterType == type ? type.color : null),
+                  ),
+                  label: Text(
+                    type.label,
+                    style: TextStyle(
+                      color: isDisabled ? Colors.grey : null,
+                    ),
+                  ),
+                  selected: _filterType == type,
+                  onSelected: isDisabled ? null : (_) => setState(() => _filterType = type),
+                  selectedColor: type.color.withAlpha(40),
+                  checkmarkColor: type.color,
+                ),
               ),
             );
           }),
         ],
+      ),
+    );
+  }
+
+  Widget _buildGeoIpStatusChip(GeoIpState state, bool isDark) {
+    Color color;
+    String label;
+    IconData icon;
+
+    switch (state.status) {
+      case GeoIpStatus.ready:
+        color = AppTheme.success;
+        label = 'GeoIP Ready';
+        icon = Icons.check_circle;
+        break;
+      case GeoIpStatus.downloading:
+      case GeoIpStatus.loading:
+        color = Colors.blue;
+        label = 'GeoIP Loading...';
+        icon = Icons.sync;
+        break;
+      case GeoIpStatus.downloaded:
+        color = Colors.orange;
+        label = 'GeoIP Downloaded';
+        icon = Icons.cloud_done;
+        break;
+      case GeoIpStatus.error:
+        color = AppTheme.error;
+        label = 'GeoIP Error';
+        icon = Icons.error;
+        break;
+      case GeoIpStatus.notConfigured:
+        color = Colors.grey;
+        label = 'GeoIP Not Configured';
+        icon = Icons.public_off;
+        break;
+    }
+
+    return Tooltip(
+      message: state.status == GeoIpStatus.ready
+          ? 'Country: ${state.countryEntriesV4 + state.countryEntriesV6} entries, ASN: ${state.asnEntriesV4 + state.asnEntriesV6} entries'
+          : (state.status == GeoIpStatus.notConfigured
+              ? 'Configure GeoIP in Settings → Global Settings'
+              : (state.error ?? '')),
+      child: Container(
+        padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
+        decoration: BoxDecoration(
+          color: color.withAlpha(25),
+          borderRadius: BorderRadius.circular(16),
+          border: Border.all(color: color.withAlpha(100)),
+        ),
+        child: Row(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            Icon(icon, size: 16, color: color),
+            const SizedBox(width: 6),
+            Text(
+              label,
+              style: TextStyle(
+                color: color,
+                fontWeight: FontWeight.w500,
+                fontSize: 12,
+              ),
+            ),
+          ],
+        ),
       ),
     );
   }
@@ -844,9 +948,13 @@ class _BlockRulesScreenState extends ConsumerState<BlockRulesScreen> {
   }
 
   Future<void> _showAddBlockDialog(BuildContext context, String tenantId) async {
+    final geoIpState = ref.read(geoIpProvider);
     final result = await showDialog<Map<String, dynamic>?>(
       context: context,
-      builder: (context) => _AddBlockRuleDialog(tenantId: tenantId),
+      builder: (context) => _AddBlockRuleDialog(
+        tenantId: tenantId,
+        isGeoIpReady: geoIpState.status == GeoIpStatus.ready,
+      ),
     );
 
     if (result != null) {
@@ -953,8 +1061,12 @@ class _BlockRulesScreenState extends ConsumerState<BlockRulesScreen> {
 
 class _AddBlockRuleDialog extends StatefulWidget {
   final String tenantId;
+  final bool isGeoIpReady;
 
-  const _AddBlockRuleDialog({required this.tenantId});
+  const _AddBlockRuleDialog({
+    required this.tenantId,
+    required this.isGeoIpReady,
+  });
 
   @override
   State<_AddBlockRuleDialog> createState() => _AddBlockRuleDialogState();
@@ -1095,8 +1207,8 @@ class _AddBlockRuleDialogState extends State<_AddBlockRuleDialog> {
                       _buildRuleTypeSelector(isDark),
                       const SizedBox(height: 24),
 
-                      // Warning for non-IP types (not yet implemented in backend)
-                      if (_selectedType != BlockRuleType.ip) ...[
+                      // Warning for types not yet implemented in backend
+                      if (_getNotImplementedMessage() != null) ...[
                         Container(
                           padding: const EdgeInsets.all(12),
                           margin: const EdgeInsets.only(bottom: 16),
@@ -1123,7 +1235,7 @@ class _AddBlockRuleDialogState extends State<_AddBlockRuleDialog> {
                                     ),
                                     const SizedBox(height: 4),
                                     Text(
-                                      _getNotImplementedMessage(),
+                                      _getNotImplementedMessage()!,
                                       style: TextStyle(
                                         fontSize: 12,
                                         color: isDark ? Colors.white70 : Colors.black87,
@@ -1209,25 +1321,25 @@ class _AddBlockRuleDialogState extends State<_AddBlockRuleDialog> {
     );
   }
 
-  String _getNotImplementedMessage() {
+  String? _getNotImplementedMessage() {
     switch (_selectedType) {
       case BlockRuleType.ip:
-        return ''; // IP is implemented
       case BlockRuleType.cidr:
-        return 'CIDR range blocking requires pattern matching in the proxy. '
-            'This rule will be saved but won\'t block traffic until the feature is enabled.';
-      case BlockRuleType.country:
-        return 'Country blocking requires GeoIP database integration in the proxy. '
-            'This rule will be saved but won\'t block traffic until GeoIP is enabled.';
-      case BlockRuleType.asn:
-        return 'ASN blocking requires GeoIP ASN database integration in the proxy. '
-            'This rule will be saved but won\'t block traffic until GeoIP is enabled.';
       case BlockRuleType.uaPattern:
-        return 'User-Agent pattern blocking requires pattern matching in the proxy. '
-            'This rule will be saved but won\'t block traffic until the feature is enabled.';
       case BlockRuleType.header:
-        return 'Header-based blocking requires header inspection in the proxy. '
-            'This rule will be saved but won\'t block traffic until the feature is enabled.';
+        return null; // All these are fully implemented in fh-client
+      case BlockRuleType.country:
+        // If GeoIP is ready, country blocking will work
+        return widget.isGeoIpReady
+            ? null
+            : 'Country blocking requires GeoIP database to be configured. '
+                'Go to Settings → Global Settings to set up GeoIP.';
+      case BlockRuleType.asn:
+        // If GeoIP is ready, ASN blocking will work
+        return widget.isGeoIpReady
+            ? null
+            : 'ASN blocking requires GeoIP database to be configured. '
+                'Go to Settings → Global Settings to set up GeoIP.';
     }
   }
 
@@ -1254,42 +1366,61 @@ class _AddBlockRuleDialogState extends State<_AddBlockRuleDialog> {
       runSpacing: 8,
       children: BlockRuleType.values.map((type) {
         final isSelected = _selectedType == type;
-        return InkWell(
-          onTap: () => setState(() => _selectedType = type),
-          borderRadius: BorderRadius.circular(8),
-          child: Container(
-            padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
-            decoration: BoxDecoration(
-              color: isSelected
-                  ? type.color.withAlpha(isDark ? 60 : 40)
-                  : (isDark ? Colors.white10 : Colors.grey[100]),
-              borderRadius: BorderRadius.circular(8),
-              border: Border.all(
-                color: isSelected ? type.color : Colors.transparent,
-                width: 2,
+        // Disable Country/ASN if GeoIP is not ready
+        final isGeoType = type == BlockRuleType.country || type == BlockRuleType.asn;
+        final isDisabled = isGeoType && !widget.isGeoIpReady;
+
+        return Tooltip(
+          message: isDisabled ? 'Requires GeoIP database to be loaded in Settings → Global Settings' : '',
+          child: InkWell(
+            onTap: isDisabled ? null : () => setState(() => _selectedType = type),
+            borderRadius: BorderRadius.circular(8),
+            child: Container(
+              padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
+              decoration: BoxDecoration(
+                color: isDisabled
+                    ? (isDark ? Colors.white.withAlpha(5) : Colors.grey[100])
+                    : (isSelected
+                        ? type.color.withAlpha(isDark ? 60 : 40)
+                        : (isDark ? Colors.white10 : Colors.grey[100])),
+                borderRadius: BorderRadius.circular(8),
+                border: Border.all(
+                  color: isDisabled
+                      ? Colors.transparent
+                      : (isSelected ? type.color : Colors.transparent),
+                  width: 2,
+                ),
               ),
-            ),
-            child: Row(
-              mainAxisSize: MainAxisSize.min,
-              children: [
-                Icon(
-                  type.icon,
-                  size: 18,
-                  color: isSelected
-                      ? type.color
-                      : (isDark ? Colors.white54 : Colors.black54),
-                ),
-                const SizedBox(width: 8),
-                Text(
-                  type.label,
-                  style: TextStyle(
-                    fontWeight: isSelected ? FontWeight.w600 : FontWeight.normal,
-                    color: isSelected
-                        ? type.color
-                        : (isDark ? Colors.white70 : Colors.black87),
+              child: Row(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  Icon(
+                    type.icon,
+                    size: 18,
+                    color: isDisabled
+                        ? Colors.grey
+                        : (isSelected
+                            ? type.color
+                            : (isDark ? Colors.white54 : Colors.black54)),
                   ),
-                ),
-              ],
+                  const SizedBox(width: 8),
+                  Text(
+                    type.label,
+                    style: TextStyle(
+                      fontWeight: isSelected ? FontWeight.w600 : FontWeight.normal,
+                      color: isDisabled
+                          ? Colors.grey
+                          : (isSelected
+                              ? type.color
+                              : (isDark ? Colors.white70 : Colors.black87)),
+                    ),
+                  ),
+                  if (isDisabled) ...[
+                    const SizedBox(width: 4),
+                    Icon(Icons.lock_outline, size: 14, color: Colors.grey),
+                  ],
+                ],
+              ),
             ),
           ),
         );

@@ -38,7 +38,9 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen>
     WidgetsBinding.instance.addPostFrameCallback((_) {
       final authState = ref.read(authProvider);
       if (authState.isSuperAdmin) {
-        // Super-admin: load global defaults
+        // Super-admin: load global settings
+        ref.read(geoIpProvider.notifier).load();
+        // Load global defaults
         ref.read(globalConfigDefaultsProvider.notifier).loadDefaults();
         ref.read(globalQuotaDefaultsProvider.notifier).loadDefaults();
         // Also load tenant list for tenant selector
@@ -55,7 +57,7 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen>
     super.didChangeDependencies();
     final authState = ref.read(authProvider);
     if (authState.isSuperAdmin && _tabController == null) {
-      _tabController = TabController(length: 2, vsync: this);
+      _tabController = TabController(length: 3, vsync: this);
     }
   }
 
@@ -92,6 +94,7 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen>
           child: TabBar(
             controller: _tabController,
             tabs: const [
+              Tab(text: 'Global Settings', icon: Icon(Icons.public)),
               Tab(text: 'System Defaults', icon: Icon(Icons.settings_applications)),
               Tab(text: 'Tenant Settings', icon: Icon(Icons.business)),
             ],
@@ -105,12 +108,65 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen>
           child: TabBarView(
             controller: _tabController,
             children: [
+              _buildGlobalSettingsTab(isDark),
               _buildSystemDefaultsTab(isDark),
               _buildTenantSettingsTab(isDark),
             ],
           ),
         ),
       ],
+    );
+  }
+
+  // ============================================================
+  // TAB 0: Global Settings (super-admin only, non-overridable)
+  // ============================================================
+
+  Widget _buildGlobalSettingsTab(bool isDark) {
+    final geoIpState = ref.watch(geoIpProvider);
+
+    return Padding(
+      padding: const EdgeInsets.all(24),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          // Header
+          Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Text(
+                'Global Settings',
+                style: Theme.of(context).textTheme.headlineMedium?.copyWith(
+                      fontWeight: FontWeight.bold,
+                    ),
+              ),
+              const SizedBox(height: 4),
+              Text(
+                'System-wide settings that cannot be overridden at the tenant level',
+                style: Theme.of(context).textTheme.bodyMedium?.copyWith(
+                      color: isDark ? AppTheme.darkTextSecondary : AppTheme.lightTextSecondary,
+                    ),
+              ),
+            ],
+          ),
+          const SizedBox(height: 24),
+
+          // Content
+          Expanded(
+            child: SingleChildScrollView(
+              child: Column(
+                children: [
+                  // GeoIP Database Card
+                  _GeoIpDatabaseCard(
+                    geoIpState: geoIpState,
+                    isDark: isDark,
+                  ),
+                ],
+              ),
+            ),
+          ),
+        ],
+      ),
     );
   }
 
@@ -1083,5 +1139,494 @@ class _QuotaFieldEditor extends ConsumerWidget {
         ],
       ),
     );
+  }
+}
+
+// ============================================================
+// GeoIP Database Card (Global Settings)
+// ============================================================
+
+class _GeoIpDatabaseCard extends ConsumerStatefulWidget {
+  final GeoIpState geoIpState;
+  final bool isDark;
+
+  const _GeoIpDatabaseCard({
+    required this.geoIpState,
+    required this.isDark,
+  });
+
+  @override
+  ConsumerState<_GeoIpDatabaseCard> createState() => _GeoIpDatabaseCardState();
+}
+
+class _GeoIpDatabaseCardState extends ConsumerState<_GeoIpDatabaseCard> {
+  final _accountIdController = TextEditingController();
+  final _licenseKeyController = TextEditingController();
+  final _lookupIpController = TextEditingController();
+  bool _credentialsDirty = false;
+
+  @override
+  void initState() {
+    super.initState();
+    _accountIdController.text = widget.geoIpState.accountId;
+  }
+
+  @override
+  void didUpdateWidget(_GeoIpDatabaseCard oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.geoIpState.accountId != widget.geoIpState.accountId) {
+      _accountIdController.text = widget.geoIpState.accountId;
+    }
+  }
+
+  @override
+  void dispose() {
+    _accountIdController.dispose();
+    _licenseKeyController.dispose();
+    _lookupIpController.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final state = widget.geoIpState;
+    final isDark = widget.isDark;
+
+    return Card(
+      child: Padding(
+        padding: const EdgeInsets.all(20),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            // Header
+            Row(
+              children: [
+                Container(
+                  padding: const EdgeInsets.all(8),
+                  decoration: BoxDecoration(
+                    color: AppTheme.primary.withAlpha(25),
+                    borderRadius: BorderRadius.circular(8),
+                  ),
+                  child: const Icon(Icons.public, color: AppTheme.primary, size: 20),
+                ),
+                const SizedBox(width: 12),
+                Expanded(
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Text(
+                        'GeoIP Database',
+                        style: Theme.of(context).textTheme.titleMedium?.copyWith(
+                              fontWeight: FontWeight.bold,
+                            ),
+                      ),
+                      Text(
+                        'MaxMind GeoLite2 integration for country and ASN blocking',
+                        style: TextStyle(
+                          fontSize: 12,
+                          color: isDark ? AppTheme.darkTextSecondary : AppTheme.lightTextSecondary,
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+                _buildStatusChip(state.status),
+              ],
+            ),
+            const Divider(height: 32),
+
+            // Setup Instructions (expandable)
+            ExpansionTile(
+              tilePadding: EdgeInsets.zero,
+              title: Row(
+                children: [
+                  Icon(Icons.help_outline, size: 18, color: isDark ? AppTheme.darkTextSecondary : AppTheme.lightTextSecondary),
+                  const SizedBox(width: 8),
+                  Text(
+                    'Setup Instructions',
+                    style: TextStyle(
+                      fontSize: 14,
+                      color: isDark ? AppTheme.darkTextSecondary : AppTheme.lightTextSecondary,
+                    ),
+                  ),
+                ],
+              ),
+              children: [
+                Container(
+                  padding: const EdgeInsets.all(16),
+                  margin: const EdgeInsets.only(bottom: 16),
+                  decoration: BoxDecoration(
+                    color: isDark ? Colors.blue.withAlpha(15) : Colors.blue.withAlpha(10),
+                    borderRadius: BorderRadius.circular(8),
+                    border: Border.all(color: Colors.blue.withAlpha(50)),
+                  ),
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Text(
+                        '1. Get MaxMind GeoLite2 Credentials',
+                        style: TextStyle(fontWeight: FontWeight.bold, color: isDark ? Colors.white : Colors.black87),
+                      ),
+                      const SizedBox(height: 4),
+                      Text(
+                        '   • Sign up for a free account at maxmind.com/en/geolite2/signup\n'
+                        '   • Go to Account → Manage License Keys → Generate new license key\n'
+                        '   • Copy your Account ID and License Key',
+                        style: TextStyle(fontSize: 13, color: isDark ? AppTheme.darkTextSecondary : AppTheme.lightTextSecondary),
+                      ),
+                      const SizedBox(height: 12),
+                      Text(
+                        '2. Server Requirements',
+                        style: TextStyle(fontWeight: FontWeight.bold, color: isDark ? Colors.white : Colors.black87),
+                      ),
+                      const SizedBox(height: 4),
+                      Text(
+                        '   • Python 3 with maxminddb package: pip install maxminddb\n'
+                        '   • The parse_mmdb.py script must be accessible to the server',
+                        style: TextStyle(fontSize: 13, color: isDark ? AppTheme.darkTextSecondary : AppTheme.lightTextSecondary),
+                      ),
+                      const SizedBox(height: 12),
+                      Text(
+                        '3. Database Setup Process',
+                        style: TextStyle(fontWeight: FontWeight.bold, color: isDark ? Colors.white : Colors.black87),
+                      ),
+                      const SizedBox(height: 4),
+                      Text(
+                        '   • Enter credentials and click Save\n'
+                        '   • Click "Download from MaxMind" to fetch GeoLite2-Country and GeoLite2-ASN\n'
+                        '   • Click "Load into Redis" to parse and store the data\n'
+                        '   • Once status shows "Ready", country and ASN blocking is enabled',
+                        style: TextStyle(fontSize: 13, color: isDark ? AppTheme.darkTextSecondary : AppTheme.lightTextSecondary),
+                      ),
+                      const SizedBox(height: 12),
+                      Text(
+                        '4. Keeping Data Updated',
+                        style: TextStyle(fontWeight: FontWeight.bold, color: isDark ? Colors.white : Colors.black87),
+                      ),
+                      const SizedBox(height: 4),
+                      Text(
+                        '   • MaxMind updates GeoLite2 databases every Tuesday\n'
+                        '   • Re-run Download → Load periodically to get updates\n'
+                        '   • See IP.md for cron job automation examples',
+                        style: TextStyle(fontSize: 13, color: isDark ? AppTheme.darkTextSecondary : AppTheme.lightTextSecondary),
+                      ),
+                    ],
+                  ),
+                ),
+              ],
+            ),
+
+            // Error display
+            if (state.error != null)
+              Padding(
+                padding: const EdgeInsets.only(bottom: 16),
+                child: Container(
+                  padding: const EdgeInsets.all(12),
+                  decoration: BoxDecoration(
+                    color: AppTheme.error.withAlpha(25),
+                    borderRadius: BorderRadius.circular(8),
+                  ),
+                  child: Row(
+                    children: [
+                      Icon(Icons.error_outline, color: AppTheme.error, size: 20),
+                      const SizedBox(width: 8),
+                      Expanded(child: Text(state.error!)),
+                    ],
+                  ),
+                ),
+              ),
+
+            // Credentials Section
+            Text(
+              'MaxMind Credentials',
+              style: Theme.of(context).textTheme.titleSmall?.copyWith(
+                    fontWeight: FontWeight.bold,
+                  ),
+            ),
+            const SizedBox(height: 12),
+            Row(
+              children: [
+                Expanded(
+                  child: TextFormField(
+                    controller: _accountIdController,
+                    decoration: const InputDecoration(
+                      labelText: 'Account ID',
+                      hintText: 'Your MaxMind account ID',
+                      border: OutlineInputBorder(),
+                      contentPadding: EdgeInsets.symmetric(horizontal: 12, vertical: 12),
+                    ),
+                    onChanged: (_) => setState(() => _credentialsDirty = true),
+                  ),
+                ),
+                const SizedBox(width: 16),
+                Expanded(
+                  child: TextFormField(
+                    controller: _licenseKeyController,
+                    decoration: InputDecoration(
+                      labelText: 'License Key',
+                      hintText: state.hasLicenseKey ? '••••••••' : 'Your MaxMind license key',
+                      border: const OutlineInputBorder(),
+                      contentPadding: const EdgeInsets.symmetric(horizontal: 12, vertical: 12),
+                    ),
+                    obscureText: true,
+                    onChanged: (_) => setState(() => _credentialsDirty = true),
+                  ),
+                ),
+                const SizedBox(width: 16),
+                FilledButton(
+                  onPressed: _credentialsDirty ? _saveCredentials : null,
+                  child: const Text('Save'),
+                ),
+              ],
+            ),
+            const SizedBox(height: 24),
+
+            // Database Status Section
+            Text(
+              'Database Status',
+              style: Theme.of(context).textTheme.titleSmall?.copyWith(
+                    fontWeight: FontWeight.bold,
+                  ),
+            ),
+            const SizedBox(height: 12),
+            Container(
+              padding: const EdgeInsets.all(16),
+              decoration: BoxDecoration(
+                color: isDark ? Colors.grey[900] : Colors.grey[100],
+                borderRadius: BorderRadius.circular(8),
+              ),
+              child: Column(
+                children: [
+                  _buildStatusRow('Country Entries (IPv4)', '${state.countryEntriesV4}'),
+                  _buildStatusRow('Country Entries (IPv6)', '${state.countryEntriesV6}'),
+                  _buildStatusRow('ASN Entries (IPv4)', '${state.asnEntriesV4}'),
+                  _buildStatusRow('ASN Entries (IPv6)', '${state.asnEntriesV6}'),
+                  if (state.lastUpdated != null)
+                    _buildStatusRow('Last Updated', _formatDateTime(state.lastUpdated!)),
+                  if (state.countryVersion != null)
+                    _buildStatusRow('Country Version', state.countryVersion!),
+                  if (state.asnVersion != null)
+                    _buildStatusRow('ASN Version', state.asnVersion!),
+                ],
+              ),
+            ),
+            const SizedBox(height: 24),
+
+            // Actions Section
+            Text(
+              'Actions',
+              style: Theme.of(context).textTheme.titleSmall?.copyWith(
+                    fontWeight: FontWeight.bold,
+                  ),
+            ),
+            const SizedBox(height: 12),
+            Row(
+              children: [
+                FilledButton.icon(
+                  onPressed: _canDownload(state) ? _downloadDatabases : null,
+                  icon: state.status == GeoIpStatus.downloading
+                      ? const SizedBox(
+                          width: 16,
+                          height: 16,
+                          child: CircularProgressIndicator(strokeWidth: 2, color: Colors.white),
+                        )
+                      : const Icon(Icons.cloud_download),
+                  label: Text(state.status == GeoIpStatus.downloading ? 'Downloading...' : 'Download from MaxMind'),
+                ),
+                const SizedBox(width: 16),
+                FilledButton.icon(
+                  onPressed: _canLoad(state) ? _loadDatabases : null,
+                  icon: state.status == GeoIpStatus.loading
+                      ? const SizedBox(
+                          width: 16,
+                          height: 16,
+                          child: CircularProgressIndicator(strokeWidth: 2, color: Colors.white),
+                        )
+                      : const Icon(Icons.upload),
+                  label: Text(state.status == GeoIpStatus.loading ? 'Loading...' : 'Load into Redis'),
+                ),
+              ],
+            ),
+            const SizedBox(height: 24),
+
+            // Test Lookup Section
+            Text(
+              'Test Lookup',
+              style: Theme.of(context).textTheme.titleSmall?.copyWith(
+                    fontWeight: FontWeight.bold,
+                  ),
+            ),
+            const SizedBox(height: 12),
+            Row(
+              children: [
+                Expanded(
+                  child: TextFormField(
+                    controller: _lookupIpController,
+                    decoration: const InputDecoration(
+                      labelText: 'IP Address',
+                      hintText: 'e.g., 8.8.8.8',
+                      border: OutlineInputBorder(),
+                      contentPadding: EdgeInsets.symmetric(horizontal: 12, vertical: 12),
+                    ),
+                  ),
+                ),
+                const SizedBox(width: 16),
+                FilledButton(
+                  onPressed: state.status == GeoIpStatus.ready ? _lookupIp : null,
+                  child: const Text('Lookup'),
+                ),
+              ],
+            ),
+            if (state.lastLookup != null) ...[
+              const SizedBox(height: 12),
+              Container(
+                padding: const EdgeInsets.all(12),
+                decoration: BoxDecoration(
+                  color: AppTheme.success.withAlpha(25),
+                  borderRadius: BorderRadius.circular(8),
+                ),
+                child: Row(
+                  children: [
+                    const Icon(Icons.check_circle, color: AppTheme.success, size: 20),
+                    const SizedBox(width: 8),
+                    Text(
+                      'Country: ${state.lastLookup!.countryCode ?? "N/A"}, '
+                      'ASN: ${state.lastLookup!.asn ?? "N/A"}',
+                    ),
+                  ],
+                ),
+              ),
+            ],
+          ],
+        ),
+      ),
+    );
+  }
+
+  Widget _buildStatusChip(GeoIpStatus status) {
+    Color color;
+    String label;
+
+    switch (status) {
+      case GeoIpStatus.ready:
+        color = AppTheme.success;
+        label = 'Ready';
+        break;
+      case GeoIpStatus.downloading:
+        color = Colors.blue;
+        label = 'Downloading';
+        break;
+      case GeoIpStatus.downloaded:
+        color = Colors.orange;
+        label = 'Downloaded';
+        break;
+      case GeoIpStatus.loading:
+        color = Colors.blue;
+        label = 'Loading';
+        break;
+      case GeoIpStatus.error:
+        color = AppTheme.error;
+        label = 'Error';
+        break;
+      case GeoIpStatus.notConfigured:
+        color = Colors.grey;
+        label = 'Not Configured';
+        break;
+    }
+
+    return Container(
+      padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
+      decoration: BoxDecoration(
+        color: color.withAlpha(25),
+        borderRadius: BorderRadius.circular(16),
+        border: Border.all(color: color.withAlpha(100)),
+      ),
+      child: Text(
+        label,
+        style: TextStyle(color: color, fontWeight: FontWeight.w500, fontSize: 12),
+      ),
+    );
+  }
+
+  Widget _buildStatusRow(String label, String value) {
+    return Padding(
+      padding: const EdgeInsets.symmetric(vertical: 4),
+      child: Row(
+        mainAxisAlignment: MainAxisAlignment.spaceBetween,
+        children: [
+          Text(label, style: TextStyle(color: widget.isDark ? AppTheme.darkTextSecondary : AppTheme.lightTextSecondary)),
+          Text(value, style: const TextStyle(fontWeight: FontWeight.w500)),
+        ],
+      ),
+    );
+  }
+
+  String _formatDateTime(DateTime dt) {
+    return '${dt.year}-${dt.month.toString().padLeft(2, '0')}-${dt.day.toString().padLeft(2, '0')} '
+        '${dt.hour.toString().padLeft(2, '0')}:${dt.minute.toString().padLeft(2, '0')}';
+  }
+
+  bool _canDownload(GeoIpState state) {
+    return state.status != GeoIpStatus.downloading &&
+        state.status != GeoIpStatus.loading &&
+        (state.hasLicenseKey || _licenseKeyController.text.isNotEmpty);
+  }
+
+  bool _canLoad(GeoIpState state) {
+    return state.status == GeoIpStatus.downloaded || state.status == GeoIpStatus.ready;
+  }
+
+  Future<void> _saveCredentials() async {
+    // First update the account ID in state
+    ref.read(geoIpProvider.notifier).setAccountId(_accountIdController.text);
+
+    // Then save with optional license key
+    final success = await ref.read(geoIpProvider.notifier).saveSettings(
+      licenseKey: _licenseKeyController.text.isNotEmpty ? _licenseKeyController.text : null,
+    );
+
+    if (mounted) {
+      setState(() => _credentialsDirty = false);
+      _licenseKeyController.clear();
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text(success ? 'Credentials saved' : 'Failed to save credentials'),
+          backgroundColor: success ? AppTheme.success : AppTheme.error,
+        ),
+      );
+    }
+  }
+
+  Future<void> _downloadDatabases() async {
+    final success = await ref.read(geoIpProvider.notifier).downloadDatabases();
+
+    if (mounted) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text(success ? 'Databases downloaded successfully' : 'Failed to download databases'),
+          backgroundColor: success ? AppTheme.success : AppTheme.error,
+        ),
+      );
+    }
+  }
+
+  Future<void> _loadDatabases() async {
+    final success = await ref.read(geoIpProvider.notifier).loadDatabases();
+
+    if (mounted) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text(success ? 'Databases loaded into Redis' : 'Failed to load databases'),
+          backgroundColor: success ? AppTheme.success : AppTheme.error,
+        ),
+      );
+    }
+  }
+
+  Future<void> _lookupIp() async {
+    final ip = _lookupIpController.text.trim();
+    if (ip.isEmpty) return;
+
+    await ref.read(geoIpProvider.notifier).lookupIp(ip);
   }
 }

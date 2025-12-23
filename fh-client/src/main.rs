@@ -1,5 +1,6 @@
 mod blockrules;
 mod config;
+mod geo;
 mod health;
 mod loadbalancer;
 mod metrics;
@@ -238,13 +239,28 @@ async fn handle_request(
     debug!("{} {} {} {}", remote_addr, method, host, path);
 
     // Check if request is blocked BEFORE route lookup
-    // This checks: IP (exact + CIDR), User-Agent patterns, and Header rules
+    // This checks: IP (exact + CIDR), User-Agent patterns, Header rules, and GeoIP
     if let Some(tenant_id) = shared_routes.lookup_tenant(&host) {
+        // Get geo info only if tenant has geo rules and we have a Redis connection
+        let (country_code, asn) = if shared_routes.has_geo_rules(&tenant_id) {
+            if let Some(ref redis_state) = state {
+                // Lookup geo info from Redis (GeoIP database loaded by fh-admin)
+                let geo_info = geo::lookup_geo(redis_state.client(), &client_ip).await;
+                (geo_info.country_code, geo_info.asn)
+            } else {
+                (None, None)
+            }
+        } else {
+            (None, None)
+        };
+
         if let Some(block_reason) = shared_routes.check_all_blocks(
             &tenant_id,
             &client_ip,
             &user_agent,
             &headers_for_profile,
+            country_code.as_deref(),
+            asn.as_deref(),
         ) {
             warn!("Blocked request from {} for tenant {}: {}", client_ip, tenant_id, block_reason);
             return Ok(proxy::error_response(

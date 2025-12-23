@@ -773,7 +773,7 @@ impl DynamicRoutes {
         None
     }
 
-    /// Comprehensive block check: IP, User-Agent, and headers
+    /// Comprehensive block check: IP, User-Agent, headers, and GeoIP
     /// Returns Some(reason) if blocked, None if allowed
     pub fn check_all_blocks(
         &self,
@@ -781,6 +781,8 @@ impl DynamicRoutes {
         ip: &str,
         user_agent: &str,
         headers: &[(String, String)],
+        country_code: Option<&str>,
+        asn: Option<&str>,
     ) -> Option<String> {
         // 1. Check IP blocks (session + permanent + CIDR)
         if let Some(reason) = self.is_ip_blocked(tenant_id, ip) {
@@ -797,7 +799,39 @@ impl DynamicRoutes {
             return Some(reason);
         }
 
+        // 4. Check geo rules (Country/ASN)
+        if let Some(reason) = self.is_geo_blocked(tenant_id, country_code, asn) {
+            return Some(reason);
+        }
+
         None
+    }
+
+    /// Check if Country/ASN is blocked for a tenant
+    /// Returns Some(reason) if blocked, None if allowed
+    pub fn is_geo_blocked(
+        &self,
+        tenant_id: &str,
+        country_code: Option<&str>,
+        asn: Option<&str>,
+    ) -> Option<String> {
+        if let Some(tenant) = self.tenant_cache.get(tenant_id) {
+            let rules = tenant.block_rules.read();
+            let (country_reason, asn_reason) = rules.check_geo(country_code, asn);
+            // Return first match (country takes precedence)
+            return country_reason.or(asn_reason);
+        }
+        None
+    }
+
+    /// Check if a tenant has any geo-based block rules
+    /// This is used to decide whether to perform a GeoIP lookup
+    pub fn has_geo_rules(&self, tenant_id: &str) -> bool {
+        if let Some(tenant) = self.tenant_cache.get(tenant_id) {
+            let rules = tenant.block_rules.read();
+            return rules.has_geo_rules();
+        }
+        false
     }
 
     /// Add an IP to the in-memory blocklist for a tenant

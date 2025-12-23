@@ -166,6 +166,11 @@ pub struct ConnectionProfile {
     header_names: RwLock<HashSet<String>>,
     unusual_headers: AtomicBool,
 
+    // GeoIP caching (looked up once per connection profile)
+    country_code: RwLock<Option<String>>,
+    asn: RwLock<Option<String>>,
+    geo_looked_up: AtomicBool,
+
     // Flush tracking
     needs_flush: AtomicBool,
 }
@@ -213,6 +218,9 @@ impl ConnectionProfile {
             unique_param_count: AtomicU64::new(0),
             header_names: RwLock::new(header_names),
             unusual_headers: AtomicBool::new(has_unusual),
+            country_code: RwLock::new(None),
+            asn: RwLock::new(None),
+            geo_looked_up: AtomicBool::new(false),
             needs_flush: AtomicBool::new(true),
         }
     }
@@ -481,6 +489,28 @@ impl ConnectionProfile {
     /// Check if this profile is stale (no activity for TTL)
     pub fn is_stale(&self) -> bool {
         self.idle_secs() > PROFILE_TTL_SECS
+    }
+
+    /// Check if GeoIP has been looked up for this profile
+    pub fn geo_looked_up(&self) -> bool {
+        self.geo_looked_up.load(Ordering::Relaxed)
+    }
+
+    /// Get cached country code if available
+    pub fn get_country_code(&self) -> Option<String> {
+        self.country_code.read().clone()
+    }
+
+    /// Get cached ASN if available
+    pub fn get_asn(&self) -> Option<String> {
+        self.asn.read().clone()
+    }
+
+    /// Set GeoIP info (called once after lookup)
+    pub fn set_geo_info(&self, country_code: Option<String>, asn: Option<String>) {
+        *self.country_code.write() = country_code;
+        *self.asn.write() = asn;
+        self.geo_looked_up.store(true, Ordering::Relaxed);
     }
 
     /// Peek at deltas since last flush, returning (deltas, snapshot)
