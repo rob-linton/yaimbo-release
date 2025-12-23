@@ -47,6 +47,8 @@ class RouteHandlers {
   Future<Response> create(Request request, String id) async {
     final accessCheck = checkTenantAccess(request, id);
     if (accessCheck != null) return accessCheck;
+    final writeCheck = checkWriteAccess(request);
+    if (writeCheck != null) return writeCheck;
 
     try {
       final body = await request.readAsString();
@@ -118,6 +120,8 @@ class RouteHandlers {
   Future<Response> update(Request request, String id, String rid) async {
     final accessCheck = checkTenantAccess(request, id);
     if (accessCheck != null) return accessCheck;
+    final writeCheck = checkWriteAccess(request);
+    if (writeCheck != null) return writeCheck;
 
     try {
       final body = await request.readAsString();
@@ -176,6 +180,8 @@ class RouteHandlers {
   Future<Response> delete(Request request, String id, String rid) async {
     final accessCheck = checkTenantAccess(request, id);
     if (accessCheck != null) return accessCheck;
+    final writeCheck = checkWriteAccess(request);
+    if (writeCheck != null) return writeCheck;
 
     final exists = await redisService.hexists('fh:tenant:$id:routes', rid);
     if (!exists) {
@@ -201,6 +207,8 @@ class RouteHandlers {
   Future<Response> reorder(Request request, String id) async {
     final accessCheck = checkTenantAccess(request, id);
     if (accessCheck != null) return accessCheck;
+    final writeCheck = checkWriteAccess(request);
+    if (writeCheck != null) return writeCheck;
 
     try {
       final body = await request.readAsString();

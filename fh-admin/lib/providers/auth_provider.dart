@@ -10,6 +10,9 @@ class AuthState {
   final bool isLoading;
   final String? tenantId;
   final bool isSuperAdmin;
+  final String? role; // 'admin' or 'operator'
+  final String? userId; // null for tenant-admin, set for operational users
+  final String? username; // Display name for operational users
   final String? error;
 
   const AuthState({
@@ -17,14 +20,29 @@ class AuthState {
     this.isLoading = false,
     this.tenantId,
     this.isSuperAdmin = false,
+    this.role,
+    this.userId,
+    this.username,
     this.error,
   });
+
+  /// Check if current user is an operator (read-only + IP blocking)
+  bool get isOperator => role == 'operator';
+
+  /// Check if current user has write access
+  bool get hasWriteAccess => isSuperAdmin || role == 'admin';
+
+  /// Check if current user is logged in as an operational user (not tenant-admin)
+  bool get isOperationalUser => userId != null;
 
   AuthState copyWith({
     bool? isAuthenticated,
     bool? isLoading,
     String? tenantId,
     bool? isSuperAdmin,
+    String? role,
+    String? userId,
+    String? username,
     String? error,
   }) {
     return AuthState(
@@ -32,6 +50,9 @@ class AuthState {
       isLoading: isLoading ?? this.isLoading,
       tenantId: tenantId ?? this.tenantId,
       isSuperAdmin: isSuperAdmin ?? this.isSuperAdmin,
+      role: role ?? this.role,
+      userId: userId ?? this.userId,
+      username: username ?? this.username,
       error: error,
     );
   }
@@ -68,6 +89,9 @@ class AuthNotifier extends StateNotifier<AuthState> {
           isAuthenticated: true,
           tenantId: session['tenant_id'] as String?,
           isSuperAdmin: session['is_super_admin'] as bool? ?? false,
+          role: session['role'] as String?,
+          userId: session['user_id'] as String?,
+          username: session['username'] as String?,
         );
       } catch (e) {
         // Token invalid, clear it
@@ -93,6 +117,9 @@ class AuthNotifier extends StateNotifier<AuthState> {
         isAuthenticated: true,
         tenantId: result['tenant_id'] as String?,
         isSuperAdmin: result['is_super_admin'] as bool? ?? false,
+        role: result['role'] as String? ?? 'admin',
+        userId: result['user_id'] as String?,
+        username: result['username'] as String?,
       );
 
       return true;
@@ -120,6 +147,38 @@ class AuthNotifier extends StateNotifier<AuthState> {
         isAuthenticated: true,
         tenantId: result['tenant_id'] as String?,
         isSuperAdmin: result['is_super_admin'] as bool? ?? false,
+        role: 'admin', // Super admin always has admin role
+      );
+
+      return true;
+    } catch (e) {
+      state = state.copyWith(
+        isLoading: false,
+        error: e.toString(),
+      );
+      return false;
+    }
+  }
+
+  /// Login as an operational user (team member)
+  Future<bool> loginAsUser(String tenantId, String username, String password) async {
+    state = state.copyWith(isLoading: true, error: null);
+
+    try {
+      final result = await apiClient.loginUser(tenantId, username, password);
+      final token = result['token'] as String;
+
+      // Store token
+      html.window.localStorage['fh_admin_token'] = token;
+      apiClient.setToken(token);
+
+      state = AuthState(
+        isAuthenticated: true,
+        tenantId: result['tenant_id'] as String?,
+        isSuperAdmin: false,
+        role: result['role'] as String?,
+        userId: result['user_id'] as String?,
+        username: result['username'] as String?,
       );
 
       return true;

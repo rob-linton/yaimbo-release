@@ -68,11 +68,12 @@ class _DomainListScreenState extends ConsumerState<DomainListScreen> {
                   ],
                 ),
               ),
-              FilledButton.icon(
-                onPressed: () => _showAddDomainDialog(authState.isSuperAdmin),
-                icon: const Icon(Icons.add),
-                label: const Text('Add Domain'),
-              ),
+              if (authState.hasWriteAccess)
+                FilledButton.icon(
+                  onPressed: () => _showAddDomainDialog(authState.isSuperAdmin),
+                  icon: const Icon(Icons.add),
+                  label: const Text('Add Domain'),
+                ),
             ],
           ),
           const SizedBox(height: 24),
@@ -194,15 +195,15 @@ class _DomainListScreenState extends ConsumerState<DomainListScreen> {
             child: domainState.isLoading && domainState.domains.isEmpty
                 ? const Center(child: CircularProgressIndicator())
                 : domainState.filteredDomains.isEmpty
-                    ? _buildEmptyState(context, isDark)
-                    : _buildDomainList(context, domainState, authState.isSuperAdmin, isDark),
+                    ? _buildEmptyState(context, isDark, authState.hasWriteAccess)
+                    : _buildDomainList(context, domainState, authState.isSuperAdmin, isDark, authState.hasWriteAccess),
           ),
         ],
       ),
     );
   }
 
-  Widget _buildEmptyState(BuildContext context, bool isDark) {
+  Widget _buildEmptyState(BuildContext context, bool isDark, bool hasWriteAccess) {
     return Center(
       child: Column(
         mainAxisAlignment: MainAxisAlignment.center,
@@ -223,19 +224,23 @@ class _DomainListScreenState extends ConsumerState<DomainListScreen> {
           ),
           const SizedBox(height: 8),
           Text(
-            'Register a domain to get started',
+            hasWriteAccess
+                ? 'Register a domain to get started'
+                : 'No domains have been registered',
             style: Theme.of(context).textTheme.bodyMedium?.copyWith(
                   color: isDark
                       ? AppTheme.darkTextSecondary
                       : AppTheme.lightTextSecondary,
                 ),
           ),
-          const SizedBox(height: 24),
-          FilledButton.icon(
-            onPressed: () => _showAddDomainDialog(true),
-            icon: const Icon(Icons.add),
-            label: const Text('Add Domain'),
-          ),
+          if (hasWriteAccess) ...[
+            const SizedBox(height: 24),
+            FilledButton.icon(
+              onPressed: () => _showAddDomainDialog(true),
+              icon: const Icon(Icons.add),
+              label: const Text('Add Domain'),
+            ),
+          ],
         ],
       ),
     );
@@ -246,6 +251,7 @@ class _DomainListScreenState extends ConsumerState<DomainListScreen> {
     DomainListState state,
     bool isSuperAdmin,
     bool isDark,
+    bool hasWriteAccess,
   ) {
     return Card(
       child: Column(
@@ -305,6 +311,7 @@ class _DomainListScreenState extends ConsumerState<DomainListScreen> {
                   domain: domain,
                   isSuperAdmin: isSuperAdmin,
                   isDark: isDark,
+                  readOnly: !hasWriteAccess,
                   onVerify: () => _showVerificationDialog(domain),
                   onDelete: () => _confirmDelete(domain),
                 );
@@ -458,6 +465,7 @@ class _DomainRow extends StatelessWidget {
   final Domain domain;
   final bool isSuperAdmin;
   final bool isDark;
+  final bool readOnly;
   final VoidCallback onVerify;
   final VoidCallback onDelete;
 
@@ -465,6 +473,7 @@ class _DomainRow extends StatelessWidget {
     required this.domain,
     required this.isSuperAdmin,
     required this.isDark,
+    this.readOnly = false,
     required this.onVerify,
     required this.onDelete,
   });
@@ -545,19 +554,23 @@ class _DomainRow extends StatelessWidget {
                     icon: Icon(
                       Icons.verified_outlined,
                       size: 20,
-                      color: AppTheme.warning,
+                      color: readOnly
+                          ? (isDark ? AppTheme.darkTextSecondary : AppTheme.lightTextSecondary).withAlpha(100)
+                          : AppTheme.warning,
                     ),
-                    onPressed: onVerify,
-                    tooltip: 'Verify Domain',
+                    onPressed: readOnly ? null : onVerify,
+                    tooltip: readOnly ? 'View only' : 'Verify Domain',
                   ),
                 IconButton(
                   icon: Icon(
                     Icons.delete_outline,
                     size: 20,
-                    color: AppTheme.error,
+                    color: readOnly
+                        ? (isDark ? AppTheme.darkTextSecondary : AppTheme.lightTextSecondary).withAlpha(100)
+                        : AppTheme.error,
                   ),
-                  onPressed: onDelete,
-                  tooltip: 'Delete',
+                  onPressed: readOnly ? null : onDelete,
+                  tooltip: readOnly ? 'View only' : 'Delete',
                 ),
               ],
             ),

@@ -10,7 +10,10 @@ class AuthHandlers {
   AuthHandlers({required this.authService});
 
   /// POST /api/auth/login
-  /// Body: { "tenant_id": "...", "password": "..." } OR { "super_password": "..." }
+  /// Body options:
+  /// - Super admin: { "super_password": "..." }
+  /// - Tenant admin: { "tenant_id": "...", "password": "..." }
+  /// - Operational user: { "tenant_id": "...", "username": "...", "password": "..." }
   Future<Response> login(Request request) async {
     try {
       final body = await request.readAsString();
@@ -34,14 +37,16 @@ class AuthHandlers {
             'token': token,
             'tenant_id': '__super__',
             'is_super_admin': true,
+            'role': 'admin',
           }),
           headers: {'content-type': 'application/json'},
         );
       }
 
-      // Tenant login
+      // Tenant or user login
       final tenantId = json['tenant_id'] as String?;
       final password = json['password'] as String?;
+      final username = json['username'] as String?;
 
       if (tenantId == null || password == null) {
         return Response(
@@ -51,7 +56,12 @@ class AuthHandlers {
         );
       }
 
-      final token = await authService.loginAsTenant(tenantId, password);
+      // Use combined login method that handles both cases
+      final token = await authService.login(
+        tenantId,
+        password,
+        username: username,
+      );
 
       if (token == null) {
         return Response(
@@ -61,11 +71,17 @@ class AuthHandlers {
         );
       }
 
+      // Get session info to return role details
+      final session = authService.verifyToken(token);
+
       return Response.ok(
         jsonEncode({
           'token': token,
           'tenant_id': tenantId,
           'is_super_admin': false,
+          'role': session?.role.name ?? 'admin',
+          if (session?.userId != null) 'user_id': session!.userId,
+          if (session?.username != null) 'username': session!.username,
         }),
         headers: {'content-type': 'application/json'},
       );
@@ -119,6 +135,9 @@ class AuthHandlers {
       jsonEncode({
         'tenant_id': session.tenantId,
         'is_super_admin': session.isSuperAdmin,
+        'role': session.role.name,
+        if (session.userId != null) 'user_id': session.userId,
+        if (session.username != null) 'username': session.username,
         'expires_at': session.expiresAt.toIso8601String(),
       }),
       headers: {'content-type': 'application/json'},

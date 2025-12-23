@@ -68,6 +68,8 @@ class DomainHandlers {
     if (session == null) {
       return Response(401, body: jsonEncode({'error': 'Not authenticated'}));
     }
+    final writeCheck = checkWriteAccess(request);
+    if (writeCheck != null) return writeCheck;
 
     try {
       final body = await request.readAsString();
@@ -135,6 +137,8 @@ class DomainHandlers {
 
     final accessCheck = checkTenantAccess(request, tenantId);
     if (accessCheck != null) return accessCheck;
+    final writeCheck = checkWriteAccess(request);
+    if (writeCheck != null) return writeCheck;
 
     // Remove from tenant's domain set
     await redisService.srem('fh:tenant:$tenantId:domains', domain);

@@ -15,13 +15,16 @@ class LoginScreen extends ConsumerStatefulWidget {
 class _LoginScreenState extends ConsumerState<LoginScreen> {
   final _formKey = GlobalKey<FormState>();
   final _tenantIdController = TextEditingController();
+  final _usernameController = TextEditingController();
   final _passwordController = TextEditingController();
   bool _isSuperAdmin = false;
+  bool _isTeamMember = false;
   bool _obscurePassword = true;
 
   @override
   void dispose() {
     _tenantIdController.dispose();
+    _usernameController.dispose();
     _passwordController.dispose();
     super.dispose();
   }
@@ -34,6 +37,12 @@ class _LoginScreenState extends ConsumerState<LoginScreen> {
 
     if (_isSuperAdmin) {
       success = await authNotifier.loginAsSuperAdmin(_passwordController.text);
+    } else if (_isTeamMember) {
+      success = await authNotifier.loginAsUser(
+        _tenantIdController.text,
+        _usernameController.text,
+        _passwordController.text,
+      );
     } else {
       success = await authNotifier.loginAsTenant(
         _tenantIdController.text,
@@ -144,6 +153,59 @@ class _LoginScreenState extends ConsumerState<LoginScreen> {
                               textInputAction: TextInputAction.next,
                             ),
                             const SizedBox(height: 16),
+
+                            // Team member toggle
+                            InkWell(
+                              onTap: () {
+                                setState(() => _isTeamMember = !_isTeamMember);
+                                ref.read(authProvider.notifier).clearError();
+                              },
+                              borderRadius: BorderRadius.circular(8),
+                              child: Padding(
+                                padding: const EdgeInsets.symmetric(vertical: 8),
+                                child: Row(
+                                  children: [
+                                    SizedBox(
+                                      width: 24,
+                                      height: 24,
+                                      child: Checkbox(
+                                        value: _isTeamMember,
+                                        onChanged: (value) {
+                                          setState(() => _isTeamMember = value ?? false);
+                                          ref.read(authProvider.notifier).clearError();
+                                        },
+                                      ),
+                                    ),
+                                    const SizedBox(width: 8),
+                                    Text(
+                                      'Login as team member',
+                                      style: Theme.of(context).textTheme.bodyMedium,
+                                    ),
+                                  ],
+                                ),
+                              ),
+                            ),
+
+                            // Username field (shown for team members)
+                            if (_isTeamMember) ...[
+                              const SizedBox(height: 8),
+                              TextFormField(
+                                controller: _usernameController,
+                                decoration: const InputDecoration(
+                                  labelText: 'Username',
+                                  hintText: 'Enter your username',
+                                  prefixIcon: Icon(Icons.person),
+                                ),
+                                validator: (value) {
+                                  if (_isTeamMember && (value == null || value.isEmpty)) {
+                                    return 'Please enter your username';
+                                  }
+                                  return null;
+                                },
+                                textInputAction: TextInputAction.next,
+                              ),
+                            ],
+                            const SizedBox(height: 16),
                           ],
 
                           // Password field
@@ -236,7 +298,9 @@ class _LoginScreenState extends ConsumerState<LoginScreen> {
                 Text(
                   _isSuperAdmin
                       ? 'Use the super admin password to access all tenants'
-                      : 'Enter your tenant credentials to manage your routes and domains',
+                      : _isTeamMember
+                          ? 'Team members can view settings and manage IP blocks'
+                          : 'Enter your tenant credentials to manage your routes and domains',
                   style: Theme.of(context).textTheme.bodySmall,
                   textAlign: TextAlign.center,
                 ),

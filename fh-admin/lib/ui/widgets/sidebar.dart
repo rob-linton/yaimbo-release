@@ -166,17 +166,44 @@ class _SidebarState extends ConsumerState<Sidebar> {
                             crossAxisAlignment: CrossAxisAlignment.start,
                             mainAxisSize: MainAxisSize.min,
                             children: [
-                              Text(
-                                authState.isSuperAdmin
-                                    ? 'Super Admin'
-                                    : authState.tenantId ?? 'Unknown',
-                                style: Theme.of(context).textTheme.titleSmall,
-                                overflow: TextOverflow.ellipsis,
+                              Row(
+                                children: [
+                                  Flexible(
+                                    child: Text(
+                                      authState.isSuperAdmin
+                                          ? 'Super Admin'
+                                          : authState.username ?? authState.tenantId ?? 'Unknown',
+                                      style: Theme.of(context).textTheme.titleSmall,
+                                      overflow: TextOverflow.ellipsis,
+                                    ),
+                                  ),
+                                  if (authState.isOperator) ...[
+                                    const SizedBox(width: 6),
+                                    Container(
+                                      padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
+                                      decoration: BoxDecoration(
+                                        color: AppTheme.warning.withAlpha(30),
+                                        borderRadius: BorderRadius.circular(4),
+                                        border: Border.all(color: AppTheme.warning.withAlpha(100)),
+                                      ),
+                                      child: Text(
+                                        'View Only',
+                                        style: TextStyle(
+                                          fontSize: 10,
+                                          fontWeight: FontWeight.w600,
+                                          color: AppTheme.warning,
+                                        ),
+                                      ),
+                                    ),
+                                  ],
+                                ],
                               ),
                               Text(
                                 authState.isSuperAdmin
                                     ? 'Full access'
-                                    : 'Tenant admin',
+                                    : authState.isOperator
+                                        ? 'Operator'
+                                        : 'Tenant admin',
                                 style: Theme.of(context).textTheme.bodySmall?.copyWith(
                                       color: isDark
                                           ? AppTheme.darkTextSecondary

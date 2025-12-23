@@ -72,7 +72,7 @@ class _RouteListScreenState extends ConsumerState<RouteListScreen> {
                   ],
                 ),
               ),
-              if (_selectedTenantId != null)
+              if (_selectedTenantId != null && authState.hasWriteAccess)
                 FilledButton.icon(
                   onPressed: () => _showRouteEditor(null),
                   icon: const Icon(Icons.add),
@@ -91,7 +91,7 @@ class _RouteListScreenState extends ConsumerState<RouteListScreen> {
           Expanded(
             child: _selectedTenantId == null
                 ? _buildSelectTenantPrompt(isDark)
-                : _buildRouteList(_selectedTenantId!, isDark),
+                : _buildRouteList(_selectedTenantId!, isDark, authState.hasWriteAccess),
           ),
         ],
       ),
@@ -186,7 +186,7 @@ class _RouteListScreenState extends ConsumerState<RouteListScreen> {
     );
   }
 
-  Widget _buildRouteList(String tenantId, bool isDark) {
+  Widget _buildRouteList(String tenantId, bool isDark, bool hasWriteAccess) {
     final routeState = ref.watch(routeListProvider(tenantId));
 
     if (routeState.isLoading && routeState.routes.isEmpty) {
@@ -216,7 +216,7 @@ class _RouteListScreenState extends ConsumerState<RouteListScreen> {
     }
 
     if (routeState.routes.isEmpty) {
-      return _buildEmptyState(isDark);
+      return _buildEmptyState(isDark, hasWriteAccess);
     }
 
     return Card(
@@ -278,6 +278,7 @@ class _RouteListScreenState extends ConsumerState<RouteListScreen> {
                   tenantId: tenantId,
                   isDark: isDark,
                   index: index,
+                  readOnly: !hasWriteAccess,
                   onTap: () => context.go('/routes/$tenantId/${route.id}'),
                   onEdit: () => _showRouteEditor(route),
                   onDelete: () => _confirmDelete(tenantId, route),
@@ -293,7 +294,7 @@ class _RouteListScreenState extends ConsumerState<RouteListScreen> {
     );
   }
 
-  Widget _buildEmptyState(bool isDark) {
+  Widget _buildEmptyState(bool isDark, bool hasWriteAccess) {
     return Center(
       child: Column(
         mainAxisAlignment: MainAxisAlignment.center,
@@ -314,19 +315,23 @@ class _RouteListScreenState extends ConsumerState<RouteListScreen> {
           ),
           const SizedBox(height: 8),
           Text(
-            'Create a route to direct traffic to your upstreams',
+            hasWriteAccess
+                ? 'Create a route to direct traffic to your upstreams'
+                : 'No routes have been configured for this tenant',
             style: Theme.of(context).textTheme.bodyMedium?.copyWith(
                   color: isDark
                       ? AppTheme.darkTextSecondary
                       : AppTheme.lightTextSecondary,
                 ),
           ),
-          const SizedBox(height: 24),
-          FilledButton.icon(
-            onPressed: () => _showRouteEditor(null),
-            icon: const Icon(Icons.add),
-            label: const Text('Create Route'),
-          ),
+          if (hasWriteAccess) ...[
+            const SizedBox(height: 24),
+            FilledButton.icon(
+              onPressed: () => _showRouteEditor(null),
+              icon: const Icon(Icons.add),
+              label: const Text('Create Route'),
+            ),
+          ],
         ],
       ),
     );
@@ -406,6 +411,7 @@ class _RouteRow extends StatelessWidget {
   final String tenantId;
   final bool isDark;
   final int index;
+  final bool readOnly;
   final VoidCallback onTap;
   final VoidCallback onEdit;
   final VoidCallback onDelete;
@@ -417,6 +423,7 @@ class _RouteRow extends StatelessWidget {
     required this.tenantId,
     required this.isDark,
     required this.index,
+    this.readOnly = false,
     required this.onTap,
     required this.onEdit,
     required this.onDelete,
@@ -439,20 +446,23 @@ class _RouteRow extends StatelessWidget {
       ),
       child: Row(
         children: [
-          // Drag handle
-          ReorderableDragStartListener(
-            index: index,
-            child: MouseRegion(
-              cursor: SystemMouseCursors.grab,
-              child: Padding(
-                padding: const EdgeInsets.only(right: 8),
-                child: Icon(
-                  Icons.drag_handle,
-                  color: isDark ? AppTheme.darkTextSecondary : AppTheme.lightTextSecondary,
+          // Drag handle (hidden for read-only)
+          if (readOnly)
+            const SizedBox(width: 40)
+          else
+            ReorderableDragStartListener(
+              index: index,
+              child: MouseRegion(
+                cursor: SystemMouseCursors.grab,
+                child: Padding(
+                  padding: const EdgeInsets.only(right: 8),
+                  child: Icon(
+                    Icons.drag_handle,
+                    color: isDark ? AppTheme.darkTextSecondary : AppTheme.lightTextSecondary,
+                  ),
                 ),
               ),
             ),
-          ),
           // Route ID
           Expanded(
             flex: 2,
@@ -554,18 +564,26 @@ class _RouteRow extends StatelessWidget {
               children: [
                 Switch(
                   value: route.enabled,
-                  onChanged: onToggle,
+                  onChanged: readOnly ? null : onToggle,
                   materialTapTargetSize: MaterialTapTargetSize.shrinkWrap,
                 ),
                 IconButton(
-                  icon: const Icon(Icons.edit_outlined, size: 20),
-                  onPressed: onEdit,
-                  tooltip: 'Edit',
+                  icon: Icon(
+                    Icons.edit_outlined,
+                    size: 20,
+                    color: readOnly ? (isDark ? AppTheme.darkTextSecondary : AppTheme.lightTextSecondary).withAlpha(100) : null,
+                  ),
+                  onPressed: readOnly ? null : onEdit,
+                  tooltip: readOnly ? 'View only' : 'Edit',
                 ),
                 IconButton(
-                  icon: Icon(Icons.delete_outline, size: 20, color: AppTheme.error),
-                  onPressed: onDelete,
-                  tooltip: 'Delete',
+                  icon: Icon(
+                    Icons.delete_outline,
+                    size: 20,
+                    color: readOnly ? (isDark ? AppTheme.darkTextSecondary : AppTheme.lightTextSecondary).withAlpha(100) : AppTheme.error,
+                  ),
+                  onPressed: readOnly ? null : onDelete,
+                  tooltip: readOnly ? 'View only' : 'Delete',
                 ),
               ],
             ),

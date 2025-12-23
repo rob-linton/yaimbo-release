@@ -106,6 +106,14 @@ class ApiClient {
     });
   }
 
+  Future<Map<String, dynamic>> loginUser(String tenantId, String username, String password) async {
+    return post('/api/auth/login', {
+      'tenant_id': tenantId,
+      'username': username,
+      'password': password,
+    });
+  }
+
   Future<void> logout() async {
     await post('/api/auth/logout');
     _token = null;
@@ -351,6 +359,56 @@ class ApiClient {
   // Audit Log
   Future<Map<String, dynamic>> getAuditLog(String tenantId) async {
     return get('/api/tenants/$tenantId/audit');
+  }
+
+  // Operational Users
+  Future<Map<String, dynamic>> listUsers(String tenantId) async {
+    return get('/api/tenants/$tenantId/users');
+  }
+
+  Future<Map<String, dynamic>> createUser(String tenantId, {
+    required String username,
+    required String password,
+    required String role,
+  }) async {
+    return post('/api/tenants/$tenantId/users', {
+      'username': username,
+      'password': password,
+      'role': role,
+    });
+  }
+
+  Future<Map<String, dynamic>> getUser(String tenantId, String userId) async {
+    return get('/api/tenants/$tenantId/users/$userId');
+  }
+
+  Future<Map<String, dynamic>> updateUser(String tenantId, String userId, Map<String, dynamic> data) async {
+    return put('/api/tenants/$tenantId/users/$userId', data);
+  }
+
+  Future<Map<String, dynamic>> deleteUser(String tenantId, String userId) async {
+    return delete('/api/tenants/$tenantId/users/$userId');
+  }
+
+  Future<Map<String, dynamic>> updateUserPassword(String tenantId, String userId, String password) async {
+    return put('/api/tenants/$tenantId/users/$userId/password', {'password': password});
+  }
+
+  Future<Map<String, dynamic>> updateUserEnabled(String tenantId, String userId, bool enabled) async {
+    return put('/api/tenants/$tenantId/users/$userId/enabled', {'enabled': enabled});
+  }
+
+  // Plans
+  Future<Map<String, dynamic>> listPlans() async {
+    return get('/api/plans');
+  }
+
+  Future<Map<String, dynamic>> getTenantPlan(String tenantId) async {
+    return get('/api/tenants/$tenantId/plan');
+  }
+
+  Future<Map<String, dynamic>> updateTenantPlan(String tenantId, String planId) async {
+    return put('/api/tenants/$tenantId/plan', {'plan_id': planId});
   }
 
   // Raw Key Access (Super-Admin)

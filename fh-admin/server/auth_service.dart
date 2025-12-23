@@ -6,24 +6,43 @@ import 'package:dbcrypt/dbcrypt.dart';
 
 import 'redis_service.dart';
 
+/// User role within a tenant
+enum TenantRole {
+  admin,    // Full tenant access (tenant owner)
+  operator, // Read-only + IP blocking access
+}
+
 class AuthSession {
   final String tenantId;
   final bool isSuperAdmin;
+  final TenantRole role;
+  final String? userId;    // null for tenant-admin, set for operational users
+  final String? username;  // Display name for operational users
   final DateTime createdAt;
   final DateTime expiresAt;
 
   AuthSession({
     required this.tenantId,
     required this.isSuperAdmin,
+    this.role = TenantRole.admin,
+    this.userId,
+    this.username,
     required this.createdAt,
     required this.expiresAt,
   });
 
   bool get isExpired => DateTime.now().isAfter(expiresAt);
+  bool get isOperator => role == TenantRole.operator;
+  bool get isTenantAdmin => role == TenantRole.admin && !isSuperAdmin;
+  bool get isOperationalUser => userId != null;
+  bool get hasWriteAccess => isSuperAdmin || role == TenantRole.admin;
 
   Map<String, dynamic> toJson() => {
         'tenant_id': tenantId,
         'is_super_admin': isSuperAdmin,
+        'role': role.name,
+        if (userId != null) 'user_id': userId,
+        if (username != null) 'username': username,
         'created_at': createdAt.toIso8601String(),
         'expires_at': expiresAt.toIso8601String(),
       };
@@ -31,6 +50,12 @@ class AuthSession {
   factory AuthSession.fromJson(Map<String, dynamic> json) => AuthSession(
         tenantId: json['tenant_id'] as String,
         isSuperAdmin: json['is_super_admin'] as bool,
+        role: TenantRole.values.firstWhere(
+          (r) => r.name == (json['role'] as String? ?? 'admin'),
+          orElse: () => TenantRole.admin,
+        ),
+        userId: json['user_id'] as String?,
+        username: json['username'] as String?,
         createdAt: DateTime.parse(json['created_at'] as String),
         expiresAt: DateTime.parse(json['expires_at'] as String),
       );
@@ -115,11 +140,87 @@ class AuthService {
     final session = AuthSession(
       tenantId: tenantId,
       isSuperAdmin: false,
+      role: TenantRole.admin,
       createdAt: DateTime.now(),
       expiresAt: DateTime.now().add(sessionDuration),
     );
 
     return _createToken(session);
+  }
+
+  /// Login as operational user (team member)
+  Future<String?> loginAsUser(
+    String tenantId,
+    String username,
+    String password,
+  ) async {
+    if (!await isTenantEnabled(tenantId)) {
+      return null;
+    }
+
+    // Find user by username in this tenant
+    final userIds = await redisService.smembers('fh:tenant:$tenantId:users');
+
+    for (final userId in userIds) {
+      final userInfo =
+          await redisService.hgetall('fh:tenant:$tenantId:user:$userId');
+      if (userInfo['username'] == username) {
+        // Check if user is enabled
+        if (userInfo['enabled'] != 'true') return null;
+
+        // Verify password
+        final hash = userInfo['password'];
+        if (hash == null) return null;
+
+        try {
+          if (!DBCrypt().checkpw(password, hash)) return null;
+        } catch (e) {
+          return null;
+        }
+
+        // Determine role
+        final role = userInfo['role'] == 'admin'
+            ? TenantRole.admin
+            : TenantRole.operator;
+
+        // Update last_login
+        await redisService.hset(
+          'fh:tenant:$tenantId:user:$userId',
+          'last_login',
+          (DateTime.now().millisecondsSinceEpoch ~/ 1000).toString(),
+        );
+
+        // Create session with role info
+        final session = AuthSession(
+          tenantId: tenantId,
+          isSuperAdmin: false,
+          role: role,
+          userId: userId,
+          username: username,
+          createdAt: DateTime.now(),
+          expiresAt: DateTime.now().add(sessionDuration),
+        );
+
+        return _createToken(session);
+      }
+    }
+
+    return null; // User not found
+  }
+
+  /// Combined login method that handles both tenant-admin and operational user
+  Future<String?> login(
+    String tenantId,
+    String password, {
+    String? username,
+  }) async {
+    if (username != null) {
+      // Operational user login
+      return loginAsUser(tenantId, username, password);
+    } else {
+      // Tenant admin login
+      return loginAsTenant(tenantId, password);
+    }
   }
 
   /// Create JWT token

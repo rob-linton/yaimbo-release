@@ -35,6 +35,8 @@ class ConfigHandlers {
   Future<Response> updateConfig(Request request, String id) async {
     final accessCheck = checkTenantAccess(request, id);
     if (accessCheck != null) return accessCheck;
+    final writeCheck = checkWriteAccess(request);
+    if (writeCheck != null) return writeCheck;
 
     try {
       final body = await request.readAsString();
@@ -72,6 +74,8 @@ class ConfigHandlers {
   }
 
   /// PUT /api/tenants/<id>/quota - Update quotas
+  /// Note: When super-admin manually updates quotas, we set _custom flag
+  /// and update plan to 'custom' to indicate non-standard quotas
   Future<Response> updateQuota(Request request, String id) async {
     final accessCheck = checkSuperAdmin(request);
     if (accessCheck != null) return accessCheck;
@@ -82,11 +86,14 @@ class ConfigHandlers {
 
       await redisService.del('fh:tenant:$id:quota');
       if (json.isNotEmpty) {
-        await redisService.hmset(
-          'fh:tenant:$id:quota',
-          json.map((k, v) => MapEntry(k, v.toString())),
-        );
+        // Add the _custom flag to indicate super-admin customization
+        final quotaData = json.map((k, v) => MapEntry(k, v.toString()));
+        quotaData['_custom'] = 'true';
+        await redisService.hmset('fh:tenant:$id:quota', quotaData);
       }
+
+      // Update plan metadata to 'custom' since quotas are manually set
+      await redisService.hset('fh:tenant:$id:metadata', 'plan', 'custom');
 
       return Response.ok(
         jsonEncode({'updated': true}),
@@ -114,6 +121,8 @@ class ConfigHandlers {
   Future<Response> updateMetadata(Request request, String id) async {
     final accessCheck = checkTenantAccess(request, id);
     if (accessCheck != null) return accessCheck;
+    final writeCheck = checkWriteAccess(request);
+    if (writeCheck != null) return writeCheck;
 
     try {
       final body = await request.readAsString();
@@ -175,6 +184,8 @@ class ConfigHandlers {
   Future<Response> createApiKey(Request request, String id) async {
     final accessCheck = checkTenantAccess(request, id);
     if (accessCheck != null) return accessCheck;
+    final writeCheck = checkWriteAccess(request);
+    if (writeCheck != null) return writeCheck;
 
     try {
       final body = await request.readAsString();
@@ -220,6 +231,8 @@ class ConfigHandlers {
   Future<Response> deleteApiKey(Request request, String id, String kid) async {
     final accessCheck = checkTenantAccess(request, id);
     if (accessCheck != null) return accessCheck;
+    final writeCheck = checkWriteAccess(request);
+    if (writeCheck != null) return writeCheck;
 
     final exists = await redisService.sismember('fh:tenant:$id:apikeys', kid);
     if (!exists) {

@@ -15,6 +15,8 @@ import 'handlers/metrics_handlers.dart';
 import 'handlers/raw_handlers.dart';
 import 'handlers/websocket_handlers.dart';
 import 'handlers/geoip_handlers.dart';
+import 'handlers/user_handlers.dart';
+import 'handlers/plan_handlers.dart';
 import 'middleware/cors_middleware.dart';
 import 'middleware/auth_middleware.dart';
 import 'redis_service.dart';
@@ -76,6 +78,14 @@ Future<void> startServer(ServerConfig config) async {
     authService: authService,
   );
   final geoipHandlers = GeoIpHandlers(
+    redisService: redisService,
+    authService: authService,
+  );
+  final userHandlers = UserHandlers(
+    redisService: redisService,
+    authService: authService,
+  );
+  final planHandlers = PlanHandlers(
     redisService: redisService,
     authService: authService,
   );
@@ -169,6 +179,20 @@ Future<void> startServer(ServerConfig config) async {
   protectedRouter.post('/api/tenants/<id>/apikeys', configHandlers.createApiKey);
   protectedRouter.delete('/api/tenants/<id>/apikeys/<kid>', configHandlers.deleteApiKey);
   protectedRouter.get('/api/tenants/<id>/audit', configHandlers.getAuditLog);
+
+  // User management routes (tenant-admin only)
+  protectedRouter.get('/api/tenants/<id>/users', userHandlers.listUsers);
+  protectedRouter.post('/api/tenants/<id>/users', userHandlers.createUser);
+  protectedRouter.get('/api/tenants/<id>/users/<uid>', userHandlers.getUser);
+  protectedRouter.put('/api/tenants/<id>/users/<uid>', userHandlers.updateUser);
+  protectedRouter.delete('/api/tenants/<id>/users/<uid>', userHandlers.deleteUser);
+  protectedRouter.put('/api/tenants/<id>/users/<uid>/password', userHandlers.updateUserPassword);
+  protectedRouter.put('/api/tenants/<id>/users/<uid>/enabled', userHandlers.updateUserEnabled);
+
+  // Plan routes
+  protectedRouter.get('/api/plans', planHandlers.listPlans);
+  protectedRouter.get('/api/tenants/<id>/plan', planHandlers.getTenantPlan);
+  protectedRouter.put('/api/tenants/<id>/plan', planHandlers.updateTenantPlan);
 
   // Metrics routes
   protectedRouter.get('/api/tenants/<id>/metrics/summary', metricsHandlers.getSummary);

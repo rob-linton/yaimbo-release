@@ -336,12 +336,14 @@ class ApiKeysState {
   final bool isLoading;
   final String? error;
   final ApiKey? newlyCreatedKey; // Temporary storage for showing the key once
+  final bool hasLoaded; // Whether keys have been loaded at least once
 
   const ApiKeysState({
     this.keys = const [],
     this.isLoading = false,
     this.error,
     this.newlyCreatedKey,
+    this.hasLoaded = false,
   });
 
   ApiKeysState copyWith({
@@ -349,12 +351,14 @@ class ApiKeysState {
     bool? isLoading,
     String? error,
     ApiKey? newlyCreatedKey,
+    bool? hasLoaded,
   }) {
     return ApiKeysState(
       keys: keys ?? this.keys,
       isLoading: isLoading ?? this.isLoading,
       error: error,
       newlyCreatedKey: newlyCreatedKey,
+      hasLoaded: hasLoaded ?? this.hasLoaded,
     );
   }
 }
@@ -373,7 +377,7 @@ class ApiKeysNotifier extends StateNotifier<ApiKeysState> {
       final keysJson = result['apikeys'] as List<dynamic>? ?? [];
       final keys = keysJson.map((k) => ApiKey.fromJson(k as Map<String, dynamic>)).toList();
 
-      state = state.copyWith(keys: keys, isLoading: false);
+      state = state.copyWith(keys: keys, isLoading: false, hasLoaded: true);
     } catch (e) {
       state = state.copyWith(isLoading: false, error: e.toString());
     }

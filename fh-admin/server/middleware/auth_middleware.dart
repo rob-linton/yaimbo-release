@@ -89,3 +89,82 @@ Response? checkSuperAdmin(Request request) {
   }
   return null;
 }
+
+/// Check if user has write access (not an operator)
+/// Super-admin: always has write access
+/// Tenant-admin: always has write access
+/// Operator: never has write access
+bool hasWriteAccess(Request request) {
+  final session = getSession(request);
+  if (session == null) return false;
+  return session.hasWriteAccess;
+}
+
+/// Return 403 if user is an operator (read-only)
+Response? checkWriteAccess(Request request) {
+  if (!hasWriteAccess(request)) {
+    return Response(
+      403,
+      body: jsonEncode({
+        'error': 'Write access denied - operators have read-only access',
+      }),
+      headers: {'content-type': 'application/json'},
+    );
+  }
+  return null;
+}
+
+/// Check if user is a tenant admin (not operator, not super-admin)
+bool isTenantAdmin(Request request) {
+  final session = getSession(request);
+  if (session == null) return false;
+  return session.isTenantAdmin;
+}
+
+/// Return 403 if user is not a tenant admin (required for user management)
+/// Super-admins can also manage tenant users
+Response? checkTenantAdmin(Request request, String tenantId) {
+  final session = getSession(request);
+  if (session == null) {
+    return Response(
+      403,
+      body: jsonEncode({'error': 'Access denied'}),
+      headers: {'content-type': 'application/json'},
+    );
+  }
+
+  // Super-admin can manage any tenant's users
+  if (session.isSuperAdmin) return null;
+
+  // Tenant admin can manage their own tenant's users
+  if (session.tenantId == tenantId && session.role == TenantRole.admin) {
+    return null;
+  }
+
+  return Response(
+    403,
+    body: jsonEncode({'error': 'Tenant admin access required'}),
+    headers: {'content-type': 'application/json'},
+  );
+}
+
+/// Check if user can manage IP blocks (operators CAN do this)
+/// This is the exception to the read-only rule for operators
+bool canManageBlocks(Request request, String tenantId) {
+  final session = getSession(request);
+  if (session == null) return false;
+  if (session.isSuperAdmin) return true;
+  return session.tenantId == tenantId; // Any user in tenant can block IPs
+}
+
+/// Return 403 if user cannot manage blocks for tenant
+Response? checkBlockAccess(Request request, String tenantId) {
+  if (!canManageBlocks(request, tenantId)) {
+    return Response(
+      403,
+      body: jsonEncode({'error': 'Access denied to tenant: $tenantId'}),
+      headers: {'content-type': 'application/json'},
+    );
+  }
+  return null;
+}

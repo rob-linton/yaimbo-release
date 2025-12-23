@@ -3,8 +3,12 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../../providers/auth_provider.dart';
 import '../../../providers/config_provider.dart';
+import '../../../providers/plan_provider.dart';
 import '../../../providers/tenant_provider.dart';
+import '../../../providers/users_provider.dart';
 import '../../theme/app_theme.dart';
+import '../../widgets/api_keys_card.dart';
+import '../../widgets/confirmation_dialog.dart';
 
 // Define which fields belong to which section
 const _loadBalancerFields = [
@@ -548,6 +552,9 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen>
 
   Widget _buildTenantView(String tenantId, bool isDark) {
     final configState = ref.watch(configProvider(tenantId));
+    final authState = ref.watch(authProvider);
+    final hasWriteAccess = authState.hasWriteAccess;
+    final isOperator = authState.isOperator;
 
     return Padding(
       padding: const EdgeInsets.all(24),
@@ -561,15 +568,40 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen>
                 child: Column(
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
-                    Text(
-                      'Settings',
-                      style: Theme.of(context).textTheme.headlineMedium?.copyWith(
-                            fontWeight: FontWeight.bold,
+                    Row(
+                      children: [
+                        Text(
+                          'Settings',
+                          style: Theme.of(context).textTheme.headlineMedium?.copyWith(
+                                fontWeight: FontWeight.bold,
+                              ),
+                        ),
+                        if (isOperator) ...[
+                          const SizedBox(width: 12),
+                          Container(
+                            padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
+                            decoration: BoxDecoration(
+                              color: Colors.orange.withAlpha(25),
+                              borderRadius: BorderRadius.circular(4),
+                              border: Border.all(color: Colors.orange.withAlpha(100)),
+                            ),
+                            child: const Text(
+                              'View Only',
+                              style: TextStyle(
+                                fontSize: 12,
+                                color: Colors.orange,
+                                fontWeight: FontWeight.w500,
+                              ),
+                            ),
                           ),
+                        ],
+                      ],
                     ),
                     const SizedBox(height: 4),
                     Text(
-                      'Configure proxy behavior for your tenant',
+                      isOperator
+                          ? 'View settings (operators can manage IP blocks)'
+                          : 'Manage your account and configure proxy behavior',
                       style: Theme.of(context).textTheme.bodyMedium?.copyWith(
                             color: isDark ? AppTheme.darkTextSecondary : AppTheme.lightTextSecondary,
                           ),
@@ -578,7 +610,7 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen>
                 ),
               ),
               // Save button
-              if (configState.isDirty)
+              if (configState.isDirty && hasWriteAccess)
                 FilledButton(
                   onPressed: configState.isLoading
                       ? null
@@ -607,11 +639,38 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen>
           ),
           const SizedBox(height: 24),
 
-          // Sections (tenant can only see config, not quotas)
+          // Self-service sections
           Expanded(
             child: SingleChildScrollView(
               child: Column(
                 children: [
+                  // Row 1: Password Change + API Keys
+                  if (hasWriteAccess)
+                    Row(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Expanded(
+                          child: _PasswordChangeCard(tenantId: tenantId, isDark: isDark),
+                        ),
+                        const SizedBox(width: 16),
+                        Expanded(
+                          child: ApiKeysCard(tenantId: tenantId, readOnly: !hasWriteAccess),
+                        ),
+                      ],
+                    ),
+                  if (hasWriteAccess) const SizedBox(height: 16),
+
+                  // Plan Selection Card (admin only)
+                  if (hasWriteAccess)
+                    _PlanSelectionCard(tenantId: tenantId, isDark: isDark),
+                  if (hasWriteAccess) const SizedBox(height: 16),
+
+                  // User Management Card (admin only)
+                  if (hasWriteAccess && !authState.isOperationalUser)
+                    _UserManagementCard(tenantId: tenantId, isDark: isDark),
+                  if (hasWriteAccess && !authState.isOperationalUser) const SizedBox(height: 16),
+
+                  // Load Balancer Config
                   _ConfigSectionCard(
                     tenantId: tenantId,
                     configState: configState,
@@ -1755,5 +1814,818 @@ class _GeoIpDatabaseCardState extends ConsumerState<_GeoIpDatabaseCard> {
     if (ip.isEmpty) return;
 
     await ref.read(geoIpProvider.notifier).lookupIp(ip);
+  }
+}
+
+// ============================================================
+// PASSWORD CHANGE CARD
+// ============================================================
+
+class _PasswordChangeCard extends ConsumerStatefulWidget {
+  final String tenantId;
+  final bool isDark;
+
+  const _PasswordChangeCard({
+    required this.tenantId,
+    required this.isDark,
+  });
+
+  @override
+  ConsumerState<_PasswordChangeCard> createState() => _PasswordChangeCardState();
+}
+
+class _PasswordChangeCardState extends ConsumerState<_PasswordChangeCard> {
+  final _formKey = GlobalKey<FormState>();
+  final _currentPasswordController = TextEditingController();
+  final _newPasswordController = TextEditingController();
+  final _confirmPasswordController = TextEditingController();
+  bool _isLoading = false;
+  bool _obscureCurrent = true;
+  bool _obscureNew = true;
+  bool _obscureConfirm = true;
+
+  @override
+  void dispose() {
+    _currentPasswordController.dispose();
+    _newPasswordController.dispose();
+    _confirmPasswordController.dispose();
+    super.dispose();
+  }
+
+  Future<void> _changePassword() async {
+    if (!_formKey.currentState!.validate()) return;
+
+    setState(() => _isLoading = true);
+
+    try {
+      final apiClient = ref.read(apiClientProvider);
+      await apiClient.updateTenantPassword(widget.tenantId, _newPasswordController.text);
+
+      if (mounted) {
+        _currentPasswordController.clear();
+        _newPasswordController.clear();
+        _confirmPasswordController.clear();
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(
+            content: Text('Password changed successfully'),
+            backgroundColor: AppTheme.success,
+          ),
+        );
+      }
+    } catch (e) {
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(
+            content: Text('Failed to change password: ${e.toString()}'),
+            backgroundColor: AppTheme.error,
+          ),
+        );
+      }
+    } finally {
+      if (mounted) {
+        setState(() => _isLoading = false);
+      }
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return Card(
+      child: Padding(
+        padding: const EdgeInsets.all(20),
+        child: Form(
+          key: _formKey,
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Row(
+                children: [
+                  Container(
+                    padding: const EdgeInsets.all(8),
+                    decoration: BoxDecoration(
+                      color: AppTheme.primary.withAlpha(25),
+                      borderRadius: BorderRadius.circular(8),
+                    ),
+                    child: const Icon(Icons.lock, color: AppTheme.primary, size: 20),
+                  ),
+                  const SizedBox(width: 12),
+                  Text(
+                    'Change Password',
+                    style: Theme.of(context).textTheme.titleMedium?.copyWith(
+                          fontWeight: FontWeight.bold,
+                        ),
+                  ),
+                ],
+              ),
+              const SizedBox(height: 20),
+
+              TextFormField(
+                controller: _currentPasswordController,
+                decoration: InputDecoration(
+                  labelText: 'Current Password',
+                  border: const OutlineInputBorder(),
+                  suffixIcon: IconButton(
+                    icon: Icon(_obscureCurrent ? Icons.visibility_off : Icons.visibility),
+                    onPressed: () => setState(() => _obscureCurrent = !_obscureCurrent),
+                  ),
+                ),
+                obscureText: _obscureCurrent,
+                validator: (value) {
+                  if (value == null || value.isEmpty) {
+                    return 'Please enter your current password';
+                  }
+                  return null;
+                },
+              ),
+              const SizedBox(height: 16),
+
+              TextFormField(
+                controller: _newPasswordController,
+                decoration: InputDecoration(
+                  labelText: 'New Password',
+                  border: const OutlineInputBorder(),
+                  suffixIcon: IconButton(
+                    icon: Icon(_obscureNew ? Icons.visibility_off : Icons.visibility),
+                    onPressed: () => setState(() => _obscureNew = !_obscureNew),
+                  ),
+                ),
+                obscureText: _obscureNew,
+                validator: (value) {
+                  if (value == null || value.isEmpty) {
+                    return 'Please enter a new password';
+                  }
+                  if (value.length < 8) {
+                    return 'Password must be at least 8 characters';
+                  }
+                  return null;
+                },
+              ),
+              const SizedBox(height: 16),
+
+              TextFormField(
+                controller: _confirmPasswordController,
+                decoration: InputDecoration(
+                  labelText: 'Confirm New Password',
+                  border: const OutlineInputBorder(),
+                  suffixIcon: IconButton(
+                    icon: Icon(_obscureConfirm ? Icons.visibility_off : Icons.visibility),
+                    onPressed: () => setState(() => _obscureConfirm = !_obscureConfirm),
+                  ),
+                ),
+                obscureText: _obscureConfirm,
+                validator: (value) {
+                  if (value != _newPasswordController.text) {
+                    return 'Passwords do not match';
+                  }
+                  return null;
+                },
+              ),
+              const SizedBox(height: 20),
+
+              Align(
+                alignment: Alignment.centerRight,
+                child: FilledButton(
+                  onPressed: _isLoading ? null : _changePassword,
+                  child: _isLoading
+                      ? const SizedBox(
+                          width: 16,
+                          height: 16,
+                          child: CircularProgressIndicator(strokeWidth: 2),
+                        )
+                      : const Text('Change Password'),
+                ),
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+// ============================================================
+// PLAN SELECTION CARD
+// ============================================================
+
+class _PlanSelectionCard extends ConsumerStatefulWidget {
+  final String tenantId;
+  final bool isDark;
+
+  const _PlanSelectionCard({
+    required this.tenantId,
+    required this.isDark,
+  });
+
+  @override
+  ConsumerState<_PlanSelectionCard> createState() => _PlanSelectionCardState();
+}
+
+class _PlanSelectionCardState extends ConsumerState<_PlanSelectionCard> {
+  @override
+  void initState() {
+    super.initState();
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      ref.read(planProvider.notifier).load();
+    });
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final planState = ref.watch(planProvider);
+
+    return Card(
+      child: Padding(
+        padding: const EdgeInsets.all(20),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Row(
+              children: [
+                Container(
+                  padding: const EdgeInsets.all(8),
+                  decoration: BoxDecoration(
+                    color: Colors.purple.withAlpha(25),
+                    borderRadius: BorderRadius.circular(8),
+                  ),
+                  child: const Icon(Icons.workspace_premium, color: Colors.purple, size: 20),
+                ),
+                const SizedBox(width: 12),
+                Text(
+                  'Plan',
+                  style: Theme.of(context).textTheme.titleMedium?.copyWith(
+                        fontWeight: FontWeight.bold,
+                      ),
+                ),
+                const Spacer(),
+                if (planState.currentPlan != null)
+                  Container(
+                    padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
+                    decoration: BoxDecoration(
+                      color: AppTheme.primary.withAlpha(25),
+                      borderRadius: BorderRadius.circular(16),
+                    ),
+                    child: Text(
+                      planState.currentPlan!.planName,
+                      style: const TextStyle(
+                        color: AppTheme.primary,
+                        fontWeight: FontWeight.w600,
+                      ),
+                    ),
+                  ),
+              ],
+            ),
+            const SizedBox(height: 16),
+
+            if (planState.error != null)
+              Padding(
+                padding: const EdgeInsets.only(bottom: 16),
+                child: Container(
+                  padding: const EdgeInsets.all(12),
+                  decoration: BoxDecoration(
+                    color: AppTheme.error.withAlpha(25),
+                    borderRadius: BorderRadius.circular(8),
+                  ),
+                  child: Row(
+                    children: [
+                      Icon(Icons.error_outline, color: AppTheme.error, size: 20),
+                      const SizedBox(width: 8),
+                      Expanded(child: Text(planState.error!)),
+                    ],
+                  ),
+                ),
+              ),
+
+            if (planState.isLoading && planState.availablePlans.isEmpty)
+              const Center(child: CircularProgressIndicator())
+            else
+              Wrap(
+                spacing: 12,
+                runSpacing: 12,
+                children: planState.availablePlans
+                    .where((p) => p.selectable)
+                    .map((plan) => _PlanCard(
+                          plan: plan,
+                          isSelected: planState.currentPlan?.planId == plan.id,
+                          isLoading: planState.isLoading,
+                          onSelect: () => _selectPlan(plan),
+                        ))
+                    .toList(),
+              ),
+
+            // Show current quotas
+            if (planState.currentPlan != null && planState.currentPlan!.quotas.isNotEmpty) ...[
+              const SizedBox(height: 16),
+              const Divider(),
+              const SizedBox(height: 8),
+              Text(
+                'Current Quotas',
+                style: TextStyle(
+                  fontWeight: FontWeight.w500,
+                  color: widget.isDark ? AppTheme.darkTextSecondary : AppTheme.lightTextSecondary,
+                ),
+              ),
+              const SizedBox(height: 8),
+              Wrap(
+                spacing: 16,
+                runSpacing: 8,
+                children: planState.currentPlan!.quotas.entries.map((e) {
+                  return Text(
+                    '${_formatQuotaKey(e.key)}: ${e.value}',
+                    style: const TextStyle(fontSize: 13),
+                  );
+                }).toList(),
+              ),
+            ],
+          ],
+        ),
+      ),
+    );
+  }
+
+  String _formatQuotaKey(String key) {
+    return key
+        .replaceAll('_', ' ')
+        .split(' ')
+        .map((w) => w.isNotEmpty ? '${w[0].toUpperCase()}${w.substring(1)}' : '')
+        .join(' ');
+  }
+
+  Future<void> _selectPlan(PlanDefinition plan) async {
+    final confirmed = await showConfirmationDialog(
+      context: context,
+      title: 'Change Plan',
+      message: 'Switch to ${plan.name} plan? This will update your quotas.',
+      confirmText: 'Switch Plan',
+    );
+
+    if (confirmed == true) {
+      final success = await ref.read(planProvider.notifier).changePlan(plan.id);
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(
+            content: Text(success ? 'Plan changed to ${plan.name}' : 'Failed to change plan'),
+            backgroundColor: success ? AppTheme.success : AppTheme.error,
+          ),
+        );
+      }
+    }
+  }
+}
+
+class _PlanCard extends StatelessWidget {
+  final PlanDefinition plan;
+  final bool isSelected;
+  final bool isLoading;
+  final VoidCallback onSelect;
+
+  const _PlanCard({
+    required this.plan,
+    required this.isSelected,
+    required this.isLoading,
+    required this.onSelect,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    return InkWell(
+      onTap: isSelected || isLoading ? null : onSelect,
+      borderRadius: BorderRadius.circular(12),
+      child: Container(
+        width: 180,
+        padding: const EdgeInsets.all(16),
+        decoration: BoxDecoration(
+          borderRadius: BorderRadius.circular(12),
+          border: Border.all(
+            color: isSelected ? AppTheme.primary : Colors.grey.withAlpha(50),
+            width: isSelected ? 2 : 1,
+          ),
+          color: isSelected ? AppTheme.primary.withAlpha(10) : null,
+        ),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Row(
+              children: [
+                Expanded(
+                  child: Text(
+                    plan.name,
+                    style: TextStyle(
+                      fontWeight: FontWeight.bold,
+                      color: isSelected ? AppTheme.primary : null,
+                    ),
+                  ),
+                ),
+                if (plan.badge != null)
+                  Container(
+                    padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
+                    decoration: BoxDecoration(
+                      color: Colors.orange,
+                      borderRadius: BorderRadius.circular(4),
+                    ),
+                    child: Text(
+                      plan.badge!,
+                      style: const TextStyle(
+                        color: Colors.white,
+                        fontSize: 10,
+                        fontWeight: FontWeight.bold,
+                      ),
+                    ),
+                  ),
+                if (isSelected)
+                  const Icon(Icons.check_circle, color: AppTheme.primary, size: 20),
+              ],
+            ),
+            const SizedBox(height: 8),
+            Text(
+              plan.description,
+              style: const TextStyle(fontSize: 12),
+              maxLines: 2,
+              overflow: TextOverflow.ellipsis,
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+}
+
+// ============================================================
+// USER MANAGEMENT CARD
+// ============================================================
+
+class _UserManagementCard extends ConsumerStatefulWidget {
+  final String tenantId;
+  final bool isDark;
+
+  const _UserManagementCard({
+    required this.tenantId,
+    required this.isDark,
+  });
+
+  @override
+  ConsumerState<_UserManagementCard> createState() => _UserManagementCardState();
+}
+
+class _UserManagementCardState extends ConsumerState<_UserManagementCard> {
+  @override
+  void initState() {
+    super.initState();
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      ref.read(usersProvider.notifier).loadUsers();
+    });
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final usersState = ref.watch(usersProvider);
+
+    return Card(
+      child: Padding(
+        padding: const EdgeInsets.all(20),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Row(
+              children: [
+                Container(
+                  padding: const EdgeInsets.all(8),
+                  decoration: BoxDecoration(
+                    color: Colors.teal.withAlpha(25),
+                    borderRadius: BorderRadius.circular(8),
+                  ),
+                  child: const Icon(Icons.people, color: Colors.teal, size: 20),
+                ),
+                const SizedBox(width: 12),
+                Text(
+                  'Team Members',
+                  style: Theme.of(context).textTheme.titleMedium?.copyWith(
+                        fontWeight: FontWeight.bold,
+                      ),
+                ),
+                const Spacer(),
+                FilledButton.icon(
+                  onPressed: usersState.isLoading ? null : () => _showAddUserDialog(context),
+                  icon: const Icon(Icons.add, size: 18),
+                  label: const Text('Add User'),
+                ),
+              ],
+            ),
+            const SizedBox(height: 16),
+
+            if (usersState.error != null)
+              Padding(
+                padding: const EdgeInsets.only(bottom: 16),
+                child: Container(
+                  padding: const EdgeInsets.all(12),
+                  decoration: BoxDecoration(
+                    color: AppTheme.error.withAlpha(25),
+                    borderRadius: BorderRadius.circular(8),
+                  ),
+                  child: Row(
+                    children: [
+                      Icon(Icons.error_outline, color: AppTheme.error, size: 20),
+                      const SizedBox(width: 8),
+                      Expanded(child: Text(usersState.error!)),
+                    ],
+                  ),
+                ),
+              ),
+
+            if (usersState.isLoading && usersState.users.isEmpty)
+              const Center(child: CircularProgressIndicator())
+            else if (usersState.users.isEmpty)
+              Text(
+                'No team members added',
+                style: TextStyle(
+                  color: widget.isDark ? AppTheme.darkTextSecondary : AppTheme.lightTextSecondary,
+                  fontStyle: FontStyle.italic,
+                ),
+              )
+            else
+              ...usersState.users.map((user) => _UserRow(
+                    user: user,
+                    isDark: widget.isDark,
+                    onDelete: () => _deleteUser(user),
+                    onResetPassword: () => _resetPassword(user),
+                    onToggleEnabled: () => _toggleEnabled(user),
+                  )),
+          ],
+        ),
+      ),
+    );
+  }
+
+  Future<void> _showAddUserDialog(BuildContext context) async {
+    final usernameController = TextEditingController();
+    final passwordController = TextEditingController();
+    String selectedRole = 'operator';
+    final scaffoldMessenger = ScaffoldMessenger.of(context);
+
+    final result = await showDialog<Map<String, String>?>(
+      context: context,
+      builder: (context) => StatefulBuilder(
+        builder: (context, setDialogState) => AlertDialog(
+          title: const Text('Add Team Member'),
+          content: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              TextField(
+                controller: usernameController,
+                decoration: const InputDecoration(
+                  labelText: 'Username',
+                  border: OutlineInputBorder(),
+                ),
+              ),
+              const SizedBox(height: 16),
+              TextField(
+                controller: passwordController,
+                decoration: const InputDecoration(
+                  labelText: 'Password',
+                  border: OutlineInputBorder(),
+                ),
+                obscureText: true,
+              ),
+              const SizedBox(height: 16),
+              DropdownButtonFormField<String>(
+                initialValue: selectedRole,
+                decoration: const InputDecoration(
+                  labelText: 'Role',
+                  border: OutlineInputBorder(),
+                ),
+                items: const [
+                  DropdownMenuItem(value: 'operator', child: Text('Operator (View + IP Blocks)')),
+                  DropdownMenuItem(value: 'admin', child: Text('Admin (Full Access)')),
+                ],
+                onChanged: (value) => setDialogState(() => selectedRole = value ?? 'operator'),
+              ),
+            ],
+          ),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.of(context).pop(),
+              child: const Text('Cancel'),
+            ),
+            FilledButton(
+              onPressed: () {
+                if (usernameController.text.isNotEmpty && passwordController.text.isNotEmpty) {
+                  Navigator.of(context).pop({
+                    'username': usernameController.text,
+                    'password': passwordController.text,
+                    'role': selectedRole,
+                  });
+                }
+              },
+              child: const Text('Add'),
+            ),
+          ],
+        ),
+      ),
+    );
+
+    if (result != null && mounted) {
+      final success = await ref.read(usersProvider.notifier).createUser(
+            username: result['username']!,
+            password: result['password']!,
+            role: result['role']!,
+          );
+      if (mounted) {
+        scaffoldMessenger.showSnackBar(
+          SnackBar(
+            content: Text(success ? 'User created' : 'Failed to create user'),
+            backgroundColor: success ? AppTheme.success : AppTheme.error,
+          ),
+        );
+      }
+    }
+  }
+
+  Future<void> _deleteUser(TenantUser user) async {
+    final confirmed = await showConfirmationDialog(
+      context: context,
+      title: 'Delete User',
+      message: 'Are you sure you want to delete "${user.username}"?',
+      confirmText: 'Delete',
+      isDestructive: true,
+    );
+
+    if (confirmed == true) {
+      final success = await ref.read(usersProvider.notifier).deleteUser(user.id);
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(
+            content: Text(success ? 'User deleted' : 'Failed to delete user'),
+            backgroundColor: success ? AppTheme.success : AppTheme.error,
+          ),
+        );
+      }
+    }
+  }
+
+  Future<void> _resetPassword(TenantUser user) async {
+    final passwordController = TextEditingController();
+
+    final newPassword = await showDialog<String>(
+      context: context,
+      builder: (context) => AlertDialog(
+        title: Text('Reset Password for ${user.username}'),
+        content: TextField(
+          controller: passwordController,
+          decoration: const InputDecoration(
+            labelText: 'New Password',
+            border: OutlineInputBorder(),
+          ),
+          obscureText: true,
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.of(context).pop(),
+            child: const Text('Cancel'),
+          ),
+          FilledButton(
+            onPressed: () => Navigator.of(context).pop(passwordController.text),
+            child: const Text('Reset'),
+          ),
+        ],
+      ),
+    );
+
+    if (newPassword != null && newPassword.isNotEmpty && mounted) {
+      final success = await ref.read(usersProvider.notifier).updateUserPassword(user.id, newPassword);
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(
+            content: Text(success ? 'Password reset' : 'Failed to reset password'),
+            backgroundColor: success ? AppTheme.success : AppTheme.error,
+          ),
+        );
+      }
+    }
+  }
+
+  Future<void> _toggleEnabled(TenantUser user) async {
+    final success = await ref.read(usersProvider.notifier).setUserEnabled(user.id, !user.enabled);
+    if (mounted) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text(success
+              ? 'User ${user.enabled ? 'disabled' : 'enabled'}'
+              : 'Failed to update user'),
+          backgroundColor: success ? AppTheme.success : AppTheme.error,
+        ),
+      );
+    }
+  }
+}
+
+class _UserRow extends StatelessWidget {
+  final TenantUser user;
+  final bool isDark;
+  final VoidCallback onDelete;
+  final VoidCallback onResetPassword;
+  final VoidCallback onToggleEnabled;
+
+  const _UserRow({
+    required this.user,
+    required this.isDark,
+    required this.onDelete,
+    required this.onResetPassword,
+    required this.onToggleEnabled,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    return Container(
+      padding: const EdgeInsets.symmetric(vertical: 12),
+      decoration: BoxDecoration(
+        border: Border(
+          bottom: BorderSide(
+            color: isDark ? AppTheme.darkBorder.withAlpha(50) : AppTheme.lightBorder.withAlpha(50),
+          ),
+        ),
+      ),
+      child: Row(
+        children: [
+          CircleAvatar(
+            radius: 16,
+            backgroundColor: user.enabled ? AppTheme.primary.withAlpha(25) : Colors.grey.withAlpha(25),
+            child: Icon(
+              Icons.person,
+              size: 18,
+              color: user.enabled ? AppTheme.primary : Colors.grey,
+            ),
+          ),
+          const SizedBox(width: 12),
+          Expanded(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Row(
+                  children: [
+                    Text(
+                      user.username,
+                      style: TextStyle(
+                        fontWeight: FontWeight.w500,
+                        color: user.enabled ? null : Colors.grey,
+                      ),
+                    ),
+                    const SizedBox(width: 8),
+                    Container(
+                      padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
+                      decoration: BoxDecoration(
+                        color: user.isAdmin ? Colors.purple.withAlpha(25) : Colors.teal.withAlpha(25),
+                        borderRadius: BorderRadius.circular(4),
+                      ),
+                      child: Text(
+                        user.isAdmin ? 'Admin' : 'Operator',
+                        style: TextStyle(
+                          fontSize: 10,
+                          color: user.isAdmin ? Colors.purple : Colors.teal,
+                          fontWeight: FontWeight.w500,
+                        ),
+                      ),
+                    ),
+                    if (!user.enabled) ...[
+                      const SizedBox(width: 8),
+                      Container(
+                        padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
+                        decoration: BoxDecoration(
+                          color: Colors.grey.withAlpha(25),
+                          borderRadius: BorderRadius.circular(4),
+                        ),
+                        child: const Text(
+                          'Disabled',
+                          style: TextStyle(
+                            fontSize: 10,
+                            color: Colors.grey,
+                          ),
+                        ),
+                      ),
+                    ],
+                  ],
+                ),
+              ],
+            ),
+          ),
+          IconButton(
+            icon: Icon(
+              user.enabled ? Icons.block : Icons.check_circle_outline,
+              size: 20,
+            ),
+            onPressed: onToggleEnabled,
+            tooltip: user.enabled ? 'Disable user' : 'Enable user',
+          ),
+          IconButton(
+            icon: const Icon(Icons.key, size: 20),
+            onPressed: onResetPassword,
+            tooltip: 'Reset password',
+          ),
+          IconButton(
+            icon: Icon(Icons.delete_outline, color: AppTheme.error, size: 20),
+            onPressed: onDelete,
+            tooltip: 'Delete user',
+          ),
+        ],
+      ),
+    );
   }
 }
