@@ -19,6 +19,8 @@ const _requestLimitsFields = [
   'max_body_size',
 ];
 
+/// Special value for "Default Settings" selection in dropdown
+const String _defaultsSelection = '__defaults__';
 
 class SettingsScreen extends ConsumerStatefulWidget {
   const SettingsScreen({super.key});
@@ -38,6 +40,8 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen>
     WidgetsBinding.instance.addPostFrameCallback((_) {
       final authState = ref.read(authProvider);
       if (authState.isSuperAdmin) {
+        // Set default selection to "Default Settings"
+        setState(() => _selectedTenantId = _defaultsSelection);
         // Super-admin: load global settings
         ref.read(geoIpProvider.notifier).load();
         // Load global defaults
@@ -57,7 +61,7 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen>
     super.didChangeDependencies();
     final authState = ref.read(authProvider);
     if (authState.isSuperAdmin && _tabController == null) {
-      _tabController = TabController(length: 3, vsync: this);
+      _tabController = TabController(length: 2, vsync: this);
     }
   }
 
@@ -95,7 +99,6 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen>
             controller: _tabController,
             tabs: const [
               Tab(text: 'Global Settings', icon: Icon(Icons.public)),
-              Tab(text: 'System Defaults', icon: Icon(Icons.settings_applications)),
               Tab(text: 'Tenant Settings', icon: Icon(Icons.business)),
             ],
             labelColor: AppTheme.primary,
@@ -109,7 +112,6 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen>
             controller: _tabController,
             children: [
               _buildGlobalSettingsTab(isDark),
-              _buildSystemDefaultsTab(isDark),
               _buildTenantSettingsTab(isDark),
             ],
           ),
@@ -170,90 +172,6 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen>
     );
   }
 
-  // ============================================================
-  // TAB 1: System Defaults (super-admin only)
-  // ============================================================
-
-  Widget _buildSystemDefaultsTab(bool isDark) {
-    final configDefaultsState = ref.watch(globalConfigDefaultsProvider);
-    final quotaDefaultsState = ref.watch(globalQuotaDefaultsProvider);
-
-    final isDirty = configDefaultsState.isDirty || quotaDefaultsState.isDirty;
-    final isLoading = configDefaultsState.isLoading || quotaDefaultsState.isLoading;
-
-    return Padding(
-      padding: const EdgeInsets.all(24),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          // Header
-          Row(
-            children: [
-              Expanded(
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    Text(
-                      'System Defaults',
-                      style: Theme.of(context).textTheme.headlineMedium?.copyWith(
-                            fontWeight: FontWeight.bold,
-                          ),
-                    ),
-                    const SizedBox(height: 4),
-                    Text(
-                      'Configure global defaults that apply to all tenants unless overridden',
-                      style: Theme.of(context).textTheme.bodyMedium?.copyWith(
-                            color: isDark ? AppTheme.darkTextSecondary : AppTheme.lightTextSecondary,
-                          ),
-                    ),
-                  ],
-                ),
-              ),
-              if (isDirty)
-                FilledButton(
-                  onPressed: isLoading ? null : _saveGlobalDefaults,
-                  child: isLoading
-                      ? const SizedBox(
-                          width: 16,
-                          height: 16,
-                          child: CircularProgressIndicator(strokeWidth: 2),
-                        )
-                      : const Text('Save All'),
-                ),
-            ],
-          ),
-          const SizedBox(height: 24),
-
-          // Content
-          Expanded(
-            child: SingleChildScrollView(
-              child: Column(
-                children: [
-                  // Default Load Balancer Config
-                  _GlobalConfigDefaultsCard(
-                    title: 'Default Load Balancer Config',
-                    icon: Icons.balance,
-                    description: 'These defaults apply to all tenants unless they override them',
-                    isDark: isDark,
-                  ),
-                  const SizedBox(height: 16),
-
-                  // Default Quotas for New Tenants
-                  _GlobalQuotaDefaultsCard(
-                    title: 'Default Quotas for New Tenants',
-                    icon: Icons.data_usage,
-                    description: 'These quotas are applied when creating new tenants',
-                    isDark: isDark,
-                  ),
-                ],
-              ),
-            ),
-          ),
-        ],
-      ),
-    );
-  }
-
   Future<void> _saveGlobalDefaults() async {
     final configSuccess = await ref.read(globalConfigDefaultsProvider.notifier).saveDefaults();
     final quotaSuccess = await ref.read(globalQuotaDefaultsProvider.notifier).saveDefaults();
@@ -276,6 +194,7 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen>
 
   Widget _buildTenantSettingsTab(bool isDark) {
     final tenantsState = ref.watch(tenantListProvider);
+    final isDefaultsSelected = _selectedTenantId == _defaultsSelection;
 
     return Padding(
       padding: const EdgeInsets.all(24),
@@ -290,14 +209,16 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen>
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
                     Text(
-                      'Tenant Settings',
+                      isDefaultsSelected ? 'System Defaults' : 'Tenant Settings',
                       style: Theme.of(context).textTheme.headlineMedium?.copyWith(
                             fontWeight: FontWeight.bold,
                           ),
                     ),
                     const SizedBox(height: 4),
                     Text(
-                      'Configure settings for a specific tenant',
+                      isDefaultsSelected
+                          ? 'Configure global defaults that apply to all tenants unless overridden'
+                          : 'Configure settings for a specific tenant',
                       style: Theme.of(context).textTheme.bodyMedium?.copyWith(
                             color: isDark ? AppTheme.darkTextSecondary : AppTheme.lightTextSecondary,
                           ),
@@ -305,8 +226,11 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen>
                   ],
                 ),
               ),
-              // Save button (if tenant selected and dirty)
-              if (_selectedTenantId != null) _buildTenantSaveButton(),
+              // Save button (if dirty)
+              if (isDefaultsSelected)
+                _buildDefaultsSaveButton()
+              else if (_selectedTenantId != null)
+                _buildTenantSaveButton(),
             ],
           ),
           const SizedBox(height: 16),
@@ -317,25 +241,44 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen>
               padding: const EdgeInsets.all(16),
               child: Row(
                 children: [
-                  const Icon(Icons.business),
+                  Icon(isDefaultsSelected ? Icons.settings_applications : Icons.business),
                   const SizedBox(width: 12),
-                  const Text('Select Tenant:'),
+                  const Text('View:'),
                   const SizedBox(width: 16),
                   Expanded(
                     child: DropdownButtonHideUnderline(
                       child: DropdownButton<String>(
                         value: _selectedTenantId,
-                        hint: const Text('Choose a tenant...'),
                         isExpanded: true,
-                        items: tenantsState.tenantIds.map((tenantId) {
-                          return DropdownMenuItem(
-                            value: tenantId,
-                            child: Text(tenantId),
-                          );
-                        }).toList(),
+                        items: [
+                          // Default Settings option (always first)
+                          const DropdownMenuItem(
+                            value: _defaultsSelection,
+                            child: Row(
+                              children: [
+                                Icon(Icons.settings_applications, size: 18, color: Colors.blue),
+                                SizedBox(width: 8),
+                                Text('Default Settings'),
+                              ],
+                            ),
+                          ),
+                          // Individual tenants
+                          ...tenantsState.tenantIds.map((tenantId) {
+                            return DropdownMenuItem(
+                              value: tenantId,
+                              child: Row(
+                                children: [
+                                  const Icon(Icons.apartment, size: 18, color: Colors.grey),
+                                  const SizedBox(width: 8),
+                                  Text(tenantId),
+                                ],
+                              ),
+                            );
+                          }),
+                        ],
                         onChanged: (value) {
                           setState(() => _selectedTenantId = value);
-                          if (value != null) {
+                          if (value != null && value != _defaultsSelection) {
                             // Load tenant config and quota
                             ref.read(configProvider(value).notifier).loadConfig();
                             ref.read(quotaProvider(value).notifier).loadQuota();
@@ -350,11 +293,13 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen>
           ),
           const SizedBox(height: 16),
 
-          // Tenant content
+          // Content
           Expanded(
             child: _selectedTenantId == null
                 ? _buildSelectTenantMessage(isDark)
-                : _buildTenantSettingsContent(_selectedTenantId!, isDark),
+                : isDefaultsSelected
+                    ? _buildDefaultsContent(isDark)
+                    : _buildTenantSettingsContent(_selectedTenantId!, isDark),
           ),
         ],
       ),
@@ -362,7 +307,9 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen>
   }
 
   Widget _buildTenantSaveButton() {
-    if (_selectedTenantId == null) return const SizedBox.shrink();
+    if (_selectedTenantId == null || _selectedTenantId == _defaultsSelection) {
+      return const SizedBox.shrink();
+    }
 
     final configState = ref.watch(configProvider(_selectedTenantId!));
     final quotaState = ref.watch(quotaProvider(_selectedTenantId!));
@@ -374,6 +321,27 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen>
 
     return FilledButton(
       onPressed: isLoading ? null : () => _saveTenantSettings(_selectedTenantId!),
+      child: isLoading
+          ? const SizedBox(
+              width: 16,
+              height: 16,
+              child: CircularProgressIndicator(strokeWidth: 2),
+            )
+          : const Text('Save All'),
+    );
+  }
+
+  Widget _buildDefaultsSaveButton() {
+    final configDefaultsState = ref.watch(globalConfigDefaultsProvider);
+    final quotaDefaultsState = ref.watch(globalQuotaDefaultsProvider);
+
+    final isDirty = configDefaultsState.isDirty || quotaDefaultsState.isDirty;
+    final isLoading = configDefaultsState.isLoading || quotaDefaultsState.isLoading;
+
+    if (!isDirty) return const SizedBox.shrink();
+
+    return FilledButton(
+      onPressed: isLoading ? null : _saveGlobalDefaults,
       child: isLoading
           ? const SizedBox(
               width: 16,
@@ -416,6 +384,31 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen>
             style: TextStyle(
               color: isDark ? AppTheme.darkTextSecondary : AppTheme.lightTextSecondary,
             ),
+          ),
+        ],
+      ),
+    );
+  }
+
+  Widget _buildDefaultsContent(bool isDark) {
+    return SingleChildScrollView(
+      child: Column(
+        children: [
+          // Default Load Balancer Config
+          _GlobalConfigDefaultsCard(
+            title: 'Default Load Balancer Config',
+            icon: Icons.balance,
+            description: 'These defaults apply to all tenants unless they override them',
+            isDark: isDark,
+          ),
+          const SizedBox(height: 16),
+
+          // Default Quotas for New Tenants
+          _GlobalQuotaDefaultsCard(
+            title: 'Default Quotas for New Tenants',
+            icon: Icons.data_usage,
+            description: 'These quotas are applied when creating new tenants',
+            isDark: isDark,
           ),
         ],
       ),
