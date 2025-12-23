@@ -241,51 +241,68 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen>
               padding: const EdgeInsets.all(16),
               child: Row(
                 children: [
-                  Icon(isDefaultsSelected ? Icons.settings_applications : Icons.business),
+                  Icon(
+                    isDefaultsSelected ? Icons.settings_applications : Icons.business,
+                    color: isDark ? AppTheme.darkTextSecondary : AppTheme.lightTextSecondary,
+                  ),
                   const SizedBox(width: 12),
-                  const Text('View:'),
-                  const SizedBox(width: 16),
-                  Expanded(
-                    child: DropdownButtonHideUnderline(
-                      child: DropdownButton<String>(
-                        value: _selectedTenantId,
-                        isExpanded: true,
-                        items: [
-                          // Default Settings option (always first)
-                          const DropdownMenuItem(
-                            value: _defaultsSelection,
-                            child: Row(
-                              children: [
-                                Icon(Icons.settings_applications, size: 18, color: Colors.blue),
-                                SizedBox(width: 8),
-                                Text('Default Settings'),
-                              ],
-                            ),
-                          ),
-                          // Individual tenants
-                          ...tenantsState.tenantIds.map((tenantId) {
-                            return DropdownMenuItem(
-                              value: tenantId,
-                              child: Row(
-                                children: [
-                                  const Icon(Icons.apartment, size: 18, color: Colors.grey),
-                                  const SizedBox(width: 8),
-                                  Text(tenantId),
-                                ],
-                              ),
-                            );
-                          }),
-                        ],
-                        onChanged: (value) {
-                          setState(() => _selectedTenantId = value);
-                          if (value != null && value != _defaultsSelection) {
-                            // Load tenant config and quota
-                            ref.read(configProvider(value).notifier).loadConfig();
-                            ref.read(quotaProvider(value).notifier).loadQuota();
-                          }
-                        },
-                      ),
+                  Text(
+                    'View:',
+                    style: TextStyle(
+                      color: isDark ? AppTheme.darkTextSecondary : AppTheme.lightTextSecondary,
                     ),
+                  ),
+                  const SizedBox(width: 12),
+                  Expanded(
+                    child: tenantsState.isLoading
+                        ? const LinearProgressIndicator()
+                        : DropdownButtonFormField<String>(
+                            initialValue: _selectedTenantId,
+                            decoration: InputDecoration(
+                              hintText: 'Select a view',
+                              border: OutlineInputBorder(
+                                borderRadius: BorderRadius.circular(8),
+                              ),
+                              contentPadding: const EdgeInsets.symmetric(
+                                horizontal: 16,
+                                vertical: 12,
+                              ),
+                            ),
+                            items: [
+                              // Default Settings option (always first)
+                              const DropdownMenuItem(
+                                value: _defaultsSelection,
+                                child: Row(
+                                  children: [
+                                    Icon(Icons.settings_applications, size: 18, color: Colors.blue),
+                                    SizedBox(width: 8),
+                                    Text('Default Settings'),
+                                  ],
+                                ),
+                              ),
+                              // Individual tenants
+                              ...tenantsState.tenantIds.map((tenantId) {
+                                return DropdownMenuItem(
+                                  value: tenantId,
+                                  child: Row(
+                                    children: [
+                                      const Icon(Icons.apartment, size: 18, color: Colors.grey),
+                                      const SizedBox(width: 8),
+                                      Text(tenantId),
+                                    ],
+                                  ),
+                                );
+                              }),
+                            ],
+                            onChanged: (value) {
+                              setState(() => _selectedTenantId = value);
+                              if (value != null && value != _defaultsSelection) {
+                                // Load tenant config and quota
+                                ref.read(configProvider(value).notifier).loadConfig();
+                                ref.read(quotaProvider(value).notifier).loadQuota();
+                              }
+                            },
+                          ),
                   ),
                 ],
               ),
