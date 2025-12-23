@@ -141,11 +141,12 @@ class _SidebarState extends ConsumerState<Sidebar> {
               ),
             ),
             child: Column(
+              mainAxisSize: MainAxisSize.min,
               children: [
                 // User info
                 if (!widget.isCollapsed)
                   Padding(
-                    padding: const EdgeInsets.all(8),
+                    padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
                     child: Row(
                       children: [
                         CircleAvatar(
@@ -159,10 +160,11 @@ class _SidebarState extends ConsumerState<Sidebar> {
                             color: AppTheme.primary,
                           ),
                         ),
-                        const SizedBox(width: 8),
+                        const SizedBox(width: 12),
                         Expanded(
                           child: Column(
                             crossAxisAlignment: CrossAxisAlignment.start,
+                            mainAxisSize: MainAxisSize.min,
                             children: [
                               Text(
                                 authState.isSuperAdmin
@@ -175,7 +177,11 @@ class _SidebarState extends ConsumerState<Sidebar> {
                                 authState.isSuperAdmin
                                     ? 'Full access'
                                     : 'Tenant admin',
-                                style: Theme.of(context).textTheme.bodySmall,
+                                style: Theme.of(context).textTheme.bodySmall?.copyWith(
+                                      color: isDark
+                                          ? AppTheme.darkTextSecondary
+                                          : AppTheme.lightTextSecondary,
+                                    ),
                               ),
                             ],
                           ),
@@ -184,35 +190,53 @@ class _SidebarState extends ConsumerState<Sidebar> {
                     ),
                   ),
 
-                // Collapse toggle
-                IconButton(
-                  icon: Icon(
-                    widget.isCollapsed
-                        ? Icons.chevron_right
-                        : Icons.chevron_left,
-                  ),
-                  onPressed: widget.onToggle,
-                  tooltip: widget.isCollapsed ? 'Expand' : 'Collapse',
-                ),
+                const SizedBox(height: 8),
 
-                // Logout button
-                _buildNavItem(
-                  context,
-                  item: const SidebarItem(
-                    title: 'Sign Out',
-                    icon: Icons.logout,
-                    route: '/logout',
-                  ),
-                  isSelected: false,
-                  isCollapsed: widget.isCollapsed,
-                  isDark: isDark,
-                  onTap: () async {
-                    await ref.read(authProvider.notifier).logout();
-                    if (context.mounted) {
-                      context.go('/login');
-                    }
-                  },
+                // Sign out and collapse in a row
+                Row(
+                  children: [
+                    // Logout button
+                    Expanded(
+                      child: _buildNavItem(
+                        context,
+                        item: const SidebarItem(
+                          title: 'Sign Out',
+                          icon: Icons.logout,
+                          route: '/logout',
+                        ),
+                        isSelected: false,
+                        isCollapsed: widget.isCollapsed,
+                        isDark: isDark,
+                        onTap: () async {
+                          await ref.read(authProvider.notifier).logout();
+                          if (context.mounted) {
+                            context.go('/login');
+                          }
+                        },
+                      ),
+                    ),
+                    // Collapse toggle
+                    if (!widget.isCollapsed)
+                      IconButton(
+                        icon: Icon(
+                          Icons.chevron_left,
+                          color: isDark
+                              ? AppTheme.darkTextSecondary
+                              : AppTheme.lightTextSecondary,
+                        ),
+                        onPressed: widget.onToggle,
+                        tooltip: 'Collapse',
+                        visualDensity: VisualDensity.compact,
+                      ),
+                  ],
                 ),
+                // When collapsed, show expand button centered
+                if (widget.isCollapsed)
+                  IconButton(
+                    icon: const Icon(Icons.chevron_right),
+                    onPressed: widget.onToggle,
+                    tooltip: 'Expand',
+                  ),
               ],
             ),
           ),
