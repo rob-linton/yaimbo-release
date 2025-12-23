@@ -56,7 +56,9 @@ class MmdbParser {
   MmdbParser(this._data) {
     _parseMetadata();
     if (debug) {
+      // ignore: avoid_print
       print('[MMDB] Parsed metadata: nodeCount=$_nodeCount, recordSize=$_recordSize, ipVersion=$_ipVersion');
+      // ignore: avoid_print
       print('[MMDB] searchTreeSize=$_searchTreeSize, dataSectionStart=$_dataSectionStart');
     }
   }
@@ -124,6 +126,7 @@ class MmdbParser {
     int entriesYielded = 0;
     int nodesVisited = 0;
 
+    // ignore: avoid_print
     if (debug) print('[MMDB] Starting iteration for $dbType, maxDepth=$maxDepth');
 
     while (stack.isNotEmpty) {
@@ -137,6 +140,7 @@ class MmdbParser {
       }
 
       if (nodesVisited % 100000 == 0 && debug) {
+        // ignore: avoid_print
         print('[MMDB] Progress: $nodesVisited nodes visited, $entriesYielded entries yielded, stack size=${stack.length}');
       }
 
@@ -182,6 +186,7 @@ class MmdbParser {
 
           entriesYielded++;
           if (entriesYielded <= 5 && debug) {
+            // ignore: avoid_print
             print('[MMDB] Entry $entriesYielded: $code (v$version) $startIp-$endIp');
           }
 
@@ -197,6 +202,7 @@ class MmdbParser {
     }
 
     if (debug) {
+      // ignore: avoid_print
       print('[MMDB] Iteration complete: $nodesVisited nodes visited, $entriesYielded entries yielded');
     }
   }

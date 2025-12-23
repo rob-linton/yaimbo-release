@@ -21,6 +21,7 @@ import 'middleware/cors_middleware.dart';
 import 'middleware/auth_middleware.dart';
 import 'redis_service.dart';
 import 'services/metrics_stream_service.dart';
+import 'services/quota_service.dart';
 
 class ServerConfig {
   final String redisUrl;
@@ -44,12 +45,15 @@ Future<void> startServer(ServerConfig config) async {
   // Initialize services
   final redisService = RedisService(config.redisUrl);
   await redisService.connect();
+  // ignore: avoid_print
   print('Connected to Redis');
 
   final authService = AuthService(
     redisService: redisService,
     superPassword: config.superPassword,
   );
+
+  final quotaService = QuotaService(redisService: redisService);
 
   // Create handlers
   final authHandlers = AuthHandlers(authService: authService);
@@ -60,14 +64,17 @@ Future<void> startServer(ServerConfig config) async {
   final domainHandlers = DomainHandlers(
     redisService: redisService,
     authService: authService,
+    quotaService: quotaService,
   );
   final routeHandlers = RouteHandlers(
     redisService: redisService,
     authService: authService,
+    quotaService: quotaService,
   );
   final configHandlers = ConfigHandlers(
     redisService: redisService,
     authService: authService,
+    quotaService: quotaService,
   );
   final metricsHandlers = MetricsHandlers(
     redisService: redisService,
@@ -158,6 +165,11 @@ Future<void> startServer(ServerConfig config) async {
   protectedRouter.put('/api/config/defaults', configHandlers.updateGlobalConfigDefaults);
   protectedRouter.get('/api/quota/defaults', configHandlers.getGlobalQuotaDefaults);
   protectedRouter.put('/api/quota/defaults', configHandlers.updateGlobalQuotaDefaults);
+
+  // Admin API key routes (super-admin only)
+  protectedRouter.get('/api/admin/apikeys', configHandlers.listAdminApiKeys);
+  protectedRouter.post('/api/admin/apikeys', configHandlers.createAdminApiKey);
+  protectedRouter.delete('/api/admin/apikeys/<kid>', configHandlers.deleteAdminApiKey);
 
   // GeoIP routes (super-admin only)
   protectedRouter.get('/api/geoip/settings', geoipHandlers.getSettings);
@@ -266,6 +278,7 @@ Future<void> startServer(ServerConfig config) async {
     config.port,
   );
 
+  // ignore: avoid_print
   print('Server running on http://localhost:${server.port}');
 
   if (config.autoOpen) {
@@ -281,6 +294,7 @@ Future<void> startServer(ServerConfig config) async {
 
   // Handle shutdown
   ProcessSignal.sigint.watch().listen((_) async {
+    // ignore: avoid_print
     print('\nShutting down...');
     metricsStreamService.dispose();
     await redisService.close();

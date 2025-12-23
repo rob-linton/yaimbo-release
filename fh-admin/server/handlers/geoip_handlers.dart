@@ -30,6 +30,7 @@ class GeoIpHandlers {
     final status = await redisService.get(_statusKey);
 
     if (status == 'loading' || status == 'downloading') {
+      // ignore: avoid_print
       print('[GeoIP] Resetting stale "$status" state from previous session');
 
       // Clean up any temp keys from interrupted load
@@ -46,6 +47,7 @@ class GeoIpHandlers {
       if (countryV4Count > 0 && asnV4Count > 0) {
         // Data exists, set status to ready
         await redisService.set(_statusKey, 'ready');
+        // ignore: avoid_print
         print('[GeoIP] Reset to "ready" (existing data found: $countryV4Count country, $asnV4Count ASN entries)');
       } else {
         // Check if credentials are configured
@@ -57,9 +59,11 @@ class GeoIpHandlers {
           // Credentials set but no data - need to download/load
           await redisService.set(_statusKey, 'not_configured');
           await redisService.set(_errorKey, 'Previous load was interrupted. Please download and load again.');
+          // ignore: avoid_print
           print('[GeoIP] Reset to "not_configured" (no data, credentials present)');
         } else {
           await redisService.set(_statusKey, 'not_configured');
+          // ignore: avoid_print
           print('[GeoIP] Reset to "not_configured" (no credentials)');
         }
       }

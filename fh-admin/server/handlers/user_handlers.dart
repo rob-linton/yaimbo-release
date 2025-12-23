@@ -18,7 +18,7 @@ class UserHandlers {
     required this.authService,
   });
 
-  /// GET /api/tenants/<id>/users - List users for tenant
+  /// GET `/api/tenants/{id}/users` - List users for tenant
   Future<Response> listUsers(Request request, String tenantId) async {
     final accessCheck = checkTenantAdmin(request, tenantId);
     if (accessCheck != null) return accessCheck;
@@ -59,7 +59,7 @@ class UserHandlers {
     );
   }
 
-  /// POST /api/tenants/<id>/users - Create user
+  /// POST `/api/tenants/{id}/users` - Create user
   Future<Response> createUser(Request request, String tenantId) async {
     final accessCheck = checkTenantAdmin(request, tenantId);
     if (accessCheck != null) return accessCheck;
@@ -155,7 +155,7 @@ class UserHandlers {
     }
   }
 
-  /// GET /api/tenants/<id>/users/<uid> - Get user details
+  /// GET `/api/tenants/{id}/users/{uid}` - Get user details
   Future<Response> getUser(
       Request request, String tenantId, String userId) async {
     final accessCheck = checkTenantAdmin(request, tenantId);
@@ -193,7 +193,7 @@ class UserHandlers {
     );
   }
 
-  /// PUT /api/tenants/<id>/users/<uid> - Update user
+  /// PUT `/api/tenants/{id}/users/{uid}` - Update user
   Future<Response> updateUser(
       Request request, String tenantId, String userId) async {
     final accessCheck = checkTenantAdmin(request, tenantId);
@@ -257,7 +257,7 @@ class UserHandlers {
     }
   }
 
-  /// DELETE /api/tenants/<id>/users/<uid> - Delete user
+  /// DELETE `/api/tenants/{id}/users/{uid}` - Delete user
   Future<Response> deleteUser(
       Request request, String tenantId, String userId) async {
     final accessCheck = checkTenantAdmin(request, tenantId);
@@ -284,7 +284,7 @@ class UserHandlers {
     );
   }
 
-  /// PUT /api/tenants/<id>/users/<uid>/password - Update user password
+  /// PUT `/api/tenants/{id}/users/{uid}/password` - Update user password
   Future<Response> updateUserPassword(
       Request request, String tenantId, String userId) async {
     final accessCheck = checkTenantAdmin(request, tenantId);
@@ -342,7 +342,7 @@ class UserHandlers {
     }
   }
 
-  /// PUT /api/tenants/<id>/users/<uid>/enabled - Enable/disable user
+  /// PUT `/api/tenants/{id}/users/{uid}/enabled` - Enable/disable user
   Future<Response> updateUserEnabled(
       Request request, String tenantId, String userId) async {
     final accessCheck = checkTenantAdmin(request, tenantId);

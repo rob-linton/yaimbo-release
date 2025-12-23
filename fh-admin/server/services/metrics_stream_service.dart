@@ -166,12 +166,14 @@ class MetricsStreamService {
       (_) => _pollTenant(tenantId),
     );
 
+    // ignore: avoid_print
     print('[MetricsStream] Started polling for tenant: $tenantId');
   }
 
   void _stopPolling(String tenantId) {
     _pollTimers[tenantId]?.cancel();
     _pollTimers.remove(tenantId);
+    // ignore: avoid_print
     print('[MetricsStream] Stopped polling for tenant: $tenantId');
   }
 
@@ -251,6 +253,7 @@ class MetricsStreamService {
       // Broadcast to all subscribers
       controller.add(tick);
     } catch (e) {
+      // ignore: avoid_print
       print('[MetricsStream] Error polling tenant $tenantId: $e');
     }
   }

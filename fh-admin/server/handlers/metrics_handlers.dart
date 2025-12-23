@@ -15,7 +15,7 @@ class MetricsHandlers {
     required this.authService,
   });
 
-  /// GET /api/tenants/<id>/metrics/summary - Get metrics summary
+  /// GET `/api/tenants/{id}/metrics/summary` - Get metrics summary
   Future<Response> getSummary(Request request, String id) async {
     final accessCheck = checkTenantAccess(request, id);
     if (accessCheck != null) return accessCheck;

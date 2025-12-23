@@ -141,6 +141,18 @@ class RedisService {
     return result == 1;
   }
 
+  /// Get the number of members in a set (SCARD)
+  Future<int> scard(String key) async {
+    final result = await _send(['SCARD', key]);
+    return result as int? ?? 0;
+  }
+
+  /// Get the number of fields in a hash (HLEN)
+  Future<int> hlen(String key) async {
+    final result = await _send(['HLEN', key]);
+    return result as int? ?? 0;
+  }
+
   // List operations
   Future<List<String>> lrange(String key, int start, int stop) async {
     final result = await _send(['LRANGE', key, start, stop]);

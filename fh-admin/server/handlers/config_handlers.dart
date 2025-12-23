@@ -7,18 +7,21 @@ import 'package:uuid/uuid.dart';
 import '../auth_service.dart';
 import '../redis_service.dart';
 import '../middleware/auth_middleware.dart';
+import '../services/quota_service.dart';
 
 class ConfigHandlers {
   final RedisService redisService;
   final AuthService authService;
+  final QuotaService quotaService;
   final _uuid = const Uuid();
 
   ConfigHandlers({
     required this.redisService,
     required this.authService,
+    required this.quotaService,
   });
 
-  /// GET /api/tenants/<id>/config - Get config overrides
+  /// GET `/api/tenants/{id}/config` - Get config overrides
   Future<Response> getConfig(Request request, String id) async {
     final accessCheck = checkTenantAccess(request, id);
     if (accessCheck != null) return accessCheck;
@@ -31,7 +34,7 @@ class ConfigHandlers {
     );
   }
 
-  /// PUT /api/tenants/<id>/config - Update config
+  /// PUT `/api/tenants/{id}/config` - Update config
   Future<Response> updateConfig(Request request, String id) async {
     final accessCheck = checkTenantAccess(request, id);
     if (accessCheck != null) return accessCheck;
@@ -60,7 +63,7 @@ class ConfigHandlers {
     }
   }
 
-  /// GET /api/tenants/<id>/quota - Get quotas
+  /// GET `/api/tenants/{id}/quota` - Get quotas
   Future<Response> getQuota(Request request, String id) async {
     final accessCheck = checkTenantAccess(request, id);
     if (accessCheck != null) return accessCheck;
@@ -73,7 +76,7 @@ class ConfigHandlers {
     );
   }
 
-  /// PUT /api/tenants/<id>/quota - Update quotas
+  /// PUT `/api/tenants/{id}/quota` - Update quotas
   /// Note: When super-admin manually updates quotas, we set _custom flag
   /// and update plan to 'custom' to indicate non-standard quotas
   Future<Response> updateQuota(Request request, String id) async {
@@ -104,7 +107,7 @@ class ConfigHandlers {
     }
   }
 
-  /// GET /api/tenants/<id>/metadata - Get metadata
+  /// GET `/api/tenants/{id}/metadata` - Get metadata
   Future<Response> getMetadata(Request request, String id) async {
     final accessCheck = checkTenantAccess(request, id);
     if (accessCheck != null) return accessCheck;
@@ -117,7 +120,7 @@ class ConfigHandlers {
     );
   }
 
-  /// PUT /api/tenants/<id>/metadata - Update metadata
+  /// PUT `/api/tenants/{id}/metadata` - Update metadata
   Future<Response> updateMetadata(Request request, String id) async {
     final accessCheck = checkTenantAccess(request, id);
     if (accessCheck != null) return accessCheck;
@@ -145,7 +148,7 @@ class ConfigHandlers {
     }
   }
 
-  /// GET /api/tenants/<id>/apikeys - List API keys
+  /// GET `/api/tenants/{id}/apikeys` - List API keys
   Future<Response> listApiKeys(Request request, String id) async {
     final accessCheck = checkTenantAccess(request, id);
     if (accessCheck != null) return accessCheck;
@@ -168,7 +171,7 @@ class ConfigHandlers {
     }
 
     return Response.ok(
-      jsonEncode({'api_keys': apiKeys}),
+      jsonEncode({'apikeys': apiKeys}),
       headers: {'content-type': 'application/json'},
     );
   }
@@ -180,12 +183,16 @@ class ConfigHandlers {
     return digest.toString();
   }
 
-  /// POST /api/tenants/<id>/apikeys - Create API key
+  /// POST `/api/tenants/{id}/apikeys` - Create API key
   Future<Response> createApiKey(Request request, String id) async {
     final accessCheck = checkTenantAccess(request, id);
     if (accessCheck != null) return accessCheck;
     final writeCheck = checkWriteAccess(request);
     if (writeCheck != null) return writeCheck;
+
+    // Check quota before creating
+    final quotaCheck = await quotaService.checkApiKeyQuota(id);
+    if (quotaCheck != null) return quotaCheck;
 
     try {
       final body = await request.readAsString();
@@ -227,7 +234,7 @@ class ConfigHandlers {
     }
   }
 
-  /// DELETE /api/tenants/<id>/apikeys/<kid> - Delete API key
+  /// DELETE `/api/tenants/{id}/apikeys/{kid}` - Delete API key
   Future<Response> deleteApiKey(Request request, String id, String kid) async {
     final accessCheck = checkTenantAccess(request, id);
     if (accessCheck != null) return accessCheck;
@@ -258,7 +265,7 @@ class ConfigHandlers {
     );
   }
 
-  /// GET /api/tenants/<id>/audit - Get audit log
+  /// GET `/api/tenants/{id}/audit` - Get audit log
   Future<Response> getAuditLog(Request request, String id) async {
     final accessCheck = checkTenantAccess(request, id);
     if (accessCheck != null) return accessCheck;
@@ -358,5 +365,115 @@ class ConfigHandlers {
     } catch (e) {
       return Response(400, body: jsonEncode({'error': 'Invalid request: $e'}));
     }
+  }
+
+  // ============================================================
+  // SUPER-ADMIN API KEY ENDPOINTS (Super-Admin Only)
+  // ============================================================
+
+  /// GET /api/admin/apikeys - List super-admin API keys
+  Future<Response> listAdminApiKeys(Request request) async {
+    final accessCheck = checkSuperAdmin(request);
+    if (accessCheck != null) return accessCheck;
+
+    // Get all admin API key IDs
+    final keyIds = await redisService.smembers('fh:admin:apikeys');
+    final apiKeys = <Map<String, dynamic>>[];
+
+    for (final keyId in keyIds) {
+      final info = await redisService.hgetall('fh:admin:apikey:$keyId');
+      if (info.isNotEmpty) {
+        apiKeys.add({
+          'id': keyId,
+          'name': info['name'],
+          'created_at': info['created_at'] != null
+              ? int.tryParse(info['created_at']!)
+              : null,
+          'last_used_at': info['last_used_at'] != null
+              ? int.tryParse(info['last_used_at']!)
+              : null,
+          // Never expose the actual key value after creation
+        });
+      }
+    }
+
+    return Response.ok(
+      jsonEncode({'apikeys': apiKeys}),
+      headers: {'content-type': 'application/json'},
+    );
+  }
+
+  /// POST /api/admin/apikeys - Create super-admin API key
+  Future<Response> createAdminApiKey(Request request) async {
+    final accessCheck = checkSuperAdmin(request);
+    if (accessCheck != null) return accessCheck;
+
+    try {
+      final body = await request.readAsString();
+      final json = jsonDecode(body) as Map<String, dynamic>;
+      final name = json['name'] as String? ?? 'Admin API Key';
+
+      // Generate key ID and secret
+      final keyId = 'key_${_uuid.v4().substring(0, 8)}';
+      final keySecret = _uuid.v4().replaceAll('-', '');
+      final fullKey = 'fh_$keyId$keySecret';
+
+      // Hash the key for secure storage
+      final keyHash = _hashApiKey(fullKey);
+
+      // Add to admin key ID set
+      await redisService.sadd('fh:admin:apikeys', keyId);
+
+      // Store key info as hash
+      await redisService.hmset('fh:admin:apikey:$keyId', {
+        'name': name,
+        'created_at': (DateTime.now().millisecondsSinceEpoch ~/ 1000).toString(),
+        'key_hash': keyHash,
+      });
+
+      // Store hashed key lookup with special "__super__" sentinel
+      await redisService.set('fh:apikey:$keyHash', '__super__');
+
+      return Response.ok(
+        jsonEncode({
+          'id': keyId,
+          'key': fullKey, // Only returned once at creation
+          'name': name,
+          'created': true,
+        }),
+        headers: {'content-type': 'application/json'},
+      );
+    } catch (e) {
+      return Response(400, body: jsonEncode({'error': 'Invalid request: $e'}));
+    }
+  }
+
+  /// DELETE `/api/admin/apikeys/{kid}` - Delete super-admin API key
+  Future<Response> deleteAdminApiKey(Request request, String kid) async {
+    final accessCheck = checkSuperAdmin(request);
+    if (accessCheck != null) return accessCheck;
+
+    final exists = await redisService.sismember('fh:admin:apikeys', kid);
+    if (!exists) {
+      return Response(404, body: jsonEncode({'error': 'API key not found'}));
+    }
+
+    // Get the key hash before deleting
+    final keyInfo = await redisService.hgetall('fh:admin:apikey:$kid');
+    final keyHash = keyInfo['key_hash'];
+
+    // Remove from set and delete the key details
+    await redisService.srem('fh:admin:apikeys', kid);
+    await redisService.del('fh:admin:apikey:$kid');
+
+    // Delete the lookup key
+    if (keyHash != null) {
+      await redisService.del('fh:apikey:$keyHash');
+    }
+
+    return Response.ok(
+      jsonEncode({'deleted': true}),
+      headers: {'content-type': 'application/json'},
+    );
   }
 }

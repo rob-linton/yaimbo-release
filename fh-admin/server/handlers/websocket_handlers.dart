@@ -83,6 +83,7 @@ class WebSocketHandlers {
               }
 
               _sendAuthSuccess(channel, session!);
+              // ignore: avoid_print
               print(
                   '[WebSocket] Authenticated: ${session!.isSuperAdmin ? "super-admin" : session!.tenantId}');
               break;
@@ -129,6 +130,7 @@ class WebSocketHandlers {
               );
 
               _sendSubscribed(channel, tenantId);
+              // ignore: avoid_print
               print('[WebSocket] Subscribed to tenant: $tenantId');
               break;
 
@@ -160,9 +162,11 @@ class WebSocketHandlers {
         if (subscribedTenant != null) {
           metricsStreamService.unsubscribe(subscribedTenant!);
         }
+        // ignore: avoid_print
         print('[WebSocket] Connection closed');
       },
       onError: (error) {
+        // ignore: avoid_print
         print('[WebSocket] Error: $error');
       },
     );

@@ -9,25 +9,41 @@ const String sessionContextKey = 'auth_session';
 Middleware createAuthMiddleware(AuthService authService) {
   return (Handler innerHandler) {
     return (Request request) async {
-      final authHeader = request.headers['authorization'];
+      AuthSession? session;
 
-      if (authHeader == null || !authHeader.startsWith('Bearer ')) {
-        return Response(
-          401,
-          body: jsonEncode({'error': 'Authentication required'}),
-          headers: {'content-type': 'application/json'},
-        );
-      }
+      // Check for API key first (X-API-Key header)
+      final apiKey = request.headers['x-api-key'];
+      if (apiKey != null && apiKey.startsWith('fh_')) {
+        session = await authService.verifyApiKey(apiKey);
+        if (session == null) {
+          return Response(
+            401,
+            body: jsonEncode({'error': 'Invalid API key'}),
+            headers: {'content-type': 'application/json'},
+          );
+        }
+      } else {
+        // Fall back to Bearer token authentication
+        final authHeader = request.headers['authorization'];
 
-      final token = authHeader.substring(7);
-      final session = authService.verifyToken(token);
+        if (authHeader == null || !authHeader.startsWith('Bearer ')) {
+          return Response(
+            401,
+            body: jsonEncode({'error': 'Authentication required'}),
+            headers: {'content-type': 'application/json'},
+          );
+        }
 
-      if (session == null) {
-        return Response(
-          401,
-          body: jsonEncode({'error': 'Invalid or expired token'}),
-          headers: {'content-type': 'application/json'},
-        );
+        final token = authHeader.substring(7);
+        session = authService.verifyToken(token);
+
+        if (session == null) {
+          return Response(
+            401,
+            body: jsonEncode({'error': 'Invalid or expired token'}),
+            headers: {'content-type': 'application/json'},
+          );
+        }
       }
 
       // Add session to request context

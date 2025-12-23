@@ -29,7 +29,7 @@ class RawHandlers {
     );
   }
 
-  /// GET /api/raw/key/<key> - Get key value
+  /// GET `/api/raw/key/{key}` - Get key value
   Future<Response> getKey(Request request, String key) async {
     final accessCheck = checkSuperAdmin(request);
     if (accessCheck != null) return accessCheck;
@@ -79,7 +79,7 @@ class RawHandlers {
     );
   }
 
-  /// PUT /api/raw/key/<key> - Set key value
+  /// PUT `/api/raw/key/{key}` - Set key value
   Future<Response> setKey(Request request, String key) async {
     final accessCheck = checkSuperAdmin(request);
     if (accessCheck != null) return accessCheck;
@@ -139,7 +139,7 @@ class RawHandlers {
     }
   }
 
-  /// DELETE /api/raw/key/<key> - Delete key
+  /// DELETE `/api/raw/key/{key}` - Delete key
   Future<Response> deleteKey(Request request, String key) async {
     final accessCheck = checkSuperAdmin(request);
     if (accessCheck != null) return accessCheck;

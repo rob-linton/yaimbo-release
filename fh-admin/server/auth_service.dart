@@ -1,6 +1,7 @@
 import 'dart:convert';
 import 'dart:math';
 
+import 'package:crypto/crypto.dart';
 import 'package:dart_jsonwebtoken/dart_jsonwebtoken.dart';
 import 'package:dbcrypt/dbcrypt.dart';
 
@@ -18,6 +19,8 @@ class AuthSession {
   final TenantRole role;
   final String? userId;    // null for tenant-admin, set for operational users
   final String? username;  // Display name for operational users
+  final bool isApiKeySession;  // true if authenticated via API key
+  final String? apiKeyId;      // API key ID for audit logging
   final DateTime createdAt;
   final DateTime expiresAt;
 
@@ -27,6 +30,8 @@ class AuthSession {
     this.role = TenantRole.admin,
     this.userId,
     this.username,
+    this.isApiKeySession = false,
+    this.apiKeyId,
     required this.createdAt,
     required this.expiresAt,
   });
@@ -43,6 +48,8 @@ class AuthSession {
         'role': role.name,
         if (userId != null) 'user_id': userId,
         if (username != null) 'username': username,
+        if (isApiKeySession) 'is_api_key_session': isApiKeySession,
+        if (apiKeyId != null) 'api_key_id': apiKeyId,
         'created_at': createdAt.toIso8601String(),
         'expires_at': expiresAt.toIso8601String(),
       };
@@ -56,6 +63,8 @@ class AuthSession {
         ),
         userId: json['user_id'] as String?,
         username: json['username'] as String?,
+        isApiKeySession: json['is_api_key_session'] as bool? ?? false,
+        apiKeyId: json['api_key_id'] as String?,
         createdAt: DateTime.parse(json['created_at'] as String),
         expiresAt: DateTime.parse(json['expires_at'] as String),
       );
@@ -287,5 +296,86 @@ class AuthService {
   Future<void> setTenantPassword(String tenantId, String password) async {
     final hash = hashPassword(password);
     await redisService.set('fh:tenant:$tenantId:password', hash);
+  }
+
+  /// Hash an API key using SHA-256
+  String _hashApiKey(String key) {
+    final bytes = utf8.encode(key);
+    final digest = sha256.convert(bytes);
+    return digest.toString();
+  }
+
+  /// Verify API key and return session
+  /// Returns null if key is invalid or tenant is disabled
+  /// Tenant API keys get operator-level access (read + IP blocking)
+  /// Super-admin API keys (__super__) get full admin access
+  Future<AuthSession?> verifyApiKey(String apiKey) async {
+    // Validate key format
+    if (!apiKey.startsWith('fh_')) {
+      return null;
+    }
+
+    // Hash the key for lookup
+    final keyHash = _hashApiKey(apiKey);
+
+    // Look up the key
+    final tenantId = await redisService.get('fh:apikey:$keyHash');
+    if (tenantId == null) {
+      return null;
+    }
+
+    // Extract key ID from the key for audit logging
+    // Format: fh_key_XXXXXXXX... where XXXXXXXX is the keyId
+    String? apiKeyId;
+    if (apiKey.length > 7 && apiKey.startsWith('fh_key_')) {
+      apiKeyId = 'key_${apiKey.substring(7, 15)}';
+    }
+
+    // Check for super-admin API key
+    if (tenantId == '__super__') {
+      // Update last_used_at for super-admin key
+      if (apiKeyId != null) {
+        await redisService.hset(
+          'fh:admin:apikey:$apiKeyId',
+          'last_used_at',
+          (DateTime.now().millisecondsSinceEpoch ~/ 1000).toString(),
+        );
+      }
+
+      return AuthSession(
+        tenantId: '__super__',
+        isSuperAdmin: true,
+        role: TenantRole.admin,
+        isApiKeySession: true,
+        apiKeyId: apiKeyId,
+        createdAt: DateTime.now(),
+        expiresAt: DateTime.now().add(const Duration(hours: 1)), // Short-lived
+      );
+    }
+
+    // Tenant API key - check if tenant is enabled
+    if (!await isTenantEnabled(tenantId)) {
+      return null;
+    }
+
+    // Update last_used_at on the tenant's API key
+    if (apiKeyId != null) {
+      await redisService.hset(
+        'fh:tenant:$tenantId:apikey:$apiKeyId',
+        'last_used_at',
+        (DateTime.now().millisecondsSinceEpoch ~/ 1000).toString(),
+      );
+    }
+
+    // Tenant API keys get OPERATOR level access (read-only + IP blocking)
+    return AuthSession(
+      tenantId: tenantId,
+      isSuperAdmin: false,
+      role: TenantRole.operator, // API keys are operator-level, not admin
+      isApiKeySession: true,
+      apiKeyId: apiKeyId,
+      createdAt: DateTime.now(),
+      expiresAt: DateTime.now().add(const Duration(hours: 1)), // Short-lived
+    );
   }
 }

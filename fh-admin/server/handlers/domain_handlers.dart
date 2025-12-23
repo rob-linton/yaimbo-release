@@ -5,14 +5,17 @@ import 'package:shelf/shelf.dart';
 import '../auth_service.dart';
 import '../redis_service.dart';
 import '../middleware/auth_middleware.dart';
+import '../services/quota_service.dart';
 
 class DomainHandlers {
   final RedisService redisService;
   final AuthService authService;
+  final QuotaService quotaService;
 
   DomainHandlers({
     required this.redisService,
     required this.authService,
+    required this.quotaService,
   });
 
   /// GET /api/domains - List all domains
@@ -86,6 +89,10 @@ class DomainHandlers {
         return Response(403, body: jsonEncode({'error': 'Access denied'}));
       }
 
+      // Check quota before creating
+      final quotaCheck = await quotaService.checkDomainQuota(tenantId);
+      if (quotaCheck != null) return quotaCheck;
+
       // Check uniqueness - domain key contains tenant_id
       final existing = await redisService.get('fh:domain:$domain');
       if (existing != null) {
@@ -105,7 +112,7 @@ class DomainHandlers {
     }
   }
 
-  /// GET /api/domains/<domain> - Get domain details
+  /// GET `/api/domains/{domain}` - Get domain details
   Future<Response> get(Request request, String domain) async {
     final tenantId = await redisService.get('fh:domain:$domain');
     if (tenantId == null) {
@@ -128,7 +135,7 @@ class DomainHandlers {
     );
   }
 
-  /// DELETE /api/domains/<domain> - Release domain
+  /// DELETE `/api/domains/{domain}` - Release domain
   Future<Response> delete(Request request, String domain) async {
     final tenantId = await redisService.get('fh:domain:$domain');
     if (tenantId == null) {
@@ -153,7 +160,7 @@ class DomainHandlers {
     );
   }
 
-  /// POST /api/domains/<domain>/verify - Initiate DNS verification
+  /// POST `/api/domains/{domain}/verify` - Initiate DNS verification
   Future<Response> initiateVerify(Request request, String domain) async {
     final tenantId = await redisService.get('fh:domain:$domain');
     if (tenantId == null) {

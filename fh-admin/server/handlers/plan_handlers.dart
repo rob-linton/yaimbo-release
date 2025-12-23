@@ -123,7 +123,7 @@ class PlanHandlers {
     );
   }
 
-  /// GET /api/tenants/<id>/plan - Get tenant's current plan
+  /// GET `/api/tenants/{id}/plan` - Get tenant's current plan
   Future<Response> getTenantPlan(Request request, String id) async {
     final accessCheck = checkTenantAccess(request, id);
     if (accessCheck != null) return accessCheck;
@@ -151,7 +151,7 @@ class PlanHandlers {
     );
   }
 
-  /// PUT /api/tenants/<id>/plan - Change tenant's plan
+  /// PUT `/api/tenants/{id}/plan` - Change tenant's plan
   Future<Response> updateTenantPlan(Request request, String id) async {
     final accessCheck = checkTenantAccess(request, id);
     if (accessCheck != null) return accessCheck;
