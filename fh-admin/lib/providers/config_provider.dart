@@ -428,6 +428,72 @@ final apiKeysProvider = StateNotifierProvider.family<ApiKeysNotifier, ApiKeysSta
   },
 );
 
+/// Admin API Keys Notifier (Super-Admin only, global scope)
+/// Reuses ApiKey and ApiKeysState since the data structure is identical
+class AdminApiKeysNotifier extends StateNotifier<ApiKeysState> {
+  final ApiClient apiClient;
+
+  AdminApiKeysNotifier(this.apiClient) : super(const ApiKeysState());
+
+  Future<void> loadApiKeys() async {
+    state = state.copyWith(isLoading: true, error: null);
+
+    try {
+      final result = await apiClient.listAdminApiKeys();
+      final keysJson = result['apikeys'] as List<dynamic>? ?? [];
+      final keys = keysJson.map((k) => ApiKey.fromJson(k as Map<String, dynamic>)).toList();
+
+      state = state.copyWith(keys: keys, isLoading: false, hasLoaded: true);
+    } catch (e) {
+      state = state.copyWith(isLoading: false, error: e.toString());
+    }
+  }
+
+  Future<ApiKey?> createApiKey({String? name}) async {
+    state = state.copyWith(isLoading: true, error: null);
+
+    try {
+      final result = await apiClient.createAdminApiKey(name: name);
+      final newKey = ApiKey.fromJson(result);
+
+      state = state.copyWith(
+        keys: [...state.keys, newKey],
+        isLoading: false,
+        newlyCreatedKey: newKey,
+      );
+
+      return newKey;
+    } catch (e) {
+      state = state.copyWith(isLoading: false, error: e.toString());
+      return null;
+    }
+  }
+
+  Future<bool> deleteApiKey(String keyId) async {
+    try {
+      await apiClient.deleteAdminApiKey(keyId);
+      state = state.copyWith(
+        keys: state.keys.where((k) => k.id != keyId).toList(),
+      );
+      return true;
+    } catch (e) {
+      state = state.copyWith(error: e.toString());
+      return false;
+    }
+  }
+
+  void clearNewlyCreatedKey() {
+    state = state.copyWith(newlyCreatedKey: null);
+  }
+}
+
+final adminApiKeysProvider = StateNotifierProvider<AdminApiKeysNotifier, ApiKeysState>(
+  (ref) {
+    final apiClient = ref.watch(apiClientProvider);
+    return AdminApiKeysNotifier(apiClient);
+  },
+);
+
 // ============================================================
 // GLOBAL DEFAULTS (Super-Admin Only)
 // ============================================================

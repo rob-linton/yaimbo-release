@@ -365,3 +365,165 @@ class _ApiKeyRow extends StatelessWidget {
     );
   }
 }
+
+/// Admin API Keys card widget for Global Settings (Super-Admin only)
+class AdminApiKeysCard extends ConsumerWidget {
+  const AdminApiKeysCard({super.key});
+
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    final apiKeysState = ref.watch(adminApiKeysProvider);
+    final isDark = Theme.of(context).brightness == Brightness.dark;
+
+    // Auto-load keys if not loaded yet
+    if (!apiKeysState.isLoading && !apiKeysState.hasLoaded && apiKeysState.error == null) {
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        ref.read(adminApiKeysProvider.notifier).loadApiKeys();
+      });
+    }
+
+    return Card(
+      child: Padding(
+        padding: const EdgeInsets.all(20),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Row(
+              children: [
+                Container(
+                  padding: const EdgeInsets.all(8),
+                  decoration: BoxDecoration(
+                    color: AppTheme.warning.withAlpha(25),
+                    borderRadius: BorderRadius.circular(8),
+                  ),
+                  child: Icon(Icons.admin_panel_settings, color: AppTheme.warning, size: 20),
+                ),
+                const SizedBox(width: 12),
+                Text(
+                  'Super-Admin API Keys',
+                  style: Theme.of(context).textTheme.titleMedium?.copyWith(
+                        fontWeight: FontWeight.bold,
+                      ),
+                ),
+                const Spacer(),
+                FilledButton.icon(
+                  onPressed: apiKeysState.isLoading
+                      ? null
+                      : () => _createApiKey(context, ref),
+                  icon: const Icon(Icons.add, size: 18),
+                  label: const Text('Create Key'),
+                ),
+              ],
+            ),
+            const SizedBox(height: 8),
+            Text(
+              'These keys have full super-admin access to all tenants and settings.',
+              style: TextStyle(
+                fontSize: 13,
+                color: isDark ? AppTheme.darkTextSecondary : AppTheme.lightTextSecondary,
+              ),
+            ),
+            const SizedBox(height: 16),
+
+            // Show newly created key if exists
+            if (apiKeysState.newlyCreatedKey?.key != null)
+              _NewKeyBanner(
+                apiKey: apiKeysState.newlyCreatedKey!,
+                onDismiss: () {
+                  ref.read(adminApiKeysProvider.notifier).clearNewlyCreatedKey();
+                },
+              ),
+
+            if (apiKeysState.error != null)
+              Padding(
+                padding: const EdgeInsets.only(bottom: 16),
+                child: Container(
+                  padding: const EdgeInsets.all(12),
+                  decoration: BoxDecoration(
+                    color: AppTheme.error.withAlpha(25),
+                    borderRadius: BorderRadius.circular(8),
+                  ),
+                  child: Row(
+                    children: [
+                      Icon(Icons.error_outline, color: AppTheme.error, size: 20),
+                      const SizedBox(width: 8),
+                      Expanded(child: Text(apiKeysState.error!)),
+                    ],
+                  ),
+                ),
+              ),
+
+            if (apiKeysState.isLoading && !apiKeysState.hasLoaded)
+              const Center(child: CircularProgressIndicator())
+            else if (apiKeysState.keys.isEmpty)
+              Text(
+                'No admin API keys created',
+                style: TextStyle(
+                  color: isDark
+                      ? AppTheme.darkTextSecondary
+                      : AppTheme.lightTextSecondary,
+                  fontStyle: FontStyle.italic,
+                ),
+              )
+            else
+              ...apiKeysState.keys.map((key) => _ApiKeyRow(
+                    apiKey: key,
+                    isDark: isDark,
+                    readOnly: false,
+                    onDelete: () => _deleteApiKey(context, ref, key),
+                  )),
+          ],
+        ),
+      ),
+    );
+  }
+
+  Future<void> _createApiKey(BuildContext context, WidgetRef ref) async {
+    final name = await showInputDialog(
+      context: context,
+      title: 'Create Admin API Key',
+      message: 'Enter a name for this API key (optional)',
+      hintText: 'e.g., Automation, CI/CD Pipeline',
+      confirmText: 'Create',
+    );
+
+    if (name != null) {
+      final result = await ref
+          .read(adminApiKeysProvider.notifier)
+          .createApiKey(name: name.isNotEmpty ? name : null);
+      if (result != null && context.mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(
+            content: const Text('Admin API key created - copy it now, it won\'t be shown again!'),
+            backgroundColor: AppTheme.success,
+            duration: const Duration(seconds: 5),
+          ),
+        );
+      }
+    }
+  }
+
+  Future<void> _deleteApiKey(BuildContext context, WidgetRef ref, ApiKey key) async {
+    final confirmed = await showConfirmationDialog(
+      context: context,
+      title: 'Revoke Admin API Key',
+      message: 'Are you sure you want to revoke "${key.name}"? This action cannot be undone.',
+      confirmText: 'Revoke',
+      isDestructive: true,
+    );
+
+    if (confirmed == true) {
+      final success = await ref
+          .read(adminApiKeysProvider.notifier)
+          .deleteApiKey(key.id);
+      if (context.mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(
+            content: Text(success ? 'Admin API key revoked' : 'Failed to revoke admin API key'),
+            backgroundColor: success ? AppTheme.success : AppTheme.error,
+          ),
+        );
+      }
+    }
+  }
+}

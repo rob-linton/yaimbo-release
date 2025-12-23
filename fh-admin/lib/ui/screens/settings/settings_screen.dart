@@ -162,6 +162,10 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen>
             child: SingleChildScrollView(
               child: Column(
                 children: [
+                  // Super-Admin API Keys Card
+                  const AdminApiKeysCard(),
+                  const SizedBox(height: 16),
+
                   // GeoIP Database Card
                   _GeoIpDatabaseCard(
                     geoIpState: geoIpState,

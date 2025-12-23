@@ -291,6 +291,21 @@ class ApiClient {
     return delete('/api/tenants/$tenantId/apikeys/$keyId');
   }
 
+  // Admin API Keys (Super-Admin Only)
+  Future<Map<String, dynamic>> listAdminApiKeys() async {
+    return get('/api/admin/apikeys');
+  }
+
+  Future<Map<String, dynamic>> createAdminApiKey({String? name}) async {
+    return post('/api/admin/apikeys', {
+      if (name != null) 'name': name,
+    });
+  }
+
+  Future<Map<String, dynamic>> deleteAdminApiKey(String keyId) async {
+    return delete('/api/admin/apikeys/$keyId');
+  }
+
   // Metrics
   Future<Map<String, dynamic>> getMetricsSummary(String tenantId) async {
     return get('/api/tenants/$tenantId/metrics/summary');
