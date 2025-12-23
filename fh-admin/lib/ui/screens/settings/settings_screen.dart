@@ -1164,6 +1164,7 @@ class _GeoIpDatabaseCardState extends ConsumerState<_GeoIpDatabaseCard> {
   final _licenseKeyController = TextEditingController();
   final _lookupIpController = TextEditingController();
   bool _credentialsDirty = false;
+  bool _obscureLicenseKey = true;
 
   @override
   void initState() {
@@ -1252,65 +1253,70 @@ class _GeoIpDatabaseCardState extends ConsumerState<_GeoIpDatabaseCard> {
                 ],
               ),
               children: [
-                Container(
-                  padding: const EdgeInsets.all(16),
-                  margin: const EdgeInsets.only(bottom: 16),
-                  decoration: BoxDecoration(
-                    color: isDark ? Colors.blue.withAlpha(15) : Colors.blue.withAlpha(10),
-                    borderRadius: BorderRadius.circular(8),
-                    border: Border.all(color: Colors.blue.withAlpha(50)),
-                  ),
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      Text(
-                        '1. Get MaxMind GeoLite2 Credentials',
-                        style: TextStyle(fontWeight: FontWeight.bold, color: isDark ? Colors.white : Colors.black87),
+                SizedBox(
+                  width: double.infinity,
+                  child: Container(
+                    padding: const EdgeInsets.all(16),
+                    margin: const EdgeInsets.only(bottom: 16),
+                    decoration: BoxDecoration(
+                      color: isDark ? Colors.blue.withAlpha(15) : Colors.blue.withAlpha(10),
+                      borderRadius: BorderRadius.circular(8),
+                      border: Border.all(color: Colors.blue.withAlpha(50)),
+                    ),
+                    child: SelectionArea(
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          Text(
+                            '1. Get MaxMind GeoLite2 Credentials',
+                            style: TextStyle(fontWeight: FontWeight.bold, color: isDark ? Colors.white : Colors.black87),
+                          ),
+                          const SizedBox(height: 4),
+                          Text(
+                            '   • Sign up for a free account at maxmind.com/en/geolite2/signup\n'
+                            '   • Go to Account → Manage License Keys → Generate new license key\n'
+                            '   • Copy your Account ID and License Key',
+                            style: TextStyle(fontSize: 13, color: isDark ? AppTheme.darkTextSecondary : AppTheme.lightTextSecondary),
+                          ),
+                          const SizedBox(height: 12),
+                          Text(
+                            '2. Server Requirements',
+                            style: TextStyle(fontWeight: FontWeight.bold, color: isDark ? Colors.white : Colors.black87),
+                          ),
+                          const SizedBox(height: 4),
+                          Text(
+                            '   • No additional server dependencies required\n'
+                            '   • MMDB files are parsed directly in Dart',
+                            style: TextStyle(fontSize: 13, color: isDark ? AppTheme.darkTextSecondary : AppTheme.lightTextSecondary),
+                          ),
+                          const SizedBox(height: 12),
+                          Text(
+                            '3. Database Setup Process',
+                            style: TextStyle(fontWeight: FontWeight.bold, color: isDark ? Colors.white : Colors.black87),
+                          ),
+                          const SizedBox(height: 4),
+                          Text(
+                            '   • Enter credentials and click Save\n'
+                            '   • Click "Download from MaxMind" to fetch GeoLite2-Country and GeoLite2-ASN\n'
+                            '   • Click "Load into Redis" to parse and store the data\n'
+                            '   • Once status shows "Ready", country and ASN blocking is enabled',
+                            style: TextStyle(fontSize: 13, color: isDark ? AppTheme.darkTextSecondary : AppTheme.lightTextSecondary),
+                          ),
+                          const SizedBox(height: 12),
+                          Text(
+                            '4. Keeping Data Updated',
+                            style: TextStyle(fontWeight: FontWeight.bold, color: isDark ? Colors.white : Colors.black87),
+                          ),
+                          const SizedBox(height: 4),
+                          Text(
+                            '   • MaxMind updates GeoLite2 databases every Tuesday\n'
+                            '   • Re-run Download → Load periodically to get updates\n'
+                            '   • See IP.md for cron job automation examples',
+                            style: TextStyle(fontSize: 13, color: isDark ? AppTheme.darkTextSecondary : AppTheme.lightTextSecondary),
+                          ),
+                        ],
                       ),
-                      const SizedBox(height: 4),
-                      Text(
-                        '   • Sign up for a free account at maxmind.com/en/geolite2/signup\n'
-                        '   • Go to Account → Manage License Keys → Generate new license key\n'
-                        '   • Copy your Account ID and License Key',
-                        style: TextStyle(fontSize: 13, color: isDark ? AppTheme.darkTextSecondary : AppTheme.lightTextSecondary),
-                      ),
-                      const SizedBox(height: 12),
-                      Text(
-                        '2. Server Requirements',
-                        style: TextStyle(fontWeight: FontWeight.bold, color: isDark ? Colors.white : Colors.black87),
-                      ),
-                      const SizedBox(height: 4),
-                      Text(
-                        '   • Python 3 with maxminddb package: pip install maxminddb\n'
-                        '   • The parse_mmdb.py script must be accessible to the server',
-                        style: TextStyle(fontSize: 13, color: isDark ? AppTheme.darkTextSecondary : AppTheme.lightTextSecondary),
-                      ),
-                      const SizedBox(height: 12),
-                      Text(
-                        '3. Database Setup Process',
-                        style: TextStyle(fontWeight: FontWeight.bold, color: isDark ? Colors.white : Colors.black87),
-                      ),
-                      const SizedBox(height: 4),
-                      Text(
-                        '   • Enter credentials and click Save\n'
-                        '   • Click "Download from MaxMind" to fetch GeoLite2-Country and GeoLite2-ASN\n'
-                        '   • Click "Load into Redis" to parse and store the data\n'
-                        '   • Once status shows "Ready", country and ASN blocking is enabled',
-                        style: TextStyle(fontSize: 13, color: isDark ? AppTheme.darkTextSecondary : AppTheme.lightTextSecondary),
-                      ),
-                      const SizedBox(height: 12),
-                      Text(
-                        '4. Keeping Data Updated',
-                        style: TextStyle(fontWeight: FontWeight.bold, color: isDark ? Colors.white : Colors.black87),
-                      ),
-                      const SizedBox(height: 4),
-                      Text(
-                        '   • MaxMind updates GeoLite2 databases every Tuesday\n'
-                        '   • Re-run Download → Load periodically to get updates\n'
-                        '   • See IP.md for cron job automation examples',
-                        style: TextStyle(fontSize: 13, color: isDark ? AppTheme.darkTextSecondary : AppTheme.lightTextSecondary),
-                      ),
-                    ],
+                    ),
                   ),
                 ),
               ],
@@ -1367,8 +1373,13 @@ class _GeoIpDatabaseCardState extends ConsumerState<_GeoIpDatabaseCard> {
                       hintText: state.hasLicenseKey ? '••••••••' : 'Your MaxMind license key',
                       border: const OutlineInputBorder(),
                       contentPadding: const EdgeInsets.symmetric(horizontal: 12, vertical: 12),
+                      suffixIcon: IconButton(
+                        icon: Icon(_obscureLicenseKey ? Icons.visibility_off : Icons.visibility),
+                        onPressed: () => setState(() => _obscureLicenseKey = !_obscureLicenseKey),
+                        tooltip: _obscureLicenseKey ? 'Show license key' : 'Hide license key',
+                      ),
                     ),
-                    obscureText: true,
+                    obscureText: _obscureLicenseKey,
                     onChanged: (_) => setState(() => _credentialsDirty = true),
                   ),
                 ),

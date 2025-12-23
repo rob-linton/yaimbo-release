@@ -842,7 +842,11 @@ class GeoIpNotifier extends StateNotifier<GeoIpState> {
 
   /// Download databases from MaxMind
   Future<bool> downloadDatabases() async {
-    state = state.copyWith(isDownloading: true, error: null);
+    state = state.copyWith(
+      isDownloading: true,
+      status: GeoIpStatus.downloading,
+      error: null,
+    );
 
     try {
       await apiClient.downloadGeoIpDatabases();
@@ -863,7 +867,11 @@ class GeoIpNotifier extends StateNotifier<GeoIpState> {
 
   /// Load databases into Redis
   Future<bool> loadDatabases() async {
-    state = state.copyWith(isLoadingDb: true, error: null);
+    state = state.copyWith(
+      isLoadingDb: true,
+      status: GeoIpStatus.loading,
+      error: null,
+    );
 
     try {
       final result = await apiClient.loadGeoIpDatabases();

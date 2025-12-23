@@ -1,5 +1,6 @@
 import 'dart:convert';
 import 'dart:io';
+import 'dart:typed_data';
 
 import 'package:shelf/shelf.dart';
 import 'package:http/http.dart' as http;
@@ -8,6 +9,7 @@ import 'package:archive/archive.dart';
 import '../auth_service.dart';
 import '../redis_service.dart';
 import '../middleware/auth_middleware.dart';
+import '../mmdb_parser.dart';
 
 /// Handlers for MaxMind GeoIP database management.
 ///
@@ -200,13 +202,16 @@ class GeoIpHandlers {
     Directory tempDir,
   ) async {
     final url = Uri.parse(
-      'https://download.maxmind.com/app/geoip_download'
-      '?edition_id=$edition'
-      '&license_key=$licenseKey'
-      '&suffix=tar.gz',
+      'https://download.maxmind.com/geoip/databases/$edition/download'
+      '?suffix=tar.gz',
     );
 
-    final response = await http.get(url);
+    // MaxMind requires Basic Authentication with account_id:license_key
+    final credentials = base64Encode(utf8.encode('$accountId:$licenseKey'));
+    final response = await http.get(
+      url,
+      headers: {'Authorization': 'Basic $credentials'},
+    );
     if (response.statusCode != 200) {
       throw Exception(
           'Failed to download $edition: HTTP ${response.statusCode}');
@@ -271,27 +276,17 @@ class GeoIpHandlers {
       await redisService.set(_statusKey, 'loading');
       await redisService.del(_errorKey);
 
-      // Find the Python script
-      final scriptPath = _findParseScript();
-      if (scriptPath == null) {
-        await redisService.set(_statusKey, 'error');
-        await redisService.set(_errorKey, 'parse_mmdb.py script not found');
-        return Response(500,
-            body: jsonEncode({'error': 'parse_mmdb.py script not found'}),
-            headers: {'content-type': 'application/json'});
-      }
-
       // Clear existing data
       await redisService.del(_countryV4Key);
       await redisService.del(_countryV6Key);
       await redisService.del(_asnV4Key);
       await redisService.del(_asnV6Key);
 
-      // Parse and load country database
-      final countryStats = await _parseAndLoad(scriptPath, countryDbPath, 'country');
+      // Parse and load country database using pure Dart parser
+      final countryStats = await _parseAndLoad(countryDbPath, 'country');
 
       // Parse and load ASN database
-      final asnStats = await _parseAndLoad(scriptPath, asnDbPath, 'asn');
+      final asnStats = await _parseAndLoad(asnDbPath, 'asn');
 
       // Update metadata
       final now = DateTime.now().millisecondsSinceEpoch ~/ 1000;
@@ -320,36 +315,14 @@ class GeoIpHandlers {
     }
   }
 
-  /// Find the parse_mmdb.py script
-  String? _findParseScript() {
-    // Check common locations relative to working directory
-    final locations = [
-      'scripts/parse_mmdb.py',
-      '../scripts/parse_mmdb.py',
-      'server/scripts/parse_mmdb.py',
-      '../fh-admin/scripts/parse_mmdb.py',
-    ];
-
-    for (final path in locations) {
-      if (File(path).existsSync()) {
-        return path;
-      }
-    }
-    return null;
-  }
-
-  /// Parse MMDB file and load into Redis
+  /// Parse MMDB file and load into Redis using pure Dart parser
   Future<Map<String, int>> _parseAndLoad(
-    String scriptPath,
     String dbPath,
     String dbType,
   ) async {
-    // Run Python script to parse MMDB
-    final result = await Process.run('python3', [scriptPath, dbPath, dbType]);
-
-    if (result.exitCode != 0) {
-      throw Exception('Python script failed: ${result.stderr}');
-    }
+    // Read the MMDB file
+    final bytes = await File(dbPath).readAsBytes();
+    final parser = MmdbParser(Uint8List.fromList(bytes));
 
     final v4Key = dbType == 'country' ? _countryV4Key : _asnV4Key;
     final v6Key = dbType == 'country' ? _countryV6Key : _asnV6Key;
@@ -357,39 +330,26 @@ class GeoIpHandlers {
     int v4Count = 0;
     int v6Count = 0;
 
-    // Process JSON lines output
-    final lines = (result.stdout as String).split('\n');
-    for (final line in lines) {
-      if (line.trim().isEmpty) continue;
+    // Iterate over all entries in the database
+    await for (final entry in parser.iterateEntries(dbType)) {
+      // Store as sorted set: score=end, member="start:end:code"
+      final member = '${entry.startIp}:${entry.endIp}:${entry.code}';
+      final key = entry.version == 4 ? v4Key : v6Key;
 
-      try {
-        final entry = jsonDecode(line) as Map<String, dynamic>;
-        final start = entry['start'] as int;
-        final end = entry['end'] as int;
-        final code = entry['code'] as String;
-        final version = entry['version'] as int;
+      // Use the end IP as the score for efficient range lookups
+      await redisService.zadd(key, entry.endIp.toDouble(), member);
 
-        // Store as sorted set: score=end, member="start:end:code"
-        final member = '$start:$end:$code';
-        final key = version == 4 ? v4Key : v6Key;
-
-        await redisService.zadd(key, end.toDouble(), member);
-
-        if (version == 4) {
-          v4Count++;
-        } else {
-          v6Count++;
-        }
-      } catch (e) {
-        // Skip malformed lines
-        continue;
+      if (entry.version == 4) {
+        v4Count++;
+      } else {
+        v6Count++;
       }
     }
 
     return {'v4': v4Count, 'v6': v6Count, 'total': v4Count + v6Count};
   }
 
-  /// GET /api/geoip/lookup/<ip> - Test lookup for an IP address
+  /// GET /api/geoip/lookup/:ip - Test lookup for an IP address
   Future<Response> lookupIp(Request request, String ip) async {
     final accessCheck = checkSuperAdmin(request);
     if (accessCheck != null) return accessCheck;

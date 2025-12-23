@@ -26,6 +26,9 @@ class _DashboardScreenState extends ConsumerState<DashboardScreen> {
   /// Track if we've initialized
   bool _initialized = false;
 
+  /// Current metrics notifier (stored for safe disposal)
+  RealTimeMetricsNotifier? _currentNotifier;
+
   /// Selected timeframe for chart display (number of points)
   int _displayPoints = 120; // Default 2 minutes
 
@@ -78,11 +81,13 @@ class _DashboardScreenState extends ConsumerState<DashboardScreen> {
       _selectedTenantId ?? globalMetricsTenantId;
 
   void _connectToMetrics() {
-    ref.read(realTimeMetricsProvider(_effectiveTenantId).notifier).connect();
+    _currentNotifier = ref.read(realTimeMetricsProvider(_effectiveTenantId).notifier);
+    _currentNotifier!.connect();
   }
 
   void _disconnectFromMetrics() {
-    ref.read(realTimeMetricsProvider(_effectiveTenantId).notifier).disconnect();
+    _currentNotifier?.disconnect();
+    _currentNotifier = null;
   }
 
   void _onTenantSelected(String? tenantId) {
@@ -97,7 +102,12 @@ class _DashboardScreenState extends ConsumerState<DashboardScreen> {
 
   @override
   void dispose() {
-    _disconnectFromMetrics();
+    // Delay disconnect to avoid modifying provider state during widget tree disposal
+    final notifier = _currentNotifier;
+    _currentNotifier = null;
+    if (notifier != null) {
+      Future(() => notifier.disconnect());
+    }
     super.dispose();
   }
 
