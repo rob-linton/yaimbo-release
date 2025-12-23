@@ -459,41 +459,48 @@ class _ConnectionsScreenState extends ConsumerState<ConnectionsScreen> {
             flex: 2,
             child: _buildSortableHeader('IP Address', 'ip', isDark),
           ),
+          const SizedBox(width: 12),
           // Requests (sortable)
           SizedBox(
-            width: 80,
+            width: 90,
             child: _buildSortableHeader('Requests', 'requests', isDark,
                 align: TextAlign.right),
           ),
+          const SizedBox(width: 12),
           // Errors (sortable)
           SizedBox(
-            width: 70,
+            width: 75,
             child: _buildSortableHeader('Errors', 'errors', isDark,
                 align: TextAlign.right),
           ),
+          const SizedBox(width: 12),
           // Error % (sortable)
           SizedBox(
-            width: 70,
+            width: 80,
             child: _buildSortableHeader('Error %', 'errorRate', isDark,
                 align: TextAlign.right),
           ),
+          const SizedBox(width: 16),
           // User-Agent (sortable)
           Expanded(
             flex: 3,
             child: _buildSortableHeader('User-Agent', 'userAgent', isDark),
           ),
+          const SizedBox(width: 12),
           // Bot? (sortable)
           SizedBox(
-            width: 60,
+            width: 70,
             child: _buildSortableHeader('Bot?', 'botStatus', isDark,
                 align: TextAlign.center),
           ),
+          const SizedBox(width: 12),
           // Rate/min (sortable)
           SizedBox(
-            width: 70,
+            width: 85,
             child: _buildSortableHeader('Rate/min', 'ratePerMin', isDark,
                 align: TextAlign.right),
           ),
+          const SizedBox(width: 12),
           // Actions (not sortable)
           const SizedBox(width: 130),
         ],
@@ -528,20 +535,23 @@ class _ConnectionsScreenState extends ConsumerState<ConnectionsScreen> {
               style: const TextStyle(fontFamily: 'monospace', fontSize: 13),
             ),
           ),
+          const SizedBox(width: 12),
           SizedBox(
-            width: 80,
+            width: 90,
             child: Text(formatNumber(conn.requests), textAlign: TextAlign.right),
           ),
+          const SizedBox(width: 12),
           SizedBox(
-            width: 70,
+            width: 75,
             child: Text(
               formatNumber(conn.totalErrors),
               textAlign: TextAlign.right,
               style: TextStyle(color: conn.totalErrors > 0 ? Colors.red[400] : null),
             ),
           ),
+          const SizedBox(width: 12),
           SizedBox(
-            width: 70,
+            width: 80,
             child: Text(
               '${conn.errorRate.toStringAsFixed(1)}%',
               textAlign: TextAlign.right,
@@ -551,6 +561,7 @@ class _ConnectionsScreenState extends ConsumerState<ConnectionsScreen> {
               ),
             ),
           ),
+          const SizedBox(width: 16),
           Expanded(
             flex: 3,
             child: Tooltip(
@@ -562,11 +573,14 @@ class _ConnectionsScreenState extends ConsumerState<ConnectionsScreen> {
               ),
             ),
           ),
-          SizedBox(width: 60, child: Center(child: _buildBotIndicator(conn, isDark))),
+          const SizedBox(width: 12),
+          SizedBox(width: 70, child: Center(child: _buildBotIndicator(conn, isDark))),
+          const SizedBox(width: 12),
           SizedBox(
-            width: 70,
+            width: 85,
             child: Text(conn.requestsPerMinute.toStringAsFixed(1), textAlign: TextAlign.right),
           ),
+          const SizedBox(width: 12),
           SizedBox(
             width: 130,
             child: Row(
