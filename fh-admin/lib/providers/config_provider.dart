@@ -699,6 +699,7 @@ class GeoIpState {
   final String? loadingPhase; // 'starting', 'loading', 'swapping', 'complete'
   final String? loadingCurrentDb; // 'country', 'asn'
   final int loadingEntriesLoaded;
+  final int loadingExpectedTotal; // Expected total entries (~6M)
 
   const GeoIpState({
     this.status = GeoIpStatus.notConfigured,
@@ -720,6 +721,7 @@ class GeoIpState {
     this.loadingPhase,
     this.loadingCurrentDb,
     this.loadingEntriesLoaded = 0,
+    this.loadingExpectedTotal = 5950000, // ~6M entries (3.1M country + 2.85M ASN)
   });
 
   int get totalCountryEntries => countryEntriesV4 + countryEntriesV6;
@@ -745,6 +747,7 @@ class GeoIpState {
     String? loadingPhase,
     String? loadingCurrentDb,
     int? loadingEntriesLoaded,
+    int? loadingExpectedTotal,
   }) {
     return GeoIpState(
       status: status ?? this.status,
@@ -766,6 +769,7 @@ class GeoIpState {
       loadingPhase: loadingPhase ?? this.loadingPhase,
       loadingCurrentDb: loadingCurrentDb ?? this.loadingCurrentDb,
       loadingEntriesLoaded: loadingEntriesLoaded ?? this.loadingEntriesLoaded,
+      loadingExpectedTotal: loadingExpectedTotal ?? this.loadingExpectedTotal,
     );
   }
 }
@@ -903,6 +907,7 @@ class GeoIpNotifier extends StateNotifier<GeoIpState> {
               loadingPhase: progressData['phase'] as String?,
               loadingCurrentDb: progressData['current_db'] as String?,
               loadingEntriesLoaded: progressData['entries_loaded'] as int? ?? 0,
+              loadingExpectedTotal: progressData['expected_total'] as int? ?? state.loadingExpectedTotal,
             );
           }
         } catch (_) {

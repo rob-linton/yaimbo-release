@@ -39,6 +39,12 @@ class GeoIpHandlers {
   static const _asnV4TempKey = 'fh:geo:asn:v4:temp';
   static const _asnV6TempKey = 'fh:geo:asn:v6:temp';
 
+  // Expected entry counts for progress calculation (based on GeoLite2 typical sizes)
+  // Country: ~3.1M entries, ASN: ~2.8M entries
+  static const _expectedCountryEntries = 3100000;
+  static const _expectedAsnEntries = 2850000;
+  static const _expectedTotalEntries = _expectedCountryEntries + _expectedAsnEntries;
+
   /// GET /api/geoip/settings - Get MaxMind settings (license key masked)
   Future<Response> getSettings(Request request) async {
     final accessCheck = checkSuperAdmin(request);
@@ -376,11 +382,30 @@ class GeoIpHandlers {
   }
 
   /// Update progress in Redis for frontend polling
-  Future<void> _updateProgress(String phase, String currentDb, int entriesLoaded) async {
+  Future<void> _updateProgress(String phase, String currentDb, int dbEntriesLoaded) async {
+    // Calculate cumulative entries based on which database we're loading
+    int totalLoaded;
+    int expectedTotal;
+
+    if (currentDb == 'country') {
+      totalLoaded = dbEntriesLoaded;
+      expectedTotal = _expectedTotalEntries;
+    } else if (currentDb == 'asn') {
+      // ASN comes after country, so add country's expected count
+      totalLoaded = _expectedCountryEntries + dbEntriesLoaded;
+      expectedTotal = _expectedTotalEntries;
+    } else {
+      // swapping or complete phase
+      totalLoaded = dbEntriesLoaded; // This is the actual total
+      expectedTotal = _expectedTotalEntries;
+    }
+
     await redisService.setJson(_progressKey, {
       'phase': phase,
       'current_db': currentDb,
-      'entries_loaded': entriesLoaded,
+      'entries_loaded': totalLoaded,
+      'expected_total': expectedTotal,
+      'db_entries_loaded': dbEntriesLoaded, // Current database's count
       'updated_at': DateTime.now().millisecondsSinceEpoch,
     });
   }

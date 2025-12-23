@@ -1595,7 +1595,15 @@ class _GeoIpDatabaseCardState extends ConsumerState<_GeoIpDatabaseCard> {
     }
 
     final entriesLoaded = state.loadingEntriesLoaded;
-    final formattedEntries = _formatNumber(entriesLoaded);
+    final expectedTotal = state.loadingExpectedTotal;
+    final formattedLoaded = _formatNumber(entriesLoaded);
+    final formattedTotal = _formatNumber(expectedTotal);
+
+    // Calculate progress (0.0 to 1.0), clamped to valid range
+    final progress = expectedTotal > 0
+        ? (entriesLoaded / expectedTotal).clamp(0.0, 1.0)
+        : 0.0;
+    final progressPercent = (progress * 100).toInt();
 
     return Container(
       padding: const EdgeInsets.all(16),
@@ -1615,9 +1623,18 @@ class _GeoIpDatabaseCardState extends ConsumerState<_GeoIpDatabaseCard> {
                 child: CircularProgressIndicator(strokeWidth: 2),
               ),
               const SizedBox(width: 12),
+              Expanded(
+                child: Text(
+                  phaseText,
+                  style: const TextStyle(fontWeight: FontWeight.w500),
+                ),
+              ),
               Text(
-                phaseText,
-                style: const TextStyle(fontWeight: FontWeight.w500),
+                '$progressPercent%',
+                style: TextStyle(
+                  fontWeight: FontWeight.bold,
+                  color: Colors.blue.shade700,
+                ),
               ),
             ],
           ),
@@ -1625,14 +1642,14 @@ class _GeoIpDatabaseCardState extends ConsumerState<_GeoIpDatabaseCard> {
           ClipRRect(
             borderRadius: BorderRadius.circular(4),
             child: LinearProgressIndicator(
-              value: null, // Indeterminate since we don't know total
+              value: progress,
               backgroundColor: Colors.blue.withAlpha(30),
-              minHeight: 6,
+              minHeight: 8,
             ),
           ),
           const SizedBox(height: 8),
           Text(
-            '$formattedEntries entries loaded',
+            '$formattedLoaded / $formattedTotal entries loaded',
             style: TextStyle(
               fontSize: 12,
               color: isDark ? AppTheme.darkTextSecondary : AppTheme.lightTextSecondary,
@@ -1640,7 +1657,7 @@ class _GeoIpDatabaseCardState extends ConsumerState<_GeoIpDatabaseCard> {
           ),
           const SizedBox(height: 4),
           Text(
-            'This process takes 4-5 minutes. Traffic is not affected during reload.',
+            'Traffic is not affected during reload.',
             style: TextStyle(
               fontSize: 11,
               fontStyle: FontStyle.italic,
