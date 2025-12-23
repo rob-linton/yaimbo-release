@@ -330,18 +330,19 @@ class MmdbParser {
         bytesRead = 2;
         break;
       case 1:
+        // Parentheses required: + has higher precedence than |
         pointer = 2048 +
-            (valueBits << 16) |
+            ((valueBits << 16) |
             (_data[offset + 1] << 8) |
-            _data[offset + 2];
+            _data[offset + 2]);
         bytesRead = 3;
         break;
       case 2:
         pointer = 526336 +
-            (valueBits << 24) |
+            ((valueBits << 24) |
             (_data[offset + 1] << 16) |
             (_data[offset + 2] << 8) |
-            _data[offset + 3];
+            _data[offset + 3]);
         bytesRead = 4;
         break;
       default:
