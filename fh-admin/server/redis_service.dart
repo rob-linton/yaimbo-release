@@ -71,6 +71,11 @@ class RedisService {
     await _send(['DEL', key]);
   }
 
+  /// Atomically rename a key. Overwrites destination if it exists.
+  Future<void> rename(String key, String newKey) async {
+    await _send(['RENAME', key, newKey]);
+  }
+
   Future<void> delMultiple(List<String> keys) async {
     if (keys.isEmpty) return;
     await _send(['DEL', ...keys]);

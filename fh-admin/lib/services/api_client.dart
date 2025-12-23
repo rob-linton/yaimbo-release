@@ -233,6 +233,10 @@ class ApiClient {
     return get('/api/geoip/status');
   }
 
+  Future<Map<String, dynamic>> getGeoIpProgress() async {
+    return get('/api/geoip/progress');
+  }
+
   Future<Map<String, dynamic>> downloadGeoIpDatabases() async {
     return post('/api/geoip/download');
   }

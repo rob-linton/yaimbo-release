@@ -150,6 +150,7 @@ Future<void> startServer(ServerConfig config) async {
   protectedRouter.get('/api/geoip/settings', geoipHandlers.getSettings);
   protectedRouter.put('/api/geoip/settings', geoipHandlers.updateSettings);
   protectedRouter.get('/api/geoip/status', geoipHandlers.getStatus);
+  protectedRouter.get('/api/geoip/progress', geoipHandlers.getProgress);
   protectedRouter.post('/api/geoip/download', geoipHandlers.downloadDatabases);
   protectedRouter.post('/api/geoip/load', geoipHandlers.loadDatabases);
   protectedRouter.get('/api/geoip/lookup/<ip>', geoipHandlers.lookupIp);

@@ -28,10 +28,16 @@ class GeoIpHandlers {
   static const _settingsKey = 'fh:geo:settings';
   static const _statusKey = 'fh:geo:status';
   static const _errorKey = 'fh:geo:error';
+  static const _progressKey = 'fh:geo:progress';
   static const _countryV4Key = 'fh:geo:country:v4';
   static const _countryV6Key = 'fh:geo:country:v6';
   static const _asnV4Key = 'fh:geo:asn:v4';
   static const _asnV6Key = 'fh:geo:asn:v6';
+  // Temporary keys for atomic reload (load here, then RENAME)
+  static const _countryV4TempKey = 'fh:geo:country:v4:temp';
+  static const _countryV6TempKey = 'fh:geo:country:v6:temp';
+  static const _asnV4TempKey = 'fh:geo:asn:v4:temp';
+  static const _asnV6TempKey = 'fh:geo:asn:v6:temp';
 
   /// GET /api/geoip/settings - Get MaxMind settings (license key masked)
   Future<Response> getSettings(Request request) async {
@@ -121,6 +127,23 @@ class GeoIpHandlers {
           'v6': asnV6Count,
           'total': asnV4Count + asnV6Count,
         },
+      }),
+      headers: {'content-type': 'application/json'},
+    );
+  }
+
+  /// GET /api/geoip/progress - Get loading progress for frontend polling
+  Future<Response> getProgress(Request request) async {
+    final accessCheck = checkSuperAdmin(request);
+    if (accessCheck != null) return accessCheck;
+
+    final progress = await redisService.getJson(_progressKey);
+    final status = await redisService.get(_statusKey) ?? 'not_configured';
+
+    return Response.ok(
+      jsonEncode({
+        'status': status,
+        'progress': progress,
       }),
       headers: {'content-type': 'application/json'},
     );
@@ -237,6 +260,9 @@ class GeoIpHandlers {
   }
 
   /// POST /api/geoip/load - Parse and load databases into Redis
+  ///
+  /// Uses atomic reload pattern: loads into temp keys, then RENAME to swap.
+  /// This ensures fh-client traffic is never disrupted during the ~4.5 min load.
   Future<Response> loadDatabases(Request request) async {
     final accessCheck = checkSuperAdmin(request);
     if (accessCheck != null) return accessCheck;
@@ -276,17 +302,45 @@ class GeoIpHandlers {
       await redisService.set(_statusKey, 'loading');
       await redisService.del(_errorKey);
 
-      // Clear existing data
-      await redisService.del(_countryV4Key);
-      await redisService.del(_countryV6Key);
-      await redisService.del(_asnV4Key);
-      await redisService.del(_asnV6Key);
+      // Initialize progress tracking
+      await redisService.setJson(_progressKey, {
+        'phase': 'starting',
+        'current_db': '',
+        'entries_loaded': 0,
+        'started_at': DateTime.now().millisecondsSinceEpoch,
+      });
 
-      // Parse and load country database using pure Dart parser
-      final countryStats = await _parseAndLoad(countryDbPath, 'country');
+      // Clear any stale temp keys from previous failed loads
+      await redisService.del(_countryV4TempKey);
+      await redisService.del(_countryV6TempKey);
+      await redisService.del(_asnV4TempKey);
+      await redisService.del(_asnV6TempKey);
 
-      // Parse and load ASN database
-      final asnStats = await _parseAndLoad(asnDbPath, 'asn');
+      // Parse and load country database into TEMP keys
+      await _updateProgress('loading', 'country', 0);
+      final countryStats = await _parseAndLoad(
+        countryDbPath,
+        'country',
+        _countryV4TempKey,
+        _countryV6TempKey,
+      );
+
+      // Parse and load ASN database into TEMP keys
+      await _updateProgress('loading', 'asn', 0);
+      final asnStats = await _parseAndLoad(
+        asnDbPath,
+        'asn',
+        _asnV4TempKey,
+        _asnV6TempKey,
+      );
+
+      // ATOMIC SWAP: Rename temp keys to production keys
+      // This is instantaneous and ensures no disruption to fh-client
+      await _updateProgress('swapping', '', 0);
+      await redisService.rename(_countryV4TempKey, _countryV4Key);
+      await redisService.rename(_countryV6TempKey, _countryV6Key);
+      await redisService.rename(_asnV4TempKey, _asnV4Key);
+      await redisService.rename(_asnV6TempKey, _asnV6Key);
 
       // Update metadata
       final now = DateTime.now().millisecondsSinceEpoch ~/ 1000;
@@ -297,6 +351,7 @@ class GeoIpHandlers {
       });
 
       await redisService.set(_statusKey, 'ready');
+      await _updateProgress('complete', '', countryStats['total']! + asnStats['total']!);
 
       return Response.ok(
         jsonEncode({
@@ -309,26 +364,41 @@ class GeoIpHandlers {
     } catch (e) {
       await redisService.set(_statusKey, 'error');
       await redisService.set(_errorKey, 'Load failed: $e');
+      // Clean up temp keys on failure
+      await redisService.del(_countryV4TempKey);
+      await redisService.del(_countryV6TempKey);
+      await redisService.del(_asnV4TempKey);
+      await redisService.del(_asnV6TempKey);
       return Response(500,
           body: jsonEncode({'error': 'Load failed: $e'}),
           headers: {'content-type': 'application/json'});
     }
   }
 
+  /// Update progress in Redis for frontend polling
+  Future<void> _updateProgress(String phase, String currentDb, int entriesLoaded) async {
+    await redisService.setJson(_progressKey, {
+      'phase': phase,
+      'current_db': currentDb,
+      'entries_loaded': entriesLoaded,
+      'updated_at': DateTime.now().millisecondsSinceEpoch,
+    });
+  }
+
   /// Parse MMDB file and load into Redis using pure Dart parser
   Future<Map<String, int>> _parseAndLoad(
     String dbPath,
     String dbType,
+    String v4Key,
+    String v6Key,
   ) async {
     // Read the MMDB file
     final bytes = await File(dbPath).readAsBytes();
     final parser = MmdbParser(Uint8List.fromList(bytes));
 
-    final v4Key = dbType == 'country' ? _countryV4Key : _asnV4Key;
-    final v6Key = dbType == 'country' ? _countryV6Key : _asnV6Key;
-
     int v4Count = 0;
     int v6Count = 0;
+    int totalCount = 0;
 
     // Iterate over all entries in the database
     await for (final entry in parser.iterateEntries(dbType)) {
@@ -344,7 +414,16 @@ class GeoIpHandlers {
       } else {
         v6Count++;
       }
+
+      // Update progress every 50,000 entries
+      totalCount++;
+      if (totalCount % 50000 == 0) {
+        await _updateProgress('loading', dbType, totalCount);
+      }
     }
+
+    // Final progress update for this database
+    await _updateProgress('loading', dbType, totalCount);
 
     return {'v4': v4Count, 'v6': v6Count, 'total': v4Count + v6Count};
   }

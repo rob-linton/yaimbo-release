@@ -1458,6 +1458,11 @@ class _GeoIpDatabaseCardState extends ConsumerState<_GeoIpDatabaseCard> {
                 ),
               ],
             ),
+            // Progress indicator during loading
+            if (state.status == GeoIpStatus.loading) ...[
+              const SizedBox(height: 16),
+              _buildLoadingProgress(state, isDark),
+            ],
             const SizedBox(height: 24),
 
             // Test Lookup Section
@@ -1570,6 +1575,90 @@ class _GeoIpDatabaseCardState extends ConsumerState<_GeoIpDatabaseCard> {
         ],
       ),
     );
+  }
+
+  Widget _buildLoadingProgress(GeoIpState state, bool isDark) {
+    String phaseText;
+    switch (state.loadingPhase) {
+      case 'starting':
+        phaseText = 'Initializing...';
+        break;
+      case 'loading':
+        final db = state.loadingCurrentDb == 'country' ? 'Country' : 'ASN';
+        phaseText = 'Loading $db database...';
+        break;
+      case 'swapping':
+        phaseText = 'Finalizing (atomic swap)...';
+        break;
+      default:
+        phaseText = 'Processing...';
+    }
+
+    final entriesLoaded = state.loadingEntriesLoaded;
+    final formattedEntries = _formatNumber(entriesLoaded);
+
+    return Container(
+      padding: const EdgeInsets.all(16),
+      decoration: BoxDecoration(
+        color: Colors.blue.withAlpha(15),
+        borderRadius: BorderRadius.circular(8),
+        border: Border.all(color: Colors.blue.withAlpha(50)),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Row(
+            children: [
+              const SizedBox(
+                width: 16,
+                height: 16,
+                child: CircularProgressIndicator(strokeWidth: 2),
+              ),
+              const SizedBox(width: 12),
+              Text(
+                phaseText,
+                style: const TextStyle(fontWeight: FontWeight.w500),
+              ),
+            ],
+          ),
+          const SizedBox(height: 12),
+          ClipRRect(
+            borderRadius: BorderRadius.circular(4),
+            child: LinearProgressIndicator(
+              value: null, // Indeterminate since we don't know total
+              backgroundColor: Colors.blue.withAlpha(30),
+              minHeight: 6,
+            ),
+          ),
+          const SizedBox(height: 8),
+          Text(
+            '$formattedEntries entries loaded',
+            style: TextStyle(
+              fontSize: 12,
+              color: isDark ? AppTheme.darkTextSecondary : AppTheme.lightTextSecondary,
+            ),
+          ),
+          const SizedBox(height: 4),
+          Text(
+            'This process takes 4-5 minutes. Traffic is not affected during reload.',
+            style: TextStyle(
+              fontSize: 11,
+              fontStyle: FontStyle.italic,
+              color: isDark ? AppTheme.darkTextSecondary : AppTheme.lightTextSecondary,
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+
+  String _formatNumber(int number) {
+    if (number >= 1000000) {
+      return '${(number / 1000000).toStringAsFixed(1)}M';
+    } else if (number >= 1000) {
+      return '${(number / 1000).toStringAsFixed(1)}K';
+    }
+    return number.toString();
   }
 
   String _formatDateTime(DateTime dt) {

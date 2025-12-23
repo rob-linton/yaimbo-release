@@ -695,6 +695,10 @@ class GeoIpState {
   final bool isLoadingDb;
   final bool isDirty;
   final GeoIpLookupResult? lastLookup;
+  // Progress tracking for loading
+  final String? loadingPhase; // 'starting', 'loading', 'swapping', 'complete'
+  final String? loadingCurrentDb; // 'country', 'asn'
+  final int loadingEntriesLoaded;
 
   const GeoIpState({
     this.status = GeoIpStatus.notConfigured,
@@ -713,6 +717,9 @@ class GeoIpState {
     this.isLoadingDb = false,
     this.isDirty = false,
     this.lastLookup,
+    this.loadingPhase,
+    this.loadingCurrentDb,
+    this.loadingEntriesLoaded = 0,
   });
 
   int get totalCountryEntries => countryEntriesV4 + countryEntriesV6;
@@ -735,6 +742,9 @@ class GeoIpState {
     bool? isLoadingDb,
     bool? isDirty,
     GeoIpLookupResult? lastLookup,
+    String? loadingPhase,
+    String? loadingCurrentDb,
+    int? loadingEntriesLoaded,
   }) {
     return GeoIpState(
       status: status ?? this.status,
@@ -753,6 +763,9 @@ class GeoIpState {
       isLoadingDb: isLoadingDb ?? this.isLoadingDb,
       isDirty: isDirty ?? this.isDirty,
       lastLookup: lastLookup ?? this.lastLookup,
+      loadingPhase: loadingPhase ?? this.loadingPhase,
+      loadingCurrentDb: loadingCurrentDb ?? this.loadingCurrentDb,
+      loadingEntriesLoaded: loadingEntriesLoaded ?? this.loadingEntriesLoaded,
     );
   }
 }
@@ -865,16 +878,45 @@ class GeoIpNotifier extends StateNotifier<GeoIpState> {
     }
   }
 
-  /// Load databases into Redis
+  /// Load databases into Redis with progress polling
   Future<bool> loadDatabases() async {
     state = state.copyWith(
       isLoadingDb: true,
       status: GeoIpStatus.loading,
       error: null,
+      loadingPhase: 'starting',
+      loadingCurrentDb: '',
+      loadingEntriesLoaded: 0,
     );
+
+    // Start progress polling in background
+    bool keepPolling = true;
+    _pollProgress() async {
+      while (keepPolling) {
+        await Future.delayed(const Duration(seconds: 1));
+        if (!keepPolling) break;
+        try {
+          final progress = await apiClient.getGeoIpProgress();
+          final progressData = progress['progress'] as Map<String, dynamic>?;
+          if (progressData != null) {
+            state = state.copyWith(
+              loadingPhase: progressData['phase'] as String?,
+              loadingCurrentDb: progressData['current_db'] as String?,
+              loadingEntriesLoaded: progressData['entries_loaded'] as int? ?? 0,
+            );
+          }
+        } catch (_) {
+          // Ignore polling errors
+        }
+      }
+    }
+
+    // Start polling
+    _pollProgress();
 
     try {
       final result = await apiClient.loadGeoIpDatabases();
+      keepPolling = false;
 
       // Parse result counts
       final country = result['country'] as Map<String, dynamic>? ?? {};
@@ -888,13 +930,20 @@ class GeoIpNotifier extends StateNotifier<GeoIpState> {
         asnEntriesV4: asn['v4'] as int? ?? 0,
         asnEntriesV6: asn['v6'] as int? ?? 0,
         lastUpdated: DateTime.now(),
+        loadingPhase: 'complete',
+        loadingCurrentDb: '',
+        loadingEntriesLoaded: (country['total'] as int? ?? 0) + (asn['total'] as int? ?? 0),
       );
       return true;
     } catch (e) {
+      keepPolling = false;
       state = state.copyWith(
         isLoadingDb: false,
         status: GeoIpStatus.error,
         error: e.toString(),
+        loadingPhase: null,
+        loadingCurrentDb: null,
+        loadingEntriesLoaded: 0,
       );
       return false;
     }
