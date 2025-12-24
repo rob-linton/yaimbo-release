@@ -10,6 +10,9 @@ import '../../theme/app_theme.dart';
 import '../../widgets/api_keys_card.dart';
 import '../../widgets/confirmation_dialog.dart';
 import '../../widgets/plans_management_card.dart';
+import '../../widgets/quota_usage_bar.dart';
+import '../../../providers/route_provider.dart';
+import '../../../providers/domain_provider.dart';
 
 // Define which fields belong to which section
 const _loadBalancerFields = [
@@ -452,6 +455,10 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen>
     return SingleChildScrollView(
       child: Column(
         children: [
+          // Plan Management Card (Super-Admin only)
+          _SuperAdminPlanCard(tenantId: tenantId, isDark: isDark),
+          const SizedBox(height: 16),
+
           // Admin-Only: Quotas section
           _buildAdminQuotaCard(tenantId, quotaState, isDark),
           const SizedBox(height: 16),
@@ -2881,5 +2888,431 @@ class _UserRow extends StatelessWidget {
         ],
       ),
     );
+  }
+}
+
+// ============================================================
+// Super-Admin Plan Card (Tenant Settings)
+// ============================================================
+
+class _SuperAdminPlanCard extends ConsumerStatefulWidget {
+  final String tenantId;
+  final bool isDark;
+
+  const _SuperAdminPlanCard({
+    required this.tenantId,
+    required this.isDark,
+  });
+
+  @override
+  ConsumerState<_SuperAdminPlanCard> createState() => _SuperAdminPlanCardState();
+}
+
+class _SuperAdminPlanCardState extends ConsumerState<_SuperAdminPlanCard> {
+  @override
+  void initState() {
+    super.initState();
+    // Load plan data when card mounts
+    Future.microtask(() {
+      ref.read(superAdminPlanProvider(widget.tenantId).notifier).load();
+      // Also load usage counts if not already loaded
+      final routeState = ref.read(routeListProvider(widget.tenantId));
+      if (routeState.routes.isEmpty && !routeState.isLoading) {
+        ref.read(routeListProvider(widget.tenantId).notifier).loadRoutes();
+      }
+      final apiKeyState = ref.read(apiKeysProvider(widget.tenantId));
+      if (!apiKeyState.hasLoaded && !apiKeyState.isLoading) {
+        ref.read(apiKeysProvider(widget.tenantId).notifier).loadApiKeys();
+      }
+      final domainState = ref.read(domainListProvider);
+      if (domainState.domains.isEmpty && !domainState.isLoading) {
+        ref.read(domainListProvider.notifier).loadDomains();
+      }
+    });
+  }
+
+  @override
+  void didUpdateWidget(_SuperAdminPlanCard oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.tenantId != widget.tenantId) {
+      // Tenant changed, reload plan data
+      Future.microtask(() {
+        ref.read(superAdminPlanProvider(widget.tenantId).notifier).load();
+        ref.read(routeListProvider(widget.tenantId).notifier).loadRoutes();
+        ref.read(apiKeysProvider(widget.tenantId).notifier).loadApiKeys();
+      });
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final planState = ref.watch(superAdminPlanProvider(widget.tenantId));
+    final quotaState = ref.watch(quotaProvider(widget.tenantId));
+    final routeState = ref.watch(routeListProvider(widget.tenantId));
+    final apiKeyState = ref.watch(apiKeysProvider(widget.tenantId));
+    final domainState = ref.watch(domainListProvider);
+
+    // Count domains for this tenant
+    final tenantDomains = domainState.domains
+        .where((d) => d.tenantId == widget.tenantId)
+        .length;
+
+    return Card(
+      child: Padding(
+        padding: const EdgeInsets.all(20),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            // Header with "SUPER-ADMIN" badge
+            Row(
+              children: [
+                Container(
+                  padding: const EdgeInsets.all(8),
+                  decoration: BoxDecoration(
+                    color: Colors.orange.withAlpha(25),
+                    borderRadius: BorderRadius.circular(8),
+                  ),
+                  child: const Icon(Icons.workspace_premium, color: Colors.orange, size: 20),
+                ),
+                const SizedBox(width: 12),
+                Text(
+                  'Tenant Plan',
+                  style: Theme.of(context).textTheme.titleMedium?.copyWith(
+                        fontWeight: FontWeight.bold,
+                      ),
+                ),
+                const Spacer(),
+                Container(
+                  padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 2),
+                  decoration: BoxDecoration(
+                    color: Colors.orange.withAlpha(50),
+                    borderRadius: BorderRadius.circular(4),
+                  ),
+                  child: const Text(
+                    'SUPER-ADMIN',
+                    style: TextStyle(fontSize: 10, color: Colors.orange, fontWeight: FontWeight.w600),
+                  ),
+                ),
+              ],
+            ),
+            const SizedBox(height: 20),
+
+            // Error display
+            if (planState.error != null)
+              Padding(
+                padding: const EdgeInsets.only(bottom: 16),
+                child: Container(
+                  padding: const EdgeInsets.all(12),
+                  decoration: BoxDecoration(
+                    color: AppTheme.error.withAlpha(25),
+                    borderRadius: BorderRadius.circular(8),
+                  ),
+                  child: Row(
+                    children: [
+                      Icon(Icons.error_outline, color: AppTheme.error, size: 20),
+                      const SizedBox(width: 8),
+                      Expanded(child: Text(planState.error!)),
+                    ],
+                  ),
+                ),
+              ),
+
+            // Plan dropdown
+            if (planState.isLoading && !planState.hasLoaded)
+              const Center(child: CircularProgressIndicator())
+            else
+              _buildPlanDropdown(planState),
+
+            const SizedBox(height: 24),
+
+            // Quota usage section
+            Text(
+              'Quota Usage',
+              style: Theme.of(context).textTheme.titleSmall?.copyWith(
+                    fontWeight: FontWeight.w600,
+                  ),
+            ),
+            const SizedBox(height: 12),
+
+            // Usage bars
+            _buildQuotaUsageBars(
+              quotaState,
+              routeState.routes.length,
+              tenantDomains,
+              apiKeyState.keys.length,
+              planState.tenantPlan,
+            ),
+
+            // Billing cycle info
+            if (planState.tenantPlan?.billingCycleStartDate != null) ...[
+              const SizedBox(height: 20),
+              _buildBillingCycleInfo(planState.tenantPlan!),
+            ],
+
+            // Breach warning
+            if (planState.tenantPlan?.isDowngradeBlocked == true) ...[
+              const SizedBox(height: 16),
+              _buildBreachWarning(planState.tenantPlan!),
+            ],
+          ],
+        ),
+      ),
+    );
+  }
+
+  Widget _buildPlanDropdown(SuperAdminPlanState state) {
+    final currentPlanId = state.tenantPlan?.planId ?? 'free';
+    final plans = state.availablePlans;
+
+    return Row(
+      children: [
+        Expanded(
+          child: DropdownButtonFormField<String>(
+            value: plans.any((p) => p.id == currentPlanId) ? currentPlanId : null,
+            decoration: const InputDecoration(
+              labelText: 'Current Plan',
+              border: OutlineInputBorder(),
+              contentPadding: EdgeInsets.symmetric(horizontal: 12, vertical: 12),
+            ),
+            items: plans.map((plan) {
+              return DropdownMenuItem<String>(
+                value: plan.id,
+                child: Row(
+                  children: [
+                    Text(plan.name),
+                    const SizedBox(width: 8),
+                    Text(
+                      plan.formattedPrice,
+                      style: TextStyle(
+                        color: widget.isDark ? Colors.grey[400] : Colors.grey[600],
+                        fontSize: 12,
+                      ),
+                    ),
+                    if (plan.badge != null) ...[
+                      const SizedBox(width: 8),
+                      Container(
+                        padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
+                        decoration: BoxDecoration(
+                          color: AppTheme.primary.withAlpha(25),
+                          borderRadius: BorderRadius.circular(4),
+                        ),
+                        child: Text(
+                          plan.badge!,
+                          style: const TextStyle(
+                            fontSize: 10,
+                            color: AppTheme.primary,
+                            fontWeight: FontWeight.w600,
+                          ),
+                        ),
+                      ),
+                    ],
+                  ],
+                ),
+              );
+            }).toList(),
+            onChanged: state.isLoading
+                ? null
+                : (newPlanId) async {
+                    if (newPlanId != null && newPlanId != currentPlanId) {
+                      final confirmed = await showDialog<bool>(
+                        context: context,
+                        builder: (context) => ConfirmationDialog(
+                          title: 'Change Plan',
+                          message: 'Are you sure you want to change this tenant\'s plan to "${plans.firstWhere((p) => p.id == newPlanId).name}"?\n\nThis will update their quotas immediately.',
+                          confirmText: 'Change Plan',
+                          isDestructive: false,
+                        ),
+                      );
+                      if (confirmed == true) {
+                        final success = await ref
+                            .read(superAdminPlanProvider(widget.tenantId).notifier)
+                            .changePlan(newPlanId);
+                        if (success && mounted) {
+                          // Reload quota to reflect new limits
+                          ref.read(quotaProvider(widget.tenantId).notifier).loadQuota();
+                          ScaffoldMessenger.of(context).showSnackBar(
+                            const SnackBar(content: Text('Plan updated successfully')),
+                          );
+                        }
+                      }
+                    }
+                  },
+          ),
+        ),
+        if (state.isLoading) ...[
+          const SizedBox(width: 12),
+          const SizedBox(
+            width: 20,
+            height: 20,
+            child: CircularProgressIndicator(strokeWidth: 2),
+          ),
+        ],
+      ],
+    );
+  }
+
+  Widget _buildQuotaUsageBars(
+    QuotaState quotaState,
+    int routeCount,
+    int domainCount,
+    int apiKeyCount,
+    TenantPlan? tenantPlan,
+  ) {
+    final quota = quotaState.quota;
+
+    // Get limits from quota (defaults to 0 = unlimited)
+    final maxRoutes = int.tryParse(quota['max_routes'] ?? '0') ?? 0;
+    final maxDomains = int.tryParse(quota['max_domains'] ?? '0') ?? 0;
+    final maxApiKeys = int.tryParse(quota['max_apikeys'] ?? '0') ?? 0;
+    final maxBandwidth = int.tryParse(quota['max_bandwidth'] ?? '0') ?? 0;
+    final maxRps = int.tryParse(quota['max_rps'] ?? '0') ?? 0;
+
+    return Column(
+      children: [
+        QuotaUsageBar(
+          label: 'Routes',
+          used: routeCount,
+          limit: maxRoutes,
+        ),
+        const SizedBox(height: 12),
+        QuotaUsageBar(
+          label: 'Domains',
+          used: domainCount,
+          limit: maxDomains,
+        ),
+        const SizedBox(height: 12),
+        QuotaUsageBar(
+          label: 'API Keys',
+          used: apiKeyCount,
+          limit: maxApiKeys,
+        ),
+        const SizedBox(height: 12),
+        // For bandwidth, show the limit only (actual usage would need metrics)
+        Row(
+          mainAxisAlignment: MainAxisAlignment.spaceBetween,
+          children: [
+            Text(
+              'Bandwidth Limit',
+              style: TextStyle(
+                fontSize: 13,
+                color: widget.isDark ? Colors.grey[400] : Colors.grey[700],
+              ),
+            ),
+            Text(
+              maxBandwidth == 0 ? 'Unlimited' : '$maxBandwidth GB/mo',
+              style: TextStyle(
+                fontSize: 13,
+                fontWeight: FontWeight.w500,
+                color: widget.isDark ? Colors.grey[300] : Colors.grey[800],
+              ),
+            ),
+          ],
+        ),
+        const SizedBox(height: 12),
+        Row(
+          mainAxisAlignment: MainAxisAlignment.spaceBetween,
+          children: [
+            Text(
+              'RPS Limit',
+              style: TextStyle(
+                fontSize: 13,
+                color: widget.isDark ? Colors.grey[400] : Colors.grey[700],
+              ),
+            ),
+            Text(
+              maxRps == 0 ? 'Unlimited' : '$maxRps req/sec',
+              style: TextStyle(
+                fontSize: 13,
+                fontWeight: FontWeight.w500,
+                color: widget.isDark ? Colors.grey[300] : Colors.grey[800],
+              ),
+            ),
+          ],
+        ),
+      ],
+    );
+  }
+
+  Widget _buildBillingCycleInfo(TenantPlan plan) {
+    final startDate = plan.billingCycleStartDate;
+    final endDate = plan.billingCycleEndDate;
+
+    if (startDate == null) return const SizedBox.shrink();
+
+    final startStr = _formatDate(startDate);
+    final endStr = endDate != null ? _formatDate(endDate) : 'End of month';
+
+    return Container(
+      padding: const EdgeInsets.all(12),
+      decoration: BoxDecoration(
+        color: widget.isDark ? Colors.grey[800]!.withAlpha(100) : Colors.grey[100],
+        borderRadius: BorderRadius.circular(8),
+      ),
+      child: Row(
+        children: [
+          Icon(
+            Icons.calendar_today,
+            size: 16,
+            color: widget.isDark ? Colors.grey[400] : Colors.grey[600],
+          ),
+          const SizedBox(width: 8),
+          Text(
+            'Billing cycle: $startStr - $endStr',
+            style: TextStyle(
+              fontSize: 13,
+              color: widget.isDark ? Colors.grey[300] : Colors.grey[700],
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+
+  Widget _buildBreachWarning(TenantPlan plan) {
+    final daysRemaining = plan.daysUntilDowngradeAllowed;
+    final breachDate = plan.lastQuotaBreachDate;
+    final breachDateStr = breachDate != null ? _formatDate(breachDate) : 'recently';
+
+    return Container(
+      padding: const EdgeInsets.all(12),
+      decoration: BoxDecoration(
+        color: Colors.orange.withAlpha(25),
+        borderRadius: BorderRadius.circular(8),
+        border: Border.all(color: Colors.orange.withAlpha(100)),
+      ),
+      child: Row(
+        children: [
+          const Icon(Icons.warning_amber, size: 20, color: Colors.orange),
+          const SizedBox(width: 12),
+          Expanded(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                const Text(
+                  'Downgrade Blocked',
+                  style: TextStyle(
+                    fontWeight: FontWeight.w600,
+                    color: Colors.orange,
+                    fontSize: 13,
+                  ),
+                ),
+                Text(
+                  'Tenant exceeded quota on $breachDateStr. Downgrade available in $daysRemaining days.',
+                  style: TextStyle(
+                    fontSize: 12,
+                    color: widget.isDark ? Colors.grey[300] : Colors.grey[700],
+                  ),
+                ),
+              ],
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+
+  String _formatDate(DateTime date) {
+    const months = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
+    return '${months[date.month - 1]} ${date.day}, ${date.year}';
   }
 }

@@ -439,3 +439,111 @@ final plansManagementProvider =
   final apiClient = ref.watch(apiClientProvider);
   return PlansManagementNotifier(apiClient);
 });
+
+// ============================================================================
+// Super-Admin Tenant Plan Management (per-tenant)
+// ============================================================================
+
+/// State for super-admin viewing/managing a specific tenant's plan
+class SuperAdminPlanState {
+  final TenantPlan? tenantPlan;
+  final List<PlanDefinition> availablePlans;
+  final bool isLoading;
+  final bool hasLoaded;
+  final String? error;
+
+  const SuperAdminPlanState({
+    this.tenantPlan,
+    this.availablePlans = const [],
+    this.isLoading = false,
+    this.hasLoaded = false,
+    this.error,
+  });
+
+  SuperAdminPlanState copyWith({
+    TenantPlan? tenantPlan,
+    List<PlanDefinition>? availablePlans,
+    bool? isLoading,
+    bool? hasLoaded,
+    String? error,
+    bool clearTenantPlan = false,
+  }) {
+    return SuperAdminPlanState(
+      tenantPlan: clearTenantPlan ? null : (tenantPlan ?? this.tenantPlan),
+      availablePlans: availablePlans ?? this.availablePlans,
+      isLoading: isLoading ?? this.isLoading,
+      hasLoaded: hasLoaded ?? this.hasLoaded,
+      error: error,
+    );
+  }
+}
+
+/// Notifier for super-admin to view/manage any tenant's plan
+class SuperAdminPlanNotifier extends StateNotifier<SuperAdminPlanState> {
+  final ApiClient apiClient;
+  final String tenantId;
+
+  SuperAdminPlanNotifier(this.apiClient, this.tenantId)
+      : super(const SuperAdminPlanState());
+
+  Future<void> load() async {
+    state = state.copyWith(isLoading: true, error: null);
+
+    try {
+      // Load tenant's current plan and available plans in parallel
+      final results = await Future.wait([
+        apiClient.getTenantPlan(tenantId),
+        apiClient.listPlans(),
+      ]);
+
+      final planResult = results[0];
+      final plansResult = results[1];
+
+      final plansList = (plansResult['plans'] as List<dynamic>?)
+              ?.map((p) => PlanDefinition.fromJson(p as Map<String, dynamic>))
+              .toList() ??
+          [];
+
+      state = state.copyWith(
+        tenantPlan: TenantPlan.fromJson(planResult),
+        availablePlans: plansList,
+        isLoading: false,
+        hasLoaded: true,
+      );
+    } catch (e) {
+      state = state.copyWith(
+        isLoading: false,
+        hasLoaded: true,
+        error: e.toString(),
+      );
+    }
+  }
+
+  Future<bool> changePlan(String planId) async {
+    state = state.copyWith(isLoading: true, error: null);
+
+    try {
+      await apiClient.updateTenantPlan(tenantId, planId);
+      // Reload to get updated plan info
+      await load();
+      return true;
+    } catch (e) {
+      state = state.copyWith(
+        isLoading: false,
+        error: e.toString(),
+      );
+      return false;
+    }
+  }
+
+  void clearError() {
+    state = state.copyWith(error: null);
+  }
+}
+
+/// Provider for super-admin to view/manage any tenant's plan (family provider)
+final superAdminPlanProvider = StateNotifierProvider.family<
+    SuperAdminPlanNotifier, SuperAdminPlanState, String>((ref, tenantId) {
+  final apiClient = ref.watch(apiClientProvider);
+  return SuperAdminPlanNotifier(apiClient, tenantId);
+});
