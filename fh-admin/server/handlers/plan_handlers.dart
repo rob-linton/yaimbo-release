@@ -6,12 +6,15 @@ import '../auth_service.dart';
 import '../redis_service.dart';
 import '../middleware/auth_middleware.dart';
 
-/// Predefined plan definition
+/// Plan definition with pricing
 class PlanDefinition {
   final String id;
   final String name;
   final String description;
   final Map<String, int> quotas;
+  final int priceMonthly; // cents, 0 = free, -1 = custom/contact
+  final int? priceYearly; // cents, optional
+  final List<String> features;
   final bool selectable;
   final int displayOrder;
   final String? badge;
@@ -21,6 +24,9 @@ class PlanDefinition {
     required this.name,
     required this.description,
     required this.quotas,
+    this.priceMonthly = 0,
+    this.priceYearly,
+    this.features = const [],
     this.selectable = true,
     this.displayOrder = 0,
     this.badge,
@@ -31,15 +37,46 @@ class PlanDefinition {
         'name': name,
         'description': description,
         'quotas': quotas,
+        'price_monthly': priceMonthly,
+        if (priceYearly != null) 'price_yearly': priceYearly,
+        'features': features,
         'selectable': selectable,
         'display_order': displayOrder,
         if (badge != null) 'badge': badge,
       };
+
+  factory PlanDefinition.fromRedis(String id, Map<String, String?> data) {
+    Map<String, int> quotas = {};
+    if (data['quotas'] != null) {
+      final quotaJson = jsonDecode(data['quotas']!) as Map<String, dynamic>;
+      quotas = quotaJson.map((k, v) => MapEntry(k, v as int));
+    }
+
+    List<String> features = [];
+    if (data['features'] != null) {
+      features = (jsonDecode(data['features']!) as List).cast<String>();
+    }
+
+    return PlanDefinition(
+      id: id,
+      name: data['name'] ?? id,
+      description: data['description'] ?? '',
+      quotas: quotas,
+      priceMonthly: int.tryParse(data['price_monthly'] ?? '0') ?? 0,
+      priceYearly: data['price_yearly'] != null
+          ? int.tryParse(data['price_yearly']!)
+          : null,
+      features: features,
+      selectable: data['selectable'] == 'true',
+      displayOrder: int.tryParse(data['display_order'] ?? '0') ?? 0,
+      badge: data['badge'],
+    );
+  }
 }
 
-/// Hardcoded plan definitions
-const defaultPlans = <String, PlanDefinition>{
-  'free': PlanDefinition(
+/// Default plans with pricing (seeded to Redis on first load)
+const _defaultPlansForSeeding = <PlanDefinition>[
+  PlanDefinition(
     id: 'free',
     name: 'Free',
     description: 'Perfect for getting started and small projects',
@@ -50,47 +87,118 @@ const defaultPlans = <String, PlanDefinition>{
       'max_apikeys': 2,
       'max_bandwidth': 10,
     },
+    priceMonthly: 0,
+    features: [
+      'Basic routing',
+      'SSL/TLS termination',
+      'Community support',
+    ],
     selectable: true,
     displayOrder: 1,
   ),
-  'pro': PlanDefinition(
+  PlanDefinition(
+    id: 'starter',
+    name: 'Starter',
+    description: 'For small teams getting started with production workloads',
+    quotas: {
+      'max_routes': 10,
+      'max_domains': 3,
+      'max_rps': 500,
+      'max_apikeys': 5,
+      'max_bandwidth': 100,
+    },
+    priceMonthly: 2900, // $29
+    priceYearly: 29000, // $290 (2 months free)
+    features: [
+      'Everything in Free',
+      'Priority routing',
+      'Email support',
+      'Basic analytics',
+    ],
+    selectable: true,
+    displayOrder: 2,
+  ),
+  PlanDefinition(
     id: 'pro',
     name: 'Pro',
     description: 'For growing teams and production workloads',
     quotas: {
-      'max_routes': 25,
-      'max_domains': 10,
-      'max_rps': 1000,
-      'max_apikeys': 10,
-      'max_bandwidth': 100,
+      'max_routes': 50,
+      'max_domains': 15,
+      'max_rps': 2000,
+      'max_apikeys': 20,
+      'max_bandwidth': 500,
     },
+    priceMonthly: 9900, // $99
+    priceYearly: 99000, // $990 (2 months free)
+    features: [
+      'Everything in Starter',
+      'Advanced load balancing',
+      'Real-time metrics',
+      'Webhook notifications',
+      'Priority support',
+    ],
     selectable: true,
-    displayOrder: 2,
+    displayOrder: 3,
     badge: 'Popular',
   ),
-  'enterprise': PlanDefinition(
+  PlanDefinition(
+    id: 'business',
+    name: 'Business',
+    description: 'For larger teams with advanced requirements',
+    quotas: {
+      'max_routes': 200,
+      'max_domains': 50,
+      'max_rps': 10000,
+      'max_apikeys': 100,
+      'max_bandwidth': 2000,
+    },
+    priceMonthly: 29900, // $299
+    priceYearly: 299000, // $2990 (2 months free)
+    features: [
+      'Everything in Pro',
+      'Custom health checks',
+      'Advanced analytics',
+      'Dedicated support',
+      'SLA guarantee',
+    ],
+    selectable: true,
+    displayOrder: 4,
+  ),
+  PlanDefinition(
     id: 'enterprise',
     name: 'Enterprise',
     description: 'For large organizations with custom requirements',
     quotas: {
-      'max_routes': 100,
-      'max_domains': 50,
-      'max_rps': 10000,
-      'max_apikeys': 50,
-      'max_bandwidth': 1000,
+      'max_routes': 1000,
+      'max_domains': 200,
+      'max_rps': 100000,
+      'max_apikeys': 500,
+      'max_bandwidth': 0, // Unlimited
     },
+    priceMonthly: -1, // Custom pricing
+    features: [
+      'Everything in Business',
+      'Unlimited bandwidth',
+      'Custom integrations',
+      'Dedicated account manager',
+      'On-premise deployment option',
+      'Custom SLA',
+    ],
     selectable: true,
-    displayOrder: 3,
+    displayOrder: 5,
   ),
-  'custom': PlanDefinition(
+  PlanDefinition(
     id: 'custom',
     name: 'Custom',
     description: 'Custom quota configuration set by administrator',
     quotas: {},
+    priceMonthly: -1,
+    features: [],
     selectable: false,
     displayOrder: 99,
   ),
-};
+];
 
 class PlanHandlers {
   final RedisService redisService;
@@ -101,9 +209,52 @@ class PlanHandlers {
     required this.authService,
   });
 
+  /// Seed default plans if none exist in Redis
+  Future<void> _seedDefaultPlans() async {
+    final existingPlans = await redisService.smembers('fh:plans');
+    if (existingPlans.isNotEmpty) return;
+
+    final now = DateTime.now().millisecondsSinceEpoch ~/ 1000;
+    for (final plan in _defaultPlansForSeeding) {
+      await redisService.sadd('fh:plans', plan.id);
+      await redisService.hmset('fh:plan:${plan.id}', {
+        'name': plan.name,
+        'description': plan.description,
+        'quotas': jsonEncode(plan.quotas),
+        'price_monthly': plan.priceMonthly.toString(),
+        if (plan.priceYearly != null) 'price_yearly': plan.priceYearly.toString(),
+        'features': jsonEncode(plan.features),
+        'selectable': plan.selectable.toString(),
+        'display_order': plan.displayOrder.toString(),
+        if (plan.badge != null) 'badge': plan.badge!,
+        'created_at': now.toString(),
+        'updated_at': now.toString(),
+      });
+    }
+  }
+
+  /// Get a plan from Redis by ID
+  Future<PlanDefinition?> _getPlan(String planId) async {
+    final data = await redisService.hgetall('fh:plan:$planId');
+    if (data.isEmpty) return null;
+    return PlanDefinition.fromRedis(planId, data);
+  }
+
+  /// Get all plans from Redis
+  Future<List<PlanDefinition>> _getAllPlans() async {
+    await _seedDefaultPlans();
+    final planIds = await redisService.smembers('fh:plans');
+    final plans = <PlanDefinition>[];
+    for (final id in planIds) {
+      final plan = await _getPlan(id);
+      if (plan != null) plans.add(plan);
+    }
+    plans.sort((a, b) => a.displayOrder.compareTo(b.displayOrder));
+    return plans;
+  }
+
   /// GET /api/plans - List available plans
   Future<Response> listPlans(Request request) async {
-    // Any authenticated user can list plans
     final session = getSession(request);
     if (session == null) {
       return Response(
@@ -113,12 +264,209 @@ class PlanHandlers {
       );
     }
 
-    // Get plans sorted by display order
-    final plans = defaultPlans.values.toList()
-      ..sort((a, b) => a.displayOrder.compareTo(b.displayOrder));
-
+    final plans = await _getAllPlans();
     return Response.ok(
       jsonEncode({'plans': plans.map((p) => p.toJson()).toList()}),
+      headers: {'content-type': 'application/json'},
+    );
+  }
+
+  /// POST /api/plans - Create a new plan (super-admin only)
+  Future<Response> create(Request request) async {
+    final accessCheck = checkSuperAdmin(request);
+    if (accessCheck != null) return accessCheck;
+
+    try {
+      final body = await request.readAsString();
+      final json = jsonDecode(body) as Map<String, dynamic>;
+
+      final id = json['id'] as String?;
+      if (id == null || id.isEmpty) {
+        return Response(
+          400,
+          body: jsonEncode({'error': 'id is required'}),
+          headers: {'content-type': 'application/json'},
+        );
+      }
+
+      // Check ID format (alphanumeric + underscore only)
+      if (!RegExp(r'^[a-z][a-z0-9_]*$').hasMatch(id)) {
+        return Response(
+          400,
+          body: jsonEncode({'error': 'id must be lowercase alphanumeric with underscores, starting with a letter'}),
+          headers: {'content-type': 'application/json'},
+        );
+      }
+
+      // Check plan doesn't already exist
+      final existing = await redisService.sismember('fh:plans', id);
+      if (existing) {
+        return Response(
+          409,
+          body: jsonEncode({'error': 'Plan $id already exists'}),
+          headers: {'content-type': 'application/json'},
+        );
+      }
+
+      final name = json['name'] as String? ?? id;
+      final description = json['description'] as String? ?? '';
+      final quotas = (json['quotas'] as Map<String, dynamic>?)?.map(
+            (k, v) => MapEntry(k, v is int ? v : int.tryParse(v.toString()) ?? 0),
+          ) ??
+          {};
+      final priceMonthly = json['price_monthly'] as int? ?? 0;
+      final priceYearly = json['price_yearly'] as int?;
+      final features = (json['features'] as List?)?.cast<String>() ?? [];
+      final selectable = json['selectable'] as bool? ?? true;
+      final displayOrder = json['display_order'] as int? ?? 50;
+      final badge = json['badge'] as String?;
+
+      final now = DateTime.now().millisecondsSinceEpoch ~/ 1000;
+
+      await redisService.sadd('fh:plans', id);
+      await redisService.hmset('fh:plan:$id', {
+        'name': name,
+        'description': description,
+        'quotas': jsonEncode(quotas),
+        'price_monthly': priceMonthly.toString(),
+        if (priceYearly != null) 'price_yearly': priceYearly.toString(),
+        'features': jsonEncode(features),
+        'selectable': selectable.toString(),
+        'display_order': displayOrder.toString(),
+        if (badge != null) 'badge': badge,
+        'created_at': now.toString(),
+        'updated_at': now.toString(),
+      });
+
+      final plan = await _getPlan(id);
+      return Response.ok(
+        jsonEncode(plan?.toJson()),
+        headers: {'content-type': 'application/json'},
+      );
+    } catch (e) {
+      return Response(
+        400,
+        body: jsonEncode({'error': 'Invalid request: $e'}),
+        headers: {'content-type': 'application/json'},
+      );
+    }
+  }
+
+  /// PUT /api/plans/{id} - Update a plan (super-admin only)
+  Future<Response> update(Request request, String planId) async {
+    final accessCheck = checkSuperAdmin(request);
+    if (accessCheck != null) return accessCheck;
+
+    // Check plan exists
+    final exists = await redisService.sismember('fh:plans', planId);
+    if (!exists) {
+      return Response(
+        404,
+        body: jsonEncode({'error': 'Plan not found'}),
+        headers: {'content-type': 'application/json'},
+      );
+    }
+
+    try {
+      final body = await request.readAsString();
+      final json = jsonDecode(body) as Map<String, dynamic>;
+      final now = DateTime.now().millisecondsSinceEpoch ~/ 1000;
+
+      final updates = <String, String>{'updated_at': now.toString()};
+
+      if (json.containsKey('name')) {
+        updates['name'] = json['name'] as String;
+      }
+      if (json.containsKey('description')) {
+        updates['description'] = json['description'] as String;
+      }
+      if (json.containsKey('quotas')) {
+        final quotas = (json['quotas'] as Map<String, dynamic>).map(
+          (k, v) => MapEntry(k, v is int ? v : int.tryParse(v.toString()) ?? 0),
+        );
+        updates['quotas'] = jsonEncode(quotas);
+      }
+      if (json.containsKey('price_monthly')) {
+        updates['price_monthly'] = (json['price_monthly'] as int).toString();
+      }
+      if (json.containsKey('price_yearly')) {
+        final py = json['price_yearly'];
+        if (py != null) {
+          updates['price_yearly'] = (py as int).toString();
+        }
+      }
+      if (json.containsKey('features')) {
+        updates['features'] = jsonEncode((json['features'] as List).cast<String>());
+      }
+      if (json.containsKey('selectable')) {
+        updates['selectable'] = (json['selectable'] as bool).toString();
+      }
+      if (json.containsKey('display_order')) {
+        updates['display_order'] = (json['display_order'] as int).toString();
+      }
+      if (json.containsKey('badge')) {
+        final badge = json['badge'] as String?;
+        if (badge != null && badge.isNotEmpty) {
+          updates['badge'] = badge;
+        } else {
+          await redisService.hdel('fh:plan:$planId', 'badge');
+        }
+      }
+
+      for (final entry in updates.entries) {
+        await redisService.hset('fh:plan:$planId', entry.key, entry.value);
+      }
+
+      final plan = await _getPlan(planId);
+      return Response.ok(
+        jsonEncode(plan?.toJson()),
+        headers: {'content-type': 'application/json'},
+      );
+    } catch (e) {
+      return Response(
+        400,
+        body: jsonEncode({'error': 'Invalid request: $e'}),
+        headers: {'content-type': 'application/json'},
+      );
+    }
+  }
+
+  /// DELETE /api/plans/{id} - Delete a plan (super-admin only)
+  Future<Response> delete(Request request, String planId) async {
+    final accessCheck = checkSuperAdmin(request);
+    if (accessCheck != null) return accessCheck;
+
+    // Check plan exists
+    final exists = await redisService.sismember('fh:plans', planId);
+    if (!exists) {
+      return Response(
+        404,
+        body: jsonEncode({'error': 'Plan not found'}),
+        headers: {'content-type': 'application/json'},
+      );
+    }
+
+    // Check no tenants are using this plan
+    final tenants = await redisService.smembers('fh:tenants');
+    for (final tenantId in tenants) {
+      final metadata = await redisService.hgetall('fh:tenant:$tenantId:metadata');
+      if (metadata['plan'] == planId) {
+        return Response(
+          409,
+          body: jsonEncode({
+            'error': 'Cannot delete plan: tenant "$tenantId" is using it',
+            'tenant_id': tenantId,
+          }),
+          headers: {'content-type': 'application/json'},
+        );
+      }
+    }
+
+    await redisService.srem('fh:plans', planId);
+    await redisService.del('fh:plan:$planId');
+
+    return Response.ok(
+      jsonEncode({'deleted': true, 'plan_id': planId}),
       headers: {'content-type': 'application/json'},
     );
   }
@@ -135,14 +483,16 @@ class PlanHandlers {
     final isCustom = quota['_custom'] == 'true';
     final planChangedAt = metadata['plan_changed_at'];
 
-    // Get plan details
-    final plan = defaultPlans[planId];
+    // Get plan details from Redis
+    final plan = await _getPlan(planId);
 
     return Response.ok(
       jsonEncode({
         'plan_id': planId,
         'plan_name': plan?.name ?? 'Custom',
         'plan_description': plan?.description,
+        'price_monthly': plan?.priceMonthly,
+        'price_yearly': plan?.priceYearly,
         'is_custom': isCustom,
         'plan_changed_at': planChangedAt != null ? int.tryParse(planChangedAt) : null,
         'quotas': quota..remove('_custom'),
@@ -172,7 +522,7 @@ class PlanHandlers {
       }
 
       // Validate plan exists and is selectable
-      final plan = defaultPlans[newPlanId];
+      final plan = await _getPlan(newPlanId);
       if (plan == null) {
         return Response(
           400,
@@ -206,7 +556,6 @@ class PlanHandlers {
           plan.quotas.map((k, v) => MapEntry(k, v.toString())),
         );
       }
-      // Note: We do NOT set _custom flag since this is a plan selection
 
       // Audit log entry
       await _auditLog(id, 'plan_changed', {
@@ -242,7 +591,6 @@ class PlanHandlers {
       ...details,
     };
     await redisService.lpush('fh:tenant:$tenantId:audit', jsonEncode(entry));
-    // Keep only last 100 entries
     await redisService.ltrim('fh:tenant:$tenantId:audit', 0, 99);
   }
 }

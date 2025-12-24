@@ -203,6 +203,9 @@ Future<void> startServer(ServerConfig config) async {
 
   // Plan routes
   protectedRouter.get('/api/plans', planHandlers.listPlans);
+  protectedRouter.post('/api/plans', planHandlers.create);
+  protectedRouter.put('/api/plans/<id>', planHandlers.update);
+  protectedRouter.delete('/api/plans/<id>', planHandlers.delete);
   protectedRouter.get('/api/tenants/<id>/plan', planHandlers.getTenantPlan);
   protectedRouter.put('/api/tenants/<id>/plan', planHandlers.updateTenantPlan);
 

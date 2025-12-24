@@ -426,6 +426,18 @@ class ApiClient {
     return put('/api/tenants/$tenantId/plan', {'plan_id': planId});
   }
 
+  Future<Map<String, dynamic>> createPlan(Map<String, dynamic> planData) async {
+    return post('/api/plans', planData);
+  }
+
+  Future<Map<String, dynamic>> updatePlan(String planId, Map<String, dynamic> updates) async {
+    return put('/api/plans/$planId', updates);
+  }
+
+  Future<Map<String, dynamic>> deletePlan(String planId) async {
+    return delete('/api/plans/$planId');
+  }
+
   // Raw Key Access (Super-Admin)
   Future<Map<String, dynamic>> scanKeys({String pattern = '*'}) async {
     return get('/api/raw/keys?pattern=${Uri.encodeQueryComponent(pattern)}');

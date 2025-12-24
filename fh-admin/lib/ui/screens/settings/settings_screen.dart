@@ -9,6 +9,7 @@ import '../../../providers/users_provider.dart';
 import '../../theme/app_theme.dart';
 import '../../widgets/api_keys_card.dart';
 import '../../widgets/confirmation_dialog.dart';
+import '../../widgets/plans_management_card.dart';
 
 // Define which fields belong to which section
 const _loadBalancerFields = [
@@ -164,6 +165,10 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen>
                 children: [
                   // Super-Admin API Keys Card
                   const AdminApiKeysCard(),
+                  const SizedBox(height: 16),
+
+                  // Plans Management Card
+                  const PlansManagementCard(),
                   const SizedBox(height: 16),
 
                   // GeoIP Database Card
