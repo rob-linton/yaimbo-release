@@ -54,7 +54,6 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen>
         ref.read(geoIpProvider.notifier).load();
         // Load global defaults
         ref.read(globalConfigDefaultsProvider.notifier).loadDefaults();
-        ref.read(globalQuotaDefaultsProvider.notifier).loadDefaults();
         // Also load tenant list for tenant selector
         ref.read(tenantListProvider.notifier).loadTenants();
       } else if (authState.tenantId != null) {
@@ -189,16 +188,16 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen>
   }
 
   Future<void> _saveGlobalDefaults() async {
-    final configSuccess = await ref.read(globalConfigDefaultsProvider.notifier).saveDefaults();
-    final quotaSuccess = await ref.read(globalQuotaDefaultsProvider.notifier).saveDefaults();
+    final configSuccess =
+        await ref.read(globalConfigDefaultsProvider.notifier).saveDefaults();
 
     if (mounted) {
       ScaffoldMessenger.of(context).showSnackBar(
         SnackBar(
-          content: Text(configSuccess && quotaSuccess
+          content: Text(configSuccess
               ? 'Global defaults saved'
-              : 'Failed to save some defaults'),
-          backgroundColor: configSuccess && quotaSuccess ? AppTheme.success : AppTheme.error,
+              : 'Failed to save defaults'),
+          backgroundColor: configSuccess ? AppTheme.success : AppTheme.error,
         ),
       );
     }
@@ -366,10 +365,9 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen>
 
   Widget _buildDefaultsSaveButton() {
     final configDefaultsState = ref.watch(globalConfigDefaultsProvider);
-    final quotaDefaultsState = ref.watch(globalQuotaDefaultsProvider);
 
-    final isDirty = configDefaultsState.isDirty || quotaDefaultsState.isDirty;
-    final isLoading = configDefaultsState.isLoading || quotaDefaultsState.isLoading;
+    final isDirty = configDefaultsState.isDirty;
+    final isLoading = configDefaultsState.isLoading;
 
     if (!isDirty) return const SizedBox.shrink();
 
@@ -432,15 +430,6 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen>
             title: 'Default Load Balancer Config',
             icon: Icons.balance,
             description: 'These defaults apply to all tenants unless they override them',
-            isDark: isDark,
-          ),
-          const SizedBox(height: 16),
-
-          // Default Quotas for New Tenants
-          _GlobalQuotaDefaultsCard(
-            title: 'Default Quotas for New Tenants',
-            icon: Icons.data_usage,
-            description: 'These quotas are applied when creating new tenants',
             isDark: isDark,
           ),
         ],
@@ -812,100 +801,6 @@ class _GlobalConfigDefaultsCard extends ConsumerWidget {
   }
 }
 
-// Global Quota Defaults Card (super-admin only)
-class _GlobalQuotaDefaultsCard extends ConsumerWidget {
-  final String title;
-  final IconData icon;
-  final String description;
-  final bool isDark;
-
-  const _GlobalQuotaDefaultsCard({
-    required this.title,
-    required this.icon,
-    required this.description,
-    required this.isDark,
-  });
-
-  @override
-  Widget build(BuildContext context, WidgetRef ref) {
-    final state = ref.watch(globalQuotaDefaultsProvider);
-
-    return Card(
-      child: Padding(
-        padding: const EdgeInsets.all(20),
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            Row(
-              children: [
-                Container(
-                  padding: const EdgeInsets.all(8),
-                  decoration: BoxDecoration(
-                    color: AppTheme.primary.withAlpha(25),
-                    borderRadius: BorderRadius.circular(8),
-                  ),
-                  child: Icon(icon, color: AppTheme.primary, size: 20),
-                ),
-                const SizedBox(width: 12),
-                Expanded(
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      Text(
-                        title,
-                        style: Theme.of(context).textTheme.titleMedium?.copyWith(
-                              fontWeight: FontWeight.bold,
-                            ),
-                      ),
-                      Text(
-                        description,
-                        style: TextStyle(
-                          fontSize: 12,
-                          color: isDark ? AppTheme.darkTextSecondary : AppTheme.lightTextSecondary,
-                        ),
-                      ),
-                    ],
-                  ),
-                ),
-              ],
-            ),
-            const SizedBox(height: 16),
-            if (state.error != null)
-              Padding(
-                padding: const EdgeInsets.only(bottom: 16),
-                child: Container(
-                  padding: const EdgeInsets.all(12),
-                  decoration: BoxDecoration(
-                    color: AppTheme.error.withAlpha(25),
-                    borderRadius: BorderRadius.circular(8),
-                  ),
-                  child: Row(
-                    children: [
-                      Icon(Icons.error_outline, color: AppTheme.error, size: 20),
-                      const SizedBox(width: 8),
-                      Expanded(child: Text(state.error!)),
-                    ],
-                  ),
-                ),
-              ),
-            if (state.isLoading && state.defaults.isEmpty)
-              const Center(child: CircularProgressIndicator())
-            else
-              ...QuotaState.quotaFields.values.map((field) {
-                final currentValue = state.defaults[field.key] ?? '';
-                return _GlobalQuotaFieldEditor(
-                  field: field,
-                  value: currentValue,
-                  isDark: isDark,
-                );
-              }),
-          ],
-        ),
-      ),
-    );
-  }
-}
-
 // Config Section Card (per-tenant)
 class _ConfigSectionCard extends ConsumerWidget {
   final String tenantId;
@@ -1101,63 +996,6 @@ class _GlobalConfigFieldEditor extends ConsumerWidget {
               ),
               onChanged: (newValue) {
                 ref.read(globalConfigDefaultsProvider.notifier).setValue(field.key, newValue);
-              },
-              keyboardType: TextInputType.number,
-            ),
-          ),
-        ],
-      ),
-    );
-  }
-}
-
-class _GlobalQuotaFieldEditor extends ConsumerWidget {
-  final QuotaField field;
-  final String value;
-  final bool isDark;
-
-  const _GlobalQuotaFieldEditor({
-    required this.field,
-    required this.value,
-    required this.isDark,
-  });
-
-  @override
-  Widget build(BuildContext context, WidgetRef ref) {
-    return Padding(
-      padding: const EdgeInsets.only(bottom: 16),
-      child: Row(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          Expanded(
-            flex: 2,
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Text(field.label, style: const TextStyle(fontWeight: FontWeight.w500)),
-                const SizedBox(height: 4),
-                Text(
-                  field.description,
-                  style: TextStyle(
-                    fontSize: 12,
-                    color: isDark ? AppTheme.darkTextSecondary : AppTheme.lightTextSecondary,
-                  ),
-                ),
-              ],
-            ),
-          ),
-          const SizedBox(width: 16),
-          Expanded(
-            child: TextFormField(
-              initialValue: value,
-              decoration: InputDecoration(
-                hintText: field.defaultValue,
-                suffixText: field.unit,
-                border: const OutlineInputBorder(),
-                contentPadding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
-              ),
-              onChanged: (newValue) {
-                ref.read(globalQuotaDefaultsProvider.notifier).setValue(field.key, newValue);
               },
               keyboardType: TextInputType.number,
             ),
@@ -2239,6 +2077,76 @@ class _PlanSelectionCardState extends ConsumerState<_PlanSelectionCard> {
               ),
             ],
 
+            // Usage bars section
+            if (planState.currentPlan != null) ...[
+              Container(
+                padding: const EdgeInsets.all(12),
+                margin: const EdgeInsets.only(bottom: 16),
+                decoration: BoxDecoration(
+                  color: widget.isDark ? Colors.grey.shade800 : Colors.grey.shade100,
+                  borderRadius: BorderRadius.circular(8),
+                  border: Border.all(
+                    color: widget.isDark ? Colors.grey.shade700 : Colors.grey.shade300,
+                  ),
+                ),
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Row(
+                      children: [
+                        Icon(
+                          Icons.bar_chart,
+                          size: 16,
+                          color: widget.isDark ? AppTheme.darkTextSecondary : AppTheme.lightTextSecondary,
+                        ),
+                        const SizedBox(width: 8),
+                        Text(
+                          'Current Usage',
+                          style: TextStyle(
+                            fontWeight: FontWeight.w600,
+                            fontSize: 13,
+                            color: widget.isDark ? AppTheme.darkText : AppTheme.lightText,
+                          ),
+                        ),
+                      ],
+                    ),
+                    const SizedBox(height: 12),
+                    QuotaUsageBar(
+                      label: 'Routes',
+                      used: planState.currentPlan!.routesCount,
+                      limit: planState.currentPlan!.quotas['max_routes'] ?? 0,
+                    ),
+                    const SizedBox(height: 10),
+                    QuotaUsageBar(
+                      label: 'Domains',
+                      used: planState.currentPlan!.domainsCount,
+                      limit: planState.currentPlan!.quotas['max_domains'] ?? 0,
+                    ),
+                    const SizedBox(height: 10),
+                    QuotaUsageBar(
+                      label: 'API Keys',
+                      used: planState.currentPlan!.apikeysCount,
+                      limit: planState.currentPlan!.quotas['max_apikeys'] ?? 0,
+                    ),
+                    const SizedBox(height: 10),
+                    QuotaUsageBarDouble(
+                      label: 'Bandwidth (this month)',
+                      used: planState.currentPlan!.bandwidthUsedGb,
+                      limit: (planState.currentPlan!.quotas['max_bandwidth'] ?? 0).toDouble(),
+                      unit: ' GB',
+                    ),
+                    const SizedBox(height: 10),
+                    QuotaUsageBar(
+                      label: 'Peak RPS',
+                      used: planState.currentPlan!.peakRps,
+                      limit: planState.currentPlan!.quotas['max_rps'] ?? 0,
+                      unit: ' req/sec',
+                    ),
+                  ],
+                ),
+              ),
+            ],
+
             if (planState.error != null)
               Padding(
                 padding: const EdgeInsets.only(bottom: 16),
@@ -2304,42 +2212,10 @@ class _PlanSelectionCardState extends ConsumerState<_PlanSelectionCard> {
                 },
               ),
 
-            // Show current quotas
-            if (planState.currentPlan != null && planState.currentPlan!.quotas.isNotEmpty) ...[
-              const SizedBox(height: 16),
-              const Divider(),
-              const SizedBox(height: 8),
-              Text(
-                'Current Quotas',
-                style: TextStyle(
-                  fontWeight: FontWeight.w500,
-                  color: widget.isDark ? AppTheme.darkTextSecondary : AppTheme.lightTextSecondary,
-                ),
-              ),
-              const SizedBox(height: 8),
-              Wrap(
-                spacing: 16,
-                runSpacing: 8,
-                children: planState.currentPlan!.quotas.entries.map((e) {
-                  return Text(
-                    '${_formatQuotaKey(e.key)}: ${e.value}',
-                    style: const TextStyle(fontSize: 13),
-                  );
-                }).toList(),
-              ),
-            ],
           ],
         ),
       ),
     );
-  }
-
-  String _formatQuotaKey(String key) {
-    return key
-        .replaceAll('_', ' ')
-        .split(' ')
-        .map((w) => w.isNotEmpty ? '${w[0].toUpperCase()}${w.substring(1)}' : '')
-        .join(' ');
   }
 
   String _formatDate(DateTime date) {
@@ -3167,6 +3043,10 @@ class _SuperAdminPlanCardState extends ConsumerState<_SuperAdminPlanCard> {
     final maxBandwidth = int.tryParse(quota['max_bandwidth'] ?? '0') ?? 0;
     final maxRps = int.tryParse(quota['max_rps'] ?? '0') ?? 0;
 
+    // Get usage from tenantPlan
+    final bandwidthUsedGb = tenantPlan?.bandwidthUsedGb ?? 0.0;
+    final peakRps = tenantPlan?.peakRps ?? 0;
+
     return Column(
       children: [
         QuotaUsageBar(
@@ -3187,47 +3067,20 @@ class _SuperAdminPlanCardState extends ConsumerState<_SuperAdminPlanCard> {
           limit: maxApiKeys,
         ),
         const SizedBox(height: 12),
-        // For bandwidth, show the limit only (actual usage would need metrics)
-        Row(
-          mainAxisAlignment: MainAxisAlignment.spaceBetween,
-          children: [
-            Text(
-              'Bandwidth Limit',
-              style: TextStyle(
-                fontSize: 13,
-                color: widget.isDark ? Colors.grey[400] : Colors.grey[700],
-              ),
-            ),
-            Text(
-              maxBandwidth == 0 ? 'Unlimited' : '$maxBandwidth GB/mo',
-              style: TextStyle(
-                fontSize: 13,
-                fontWeight: FontWeight.w500,
-                color: widget.isDark ? Colors.grey[300] : Colors.grey[800],
-              ),
-            ),
-          ],
+        // Bandwidth usage bar
+        QuotaUsageBarDouble(
+          label: 'Bandwidth (this month)',
+          used: bandwidthUsedGb,
+          limit: maxBandwidth.toDouble(),
+          unit: ' GB',
         ),
         const SizedBox(height: 12),
-        Row(
-          mainAxisAlignment: MainAxisAlignment.spaceBetween,
-          children: [
-            Text(
-              'RPS Limit',
-              style: TextStyle(
-                fontSize: 13,
-                color: widget.isDark ? Colors.grey[400] : Colors.grey[700],
-              ),
-            ),
-            Text(
-              maxRps == 0 ? 'Unlimited' : '$maxRps req/sec',
-              style: TextStyle(
-                fontSize: 13,
-                fontWeight: FontWeight.w500,
-                color: widget.isDark ? Colors.grey[300] : Colors.grey[800],
-              ),
-            ),
-          ],
+        // RPS usage bar (peak RPS vs limit)
+        QuotaUsageBar(
+          label: 'Peak RPS',
+          used: peakRps,
+          limit: maxRps,
+          unit: ' req/sec',
         ),
       ],
     );

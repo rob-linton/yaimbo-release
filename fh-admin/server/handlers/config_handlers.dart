@@ -325,48 +325,6 @@ class ConfigHandlers {
     }
   }
 
-  /// GET /api/quota/defaults - Get global quota defaults
-  Future<Response> getGlobalQuotaDefaults(Request request) async {
-    // SECURITY: Super-admin only
-    final accessCheck = checkSuperAdmin(request);
-    if (accessCheck != null) return accessCheck;
-
-    final defaults = await redisService.hgetall('fh:quota:defaults');
-
-    return Response.ok(
-      jsonEncode({'defaults': defaults}),
-      headers: {'content-type': 'application/json'},
-    );
-  }
-
-  /// PUT /api/quota/defaults - Update global quota defaults
-  Future<Response> updateGlobalQuotaDefaults(Request request) async {
-    // SECURITY: Super-admin only
-    final accessCheck = checkSuperAdmin(request);
-    if (accessCheck != null) return accessCheck;
-
-    try {
-      final body = await request.readAsString();
-      final json = jsonDecode(body) as Map<String, dynamic>;
-
-      // Clear and set new defaults
-      await redisService.del('fh:quota:defaults');
-      if (json.isNotEmpty) {
-        await redisService.hmset(
-          'fh:quota:defaults',
-          json.map((k, v) => MapEntry(k, v.toString())),
-        );
-      }
-
-      return Response.ok(
-        jsonEncode({'updated': true}),
-        headers: {'content-type': 'application/json'},
-      );
-    } catch (e) {
-      return Response(400, body: jsonEncode({'error': 'Invalid request: $e'}));
-    }
-  }
-
   // ============================================================
   // SUPER-ADMIN API KEY ENDPOINTS (Super-Admin Only)
   // ============================================================

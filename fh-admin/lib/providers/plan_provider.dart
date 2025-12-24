@@ -119,6 +119,11 @@ class TenantPlan {
   final int? billingCycleStart;
   final int? billingCycleEnd;
   final int? lastQuotaBreach;
+  final double bandwidthUsedGb;
+  final int peakRps;
+  final int routesCount;
+  final int domainsCount;
+  final int apikeysCount;
 
   const TenantPlan({
     required this.planId,
@@ -132,6 +137,11 @@ class TenantPlan {
     this.billingCycleStart,
     this.billingCycleEnd,
     this.lastQuotaBreach,
+    this.bandwidthUsedGb = 0.0,
+    this.peakRps = 0,
+    this.routesCount = 0,
+    this.domainsCount = 0,
+    this.apikeysCount = 0,
   });
 
   factory TenantPlan.fromJson(Map<String, dynamic> json) {
@@ -153,6 +163,11 @@ class TenantPlan {
       billingCycleStart: json['billing_cycle_start'] as int?,
       billingCycleEnd: json['billing_cycle_end'] as int?,
       lastQuotaBreach: json['last_quota_breach'] as int?,
+      bandwidthUsedGb: (json['bandwidth_used_gb'] as num?)?.toDouble() ?? 0.0,
+      peakRps: json['peak_rps'] as int? ?? 0,
+      routesCount: json['routes_count'] as int? ?? 0,
+      domainsCount: json['domains_count'] as int? ?? 0,
+      apikeysCount: json['apikeys_count'] as int? ?? 0,
     );
   }
 

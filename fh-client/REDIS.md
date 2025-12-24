@@ -124,38 +124,7 @@ redis-cli HGETALL fh:config:defaults
 redis-cli HGET fh:config:defaults max_body_size
 ```
 
-#### `fh:quota:defaults` (Hash)
-
-Default quotas applied to new tenants on creation. Existing tenants are NOT affected when these change.
-
-```
-Type: HASH
-Fields: Quota key-value pairs
-```
-
-**Schema:**
-
-| Field | Type | Default | Description |
-|-------|------|---------|-------------|
-| `max_routes` | i64 | 10 | Maximum routes per tenant |
-| `max_domains` | i64 | 5 | Maximum domains per tenant |
-| `max_rps` | i64 | 1000 | Requests per second limit |
-| `max_apikeys` | i64 | 5 | Maximum API keys per tenant |
-| `max_bandwidth_mb` | i64 | 102400 | Monthly bandwidth limit (100GB) |
-
-**Operations:**
-```bash
-# Set quota defaults for new tenants
-redis-cli HSET fh:quota:defaults \
-  max_routes 10 \
-  max_domains 5 \
-  max_rps 1000 \
-  max_apikeys 5 \
-  max_bandwidth_mb 102400
-
-# Get all quota defaults
-redis-cli HGETALL fh:quota:defaults
-```
+**Note:** Tenant quotas are assigned from subscription plans. When a new tenant is created without explicit quotas, they are assigned the 'free' plan and quotas are copied from that plan's definition stored in `fh:plan:{id}`.
 
 #### Configuration Resolution Order
 
@@ -1041,6 +1010,16 @@ fh:tenant:{tenant_id}:metrics:{metric_name}
 | `fh:tenant:{id}:metrics:latency:sum` | Sum of response times (ms) |
 | `fh:tenant:{id}:metrics:latency:count` | Request count for averaging |
 | `fh:tenant:{id}:metrics:errors:proxy` | Proxy error count (5xx) |
+| `fh:tenant:{id}:metrics:peak_rps` | Peak 1-min RPS (updated by auto_upgrade_service) |
+
+#### Billing Cycle Keys (for monthly bandwidth tracking)
+
+| Key Pattern | Description |
+|-------------|-------------|
+| `fh:tenant:{id}:billing_cycle_start` | Unix timestamp of current billing cycle start |
+| `fh:tenant:{id}:billing_cycle_bytes_in` | bytes:in counter value at cycle start |
+| `fh:tenant:{id}:billing_cycle_bytes_out` | bytes:out counter value at cycle start |
+| `fh:tenant:{id}:last_quota_breach` | Unix timestamp of last RPS/bandwidth breach (blocks downgrade for 30 days) |
 
 #### Per-Instance Gauges (SET with TTL)
 
@@ -1338,7 +1317,6 @@ fh:
 │
 │ # Global Defaults (Super-Admin Only)
 ├── config:defaults                            # HASH: Global LB config defaults
-├── quota:defaults                             # HASH: Default quotas for new tenants
 │
 ├── domain:{domain}                            # STRING: tenant_id (ownership)
 ├── domain:{domain}:verified_at                # STRING: Unix timestamp

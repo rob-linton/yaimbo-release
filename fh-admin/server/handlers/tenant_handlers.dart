@@ -85,18 +85,32 @@ class TenantHandlers {
         );
       }
 
-      // Apply global quota defaults to new tenant
-      // If quota was provided in request, use that; otherwise use global defaults
+      // Assign default plan and quotas
+      // If quota was explicitly provided, use that; otherwise use plan quotas
+      final defaultPlanId = json['plan'] as String? ?? 'free';
+
+      // Set plan in metadata
+      await redisService.hset('fh:tenant:$tenantId:metadata', 'plan', defaultPlanId);
+      await redisService.hset(
+          'fh:tenant:$tenantId:metadata', 'plan_changed_at', now.toString());
+
       if (json['quota'] != null) {
+        // Use explicitly provided quotas
         await redisService.hmset(
           'fh:tenant:$tenantId:quota',
-          (json['quota'] as Map<String, dynamic>).map((k, v) => MapEntry(k, v.toString())),
+          (json['quota'] as Map<String, dynamic>)
+              .map((k, v) => MapEntry(k, v.toString())),
         );
       } else {
-        // Copy global quota defaults if they exist
-        final globalQuotaDefaults = await redisService.hgetall('fh:quota:defaults');
-        if (globalQuotaDefaults.isNotEmpty) {
-          await redisService.hmset('fh:tenant:$tenantId:quota', globalQuotaDefaults);
+        // Get quotas from the assigned plan
+        final planData = await redisService.hgetall('fh:plan:$defaultPlanId');
+        if (planData.isNotEmpty && planData['quotas'] != null) {
+          final quotas =
+              jsonDecode(planData['quotas']!) as Map<String, dynamic>;
+          await redisService.hmset(
+            'fh:tenant:$tenantId:quota',
+            quotas.map((k, v) => MapEntry(k, v.toString())),
+          );
         }
       }
 

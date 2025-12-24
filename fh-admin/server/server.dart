@@ -167,8 +167,6 @@ Future<void> startServer(ServerConfig config) async {
   // Global defaults routes (super-admin only)
   protectedRouter.get('/api/config/defaults', configHandlers.getGlobalConfigDefaults);
   protectedRouter.put('/api/config/defaults', configHandlers.updateGlobalConfigDefaults);
-  protectedRouter.get('/api/quota/defaults', configHandlers.getGlobalQuotaDefaults);
-  protectedRouter.put('/api/quota/defaults', configHandlers.updateGlobalQuotaDefaults);
 
   // Admin API key routes (super-admin only)
   protectedRouter.get('/api/admin/apikeys', configHandlers.listAdminApiKeys);

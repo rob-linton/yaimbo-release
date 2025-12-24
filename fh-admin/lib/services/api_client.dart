@@ -219,15 +219,6 @@ class ApiClient {
     return put('/api/config/defaults', defaults);
   }
 
-  // Global Quota Defaults (Super-Admin)
-  Future<Map<String, dynamic>> getGlobalQuotaDefaults() async {
-    return get('/api/quota/defaults');
-  }
-
-  Future<Map<String, dynamic>> updateGlobalQuotaDefaults(Map<String, dynamic> defaults) async {
-    return put('/api/quota/defaults', defaults);
-  }
-
   // GeoIP Database (Super-Admin, Global Settings)
   Future<Map<String, dynamic>> getGeoIpSettings() async {
     return get('/api/geoip/settings');

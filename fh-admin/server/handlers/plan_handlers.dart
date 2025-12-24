@@ -479,7 +479,7 @@ class PlanHandlers {
     final metadata = await redisService.hgetall('fh:tenant:$id:metadata');
     final quota = await redisService.hgetall('fh:tenant:$id:quota');
 
-    final planId = metadata['plan'] ?? 'custom';
+    final planId = metadata['plan'] ?? 'free';
     final isCustom = quota['_custom'] == 'true';
     final planChangedAt = metadata['plan_changed_at'];
 
@@ -507,6 +507,15 @@ class PlanHandlers {
       }
     }
 
+    // Calculate current usage metrics
+    final bandwidthUsedGb = await _computeMonthlyBandwidth(id);
+    final peakRps = await _getPeakRps(id);
+
+    // Get resource usage counts
+    final routes = await redisService.hgetall('fh:tenant:$id:routes');
+    final domains = await redisService.smembers('fh:tenant:$id:domains');
+    final apikeys = await redisService.smembers('fh:tenant:$id:apikeys');
+
     return Response.ok(
       jsonEncode({
         'plan_id': planId,
@@ -522,9 +531,71 @@ class PlanHandlers {
         'last_quota_breach': lastQuotaBreachStr != null
             ? int.tryParse(lastQuotaBreachStr)
             : null,
+        'bandwidth_used_gb': bandwidthUsedGb,
+        'peak_rps': peakRps,
+        'routes_count': routes.length,
+        'domains_count': domains.length,
+        'apikeys_count': apikeys.length,
       }),
       headers: {'content-type': 'application/json'},
     );
+  }
+
+  /// Compute monthly bandwidth usage in GB
+  Future<double> _computeMonthlyBandwidth(String tenantId) async {
+    final now = DateTime.now();
+    final cycleStartStr =
+        await redisService.get('fh:tenant:$tenantId:billing_cycle_start');
+
+    // Get current bytes
+    final bytesInStr =
+        await redisService.get('fh:tenant:$tenantId:metrics:bytes:in');
+    final bytesOutStr =
+        await redisService.get('fh:tenant:$tenantId:metrics:bytes:out');
+    final bytesIn = int.tryParse(bytesInStr ?? '0') ?? 0;
+    final bytesOut = int.tryParse(bytesOutStr ?? '0') ?? 0;
+
+    // If no billing cycle set, return total bytes as a rough estimate
+    if (cycleStartStr == null) {
+      return (bytesIn + bytesOut) / (1024 * 1024 * 1024);
+    }
+
+    final cycleTimestamp = int.tryParse(cycleStartStr);
+    if (cycleTimestamp == null) {
+      return (bytesIn + bytesOut) / (1024 * 1024 * 1024);
+    }
+
+    final cycleStart = DateTime.fromMillisecondsSinceEpoch(cycleTimestamp * 1000);
+
+    // Check if we're in a new month (cycle should be reset by auto_upgrade_service)
+    if (cycleStart.year != now.year || cycleStart.month != now.month) {
+      // Cycle not yet reset for new month, return 0
+      return 0.0;
+    }
+
+    // Calculate usage since cycle start
+    final startBytesInStr =
+        await redisService.get('fh:tenant:$tenantId:billing_cycle_bytes_in');
+    final startBytesOutStr =
+        await redisService.get('fh:tenant:$tenantId:billing_cycle_bytes_out');
+    final startBytesIn = int.tryParse(startBytesInStr ?? '0') ?? 0;
+    final startBytesOut = int.tryParse(startBytesOutStr ?? '0') ?? 0;
+
+    final monthlyBytes = (bytesIn - startBytesIn) + (bytesOut - startBytesOut);
+
+    // Handle edge case where counters may have been reset
+    if (monthlyBytes < 0) {
+      return (bytesIn + bytesOut) / (1024 * 1024 * 1024);
+    }
+
+    return monthlyBytes / (1024 * 1024 * 1024);
+  }
+
+  /// Get peak RPS for the tenant (stored by auto_upgrade_service)
+  Future<int> _getPeakRps(String tenantId) async {
+    final peakRpsStr =
+        await redisService.get('fh:tenant:$tenantId:metrics:peak_rps');
+    return int.tryParse(peakRpsStr ?? '0') ?? 0;
   }
 
   /// PUT `/api/tenants/{id}/plan` - Change tenant's plan
