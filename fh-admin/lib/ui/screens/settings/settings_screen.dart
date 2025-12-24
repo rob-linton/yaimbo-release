@@ -2073,12 +2073,32 @@ class _PlanSelectionCardState extends ConsumerState<_PlanSelectionCard> {
                       color: AppTheme.primary.withAlpha(25),
                       borderRadius: BorderRadius.circular(16),
                     ),
-                    child: Text(
-                      planState.currentPlan!.planName,
-                      style: const TextStyle(
-                        color: AppTheme.primary,
-                        fontWeight: FontWeight.w600,
-                      ),
+                    child: Row(
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        Text(
+                          planState.currentPlan!.planName,
+                          style: const TextStyle(
+                            color: AppTheme.primary,
+                            fontWeight: FontWeight.w600,
+                          ),
+                        ),
+                        if (planState.currentPlan!.priceMonthly != null) ...[
+                          const SizedBox(width: 8),
+                          Text(
+                            planState.currentPlan!.priceMonthly == 0
+                                ? 'Free'
+                                : planState.currentPlan!.priceMonthly! < 0
+                                    ? 'Custom'
+                                    : '\$${(planState.currentPlan!.priceMonthly! / 100).toStringAsFixed(0)}/mo',
+                            style: TextStyle(
+                              color: AppTheme.primary.withAlpha(180),
+                              fontWeight: FontWeight.w500,
+                              fontSize: 13,
+                            ),
+                          ),
+                        ],
+                      ],
                     ),
                   ),
               ],
@@ -2117,6 +2137,7 @@ class _PlanSelectionCardState extends ConsumerState<_PlanSelectionCard> {
                           isSelected: planState.currentPlan?.planId == plan.id,
                           isLoading: planState.isLoading,
                           onSelect: () => _selectPlan(plan),
+                          isDark: widget.isDark,
                         ))
                     .toList(),
               ),
@@ -2186,21 +2207,25 @@ class _PlanCard extends StatelessWidget {
   final bool isSelected;
   final bool isLoading;
   final VoidCallback onSelect;
+  final bool isDark;
 
   const _PlanCard({
     required this.plan,
     required this.isSelected,
     required this.isLoading,
     required this.onSelect,
+    required this.isDark,
   });
 
   @override
   Widget build(BuildContext context) {
+    final secondaryColor = isDark ? AppTheme.darkTextSecondary : AppTheme.lightTextSecondary;
+
     return InkWell(
       onTap: isSelected || isLoading ? null : onSelect,
       borderRadius: BorderRadius.circular(12),
       child: Container(
-        width: 180,
+        width: 200,
         padding: const EdgeInsets.all(16),
         decoration: BoxDecoration(
           borderRadius: BorderRadius.circular(12),
@@ -2213,6 +2238,7 @@ class _PlanCard extends StatelessWidget {
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
+            // Header: Name + Badge/Check
             Row(
               children: [
                 Expanded(
@@ -2220,6 +2246,7 @@ class _PlanCard extends StatelessWidget {
                     plan.name,
                     style: TextStyle(
                       fontWeight: FontWeight.bold,
+                      fontSize: 16,
                       color: isSelected ? AppTheme.primary : null,
                     ),
                   ),
@@ -2245,14 +2272,70 @@ class _PlanCard extends StatelessWidget {
               ],
             ),
             const SizedBox(height: 8),
+
+            // Price
+            Text(
+              plan.formattedPrice,
+              style: TextStyle(
+                fontSize: 24,
+                fontWeight: FontWeight.bold,
+                color: plan.priceMonthly == 0
+                    ? AppTheme.success
+                    : plan.priceMonthly < 0
+                        ? Colors.purple
+                        : null,
+              ),
+            ),
+            if (plan.formattedYearlyPrice != null)
+              Text(
+                '${plan.formattedYearlyPrice} billed annually',
+                style: TextStyle(fontSize: 11, color: secondaryColor),
+              ),
+            const SizedBox(height: 12),
+
+            // Description
             Text(
               plan.description,
-              style: const TextStyle(fontSize: 12),
+              style: TextStyle(fontSize: 12, color: secondaryColor),
               maxLines: 2,
               overflow: TextOverflow.ellipsis,
             ),
+            const SizedBox(height: 12),
+
+            // Key quotas
+            if (plan.quotas.isNotEmpty) ...[
+              Divider(color: Colors.grey.withAlpha(50)),
+              const SizedBox(height: 8),
+              _buildQuotaRow('Routes', plan.quotas['max_routes'], secondaryColor),
+              _buildQuotaRow('Domains', plan.quotas['max_domains'], secondaryColor),
+              _buildQuotaRow('RPS', plan.quotas['max_rps'], secondaryColor),
+              _buildQuotaRow('API Keys', plan.quotas['max_apikeys'], secondaryColor),
+              _buildQuotaRow('Bandwidth', plan.quotas['max_bandwidth'], secondaryColor, suffix: ' GB'),
+            ],
           ],
         ),
+      ),
+    );
+  }
+
+  Widget _buildQuotaRow(String label, int? value, Color secondaryColor, {String suffix = ''}) {
+    if (value == null) return const SizedBox.shrink();
+    final displayValue = value == 0 ? 'Unlimited' : '$value$suffix';
+    return Padding(
+      padding: const EdgeInsets.only(bottom: 4),
+      child: Row(
+        mainAxisAlignment: MainAxisAlignment.spaceBetween,
+        children: [
+          Text(label, style: TextStyle(fontSize: 12, color: secondaryColor)),
+          Text(
+            displayValue,
+            style: TextStyle(
+              fontSize: 12,
+              fontWeight: FontWeight.w500,
+              color: value == 0 ? AppTheme.success : null,
+            ),
+          ),
+        ],
       ),
     );
   }
