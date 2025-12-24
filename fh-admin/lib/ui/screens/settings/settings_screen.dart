@@ -2127,19 +2127,47 @@ class _PlanSelectionCardState extends ConsumerState<_PlanSelectionCard> {
             if (planState.isLoading && planState.availablePlans.isEmpty)
               const Center(child: CircularProgressIndicator())
             else
-              Wrap(
-                spacing: 12,
-                runSpacing: 12,
-                children: planState.availablePlans
-                    .where((p) => p.selectable)
-                    .map((plan) => _PlanCard(
-                          plan: plan,
-                          isSelected: planState.currentPlan?.planId == plan.id,
-                          isLoading: planState.isLoading,
-                          onSelect: () => _selectPlan(plan),
-                          isDark: widget.isDark,
-                        ))
-                    .toList(),
+              LayoutBuilder(
+                builder: (context, constraints) {
+                  const cardWidth = 220.0;
+                  const spacing = 12.0;
+                  final cardsPerRow = ((constraints.maxWidth + spacing) / (cardWidth + spacing)).floor().clamp(1, 10);
+                  final plans = planState.availablePlans.where((p) => p.selectable).toList();
+                  final rows = <List<PlanDefinition>>[];
+
+                  for (var i = 0; i < plans.length; i += cardsPerRow) {
+                    rows.add(plans.sublist(i, (i + cardsPerRow).clamp(0, plans.length)));
+                  }
+
+                  return Column(
+                    children: rows.asMap().entries.map((entry) {
+                      final rowIndex = entry.key;
+                      final rowPlans = entry.value;
+                      return Padding(
+                        padding: EdgeInsets.only(bottom: rowIndex < rows.length - 1 ? spacing : 0),
+                        child: IntrinsicHeight(
+                          child: Row(
+                            crossAxisAlignment: CrossAxisAlignment.stretch,
+                            children: rowPlans.asMap().entries.map((planEntry) {
+                              final planIndex = planEntry.key;
+                              final plan = planEntry.value;
+                              return Padding(
+                                padding: EdgeInsets.only(right: planIndex < rowPlans.length - 1 ? spacing : 0),
+                                child: _PlanCard(
+                                  plan: plan,
+                                  isSelected: planState.currentPlan?.planId == plan.id,
+                                  isLoading: planState.isLoading,
+                                  onSelect: () => _selectPlan(plan),
+                                  isDark: widget.isDark,
+                                ),
+                              );
+                            }).toList(),
+                          ),
+                        ),
+                      );
+                    }).toList(),
+                  );
+                },
               ),
 
             // Show current quotas
