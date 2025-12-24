@@ -486,6 +486,27 @@ class PlanHandlers {
     // Get plan details from Redis
     final plan = await _getPlan(planId);
 
+    // Get billing cycle information
+    final billingCycleStartStr =
+        await redisService.get('fh:tenant:$id:billing_cycle_start');
+    final lastQuotaBreachStr =
+        await redisService.get('fh:tenant:$id:last_quota_breach');
+
+    // Calculate billing cycle end (last day of the month)
+    int? billingCycleStart;
+    int? billingCycleEnd;
+    if (billingCycleStartStr != null) {
+      billingCycleStart = int.tryParse(billingCycleStartStr);
+      if (billingCycleStart != null) {
+        final startDate =
+            DateTime.fromMillisecondsSinceEpoch(billingCycleStart * 1000);
+        // End of month = first day of next month minus 1 second
+        final endDate = DateTime(startDate.year, startDate.month + 1, 1)
+            .subtract(const Duration(seconds: 1));
+        billingCycleEnd = endDate.millisecondsSinceEpoch ~/ 1000;
+      }
+    }
+
     return Response.ok(
       jsonEncode({
         'plan_id': planId,
@@ -496,12 +517,22 @@ class PlanHandlers {
         'is_custom': isCustom,
         'plan_changed_at': planChangedAt != null ? int.tryParse(planChangedAt) : null,
         'quotas': quota..remove('_custom'),
+        'billing_cycle_start': billingCycleStart,
+        'billing_cycle_end': billingCycleEnd,
+        'last_quota_breach': lastQuotaBreachStr != null
+            ? int.tryParse(lastQuotaBreachStr)
+            : null,
       }),
       headers: {'content-type': 'application/json'},
     );
   }
 
   /// PUT `/api/tenants/{id}/plan` - Change tenant's plan
+  ///
+  /// Upgrade/downgrade rules:
+  /// - Super-admin can upgrade/downgrade anytime
+  /// - Tenant users can upgrade anytime
+  /// - Tenant users can only downgrade if 30+ days since last quota breach
   Future<Response> updateTenantPlan(Request request, String id) async {
     final accessCheck = checkTenantAccess(request, id);
     if (accessCheck != null) return accessCheck;
@@ -522,8 +553,8 @@ class PlanHandlers {
       }
 
       // Validate plan exists and is selectable
-      final plan = await _getPlan(newPlanId);
-      if (plan == null) {
+      final targetPlan = await _getPlan(newPlanId);
+      if (targetPlan == null) {
         return Response(
           400,
           body: jsonEncode({'error': 'Invalid plan: $newPlanId'}),
@@ -531,7 +562,7 @@ class PlanHandlers {
         );
       }
 
-      if (!plan.selectable) {
+      if (!targetPlan.selectable) {
         return Response(
           400,
           body: jsonEncode({'error': 'Plan $newPlanId is not selectable'}),
@@ -539,9 +570,46 @@ class PlanHandlers {
         );
       }
 
-      // Get previous state
+      // Get previous state and current plan
       final metadata = await redisService.hgetall('fh:tenant:$id:metadata');
-      final previousPlan = metadata['plan'] ?? 'custom';
+      final previousPlanId = metadata['plan'] ?? 'custom';
+      final currentPlan = await _getPlan(previousPlanId);
+
+      // Check for downgrade restriction (tenant users only)
+      if (!isSuperAdmin(request) && currentPlan != null) {
+        final isDowngrade = targetPlan.displayOrder < currentPlan.displayOrder;
+
+        if (isDowngrade) {
+          // Check 30-day breach window
+          final lastBreachStr =
+              await redisService.get('fh:tenant:$id:last_quota_breach');
+
+          if (lastBreachStr != null) {
+            final breachTimestamp = int.tryParse(lastBreachStr);
+            if (breachTimestamp != null) {
+              final breachTime =
+                  DateTime.fromMillisecondsSinceEpoch(breachTimestamp * 1000);
+              final daysSinceBreach =
+                  DateTime.now().difference(breachTime).inDays;
+
+              if (daysSinceBreach < 30) {
+                return Response(
+                  403,
+                  body: jsonEncode({
+                    'error':
+                        'Cannot downgrade within 30 days of quota breach. Please wait ${30 - daysSinceBreach} more days or contact support.',
+                    'days_remaining': 30 - daysSinceBreach,
+                    'breach_date': lastBreachStr,
+                  }),
+                  headers: {'content-type': 'application/json'},
+                );
+              }
+            }
+          }
+        }
+      }
+
+      final previousPlan = previousPlanId;
 
       // Update metadata with new plan
       final now = DateTime.now().millisecondsSinceEpoch ~/ 1000;
@@ -550,10 +618,10 @@ class PlanHandlers {
 
       // Update quotas to plan defaults
       await redisService.del('fh:tenant:$id:quota');
-      if (plan.quotas.isNotEmpty) {
+      if (targetPlan.quotas.isNotEmpty) {
         await redisService.hmset(
           'fh:tenant:$id:quota',
-          plan.quotas.map((k, v) => MapEntry(k, v.toString())),
+          targetPlan.quotas.map((k, v) => MapEntry(k, v.toString())),
         );
       }
 
@@ -568,7 +636,7 @@ class PlanHandlers {
         jsonEncode({
           'success': true,
           'plan_id': newPlanId,
-          'plan_name': plan.name,
+          'plan_name': targetPlan.name,
           'quotas_updated': true,
           'previous_plan': previousPlan,
         }),

@@ -116,6 +116,9 @@ class TenantPlan {
   final bool isCustom;
   final int? planChangedAt;
   final Map<String, int> quotas;
+  final int? billingCycleStart;
+  final int? billingCycleEnd;
+  final int? lastQuotaBreach;
 
   const TenantPlan({
     required this.planId,
@@ -126,6 +129,9 @@ class TenantPlan {
     this.isCustom = false,
     this.planChangedAt,
     this.quotas = const {},
+    this.billingCycleStart,
+    this.billingCycleEnd,
+    this.lastQuotaBreach,
   });
 
   factory TenantPlan.fromJson(Map<String, dynamic> json) {
@@ -144,8 +150,37 @@ class TenantPlan {
       isCustom: json['is_custom'] as bool? ?? false,
       planChangedAt: json['plan_changed_at'] as int?,
       quotas: quotas,
+      billingCycleStart: json['billing_cycle_start'] as int?,
+      billingCycleEnd: json['billing_cycle_end'] as int?,
+      lastQuotaBreach: json['last_quota_breach'] as int?,
     );
   }
+
+  /// Get billing cycle start as DateTime
+  DateTime? get billingCycleStartDate => billingCycleStart != null
+      ? DateTime.fromMillisecondsSinceEpoch(billingCycleStart! * 1000)
+      : null;
+
+  /// Get billing cycle end as DateTime
+  DateTime? get billingCycleEndDate => billingCycleEnd != null
+      ? DateTime.fromMillisecondsSinceEpoch(billingCycleEnd! * 1000)
+      : null;
+
+  /// Get last quota breach as DateTime
+  DateTime? get lastQuotaBreachDate => lastQuotaBreach != null
+      ? DateTime.fromMillisecondsSinceEpoch(lastQuotaBreach! * 1000)
+      : null;
+
+  /// Days until downgrade is allowed (0 if allowed now)
+  int get daysUntilDowngradeAllowed {
+    if (lastQuotaBreach == null) return 0;
+    final breachDate = lastQuotaBreachDate!;
+    final daysSinceBreach = DateTime.now().difference(breachDate).inDays;
+    return daysSinceBreach >= 30 ? 0 : 30 - daysSinceBreach;
+  }
+
+  /// Whether downgrade is currently blocked
+  bool get isDowngradeBlocked => daysUntilDowngradeAllowed > 0;
 }
 
 /// State for plan management

@@ -22,6 +22,7 @@ import 'middleware/auth_middleware.dart';
 import 'redis_service.dart';
 import 'services/metrics_stream_service.dart';
 import 'services/quota_service.dart';
+import 'services/auto_upgrade_service.dart';
 
 class ServerConfig {
   final String redisUrl;
@@ -105,6 +106,9 @@ Future<void> startServer(ServerConfig config) async {
     redisService: redisService,
     authService: authService,
   );
+
+  // Create auto-upgrade service for usage monitoring
+  final autoUpgradeService = AutoUpgradeService(redisService: redisService);
 
   final websocketHandlers = WebSocketHandlers(
     metricsStreamService: metricsStreamService,
@@ -284,6 +288,9 @@ Future<void> startServer(ServerConfig config) async {
   // ignore: avoid_print
   print('Server running on http://localhost:${server.port}');
 
+  // Start background services
+  autoUpgradeService.start();
+
   if (config.autoOpen) {
     final url = 'http://localhost:${server.port}';
     if (Platform.isMacOS) {
@@ -299,6 +306,7 @@ Future<void> startServer(ServerConfig config) async {
   ProcessSignal.sigint.watch().listen((_) async {
     // ignore: avoid_print
     print('\nShutting down...');
+    autoUpgradeService.stop();
     metricsStreamService.dispose();
     await redisService.close();
     await server.close();

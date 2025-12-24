@@ -2105,6 +2105,133 @@ class _PlanSelectionCardState extends ConsumerState<_PlanSelectionCard> {
             ),
             const SizedBox(height: 16),
 
+            // Policy info banner
+            Container(
+              padding: const EdgeInsets.all(12),
+              margin: const EdgeInsets.only(bottom: 16),
+              decoration: BoxDecoration(
+                color: Colors.blue.withAlpha(15),
+                borderRadius: BorderRadius.circular(8),
+                border: Border.all(color: Colors.blue.withAlpha(50)),
+              ),
+              child: Row(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Icon(Icons.info_outline, color: Colors.blue.shade600, size: 18),
+                  const SizedBox(width: 10),
+                  Expanded(
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Text(
+                          'Plan Policy',
+                          style: TextStyle(
+                            fontWeight: FontWeight.w600,
+                            fontSize: 13,
+                            color: Colors.blue.shade700,
+                          ),
+                        ),
+                        const SizedBox(height: 4),
+                        Text(
+                          'Your plan automatically upgrades if you exceed RPS or bandwidth limits. '
+                          'You can upgrade anytime. Downgrades are available 30 days after your last '
+                          'usage overage. Contact support for immediate downgrade assistance.',
+                          style: TextStyle(
+                            fontSize: 12,
+                            color: widget.isDark ? AppTheme.darkTextSecondary : AppTheme.lightTextSecondary,
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
+                ],
+              ),
+            ),
+
+            // Billing cycle information
+            if (planState.currentPlan != null) ...[
+              Container(
+                padding: const EdgeInsets.all(12),
+                margin: const EdgeInsets.only(bottom: 16),
+                decoration: BoxDecoration(
+                  color: widget.isDark ? Colors.grey.shade800 : Colors.grey.shade100,
+                  borderRadius: BorderRadius.circular(8),
+                  border: Border.all(
+                    color: widget.isDark ? Colors.grey.shade700 : Colors.grey.shade300,
+                  ),
+                ),
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Row(
+                      children: [
+                        Icon(
+                          Icons.calendar_today,
+                          size: 16,
+                          color: widget.isDark ? AppTheme.darkTextSecondary : AppTheme.lightTextSecondary,
+                        ),
+                        const SizedBox(width: 8),
+                        Text(
+                          'Billing Cycle',
+                          style: TextStyle(
+                            fontWeight: FontWeight.w600,
+                            fontSize: 13,
+                            color: widget.isDark ? AppTheme.darkText : AppTheme.lightText,
+                          ),
+                        ),
+                      ],
+                    ),
+                    const SizedBox(height: 8),
+                    if (planState.currentPlan!.billingCycleStartDate != null &&
+                        planState.currentPlan!.billingCycleEndDate != null)
+                      Text(
+                        '${_formatDate(planState.currentPlan!.billingCycleStartDate!)} - '
+                        '${_formatDate(planState.currentPlan!.billingCycleEndDate!)}',
+                        style: TextStyle(
+                          fontSize: 12,
+                          color: widget.isDark ? AppTheme.darkTextSecondary : AppTheme.lightTextSecondary,
+                        ),
+                      )
+                    else
+                      Text(
+                        'Billing cycle starts when usage tracking begins',
+                        style: TextStyle(
+                          fontSize: 12,
+                          fontStyle: FontStyle.italic,
+                          color: widget.isDark ? AppTheme.darkTextSecondary : AppTheme.lightTextSecondary,
+                        ),
+                      ),
+                    if (planState.currentPlan!.isDowngradeBlocked) ...[
+                      const SizedBox(height: 8),
+                      Container(
+                        padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
+                        decoration: BoxDecoration(
+                          color: Colors.orange.withAlpha(25),
+                          borderRadius: BorderRadius.circular(4),
+                          border: Border.all(color: Colors.orange.withAlpha(100)),
+                        ),
+                        child: Row(
+                          mainAxisSize: MainAxisSize.min,
+                          children: [
+                            Icon(Icons.lock_clock, size: 14, color: Colors.orange.shade700),
+                            const SizedBox(width: 6),
+                            Text(
+                              'Downgrade available in ${planState.currentPlan!.daysUntilDowngradeAllowed} days',
+                              style: TextStyle(
+                                fontSize: 11,
+                                fontWeight: FontWeight.w500,
+                                color: Colors.orange.shade700,
+                              ),
+                            ),
+                          ],
+                        ),
+                      ),
+                    ],
+                  ],
+                ),
+              ),
+            ],
+
             if (planState.error != null)
               Padding(
                 padding: const EdgeInsets.only(bottom: 16),
@@ -2206,6 +2333,14 @@ class _PlanSelectionCardState extends ConsumerState<_PlanSelectionCard> {
         .split(' ')
         .map((w) => w.isNotEmpty ? '${w[0].toUpperCase()}${w.substring(1)}' : '')
         .join(' ');
+  }
+
+  String _formatDate(DateTime date) {
+    const months = [
+      'Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun',
+      'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'
+    ];
+    return '${months[date.month - 1]} ${date.day}, ${date.year}';
   }
 
   Future<void> _selectPlan(PlanDefinition plan) async {
