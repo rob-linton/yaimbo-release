@@ -2225,7 +2225,7 @@ class _PlanCard extends StatelessWidget {
       onTap: isSelected || isLoading ? null : onSelect,
       borderRadius: BorderRadius.circular(12),
       child: Container(
-        width: 200,
+        width: 220,
         padding: const EdgeInsets.all(16),
         decoration: BoxDecoration(
           borderRadius: BorderRadius.circular(12),
@@ -2237,6 +2237,7 @@ class _PlanCard extends StatelessWidget {
         ),
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.start,
+          mainAxisSize: MainAxisSize.min,
           children: [
             // Header: Name + Badge/Check
             Row(
@@ -2297,8 +2298,6 @@ class _PlanCard extends StatelessWidget {
             Text(
               plan.description,
               style: TextStyle(fontSize: 12, color: secondaryColor),
-              maxLines: 2,
-              overflow: TextOverflow.ellipsis,
             ),
             const SizedBox(height: 12),
 
