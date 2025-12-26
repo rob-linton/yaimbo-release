@@ -1,19 +1,19 @@
 #!/bin/bash
 #
-# FrontHouse Redis Initialization Script
+# FrontHouse Plans Initialization Script
 #
-# This script initializes a blank Redis instance with the required data
+# This script initializes subscription plans and global config defaults
 # for running FrontHouse (fh-client + fh-admin).
 #
 # Usage:
-#   ./init-redis.sh [REDIS_URL]
+#   ./init-plans.sh [REDIS_URL]
 #
 # Arguments:
 #   REDIS_URL - Optional Redis connection string (default: redis://127.0.0.1:6379)
 #
 # Example:
-#   ./init-redis.sh                              # Uses localhost
-#   ./init-redis.sh redis://redis.example.com:6379
+#   ./init-plans.sh                              # Uses localhost
+#   ./init-plans.sh redis://redis.example.com:6379
 #
 
 set -e

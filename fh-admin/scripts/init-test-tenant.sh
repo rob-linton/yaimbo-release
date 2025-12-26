@@ -1,13 +1,13 @@
 #!/bin/bash
 # =============================================================================
-# FrontHouse Redis Initialization Script
+# FrontHouse Test Tenant Initialization Script
 # =============================================================================
 # This script initializes Redis with the default tenant from fh-client.config
 # and optionally creates a sample "acme" tenant for testing.
 #
 # Usage:
-#   ./init-redis.sh              # Initialize default tenant only
-#   ./init-redis.sh --with-demo  # Also create demo "acme" tenant
+#   ./init-test-tenant.sh              # Initialize default tenant only
+#   ./init-test-tenant.sh --with-demo  # Also create demo "acme" tenant
 #
 # Prerequisites:
 #   - Redis server running on localhost:6379
@@ -95,7 +95,7 @@ init_default_tenant() {
 
   # 9. Add audit entry
   $REDIS_CLI LPUSH "fh:tenant:$TENANT_ID:audit" \
-    "{\"ts\":$TIMESTAMP,\"action\":\"tenant_created\",\"actor\":\"init-redis.sh\",\"details\":{\"source\":\"fh-client.config\"}}" > /dev/null
+    "{\"ts\":$TIMESTAMP,\"action\":\"tenant_created\",\"actor\":\"init-test-tenant.sh\",\"details\":{\"source\":\"fh-client.config\"}}" > /dev/null
 
   echo "  Tenant ID:  $TENANT_ID"
   echo "  Password:   changeme (bcrypt hashed)"
@@ -185,9 +185,9 @@ init_demo_tenant() {
 
   # 10. Add audit entries
   $REDIS_CLI LPUSH "fh:tenant:$TENANT_ID:audit" \
-    "{\"ts\":$TIMESTAMP,\"action\":\"tenant_created\",\"actor\":\"init-redis.sh\",\"details\":{\"source\":\"demo\"}}" > /dev/null
+    "{\"ts\":$TIMESTAMP,\"action\":\"tenant_created\",\"actor\":\"init-test-tenant.sh\",\"details\":{\"source\":\"demo\"}}" > /dev/null
   $REDIS_CLI LPUSH "fh:tenant:$TENANT_ID:audit" \
-    "{\"ts\":$TIMESTAMP,\"action\":\"apikey_created\",\"actor\":\"init-redis.sh\",\"details\":{\"key_id\":\"$KEY_ID\"}}" > /dev/null
+    "{\"ts\":$TIMESTAMP,\"action\":\"apikey_created\",\"actor\":\"init-test-tenant.sh\",\"details\":{\"key_id\":\"$KEY_ID\"}}" > /dev/null
 
   echo "  Tenant ID:  $TENANT_ID"
   echo "  Password:   changeme (bcrypt hashed)"
@@ -231,5 +231,5 @@ echo "  redis-cli HGETALL fh:tenant:default:routes"
 echo "  redis-cli SMEMBERS fh:tenant:default:domains"
 echo ""
 echo "To add demo tenant:"
-echo "  ./init-redis.sh --with-demo"
+echo "  ./init-test-tenant.sh --with-demo"
 echo ""
