@@ -779,6 +779,40 @@ class _MetricsDashboardScreenState
               ],
             ),
           ),
+
+          // Row 4: Bot Protection Metrics (only show if there are blocks)
+          if (metricsState.botMetrics != null && metricsState.botMetrics!.totalBlocks > 0) ...[
+            const SizedBox(height: 16),
+            IntrinsicHeight(
+              child: Row(
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: [
+                  // Bot blocks summary
+                  Expanded(
+                    child: StatCard(
+                      title: 'Bot Blocks',
+                      value: formatNumber(metricsState.botMetrics!.totalBlocks),
+                      subtitle: 'Malicious requests blocked',
+                      icon: Icons.security,
+                      color: const Color(0xFF9333EA), // Purple
+                      isLoading: isLoading,
+                    ),
+                  ),
+                  const SizedBox(width: 16),
+                  // Bot blocks by category
+                  Expanded(
+                    flex: 2,
+                    child: _buildBotBlocksByCategory(metricsState, isDark),
+                  ),
+                  const SizedBox(width: 16),
+                  // Top blocked IPs
+                  Expanded(
+                    child: _buildTopBlockedIps(metricsState, isDark),
+                  ),
+                ],
+              ),
+            ),
+          ],
         ],
       ),
     );
@@ -1083,5 +1117,188 @@ class _MetricsDashboardScreenState
         ],
       ),
     );
+  }
+
+  Widget _buildBotBlocksByCategory(MetricsState metricsState, bool isDark) {
+    final botMetrics = metricsState.botMetrics;
+    final categories = botMetrics?.byCategory ?? {};
+
+    // Sort categories by count descending
+    final sortedEntries = categories.entries.toList()
+      ..sort((a, b) => b.value.compareTo(a.value));
+
+    final maxCount = sortedEntries.isNotEmpty ? sortedEntries.first.value : 1;
+
+    return Card(
+      child: Padding(
+        padding: const EdgeInsets.all(20),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Row(
+              children: [
+                Container(
+                  padding: const EdgeInsets.all(8),
+                  decoration: BoxDecoration(
+                    color: const Color(0xFF9333EA).withAlpha(25),
+                    borderRadius: BorderRadius.circular(8),
+                  ),
+                  child: const Icon(Icons.category, color: Color(0xFF9333EA), size: 20),
+                ),
+                const SizedBox(width: 12),
+                Text(
+                  'Bot Blocks by Category',
+                  style: Theme.of(context).textTheme.titleMedium?.copyWith(
+                        fontWeight: FontWeight.bold,
+                      ),
+                ),
+              ],
+            ),
+            const SizedBox(height: 16),
+            if (metricsState.isLoading)
+              const Center(child: CircularProgressIndicator())
+            else if (sortedEntries.isEmpty)
+              Text(
+                'No bot blocks recorded',
+                style: TextStyle(
+                  color: isDark ? AppTheme.darkTextSecondary : AppTheme.lightTextSecondary,
+                  fontStyle: FontStyle.italic,
+                ),
+              )
+            else
+              ...sortedEntries.take(6).map((entry) {
+                final percentage = maxCount > 0 ? entry.value / maxCount : 0.0;
+                return Padding(
+                  padding: const EdgeInsets.only(bottom: 12),
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Row(
+                        children: [
+                          Expanded(
+                            child: Text(
+                              _formatCategoryName(entry.key),
+                              style: const TextStyle(fontSize: 13),
+                              overflow: TextOverflow.ellipsis,
+                            ),
+                          ),
+                          Text(
+                            formatNumber(entry.value),
+                            style: TextStyle(
+                              fontWeight: FontWeight.w600,
+                              color: const Color(0xFF9333EA),
+                            ),
+                          ),
+                        ],
+                      ),
+                      const SizedBox(height: 6),
+                      ClipRRect(
+                        borderRadius: BorderRadius.circular(2),
+                        child: LinearProgressIndicator(
+                          value: percentage,
+                          backgroundColor: const Color(0xFF9333EA).withAlpha(25),
+                          valueColor: const AlwaysStoppedAnimation(Color(0xFF9333EA)),
+                          minHeight: 4,
+                        ),
+                      ),
+                    ],
+                  ),
+                );
+              }),
+          ],
+        ),
+      ),
+    );
+  }
+
+  Widget _buildTopBlockedIps(MetricsState metricsState, bool isDark) {
+    final botMetrics = metricsState.botMetrics;
+    final topIps = botMetrics?.topIps ?? [];
+
+    return Card(
+      child: Padding(
+        padding: const EdgeInsets.all(20),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Row(
+              children: [
+                Container(
+                  padding: const EdgeInsets.all(8),
+                  decoration: BoxDecoration(
+                    color: AppTheme.error.withAlpha(25),
+                    borderRadius: BorderRadius.circular(8),
+                  ),
+                  child: Icon(Icons.block, color: AppTheme.error, size: 20),
+                ),
+                const SizedBox(width: 12),
+                Text(
+                  'Top Blocked IPs',
+                  style: Theme.of(context).textTheme.titleMedium?.copyWith(
+                        fontWeight: FontWeight.bold,
+                      ),
+                ),
+              ],
+            ),
+            const SizedBox(height: 16),
+            if (metricsState.isLoading)
+              const Center(child: CircularProgressIndicator())
+            else if (topIps.isEmpty)
+              Text(
+                'No blocked IPs',
+                style: TextStyle(
+                  color: isDark ? AppTheme.darkTextSecondary : AppTheme.lightTextSecondary,
+                  fontStyle: FontStyle.italic,
+                ),
+              )
+            else
+              ...topIps.take(5).map((blocked) {
+                return Padding(
+                  padding: const EdgeInsets.only(bottom: 8),
+                  child: Row(
+                    children: [
+                      Expanded(
+                        child: Text(
+                          blocked.ip,
+                          style: const TextStyle(
+                            fontFamily: 'monospace',
+                            fontSize: 12,
+                          ),
+                          overflow: TextOverflow.ellipsis,
+                        ),
+                      ),
+                      Container(
+                        padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 2),
+                        decoration: BoxDecoration(
+                          color: AppTheme.error.withAlpha(25),
+                          borderRadius: BorderRadius.circular(12),
+                        ),
+                        child: Text(
+                          formatNumber(blocked.count),
+                          style: TextStyle(
+                            fontSize: 11,
+                            fontWeight: FontWeight.w600,
+                            color: AppTheme.error,
+                          ),
+                        ),
+                      ),
+                    ],
+                  ),
+                );
+              }),
+          ],
+        ),
+      ),
+    );
+  }
+
+  String _formatCategoryName(String categoryId) {
+    // Convert snake_case to Title Case
+    return categoryId
+        .split('_')
+        .map((word) => word.isNotEmpty
+            ? '${word[0].toUpperCase()}${word.substring(1)}'
+            : '')
+        .join(' ');
   }
 }

@@ -12,6 +12,7 @@ use std::time::{Duration, Instant};
 use tracing::{error, info, warn};
 
 use crate::blockrules::BlockRuleSet;
+use crate::bot_protection::{BotCategory, BotCheckResult, BotProtectionConfig, WhitelistEntry};
 use crate::config::{Config, LoadBalancerConfig, UpstreamConfig};
 use crate::loadbalancer::LoadBalancer;
 use crate::state::SharedState;
@@ -118,6 +119,8 @@ pub struct CachedTenant {
     pub permanent_blocks: Arc<DashSet<String>>,
     /// Compiled block rules (CIDR, UA patterns, header rules)
     pub block_rules: Arc<RwLock<BlockRuleSet>>,
+    /// Bot protection configuration (signature-based blocking)
+    pub bot_protection: Option<Arc<BotProtectionConfig>>,
 }
 
 impl CachedTenant {
@@ -614,6 +617,9 @@ impl DynamicRoutes {
             );
         }
 
+        // Load bot protection configuration
+        let bot_protection = self.load_bot_protection(client, tenant_id).await;
+
         info!("Lazy-loaded {} routes for tenant {}", routes.len(), tenant_id);
 
         Ok(Some(CachedTenant {
@@ -624,7 +630,73 @@ impl DynamicRoutes {
             blocklist,
             permanent_blocks,
             block_rules: Arc::new(RwLock::new(block_rules)),
+            bot_protection,
         }))
+    }
+
+    /// Load bot protection configuration for a tenant
+    async fn load_bot_protection(
+        &self,
+        client: &RedisClient,
+        tenant_id: &str,
+    ) -> Option<Arc<BotProtectionConfig>> {
+        // Get enabled categories for this tenant
+        let enabled_categories: Vec<String> = client
+            .smembers(format!("fh:tenant:{}:bot_protection:categories", tenant_id))
+            .await
+            .unwrap_or_default();
+
+        if enabled_categories.is_empty() {
+            return None;
+        }
+
+        let mut config = BotProtectionConfig::new();
+
+        // Load signature definitions for each enabled category
+        for cat_id in &enabled_categories {
+            let sig_key = format!("fh:bot_signatures:{}", cat_id);
+            let sig_data: HashMap<String, String> = client
+                .hgetall(&sig_key)
+                .await
+                .unwrap_or_default();
+
+            if sig_data.is_empty() {
+                warn!(
+                    "Bot category '{}' enabled for tenant {} but no signatures found",
+                    cat_id, tenant_id
+                );
+                continue;
+            }
+
+            if let Some(category) = BotCategory::from_redis(cat_id, sig_data) {
+                config.add_category(category);
+            }
+        }
+
+        // Load whitelist entries
+        let whitelist_entries: Vec<String> = client
+            .smembers(format!("fh:tenant:{}:bot_protection:whitelist", tenant_id))
+            .await
+            .unwrap_or_default();
+
+        for entry_str in &whitelist_entries {
+            if let Some(entry) = WhitelistEntry::parse(entry_str) {
+                config.add_whitelist(entry);
+            }
+        }
+
+        if !config.is_empty() {
+            let stats = config.stats();
+            info!(
+                "Loaded bot protection for tenant {}: {} categories, {:?}",
+                tenant_id,
+                enabled_categories.len(),
+                stats
+            );
+            Some(Arc::new(config))
+        } else {
+            None
+        }
     }
 
     /// Domain-first route lookup: find route for request
@@ -830,6 +902,40 @@ impl DynamicRoutes {
         if let Some(tenant) = self.tenant_cache.get(tenant_id) {
             let rules = tenant.block_rules.read();
             return rules.has_geo_rules();
+        }
+        false
+    }
+
+    /// Check request against bot protection rules
+    /// Returns Some((category, reason)) if blocked, None if allowed or whitelisted
+    pub fn check_bot_protection(
+        &self,
+        tenant_id: &str,
+        method: &str,
+        path: &str,
+        user_agent: &str,
+        headers: &[(String, String)],
+        client_ip: &str,
+    ) -> Option<(String, String)> {
+        if let Some(tenant) = self.tenant_cache.get(tenant_id) {
+            if let Some(ref bot_config) = tenant.bot_protection {
+                match bot_config.check_request(method, path, user_agent, headers, client_ip) {
+                    BotCheckResult::Blocked { category, reason } => {
+                        return Some((category, reason));
+                    }
+                    BotCheckResult::Whitelisted { .. } | BotCheckResult::Allowed => {
+                        return None;
+                    }
+                }
+            }
+        }
+        None
+    }
+
+    /// Check if a tenant has bot protection enabled
+    pub fn has_bot_protection(&self, tenant_id: &str) -> bool {
+        if let Some(tenant) = self.tenant_cache.get(tenant_id) {
+            return tenant.bot_protection.is_some();
         }
         false
     }

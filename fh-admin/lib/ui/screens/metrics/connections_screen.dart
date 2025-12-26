@@ -8,6 +8,26 @@ import '../../../providers/tenant_provider.dart';
 import '../../theme/app_theme.dart';
 import 'block_rules_screen.dart' show permanentBlocksProvider, PermanentBlock;
 
+/// Provider for bot protection blocked IPs (for cross-referencing)
+final botBlockedIpsProvider = FutureProvider.family<Map<String, int>, String>((ref, tenantId) async {
+  final apiClient = ref.watch(apiClientProvider);
+  try {
+    final result = await apiClient.getBotMetricsSummary(tenantId);
+    final topIps = result['top_ips'] as List? ?? [];
+    final blockedIps = <String, int>{};
+    for (final item in topIps) {
+      final ip = item['ip'] as String? ?? '';
+      final count = item['count'] as int? ?? 0;
+      if (ip.isNotEmpty) {
+        blockedIps[ip] = count;
+      }
+    }
+    return blockedIps;
+  } catch (_) {
+    return {};
+  }
+});
+
 class ConnectionsScreen extends ConsumerStatefulWidget {
   const ConnectionsScreen({super.key});
 
@@ -374,6 +394,11 @@ class _ConnectionsScreenState extends ConsumerState<ConnectionsScreen> {
     // Also get the full list for finding metadata when needed
     final permanentBlocks = permanentBlocksAsync.valueOrNull ?? [];
 
+    // Watch bot protection blocked IPs for cross-referencing
+    final botBlockedIpsAsync =
+        ref.watch(botBlockedIpsProvider(_selectedTenantId!));
+    final botBlockedIps = botBlockedIpsAsync.valueOrNull ?? {};
+
     // Apply client-side sorting
     final sortedConnections = _getSortedConnections(state.connections);
 
@@ -389,6 +414,7 @@ class _ConnectionsScreenState extends ConsumerState<ConnectionsScreen> {
         final conn = sortedConnections[connIndex];
         final isExpanded = _expandedIndex == connIndex;
         final isPermanentlyBlocked = permanentlyBlockedIps.contains(conn.ip);
+        final botBlockCount = botBlockedIps[conn.ip] ?? 0;
 
         // Find the permanent block metadata if this IP is permanently blocked
         final permanentBlock = isPermanentlyBlocked
@@ -398,10 +424,10 @@ class _ConnectionsScreenState extends ConsumerState<ConnectionsScreen> {
         return Column(
           children: [
             _buildTableRow(
-                conn, connIndex, isExpanded, isDark, isPermanentlyBlocked),
+                conn, connIndex, isExpanded, isDark, isPermanentlyBlocked, botBlockCount),
             if (isExpanded)
               _buildExpandedDetails(
-                  conn, isDark, isPermanentlyBlocked, permanentBlock),
+                  conn, isDark, isPermanentlyBlocked, permanentBlock, botBlockCount),
           ],
         );
       },
@@ -530,11 +556,14 @@ class _ConnectionsScreenState extends ConsumerState<ConnectionsScreen> {
     );
   }
 
-  Widget _buildTableRow(ConnectionProfile conn, int index, bool isExpanded, bool isDark, bool isPermanentlyBlocked) {
+  Widget _buildTableRow(ConnectionProfile conn, int index, bool isExpanded, bool isDark, bool isPermanentlyBlocked, int botBlockCount) {
     Color? rowColor;
     if (isPermanentlyBlocked) {
       // Permanent block takes priority - red tint
       rowColor = isDark ? Colors.red.withAlpha(50) : Colors.red.withAlpha(30);
+    } else if (botBlockCount > 0) {
+      // Bot protection blocked - purple tint
+      rowColor = isDark ? Colors.purple.withAlpha(40) : Colors.purple.withAlpha(25);
     } else if (conn.isBlocked) {
       // Session block - orange tint
       rowColor = isDark ? Colors.orange.withAlpha(40) : Colors.orange.withAlpha(25);
@@ -916,7 +945,7 @@ class _ConnectionsScreenState extends ConsumerState<ConnectionsScreen> {
 
   // ===== EXPANDED DETAILS PANEL =====
 
-  Widget _buildExpandedDetails(ConnectionProfile profile, bool isDark, bool isPermanentlyBlocked, PermanentBlock? permanentBlock) {
+  Widget _buildExpandedDetails(ConnectionProfile profile, bool isDark, bool isPermanentlyBlocked, PermanentBlock? permanentBlock, int botBlockCount) {
     return Container(
       padding: const EdgeInsets.all(16),
       decoration: BoxDecoration(
@@ -937,6 +966,11 @@ class _ConnectionsScreenState extends ConsumerState<ConnectionsScreen> {
           // Session Blocked Card (if session blocked but not permanently)
           else if (profile.isBlocked) ...[
             _buildSessionBlockedCard(profile, isDark),
+            const SizedBox(height: 12),
+          ],
+          // Bot Protection Block Card (if blocked by bot protection rules)
+          if (botBlockCount > 0) ...[
+            _buildBotProtectionBlockCard(profile, botBlockCount, isDark),
             const SizedBox(height: 12),
           ],
           // Bot Detection Summary (full width, prominent)
@@ -1099,6 +1133,58 @@ class _ConnectionsScreenState extends ConsumerState<ConnectionsScreen> {
               label: const Text('Unblock'),
               style: FilledButton.styleFrom(backgroundColor: Colors.green),
               onPressed: () => _confirmRemovePermanentBlock(profile),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+
+  Widget _buildBotProtectionBlockCard(ConnectionProfile profile, int blockCount, bool isDark) {
+    return Card(
+      color: Colors.purple.withAlpha(isDark ? 40 : 25),
+      child: Padding(
+        padding: const EdgeInsets.all(16),
+        child: Row(
+          children: [
+            const Icon(Icons.security, color: Colors.purple, size: 32),
+            const SizedBox(width: 16),
+            Expanded(
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  const Text(
+                    'BOT PROTECTION BLOCKED',
+                    style: TextStyle(
+                      fontWeight: FontWeight.bold,
+                      color: Colors.purple,
+                      fontSize: 16,
+                    ),
+                  ),
+                  const SizedBox(height: 4),
+                  Text(
+                    'This IP has been blocked by automated bot protection rules.',
+                    style: TextStyle(
+                      fontSize: 13,
+                      color: isDark ? Colors.white70 : Colors.black87,
+                    ),
+                  ),
+                  const SizedBox(height: 4),
+                  Text(
+                    'Requests blocked: ${formatNumber(blockCount)}',
+                    style: TextStyle(
+                      fontSize: 12,
+                      color: isDark ? Colors.white60 : Colors.black54,
+                    ),
+                  ),
+                ],
+              ),
+            ),
+            OutlinedButton.icon(
+              icon: const Icon(Icons.shield, size: 18),
+              label: const Text('View Rules'),
+              style: OutlinedButton.styleFrom(foregroundColor: Colors.purple),
+              onPressed: () => context.go('/bot-protection'),
             ),
           ],
         ),

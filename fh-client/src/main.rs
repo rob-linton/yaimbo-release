@@ -1,4 +1,5 @@
 mod blockrules;
+mod bot_protection;
 mod config;
 mod geo;
 mod health;
@@ -263,6 +264,29 @@ async fn handle_request(
             asn.as_deref(),
         ) {
             warn!("Blocked request from {} for tenant {}: {}", client_ip, tenant_id, block_reason);
+            return Ok(proxy::error_response(
+                StatusCode::FORBIDDEN,
+                "Access denied",
+            ));
+        }
+
+        // Check bot protection rules (signature-based blocking)
+        if let Some((category, reason)) = shared_routes.check_bot_protection(
+            &tenant_id,
+            method.as_str(),
+            &path,
+            &user_agent,
+            &headers_for_profile,
+            &client_ip,
+        ) {
+            // Record bot block metrics
+            if let Some(ref rs) = state {
+                rs.record_bot_block(&tenant_id, &category, &client_ip, &path);
+            }
+            warn!(
+                "Bot blocked: {} for tenant {} - category={}, reason={}",
+                client_ip, tenant_id, category, reason
+            );
             return Ok(proxy::error_response(
                 StatusCode::FORBIDDEN,
                 "Access denied",

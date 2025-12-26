@@ -16,6 +16,7 @@ import 'ui/screens/metrics/metrics_dashboard_screen.dart';
 import 'ui/screens/metrics/wall_monitor_screen.dart';
 import 'ui/screens/metrics/connections_screen.dart';
 import 'ui/screens/metrics/block_rules_screen.dart';
+import 'ui/screens/bot_protection/bot_protection_screen.dart';
 import 'ui/screens/admin/raw_key_browser_screen.dart';
 import 'ui/screens/settings/settings_screen.dart';
 import 'ui/screens/settings/audit_log_screen.dart';
@@ -134,6 +135,10 @@ final routerProvider = Provider<GoRouter>((ref) {
           GoRoute(
             path: '/blocks',
             builder: (context, state) => const BlockRulesScreen(),
+          ),
+          GoRoute(
+            path: '/bot-protection',
+            builder: (context, state) => const BotProtectionScreen(),
           ),
           GoRoute(
             path: '/settings',

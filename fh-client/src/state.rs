@@ -160,6 +160,15 @@ impl RedisState {
             path,
         );
     }
+
+    /// Record a bot protection block (HOT PATH)
+    ///
+    /// Tracks bot blocks by category for metrics dashboard.
+    /// Updates in-memory counters that get flushed to Redis every 100ms.
+    #[inline(always)]
+    pub fn record_bot_block(&self, tenant_id: &str, category: &str, client_ip: &str, path: &str) {
+        self.metrics.record_bot_block(tenant_id, category, client_ip, path);
+    }
 }
 
 /// Shared Redis state

@@ -190,6 +190,103 @@ class RouteMetrics {
   }
 }
 
+// Bot metrics summary
+class BotMetricsSummary {
+  final int totalBlocks;
+  final Map<String, int> byCategory;
+  final List<BotBlockedIp> topIps;
+  final List<BotBlockedPath> topPaths;
+
+  const BotMetricsSummary({
+    this.totalBlocks = 0,
+    this.byCategory = const {},
+    this.topIps = const [],
+    this.topPaths = const [],
+  });
+
+  factory BotMetricsSummary.fromJson(Map<String, dynamic> json) {
+    final byCategory = <String, int>{};
+    if (json['by_category'] != null) {
+      (json['by_category'] as Map<String, dynamic>).forEach((key, value) {
+        byCategory[key] = _toInt(value);
+      });
+    }
+
+    final topIps = <BotBlockedIp>[];
+    if (json['top_ips'] != null) {
+      for (final item in json['top_ips'] as List) {
+        topIps.add(BotBlockedIp.fromJson(item as Map<String, dynamic>));
+      }
+    }
+
+    final topPaths = <BotBlockedPath>[];
+    if (json['top_paths'] != null) {
+      for (final item in json['top_paths'] as List) {
+        topPaths.add(BotBlockedPath.fromJson(item as Map<String, dynamic>));
+      }
+    }
+
+    return BotMetricsSummary(
+      totalBlocks: _toInt(json['total_blocks']),
+      byCategory: byCategory,
+      topIps: topIps,
+      topPaths: topPaths,
+    );
+  }
+
+  static int _toInt(dynamic value) {
+    if (value == null) return 0;
+    if (value is int) return value;
+    if (value is double) return value.toInt();
+    if (value is String) return int.tryParse(value) ?? 0;
+    return 0;
+  }
+}
+
+class BotBlockedIp {
+  final String ip;
+  final int count;
+
+  const BotBlockedIp({required this.ip, required this.count});
+
+  factory BotBlockedIp.fromJson(Map<String, dynamic> json) {
+    return BotBlockedIp(
+      ip: json['ip'] as String? ?? '',
+      count: _toInt(json['count']),
+    );
+  }
+
+  static int _toInt(dynamic value) {
+    if (value == null) return 0;
+    if (value is int) return value;
+    if (value is double) return value.toInt();
+    if (value is String) return int.tryParse(value) ?? 0;
+    return 0;
+  }
+}
+
+class BotBlockedPath {
+  final String path;
+  final int count;
+
+  const BotBlockedPath({required this.path, required this.count});
+
+  factory BotBlockedPath.fromJson(Map<String, dynamic> json) {
+    return BotBlockedPath(
+      path: json['path'] as String? ?? '',
+      count: _toInt(json['count']),
+    );
+  }
+
+  static int _toInt(dynamic value) {
+    if (value == null) return 0;
+    if (value is int) return value;
+    if (value is double) return value.toInt();
+    if (value is String) return int.tryParse(value) ?? 0;
+    return 0;
+  }
+}
+
 // Recent error
 class RecentError {
   final DateTime timestamp;
@@ -250,6 +347,7 @@ class MetricsState {
   final List<TimeSeriesPoint> latencyTimeSeries;
   final List<RouteMetrics> routeMetrics;
   final List<RecentError> recentErrors;
+  final BotMetricsSummary? botMetrics;
   final MetricsPeriod selectedPeriod;
   final bool isLoading;
   final String? error;
@@ -266,6 +364,7 @@ class MetricsState {
     this.latencyTimeSeries = const [],
     this.routeMetrics = const [],
     this.recentErrors = const [],
+    this.botMetrics,
     this.selectedPeriod = MetricsPeriod.oneHour,
     this.isLoading = false,
     this.error,
@@ -282,6 +381,7 @@ class MetricsState {
     List<TimeSeriesPoint>? latencyTimeSeries,
     List<RouteMetrics>? routeMetrics,
     List<RecentError>? recentErrors,
+    BotMetricsSummary? botMetrics,
     MetricsPeriod? selectedPeriod,
     bool? isLoading,
     String? error,
@@ -297,6 +397,7 @@ class MetricsState {
       latencyTimeSeries: latencyTimeSeries ?? this.latencyTimeSeries,
       routeMetrics: routeMetrics ?? this.routeMetrics,
       recentErrors: recentErrors ?? this.recentErrors,
+      botMetrics: botMetrics ?? this.botMetrics,
       selectedPeriod: selectedPeriod ?? this.selectedPeriod,
       isLoading: isLoading ?? this.isLoading,
       error: error,
@@ -329,6 +430,7 @@ class MetricsNotifier extends StateNotifier<MetricsState> {
         apiClient.getMetricsTimeSeries(tenantId, metric: 'latency', period: state.selectedPeriod.value),
         apiClient.getRouteMetrics(tenantId),
         apiClient.getRecentErrors(tenantId),
+        apiClient.getBotMetricsSummary(tenantId),
       ]);
 
       final summary = MetricsSummary.fromJson(results[0]);
@@ -361,12 +463,15 @@ class MetricsNotifier extends StateNotifier<MetricsState> {
         }
       }
 
+      final botMetrics = BotMetricsSummary.fromJson(results[5]);
+
       state = state.copyWith(
         summary: summary,
         requestsTimeSeries: requestsSeries,
         latencyTimeSeries: latencySeries,
         routeMetrics: routes,
         recentErrors: errors,
+        botMetrics: botMetrics,
         isLoading: false,
         lastUpdated: DateTime.now(),
       );

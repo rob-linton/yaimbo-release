@@ -318,6 +318,10 @@ class ApiClient {
     return get('/api/tenants/$tenantId/metrics/connections?limit=$limit&sort=$sortBy');
   }
 
+  Future<Map<String, dynamic>> getBotMetricsSummary(String tenantId) async {
+    return get('/api/tenants/$tenantId/metrics/bot-summary');
+  }
+
   // IP Blocking
   Future<Map<String, dynamic>> getBlockedIps(String tenantId) async {
     return get('/api/tenants/$tenantId/connections/blocked');

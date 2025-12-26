@@ -19,14 +19,19 @@ This document describes the complete Redis data model used by fh-client for conf
    - [Routes](#routes)
    - [Pub/Sub Channels](#pubsub-channels)
 3. [Business Rules](#business-rules)
-4. [Metrics Data Model](#metrics-data-model)
+4. [Bot Protection](#bot-protection)
+   - [Global Signature Definitions](#global-signature-definitions)
+   - [Per-Tenant Bot Protection Configuration](#per-tenant-bot-protection-configuration)
+   - [Bot Protection Metrics](#bot-protection-metrics)
+   - [Bot Protection Pub/Sub](#bot-protection-pubsub)
+5. [Metrics Data Model](#metrics-data-model)
    - [Per-Tenant Metrics](#per-tenant-metrics)
    - [Global Metrics](#global-metrics)
    - [Multi-Instance Aggregation](#multi-instance-aggregation)
    - [Error Tracking](#error-tracking)
    - [Connection Profiles (Per-IP Behavioral Tracking)](#connection-profiles-per-ip-behavioral-tracking)
-5. [Key Reference](#key-reference)
-6. [Operations Guide](#operations-guide)
+6. [Key Reference](#key-reference)
+7. [Operations Guide](#operations-guide)
 
 ---
 
@@ -980,6 +985,217 @@ Route Validation (strict mode):
 
 ---
 
+## Bot Protection
+
+Bot protection provides automated blocking of malicious requests using signature-based detection. Signatures are stored globally and enabled per-tenant.
+
+### Global Signature Definitions
+
+#### `fh:bot_signatures:{category_id}` (Hash)
+
+Global signature definitions shared across all tenants. These define the detection rules for each category.
+
+```
+Type: HASH
+Fields:
+  - name: Human-readable category name
+  - description: What this category blocks
+  - performance: "low" | "medium" | "high" (impact on request latency)
+  - ua_patterns: JSON array of User-Agent glob patterns
+  - path_patterns: JSON array of path patterns
+  - header_rules: JSON array of header conditions
+  - methods: JSON array of HTTP methods to block (optional)
+```
+
+**Available Categories:**
+
+| Category ID | Name | Performance | Description |
+|-------------|------|-------------|-------------|
+| `credential_probing` | Credential/Secret Probing | Low | Blocks .env, .git/config, wp-config.php |
+| `security_scanners` | Security Scanners | Low | Blocks Nmap, zgrab, Censys, Nuclei |
+| `headless_browsers` | Headless Browsers | Low | Blocks HeadlessChrome, PhantomJS, empty UA |
+| `bot_frameworks` | Bot Frameworks | Medium | Blocks curl, python-requests, wget (may cause false positives) |
+| `phpunit_rce` | PHPUnit RCE (CVE-2017-9841) | Low | Blocks eval-stdin.php exploits |
+| `wordpress_attacks` | WordPress Attacks | Medium | Blocks wp-login brute force, xmlrpc |
+| `path_traversal` | Path Traversal | High | Blocks ../, /etc/passwd |
+| `api_discovery` | API/Endpoint Discovery | Low | Blocks /actuator, /swagger, /metrics |
+| `admin_probing` | Admin Panel Discovery | Medium | Blocks /admin, /phpmyadmin, /login |
+| `iot_device_probing` | Network/IoT Device Probing | Low | Blocks /sdk, /hnap1, router exploits |
+| `shell_backdoor` | Shell/Backdoor Detection | Medium | Blocks /shell.php, /cmd, webshells |
+| `protocol_anomalies` | Protocol Anomalies | High | Blocks missing Host/Accept headers |
+
+**Pattern Types:**
+
+| Pattern | Example | Description |
+|---------|---------|-------------|
+| Path exact | `"/.env"` | Exact path match |
+| Path prefix | `"/admin/*"` | Path prefix (trailing /*) |
+| Path contains | `"*phpunit*"` | Contains substring (wrapped in *) |
+| UA glob | `"*zgrab*"` | Case-insensitive glob pattern |
+| Header missing | `"!Accept-Language"` | Header must NOT be present |
+| Header present | `"Cookie"` | Header must be present |
+| Header equals | `"X-Bot: true"` | Header equals value |
+| Header contains | `"User-Agent: *bot*"` | Header contains substring |
+
+**Operations:**
+```bash
+# Initialize signatures (use init-bot-signatures.sh)
+./fh-admin/scripts/init-bot-signatures.sh redis://127.0.0.1:6379
+
+# List all signature categories
+redis-cli KEYS "fh:bot_signatures:*"
+
+# Get signature definition
+redis-cli HGETALL fh:bot_signatures:security_scanners
+
+# Add/update a signature field
+redis-cli HSET fh:bot_signatures:security_scanners ua_patterns \
+  '["*Nmap*", "*zgrab*", "*Censys*"]'
+```
+
+---
+
+### Per-Tenant Bot Protection Configuration
+
+#### `fh:tenant:{tenant_id}:bot_protection:categories` (Set)
+
+Set of enabled category IDs for this tenant.
+
+```
+Type: SET
+Members: category IDs (e.g., "security_scanners", "credential_probing")
+```
+
+**Operations:**
+```bash
+# Enable categories for tenant
+redis-cli SADD fh:tenant:acme:bot_protection:categories \
+  "security_scanners" "credential_probing" "path_traversal"
+
+# List enabled categories
+redis-cli SMEMBERS fh:tenant:acme:bot_protection:categories
+
+# Disable a category
+redis-cli SREM fh:tenant:acme:bot_protection:categories "bot_frameworks"
+```
+
+#### `fh:tenant:{tenant_id}:bot_protection:whitelist` (Set)
+
+Whitelist entries to exempt specific IPs, paths, or User-Agents from bot protection.
+
+```
+Type: SET
+Members: Whitelist entries in format "type:value"
+Format: "ip:{address}" | "path:{prefix}" | "ua:{pattern}"
+```
+
+**Operations:**
+```bash
+# Add whitelist entries
+redis-cli SADD fh:tenant:acme:bot_protection:whitelist \
+  "ip:10.0.0.1" \
+  "path:/api/health" \
+  "ua:MyLegitBot/*"
+
+# List whitelist
+redis-cli SMEMBERS fh:tenant:acme:bot_protection:whitelist
+
+# Remove entry
+redis-cli SREM fh:tenant:acme:bot_protection:whitelist "ip:10.0.0.1"
+```
+
+#### `fh:tenant:{tenant_id}:bot_protection:recent_blocks` (List)
+
+Recent bot protection block events for debugging and display.
+
+```
+Type: LIST
+Max Size: 100 (trimmed on insert)
+Order: LIFO (newest first)
+```
+
+**Block Event JSON Schema:**
+```json
+{
+  "ts": 1702656000,
+  "ip": "203.0.113.45",
+  "category": "security_scanners",
+  "path": "/.git/config",
+  "ua": "zgrab/0.x",
+  "reason": "[security_scanners] User-Agent matches: zgrab/0.x"
+}
+```
+
+**Operations:**
+```bash
+# Get recent blocks (last 10)
+redis-cli LRANGE fh:tenant:acme:bot_protection:recent_blocks 0 9
+
+# Get all recent blocks (up to 100)
+redis-cli LRANGE fh:tenant:acme:bot_protection:recent_blocks 0 99
+```
+
+---
+
+### Bot Protection Metrics
+
+Metrics for bot blocks use the same summary-based architecture as other metrics.
+
+#### Counters (INCRBY - Multi-Instance Safe)
+
+| Key Pattern | Description |
+|-------------|-------------|
+| `fh:tenant:{id}:metrics:bot:total_blocked` | Total requests blocked by bot protection |
+| `fh:tenant:{id}:metrics:bot:category:{cat}` | Blocks per category (e.g., security_scanners) |
+
+**Operations:**
+```bash
+# Get total blocks
+redis-cli GET fh:tenant:acme:metrics:bot:total_blocked
+
+# Get blocks per category
+redis-cli GET fh:tenant:acme:metrics:bot:category:security_scanners
+```
+
+#### Sorted Sets (Top N Tracking)
+
+| Key Pattern | Description |
+|-------------|-------------|
+| `fh:tenant:{id}:metrics:bot:top_ips` | ZSET: IP → block count (top blocked IPs) |
+| `fh:tenant:{id}:metrics:bot:top_paths` | ZSET: path → block count (top blocked paths) |
+
+**Operations:**
+```bash
+# Get top 10 blocked IPs
+redis-cli ZREVRANGE fh:tenant:acme:metrics:bot:top_ips 0 9 WITHSCORES
+
+# Get top 10 blocked paths
+redis-cli ZREVRANGE fh:tenant:acme:metrics:bot:top_paths 0 9 WITHSCORES
+
+# Get block count for specific IP
+redis-cli ZSCORE fh:tenant:acme:metrics:bot:top_ips "203.0.113.45"
+```
+
+---
+
+### Bot Protection Pub/Sub
+
+Bot protection configuration changes are published to `fh:routes:updates`:
+
+```json
+{"action": "bot_protection_updated", "tenant_id": "acme"}
+{"action": "bot_category_toggled", "tenant_id": "acme", "category": "security_scanners", "enabled": true}
+```
+
+**Actions:**
+
+| Action | Fields | Description |
+|--------|--------|-------------|
+| `bot_protection_updated` | `tenant_id` | Reload bot protection config for tenant |
+| `bot_category_toggled` | `tenant_id`, `category`, `enabled` | Category enable/disable notification |
+
+---
+
 ## Metrics Data Model
 
 Metrics use a **summary-based architecture** with multi-instance support. Each fh-client instance:
@@ -1318,6 +1534,16 @@ fh:
 │ # Global Defaults (Super-Admin Only)
 ├── config:defaults                            # HASH: Global LB config defaults
 │
+│ # Bot Protection Signatures (Global, Super-Admin Only)
+├── bot_signatures:{category_id}               # HASH: Signature definition
+│   ├── name                                   # Display name
+│   ├── description                            # What this category blocks
+│   ├── performance                            # "low" | "medium" | "high"
+│   ├── ua_patterns                            # JSON array of UA glob patterns
+│   ├── path_patterns                          # JSON array of path patterns
+│   ├── header_rules                           # JSON array of header conditions
+│   └── methods                                # JSON array of blocked methods
+│
 ├── domain:{domain}                            # STRING: tenant_id (ownership)
 ├── domain:{domain}:verified_at                # STRING: Unix timestamp
 │
@@ -1364,6 +1590,12 @@ fh:
     │ # Audit
     ├── audit                                  # LIST: Last 100 events (JSON)
     │
+    │ # Bot Protection (per-tenant configuration)
+    ├── bot_protection:
+    │   ├── categories                         # SET: Enabled category IDs
+    │   ├── whitelist                          # SET: Exemption entries (ip:X, path:Y, ua:Z)
+    │   └── recent_blocks                      # LIST: Last 100 blocks (JSON)
+    │
     │ # Metrics (summary-based, multi-instance safe)
     └── metrics:
         ├── requests                           # Counter (INCRBY): Total requests
@@ -1376,10 +1608,15 @@ fh:
         ├── instance:{uuid}:                   # Per-instance gauges (SET with 30s TTL)
         │   ├── connections                    # Instance connection count
         │   └── websockets                     # Instance WebSocket count
-        └── ips:                               # Connection profiles (per-IP tracking)
-            ├── requests                       # ZSET: IP → request count
-            ├── errors                         # ZSET: IP → error count
-            └── profile:{ip}                   # STRING (JSON): Full behavioral profile (2h TTL)
+        ├── ips:                               # Connection profiles (per-IP tracking)
+        │   ├── requests                       # ZSET: IP → request count
+        │   ├── errors                         # ZSET: IP → error count
+        │   └── profile:{ip}                   # STRING (JSON): Full behavioral profile (2h TTL)
+        └── bot:                               # Bot protection metrics
+            ├── total_blocked                  # Counter (INCRBY): Total bot blocks
+            ├── category:{cat_id}              # Counter (INCRBY): Blocks per category
+            ├── top_ips                        # ZSET: IP → block count
+            └── top_paths                      # ZSET: path → block count
 ```
 
 ---
