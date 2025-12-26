@@ -6,6 +6,7 @@ import '../../../providers/auth_provider.dart';
 import '../../../providers/bot_protection_provider.dart';
 import '../../../providers/tenant_provider.dart';
 import '../../theme/app_theme.dart';
+import 'category_details.dart';
 
 class BotProtectionScreen extends ConsumerStatefulWidget {
   const BotProtectionScreen({super.key});
@@ -16,6 +17,17 @@ class BotProtectionScreen extends ConsumerStatefulWidget {
 
 class _BotProtectionScreenState extends ConsumerState<BotProtectionScreen> {
   String? _selectedTenantId;
+  final Set<String> _expandedCategories = {};
+
+  void _toggleExpanded(String categoryId) {
+    setState(() {
+      if (_expandedCategories.contains(categoryId)) {
+        _expandedCategories.remove(categoryId);
+      } else {
+        _expandedCategories.add(categoryId);
+      }
+    });
+  }
 
   @override
   void initState() {
@@ -315,6 +327,37 @@ class _BotProtectionScreenState extends ConsumerState<BotProtectionScreen> {
                       ),
                 ),
                 const Spacer(),
+                // Help badge with legend
+                InkWell(
+                  onTap: () => _showBadgeLegend(context, isDark),
+                  borderRadius: BorderRadius.circular(12),
+                  child: Container(
+                    padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
+                    decoration: BoxDecoration(
+                      color: (isDark ? Colors.white : Colors.black).withAlpha(15),
+                      borderRadius: BorderRadius.circular(12),
+                    ),
+                    child: Row(
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        Icon(
+                          Icons.help_outline,
+                          size: 14,
+                          color: isDark ? AppTheme.darkTextSecondary : AppTheme.lightTextSecondary,
+                        ),
+                        const SizedBox(width: 4),
+                        Text(
+                          'Badge legend',
+                          style: TextStyle(
+                            fontSize: 11,
+                            color: isDark ? AppTheme.darkTextSecondary : AppTheme.lightTextSecondary,
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
+                ),
+                const SizedBox(width: 12),
                 // Stats badge
                 Container(
                   padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
@@ -361,9 +404,10 @@ class _BotProtectionScreenState extends ConsumerState<BotProtectionScreen> {
   Widget _buildCategoryCard(String tenantId, BotCategory category, bool isDark) {
     final performanceColor = _getPerformanceColor(category.performance);
     final performanceIcon = _getPerformanceIcon(category.performance);
+    final isExpanded = _expandedCategories.contains(category.id);
+    final details = categoryDetails[category.id];
 
     return Container(
-      padding: const EdgeInsets.all(16),
       decoration: BoxDecoration(
         color: category.enabled
             ? AppTheme.primary.withAlpha(isDark ? 20 : 10)
@@ -375,29 +419,31 @@ class _BotProtectionScreenState extends ConsumerState<BotProtectionScreen> {
               : (isDark ? Colors.white12 : Colors.grey[300]!),
         ),
       ),
-      child: Row(
+      child: Column(
         children: [
-          // Toggle
-          Switch(
-            value: category.enabled,
-            onChanged: (enabled) async {
-              await ref
-                  .read(botProtectionProvider(tenantId).notifier)
-                  .toggleCategory(category.id, enabled);
-            },
-            activeTrackColor: AppTheme.primary.withAlpha(100),
-            activeThumbColor: AppTheme.primary,
-          ),
-          const SizedBox(width: 12),
-          // Info
-          Expanded(
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
+          // Main row content
+          Padding(
+            padding: const EdgeInsets.all(16),
+            child: Row(
               children: [
-                Row(
-                  children: [
-                    Expanded(
-                      child: Text(
+                // Toggle
+                Switch(
+                  value: category.enabled,
+                  onChanged: (enabled) async {
+                    await ref
+                        .read(botProtectionProvider(tenantId).notifier)
+                        .toggleCategory(category.id, enabled);
+                  },
+                  activeTrackColor: AppTheme.primary.withAlpha(100),
+                  activeThumbColor: AppTheme.primary,
+                ),
+                const SizedBox(width: 12),
+                // Info
+                Expanded(
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Text(
                         category.name,
                         style: TextStyle(
                           fontWeight: FontWeight.w600,
@@ -406,7 +452,39 @@ class _BotProtectionScreenState extends ConsumerState<BotProtectionScreen> {
                               : (isDark ? Colors.white70 : Colors.black87),
                         ),
                       ),
-                    ),
+                      const SizedBox(height: 4),
+                      Text(
+                        category.description,
+                        style: TextStyle(
+                          fontSize: 12,
+                          color: isDark ? AppTheme.darkTextSecondary : AppTheme.lightTextSecondary,
+                        ),
+                      ),
+                      if (category.enabled && category.blockCount > 0) ...[
+                        const SizedBox(height: 8),
+                        Row(
+                          children: [
+                            Icon(Icons.block, size: 14, color: AppTheme.error),
+                            const SizedBox(width: 4),
+                            Text(
+                              '${_formatNumber(category.blockCount)} blocked',
+                              style: TextStyle(
+                                fontSize: 12,
+                                fontWeight: FontWeight.w500,
+                                color: AppTheme.error,
+                              ),
+                            ),
+                          ],
+                        ),
+                      ],
+                    ],
+                  ),
+                ),
+                const SizedBox(width: 12),
+                // Badges row - all on one line
+                Row(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
                     // Performance badge
                     Tooltip(
                       message: _getPerformanceTooltip(category.performance),
@@ -433,56 +511,49 @@ class _BotProtectionScreenState extends ConsumerState<BotProtectionScreen> {
                         ),
                       ),
                     ),
+                    const SizedBox(width: 6),
+                    // Pattern count badges
+                    if (category.uaPatterns.isNotEmpty)
+                      _buildPatternBadgeInline('UA', category.uaPatterns.length, Colors.amber, isDark),
+                    if (category.pathPatterns.isNotEmpty)
+                      _buildPatternBadgeInline('Path', category.pathPatterns.length, Colors.blue, isDark),
+                    if (category.headerRules.isNotEmpty)
+                      _buildPatternBadgeInline('Header', category.headerRules.length, Colors.cyan, isDark),
                   ],
                 ),
-                const SizedBox(height: 4),
-                Text(
-                  category.description,
-                  style: TextStyle(
-                    fontSize: 12,
-                    color: isDark ? AppTheme.darkTextSecondary : AppTheme.lightTextSecondary,
-                  ),
-                ),
-                if (category.enabled && category.blockCount > 0) ...[
-                  const SizedBox(height: 8),
-                  Row(
-                    children: [
-                      Icon(Icons.block, size: 14, color: AppTheme.error),
-                      const SizedBox(width: 4),
-                      Text(
-                        '${_formatNumber(category.blockCount)} blocked',
-                        style: TextStyle(
-                          fontSize: 12,
-                          fontWeight: FontWeight.w500,
-                          color: AppTheme.error,
-                        ),
-                      ),
-                    ],
+                // Expand/collapse button
+                if (details != null) ...[
+                  const SizedBox(width: 8),
+                  IconButton(
+                    icon: Icon(
+                      isExpanded ? Icons.expand_less : Icons.expand_more,
+                      color: isDark ? Colors.white54 : Colors.black45,
+                    ),
+                    onPressed: () => _toggleExpanded(category.id),
+                    tooltip: isExpanded ? 'Show less' : 'Show details',
+                    visualDensity: VisualDensity.compact,
                   ),
                 ],
               ],
             ),
           ),
-          // Pattern count
-          Column(
-            crossAxisAlignment: CrossAxisAlignment.end,
-            children: [
-              if (category.uaPatterns.isNotEmpty)
-                _buildPatternBadge('UA', category.uaPatterns.length, Colors.amber, isDark),
-              if (category.pathPatterns.isNotEmpty)
-                _buildPatternBadge('Path', category.pathPatterns.length, Colors.blue, isDark),
-              if (category.headerRules.isNotEmpty)
-                _buildPatternBadge('Header', category.headerRules.length, Colors.cyan, isDark),
-            ],
+          // Expandable detail section
+          AnimatedCrossFade(
+            firstChild: const SizedBox.shrink(),
+            secondChild: _buildExpandedDetails(category, details, isDark),
+            crossFadeState: isExpanded
+                ? CrossFadeState.showSecond
+                : CrossFadeState.showFirst,
+            duration: const Duration(milliseconds: 200),
           ),
         ],
       ),
     );
   }
 
-  Widget _buildPatternBadge(String label, int count, Color color, bool isDark) {
+  Widget _buildPatternBadgeInline(String label, int count, Color color, bool isDark) {
     return Padding(
-      padding: const EdgeInsets.only(bottom: 4),
+      padding: const EdgeInsets.only(left: 6),
       child: Container(
         padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
         decoration: BoxDecoration(
@@ -498,6 +569,267 @@ class _BotProtectionScreenState extends ConsumerState<BotProtectionScreen> {
           ),
         ),
       ),
+    );
+  }
+
+  Widget _buildExpandedDetails(
+    BotCategory category,
+    CategoryDetailInfo? details,
+    bool isDark,
+  ) {
+    if (details == null) return const SizedBox.shrink();
+
+    return Container(
+      padding: const EdgeInsets.fromLTRB(16, 0, 16, 16),
+      decoration: BoxDecoration(
+        color: (isDark ? Colors.white : Colors.black).withAlpha(5),
+        border: Border(
+          top: BorderSide(
+            color: (isDark ? Colors.white : Colors.black).withAlpha(10),
+          ),
+        ),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          const SizedBox(height: 12),
+
+          // What it protects against
+          _buildDetailSection(
+            'What this protects against',
+            details.detailedDescription,
+            Icons.shield,
+            AppTheme.primary,
+            isDark,
+          ),
+
+          const SizedBox(height: 12),
+
+          // Risks
+          _buildDetailSection(
+            'Risks if unprotected',
+            details.risks,
+            Icons.warning_amber,
+            Colors.orange,
+            isDark,
+          ),
+
+          const SizedBox(height: 12),
+
+          // Vulnerable apps
+          _buildVulnerableAppsSection(details.vulnerableApps, isDark),
+
+          // Example attacks (optional, if data exists)
+          if (details.exampleAttacks.isNotEmpty) ...[
+            const SizedBox(height: 12),
+            _buildExampleAttacksSection(details.exampleAttacks, isDark),
+          ],
+
+          // Pattern preview - show actual patterns from the category
+          const SizedBox(height: 12),
+          _buildPatternPreview(category, isDark),
+        ],
+      ),
+    );
+  }
+
+  Widget _buildDetailSection(
+    String title,
+    String content,
+    IconData icon,
+    Color color,
+    bool isDark,
+  ) {
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        Row(
+          children: [
+            Icon(icon, size: 16, color: color),
+            const SizedBox(width: 8),
+            Text(
+              title,
+              style: TextStyle(
+                fontWeight: FontWeight.w600,
+                fontSize: 13,
+                color: color,
+              ),
+            ),
+          ],
+        ),
+        const SizedBox(height: 6),
+        Text(
+          content.trim(),
+          style: TextStyle(
+            fontSize: 12,
+            color: isDark ? AppTheme.darkTextSecondary : AppTheme.lightTextSecondary,
+            height: 1.5,
+          ),
+        ),
+      ],
+    );
+  }
+
+  Widget _buildVulnerableAppsSection(List<String> apps, bool isDark) {
+    final blueColor = isDark ? Colors.blue.shade300 : Colors.blue.shade700;
+
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        Row(
+          children: [
+            Icon(Icons.apps, size: 16, color: blueColor),
+            const SizedBox(width: 8),
+            Text(
+              'Commonly affected apps',
+              style: TextStyle(
+                fontWeight: FontWeight.w600,
+                fontSize: 13,
+                color: blueColor,
+              ),
+            ),
+          ],
+        ),
+        const SizedBox(height: 8),
+        Wrap(
+          spacing: 6,
+          runSpacing: 6,
+          children: apps.map((app) => Container(
+            padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
+            decoration: BoxDecoration(
+              color: Colors.blue.withAlpha(isDark ? 40 : 20),
+              borderRadius: BorderRadius.circular(4),
+            ),
+            child: Text(
+              app,
+              style: TextStyle(
+                fontSize: 11,
+                color: blueColor,
+              ),
+            ),
+          )).toList(),
+        ),
+      ],
+    );
+  }
+
+  Widget _buildExampleAttacksSection(List<String> attacks, bool isDark) {
+    final redColor = isDark ? Colors.red.shade300 : Colors.red.shade700;
+
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        Row(
+          children: [
+            Icon(Icons.pest_control, size: 16, color: redColor),
+            const SizedBox(width: 8),
+            Text(
+              'Example attack patterns',
+              style: TextStyle(
+                fontWeight: FontWeight.w600,
+                fontSize: 13,
+                color: redColor,
+              ),
+            ),
+          ],
+        ),
+        const SizedBox(height: 8),
+        Wrap(
+          spacing: 6,
+          runSpacing: 6,
+          children: attacks.map((attack) => Container(
+            padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
+            decoration: BoxDecoration(
+              color: Colors.red.withAlpha(isDark ? 40 : 20),
+              borderRadius: BorderRadius.circular(4),
+            ),
+            child: Text(
+              attack,
+              style: TextStyle(
+                fontSize: 11,
+                fontFamily: 'monospace',
+                color: redColor,
+              ),
+            ),
+          )).toList(),
+        ),
+      ],
+    );
+  }
+
+  Widget _buildPatternPreview(BotCategory category, bool isDark) {
+    // Collect patterns to show
+    final patterns = <String, List<String>>{};
+
+    if (category.uaPatterns.isNotEmpty) {
+      patterns['User-Agent patterns'] = category.uaPatterns;
+    }
+    if (category.pathPatterns.isNotEmpty) {
+      patterns['Path patterns'] = category.pathPatterns;
+    }
+    if (category.headerRules.isNotEmpty) {
+      patterns['Header rules'] = category.headerRules;
+    }
+
+    if (patterns.isEmpty) return const SizedBox.shrink();
+
+    final purpleColor = isDark ? Colors.purple.shade300 : Colors.purple.shade700;
+
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        Row(
+          children: [
+            Icon(Icons.code, size: 16, color: purpleColor),
+            const SizedBox(width: 8),
+            Text(
+              'Detection patterns',
+              style: TextStyle(
+                fontWeight: FontWeight.w600,
+                fontSize: 13,
+                color: purpleColor,
+              ),
+            ),
+          ],
+        ),
+        const SizedBox(height: 8),
+        ...patterns.entries.map((e) => Padding(
+          padding: const EdgeInsets.only(bottom: 8),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Text(
+                e.key,
+                style: TextStyle(
+                  fontSize: 11,
+                  fontWeight: FontWeight.w500,
+                  color: isDark ? Colors.white70 : Colors.black54,
+                ),
+              ),
+              const SizedBox(height: 4),
+              Wrap(
+                spacing: 4,
+                runSpacing: 4,
+                children: e.value.map((pattern) => Container(
+                  padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 2),
+                  decoration: BoxDecoration(
+                    color: Colors.purple.withAlpha(isDark ? 35 : 15),
+                    borderRadius: BorderRadius.circular(4),
+                  ),
+                  child: Text(
+                    pattern,
+                    style: TextStyle(
+                      fontFamily: 'monospace',
+                      fontSize: 11,
+                      color: isDark ? Colors.purple.shade200 : Colors.purple.shade900,
+                    ),
+                  ),
+                )).toList(),
+              ),
+            ],
+          ),
+        )),
+      ],
     );
   }
 
@@ -538,6 +870,121 @@ class _BotProtectionScreenState extends ConsumerState<BotProtectionScreen> {
       default:
         return 'Unknown performance impact';
     }
+  }
+
+  void _showBadgeLegend(BuildContext context, bool isDark) {
+    showDialog(
+      context: context,
+      builder: (context) => AlertDialog(
+        title: Row(
+          children: [
+            Icon(Icons.help_outline, color: AppTheme.primary),
+            const SizedBox(width: 8),
+            const Text('Badge Legend'),
+          ],
+        ),
+        content: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            // Performance section
+            Text(
+              'Performance Impact',
+              style: TextStyle(
+                fontWeight: FontWeight.bold,
+                color: isDark ? Colors.white : Colors.black87,
+              ),
+            ),
+            const SizedBox(height: 8),
+            _buildLegendItem(Icons.bolt, 'low', Colors.green, 'Simple matches, <1μs/request'),
+            _buildLegendItem(Icons.warning, 'medium', Colors.orange, 'Pattern matching, 1-10μs/request'),
+            _buildLegendItem(Icons.error, 'high', Colors.red, 'Complex checks, 10-50μs/request'),
+            const SizedBox(height: 16),
+            // Pattern types section
+            Text(
+              'Pattern Types',
+              style: TextStyle(
+                fontWeight: FontWeight.bold,
+                color: isDark ? Colors.white : Colors.black87,
+              ),
+            ),
+            const SizedBox(height: 8),
+            _buildLegendBadge('UA', Colors.amber, 'User-Agent patterns to match'),
+            _buildLegendBadge('Path', Colors.blue, 'URL path patterns to match'),
+            _buildLegendBadge('Header', Colors.cyan, 'HTTP header rules to check'),
+          ],
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.of(context).pop(),
+            child: const Text('Close'),
+          ),
+        ],
+      ),
+    );
+  }
+
+  Widget _buildLegendItem(IconData icon, String label, Color color, String description) {
+    return Padding(
+      padding: const EdgeInsets.only(bottom: 6),
+      child: Row(
+        children: [
+          Container(
+            padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 2),
+            decoration: BoxDecoration(
+              color: color.withAlpha(25),
+              borderRadius: BorderRadius.circular(12),
+            ),
+            child: Row(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                Icon(icon, size: 12, color: color),
+                const SizedBox(width: 4),
+                Text(
+                  label,
+                  style: TextStyle(fontSize: 11, fontWeight: FontWeight.w500, color: color),
+                ),
+              ],
+            ),
+          ),
+          const SizedBox(width: 12),
+          Expanded(
+            child: Text(
+              description,
+              style: const TextStyle(fontSize: 12),
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+
+  Widget _buildLegendBadge(String label, Color color, String description) {
+    return Padding(
+      padding: const EdgeInsets.only(bottom: 6),
+      child: Row(
+        children: [
+          Container(
+            padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
+            decoration: BoxDecoration(
+              color: color.withAlpha(40),
+              borderRadius: BorderRadius.circular(4),
+            ),
+            child: Text(
+              '5 $label',
+              style: TextStyle(fontSize: 10, fontWeight: FontWeight.w500, color: color),
+            ),
+          ),
+          const SizedBox(width: 12),
+          Expanded(
+            child: Text(
+              description,
+              style: const TextStyle(fontSize: 12),
+            ),
+          ),
+        ],
+      ),
+    );
   }
 
   Widget _buildRecentBlocksPanel(BotProtectionState state, bool isDark) {
