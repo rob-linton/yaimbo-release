@@ -955,6 +955,8 @@ class _ConnectionsScreenState extends ConsumerState<ConnectionsScreen> {
     final state = ref.watch(connectionsProvider(_selectedTenantId!));
     final threshold = state.autoBlockThreshold;
     final count = conn.botBlockCount;
+    final isWarnMode = state.isWarnMode;
+    final wouldBeBlocked = isWarnMode && threshold > 0 && count >= threshold && !conn.autoBlocked;
 
     if (count == 0) {
       return Text(
@@ -964,15 +966,23 @@ class _ConnectionsScreenState extends ConsumerState<ConnectionsScreen> {
       );
     }
 
-    // Determine color based on threshold proximity
+    // Determine color based on threshold proximity and mode
     Color textColor;
     Color? bgColor;
+    IconData? icon;
+
     if (conn.autoBlocked) {
       // Auto-blocked - red
       textColor = Colors.red;
       bgColor = Colors.red.withAlpha(isDark ? 40 : 25);
+      icon = Icons.auto_fix_high;
+    } else if (wouldBeBlocked) {
+      // Would be blocked (warn mode) - amber/yellow
+      textColor = Colors.amber;
+      bgColor = Colors.amber.withAlpha(isDark ? 40 : 25);
+      icon = Icons.warning_amber;
     } else if (threshold > 0 && count >= threshold) {
-      // At or above threshold
+      // At or above threshold (but not blocked - maybe whitelist or mode changed)
       textColor = Colors.red;
       bgColor = Colors.red.withAlpha(isDark ? 30 : 20);
     } else if (threshold > 0 && count >= threshold * 0.75) {
@@ -997,17 +1007,17 @@ class _ConnectionsScreenState extends ConsumerState<ConnectionsScreen> {
         mainAxisAlignment: MainAxisAlignment.end,
         mainAxisSize: MainAxisSize.min,
         children: [
-          if (conn.autoBlocked)
+          if (icon != null)
             Padding(
               padding: const EdgeInsets.only(right: 4),
-              child: Icon(Icons.auto_fix_high, size: 12, color: textColor),
+              child: Icon(icon, size: 12, color: textColor),
             ),
           Text(
             formatNumber(count),
             textAlign: TextAlign.right,
             style: TextStyle(
               color: textColor,
-              fontWeight: conn.autoBlocked ? FontWeight.bold : null,
+              fontWeight: (conn.autoBlocked || wouldBeBlocked) ? FontWeight.bold : null,
             ),
           ),
         ],
@@ -1053,6 +1063,11 @@ class _ConnectionsScreenState extends ConsumerState<ConnectionsScreen> {
           // Auto-Block Card (if auto-blocked by threshold)
           if (profile.autoBlocked) ...[
             _buildAutoBlockedCard(profile, isDark),
+            const SizedBox(height: 12),
+          ]
+          // Would-Be-Blocked Card (warn mode - exceeds threshold but not blocked)
+          else if (_wouldBeBlocked(profile)) ...[
+            _buildWouldBeBlockedCard(profile, isDark),
             const SizedBox(height: 12),
           ]
           // Bot Protection Block Card (if has bot protection blocks but not auto-blocked)
@@ -1367,6 +1382,80 @@ class _ConnectionsScreenState extends ConsumerState<ConnectionsScreen> {
                   icon: const Icon(Icons.settings, size: 18),
                   label: const Text('Settings'),
                   style: OutlinedButton.styleFrom(foregroundColor: Colors.deepOrange),
+                  onPressed: () => context.go('/bot-protection'),
+                ),
+              ],
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+
+  /// Check if this IP would be blocked in warn mode
+  bool _wouldBeBlocked(ConnectionProfile profile) {
+    final state = ref.read(connectionsProvider(_selectedTenantId!));
+    final threshold = state.autoBlockThreshold;
+    final isWarnMode = state.isWarnMode;
+    return isWarnMode && threshold > 0 && profile.botBlockCount >= threshold && !profile.autoBlocked;
+  }
+
+  Widget _buildWouldBeBlockedCard(ConnectionProfile profile, bool isDark) {
+    final state = ref.watch(connectionsProvider(_selectedTenantId!));
+    final threshold = state.autoBlockThreshold;
+
+    return Card(
+      color: Colors.amber.withAlpha(isDark ? 45 : 30),
+      child: Padding(
+        padding: const EdgeInsets.all(16),
+        child: Row(
+          children: [
+            const Icon(Icons.warning_amber, color: Colors.amber, size: 32),
+            const SizedBox(width: 16),
+            Expanded(
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  const Text(
+                    'WOULD BE BLOCKED',
+                    style: TextStyle(
+                      fontWeight: FontWeight.bold,
+                      color: Colors.amber,
+                      fontSize: 16,
+                    ),
+                  ),
+                  const SizedBox(height: 4),
+                  Text(
+                    'This IP exceeds the bot block threshold ($threshold blocks) and would be blocked if auto-block mode is enabled.',
+                    style: TextStyle(
+                      fontSize: 13,
+                      color: isDark ? Colors.white70 : Colors.black87,
+                    ),
+                  ),
+                  const SizedBox(height: 4),
+                  Text(
+                    'Bot blocks: ${formatNumber(profile.botBlockCount)}',
+                    style: TextStyle(
+                      fontSize: 12,
+                      color: isDark ? Colors.white60 : Colors.black54,
+                    ),
+                  ),
+                ],
+              ),
+            ),
+            Column(
+              children: [
+                OutlinedButton.icon(
+                  icon: const Icon(Icons.shield_outlined, size: 18),
+                  label: const Text('Whitelist'),
+                  style: OutlinedButton.styleFrom(foregroundColor: Colors.green),
+                  onPressed: () => _confirmWhitelistIp(profile),
+                ),
+                const SizedBox(height: 8),
+                OutlinedButton.icon(
+                  icon: const Icon(Icons.block, size: 18),
+                  label: const Text('Enable Block'),
+                  style: OutlinedButton.styleFrom(foregroundColor: Colors.amber),
                   onPressed: () => context.go('/bot-protection'),
                 ),
               ],

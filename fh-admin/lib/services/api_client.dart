@@ -329,13 +329,13 @@ class ApiClient {
 
   Future<Map<String, dynamic>> updateAutoBlockConfig(
     String tenantId, {
-    required bool enabled,
+    required String mode,  // 'off', 'warn', or 'block'
     required int threshold,
     required int durationHours,
     required String resetMode,
   }) async {
     return put('/api/tenants/$tenantId/bot-protection/auto-block', {
-      'enabled': enabled,
+      'mode': mode,
       'threshold': threshold,
       'duration_hours': durationHours,
       'reset_mode': resetMode,

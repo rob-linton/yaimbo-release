@@ -1780,6 +1780,11 @@ impl MetricsAccumulator {
     ///
     /// This is called after bot blocks are flushed. It checks each IP's current
     /// score in the bot:top_ips ZSET against the tenant's threshold configuration.
+    ///
+    /// Modes:
+    /// - "off": No tracking or blocking
+    /// - "warn": Track and log what would be blocked, but don't actually block
+    /// - "block": Actually block IPs that exceed threshold
     pub async fn check_auto_block_thresholds(
         client: &RedisClient,
         tenant_id: &str,
@@ -1793,10 +1798,22 @@ impl MetricsAccumulator {
         let config_key = format!("fh:tenant:{}:bot_protection:auto_block_config", tenant_id);
         let config: std::collections::HashMap<String, String> = client.hgetall(&config_key).await.unwrap_or_default();
 
-        let enabled = config.get("enabled").map(|v| v == "true").unwrap_or(false);
-        if !enabled {
+        // Parse mode - support both new 'mode' field and legacy 'enabled' boolean
+        let mode = config.get("mode").map(|s| s.as_str()).unwrap_or_else(|| {
+            // Legacy: convert enabled boolean to mode
+            if config.get("enabled").map(|v| v == "true").unwrap_or(false) {
+                "block"
+            } else {
+                "off"
+            }
+        });
+
+        // Check if mode is active (warn or block)
+        if mode == "off" {
             return Ok(());
         }
+
+        let is_warn_mode = mode == "warn";
 
         let threshold: u64 = config.get("threshold")
             .and_then(|v| v.parse().ok())
@@ -1842,51 +1859,70 @@ impl MetricsAccumulator {
                 let is_blocked: bool = client.sismember(&blocklist_key, ip).await.unwrap_or(false);
 
                 if !is_blocked {
-                    // Trigger auto-block
-                    let now = SystemTime::now()
-                        .duration_since(UNIX_EPOCH)
-                        .unwrap_or_default()
-                        .as_secs();
+                    if is_warn_mode {
+                        // Warn mode: log but don't actually block
+                        info!(
+                            "WARN MODE: IP {} would be auto-blocked for tenant {} (bot blocks: {} >= threshold: {})",
+                            ip, tenant_id, current_count, threshold
+                        );
 
-                    let expires_at = now + (duration_hours * 3600);
+                        // Publish warning notification (for UI to show "would be blocked")
+                        let msg = serde_json::json!({
+                            "action": "ip_would_be_blocked",
+                            "tenant_id": tenant_id,
+                            "ip": ip,
+                            "bot_blocks": current_count,
+                            "threshold": threshold,
+                            "mode": "warn",
+                        });
+                        let _: Result<i64, _> = client.publish("fh:routes:updates", msg.to_string()).await;
+                    } else {
+                        // Block mode: actually block the IP
+                        let now = SystemTime::now()
+                            .duration_since(UNIX_EPOCH)
+                            .unwrap_or_default()
+                            .as_secs();
 
-                    // Add to blocklist
-                    let _: Result<i64, _> = client.sadd(&blocklist_key, ip).await;
+                        let expires_at = now + (duration_hours * 3600);
 
-                    // Add metadata
-                    let meta_key = format!("fh:tenant:{}:blocklist:meta:{}", tenant_id, ip);
-                    let reason = format!("Auto-blocked: exceeded {} bot blocks", threshold);
+                        // Add to blocklist
+                        let _: Result<i64, _> = client.sadd(&blocklist_key, ip).await;
 
-                    // Build metadata as a vector of (field, value) tuples
-                    let meta_values: Vec<(&str, String)> = vec![
-                        ("reason", reason.clone()),
-                        ("blocked_at", now.to_string()),
-                        ("blocked_by", "auto-block".to_string()),
-                        ("auto_blocked", "true".to_string()),
-                        ("trigger_threshold", threshold.to_string()),
-                        ("block_count", current_count.to_string()),
-                        ("expires_at", expires_at.to_string()),
-                    ];
+                        // Add metadata
+                        let meta_key = format!("fh:tenant:{}:blocklist:meta:{}", tenant_id, ip);
+                        let reason = format!("Auto-blocked: exceeded {} bot blocks", threshold);
 
-                    let _: Result<i64, _> = client.hset(&meta_key, meta_values).await;
-                    // Set TTL on metadata to match expiry
-                    let _: Result<bool, _> = client.expire(&meta_key, (duration_hours * 3600) as i64).await;
+                        // Build metadata as a vector of (field, value) tuples
+                        let meta_values: Vec<(&str, String)> = vec![
+                            ("reason", reason.clone()),
+                            ("blocked_at", now.to_string()),
+                            ("blocked_by", "auto-block".to_string()),
+                            ("auto_blocked", "true".to_string()),
+                            ("trigger_threshold", threshold.to_string()),
+                            ("block_count", current_count.to_string()),
+                            ("expires_at", expires_at.to_string()),
+                        ];
 
-                    // Publish notification
-                    let msg = serde_json::json!({
-                        "action": "ip_blocked",
-                        "tenant_id": tenant_id,
-                        "ip": ip,
-                        "reason": reason,
-                        "auto_blocked": true,
-                        "expires_at": expires_at,
-                    });
-                    let _: Result<i64, _> = client.publish("fh:routes:updates", msg.to_string()).await;
+                        let _: Result<i64, _> = client.hset(&meta_key, meta_values).await;
+                        // Set TTL on metadata to match expiry
+                        let _: Result<bool, _> = client.expire(&meta_key, (duration_hours * 3600) as i64).await;
 
-                    info!(
-                        "Auto-blocked IP {} for tenant {} (bot blocks: {} >= threshold: {})",
-                        ip, tenant_id, current_count, threshold
-                    );
+                        // Publish notification
+                        let msg = serde_json::json!({
+                            "action": "ip_blocked",
+                            "tenant_id": tenant_id,
+                            "ip": ip,
+                            "reason": reason,
+                            "auto_blocked": true,
+                            "expires_at": expires_at,
+                        });
+                        let _: Result<i64, _> = client.publish("fh:routes:updates", msg.to_string()).await;
+
+                        info!(
+                            "Auto-blocked IP {} for tenant {} (bot blocks: {} >= threshold: {})",
+                            ip, tenant_id, current_count, threshold
+                        );
+                    }
                 }
             }
         }

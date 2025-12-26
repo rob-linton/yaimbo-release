@@ -294,7 +294,11 @@ class MetricsHandlers {
     // Get auto-block configuration for threshold info
     final autoBlockConfig = await redisService.hgetall(
         'fh:tenant:$id:bot_protection:auto_block_config');
-    final autoBlockEnabled = autoBlockConfig['enabled'] == 'true';
+    // Support legacy 'enabled' field by converting to mode
+    String autoBlockMode = autoBlockConfig['mode'] ?? 'off';
+    if (!autoBlockConfig.containsKey('mode') && autoBlockConfig['enabled'] == 'true') {
+      autoBlockMode = 'block';  // Legacy: enabled=true means block mode
+    }
     final autoBlockThreshold = int.tryParse(autoBlockConfig['threshold'] ?? '25') ?? 25;
 
     // Fetch blocklist to check block status for each IP
@@ -365,7 +369,7 @@ class MetricsHandlers {
         'total_tracked': totalTracked,
         'sort_by': sortBy,
         'limit': limit,
-        'auto_block_enabled': autoBlockEnabled,
+        'auto_block_mode': autoBlockMode,
         'auto_block_threshold': autoBlockThreshold,
       }),
       headers: {'content-type': 'application/json'},

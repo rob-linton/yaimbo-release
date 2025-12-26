@@ -1357,24 +1357,20 @@ class _BotProtectionScreenState extends ConsumerState<BotProtectionScreen> {
                       ),
                 ),
                 const Spacer(),
-                Switch(
-                  value: config.enabled,
-                  onChanged: (enabled) async {
-                    await ref
-                        .read(botProtectionProvider(tenantId).notifier)
-                        .updateAutoBlockConfig(config.copyWith(enabled: enabled));
-                  },
-                  activeTrackColor: Colors.orange.withAlpha(100),
-                  activeThumbColor: Colors.orange,
-                ),
+                // Mode selector: Off / Warn / Block
+                _buildModeSelector(tenantId, config, isDark),
               ],
             ),
             const SizedBox(height: 8),
             Text(
-              'Automatically block IPs that exceed the bot block threshold.',
+              config.isWarnMode
+                  ? 'Monitoring mode: see what would be blocked without blocking.'
+                  : 'Automatically block IPs that exceed the bot block threshold.',
               style: TextStyle(
                 fontSize: 11,
-                color: isDark ? AppTheme.darkTextSecondary : AppTheme.lightTextSecondary,
+                color: config.isWarnMode
+                    ? Colors.amber
+                    : (isDark ? AppTheme.darkTextSecondary : AppTheme.lightTextSecondary),
               ),
             ),
             const SizedBox(height: 12),
@@ -1427,6 +1423,79 @@ class _BotProtectionScreenState extends ConsumerState<BotProtectionScreen> {
               ),
             ),
           ],
+        ),
+      ),
+    );
+  }
+
+  Widget _buildModeSelector(String tenantId, AutoBlockConfig config, bool isDark) {
+    return Container(
+      decoration: BoxDecoration(
+        color: isDark ? Colors.white10 : Colors.grey[200],
+        borderRadius: BorderRadius.circular(6),
+      ),
+      child: Row(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          _buildModeButton(
+            tenantId,
+            config,
+            AutoBlockMode.off,
+            'Off',
+            Colors.grey,
+            isDark,
+          ),
+          _buildModeButton(
+            tenantId,
+            config,
+            AutoBlockMode.warn,
+            'Warn',
+            Colors.amber,
+            isDark,
+          ),
+          _buildModeButton(
+            tenantId,
+            config,
+            AutoBlockMode.block,
+            'Block',
+            Colors.deepOrange,
+            isDark,
+          ),
+        ],
+      ),
+    );
+  }
+
+  Widget _buildModeButton(
+    String tenantId,
+    AutoBlockConfig config,
+    AutoBlockMode mode,
+    String label,
+    Color color,
+    bool isDark,
+  ) {
+    final isSelected = config.mode == mode;
+    return GestureDetector(
+      onTap: () async {
+        if (!isSelected) {
+          await ref
+              .read(botProtectionProvider(tenantId).notifier)
+              .updateAutoBlockConfig(config.copyWith(mode: mode));
+        }
+      },
+      child: Container(
+        padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
+        decoration: BoxDecoration(
+          color: isSelected ? color.withAlpha(isDark ? 80 : 60) : Colors.transparent,
+          borderRadius: BorderRadius.circular(5),
+        ),
+        child: Text(
+          label,
+          style: TextStyle(
+            fontSize: 11,
+            fontWeight: isSelected ? FontWeight.bold : FontWeight.normal,
+            color: isSelected ? color : (isDark ? Colors.white54 : Colors.black54),
+          ),
         ),
       ),
     );

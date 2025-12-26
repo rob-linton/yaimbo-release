@@ -361,7 +361,11 @@ class BotProtectionHandlers {
         await redisService.hgetall('fh:tenant:$id:bot_protection:auto_block_config');
 
     // Return defaults if not configured
-    final enabled = config['enabled'] == 'true';
+    // Support legacy 'enabled' field by converting to mode
+    String mode = config['mode'] ?? 'off';
+    if (!config.containsKey('mode') && config['enabled'] == 'true') {
+      mode = 'block';  // Legacy: enabled=true means block mode
+    }
     final threshold = int.tryParse(config['threshold'] ?? '25') ?? 25;
     final durationHours = int.tryParse(config['duration_hours'] ?? '24') ?? 24;
     final resetMode = config['reset_mode'] ?? 'daily';
@@ -369,7 +373,7 @@ class BotProtectionHandlers {
 
     return Response.ok(
       jsonEncode({
-        'enabled': enabled,
+        'mode': mode,
         'threshold': threshold,
         'duration_hours': durationHours,
         'reset_mode': resetMode,
@@ -390,10 +394,16 @@ class BotProtectionHandlers {
       final body = await request.readAsString();
       final json = jsonDecode(body) as Map<String, dynamic>;
 
-      final enabled = json['enabled'] as bool? ?? false;
+      final mode = json['mode'] as String? ?? 'off';
       final threshold = json['threshold'] as int? ?? 25;
       final durationHours = json['duration_hours'] as int? ?? 24;
       final resetMode = json['reset_mode'] as String? ?? 'daily';
+
+      // Validate mode
+      if (!['off', 'warn', 'block'].contains(mode)) {
+        return Response(400,
+            body: jsonEncode({'error': 'Mode must be off, warn, or block'}));
+      }
 
       // Validate threshold
       if (threshold < 0 || threshold > 1000) {
@@ -415,7 +425,7 @@ class BotProtectionHandlers {
 
       // Save configuration
       final configKey = 'fh:tenant:$id:bot_protection:auto_block_config';
-      await redisService.hset(configKey, 'enabled', enabled.toString());
+      await redisService.hset(configKey, 'mode', mode);
       await redisService.hset(configKey, 'threshold', threshold.toString());
       await redisService.hset(configKey, 'duration_hours', durationHours.toString());
       await redisService.hset(configKey, 'reset_mode', resetMode);
@@ -429,7 +439,7 @@ class BotProtectionHandlers {
       return Response.ok(
         jsonEncode({
           'updated': true,
-          'enabled': enabled,
+          'mode': mode,
           'threshold': threshold,
           'duration_hours': durationHours,
           'reset_mode': resetMode,

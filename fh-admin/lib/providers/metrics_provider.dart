@@ -972,7 +972,7 @@ class ConnectionsState {
   final bool isLoading;
   final String? error;
   // Auto-block configuration
-  final bool autoBlockEnabled;
+  final String autoBlockMode;  // 'off', 'warn', or 'block'
   final int autoBlockThreshold;
 
   const ConnectionsState({
@@ -981,9 +981,18 @@ class ConnectionsState {
     this.sortBy = 'requests',
     this.isLoading = false,
     this.error,
-    this.autoBlockEnabled = false,
+    this.autoBlockMode = 'off',
     this.autoBlockThreshold = 25,
   });
+
+  /// Whether auto-blocking is active (warn or block mode)
+  bool get autoBlockEnabled => autoBlockMode != 'off';
+
+  /// Whether we're in warn-only mode (monitor but don't block)
+  bool get isWarnMode => autoBlockMode == 'warn';
+
+  /// Whether we're actively blocking
+  bool get isBlockMode => autoBlockMode == 'block';
 
   ConnectionsState copyWith({
     List<ConnectionProfile>? connections,
@@ -991,7 +1000,7 @@ class ConnectionsState {
     String? sortBy,
     bool? isLoading,
     String? error,
-    bool? autoBlockEnabled,
+    String? autoBlockMode,
     int? autoBlockThreshold,
   }) {
     return ConnectionsState(
@@ -1000,7 +1009,7 @@ class ConnectionsState {
       sortBy: sortBy ?? this.sortBy,
       isLoading: isLoading ?? this.isLoading,
       error: error,
-      autoBlockEnabled: autoBlockEnabled ?? this.autoBlockEnabled,
+      autoBlockMode: autoBlockMode ?? this.autoBlockMode,
       autoBlockThreshold: autoBlockThreshold ?? this.autoBlockThreshold,
     );
   }
@@ -1029,7 +1038,7 @@ class ConnectionsNotifier extends StateNotifier<ConnectionsState> {
       state = state.copyWith(
         connections: connections,
         totalTracked: result['total_tracked'] as int? ?? 0,
-        autoBlockEnabled: result['auto_block_enabled'] as bool? ?? false,
+        autoBlockMode: result['auto_block_mode'] as String? ?? 'off',
         autoBlockThreshold: result['auto_block_threshold'] as int? ?? 25,
         isLoading: false,
       );

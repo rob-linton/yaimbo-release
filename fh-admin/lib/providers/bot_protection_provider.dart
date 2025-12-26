@@ -80,16 +80,23 @@ class BotBlockEntry {
   }
 }
 
+/// Auto-block mode: off, warn (monitor only), or block (active blocking)
+enum AutoBlockMode {
+  off,   // Disabled - no tracking or blocking
+  warn,  // Monitor only - track what would be blocked but don't block
+  block, // Active - actually block IPs that exceed threshold
+}
+
 /// Auto-block configuration model
 class AutoBlockConfig {
-  final bool enabled;
+  final AutoBlockMode mode;
   final int threshold;
   final int durationHours;
   final String resetMode;
   final int lastReset;
 
   const AutoBlockConfig({
-    this.enabled = false,
+    this.mode = AutoBlockMode.off,
     this.threshold = 25,
     this.durationHours = 24,
     this.resetMode = 'daily',
@@ -97,8 +104,21 @@ class AutoBlockConfig {
   });
 
   factory AutoBlockConfig.fromJson(Map<String, dynamic> json) {
+    // Parse mode - support both new 'mode' field and legacy 'enabled' boolean
+    AutoBlockMode mode;
+    if (json.containsKey('mode')) {
+      final modeStr = json['mode'] as String? ?? 'off';
+      mode = AutoBlockMode.values.firstWhere(
+        (m) => m.name == modeStr,
+        orElse: () => AutoBlockMode.off,
+      );
+    } else {
+      // Legacy: convert enabled boolean to mode
+      mode = (json['enabled'] as bool? ?? false) ? AutoBlockMode.block : AutoBlockMode.off;
+    }
+
     return AutoBlockConfig(
-      enabled: json['enabled'] as bool? ?? false,
+      mode: mode,
       threshold: json['threshold'] as int? ?? 25,
       durationHours: json['duration_hours'] as int? ?? 24,
       resetMode: json['reset_mode'] as String? ?? 'daily',
@@ -107,20 +127,29 @@ class AutoBlockConfig {
   }
 
   AutoBlockConfig copyWith({
-    bool? enabled,
+    AutoBlockMode? mode,
     int? threshold,
     int? durationHours,
     String? resetMode,
     int? lastReset,
   }) {
     return AutoBlockConfig(
-      enabled: enabled ?? this.enabled,
+      mode: mode ?? this.mode,
       threshold: threshold ?? this.threshold,
       durationHours: durationHours ?? this.durationHours,
       resetMode: resetMode ?? this.resetMode,
       lastReset: lastReset ?? this.lastReset,
     );
   }
+
+  /// Whether auto-blocking is enabled (warn or block mode)
+  bool get enabled => mode != AutoBlockMode.off;
+
+  /// Whether we're in warn-only mode (monitor but don't block)
+  bool get isWarnMode => mode == AutoBlockMode.warn;
+
+  /// Whether we're actively blocking
+  bool get isBlockMode => mode == AutoBlockMode.block;
 
   /// Returns the threshold preset name based on current value
   String get presetName {
@@ -148,6 +177,18 @@ class AutoBlockConfig {
     if (durationHours == 168) return '7 days';
     if (durationHours == 720) return '30 days';
     return '$durationHours hours';
+  }
+
+  /// Returns human-readable mode label
+  String get modeLabel {
+    switch (mode) {
+      case AutoBlockMode.off:
+        return 'Off';
+      case AutoBlockMode.warn:
+        return 'Warn';
+      case AutoBlockMode.block:
+        return 'Block';
+    }
   }
 }
 
@@ -311,7 +352,7 @@ class BotProtectionNotifier extends StateNotifier<BotProtectionState> {
     try {
       await _apiClient.updateAutoBlockConfig(
         _tenantId,
-        enabled: config.enabled,
+        mode: config.mode.name,
         threshold: config.threshold,
         durationHours: config.durationHours,
         resetMode: config.resetMode,
