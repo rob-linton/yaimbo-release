@@ -1687,8 +1687,8 @@ class _ConnectionsScreenState extends ConsumerState<ConnectionsScreen> {
               backgroundColor: Colors.green,
             ),
           );
-          // Force complete refresh to reflect whitelist status
-          ref.invalidate(connectionsProvider(_selectedTenantId!));
+          // Refresh connections to reflect whitelist status
+          _loadConnections();
         }
       } catch (e) {
         if (mounted) {
@@ -1702,7 +1702,7 @@ class _ConnectionsScreenState extends ConsumerState<ConnectionsScreen> {
               ),
             );
             // Refresh to sync the UI with actual state
-            ref.invalidate(connectionsProvider(_selectedTenantId!));
+            _loadConnections();
           } else {
             ScaffoldMessenger.of(context).showSnackBar(
               SnackBar(
@@ -1768,8 +1768,8 @@ class _ConnectionsScreenState extends ConsumerState<ConnectionsScreen> {
               backgroundColor: Colors.orange,
             ),
           );
-          // Force complete refresh to reflect whitelist status
-          ref.invalidate(connectionsProvider(_selectedTenantId!));
+          // Refresh connections to reflect whitelist status
+          _loadConnections();
         }
       } catch (e) {
         if (mounted) {
