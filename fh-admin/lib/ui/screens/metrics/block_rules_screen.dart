@@ -1,6 +1,5 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
-import 'package:go_router/go_router.dart';
 
 import '../../../providers/auth_provider.dart';
 import '../../../providers/config_provider.dart';
@@ -360,16 +359,10 @@ class _BlockRulesScreenState extends ConsumerState<BlockRulesScreen> {
                   ),
                   const SizedBox(width: 16),
 
-                  // Sidebar (Session Blocks + Whitelist)
+                  // Sidebar (Whitelist)
                   SizedBox(
                     width: 280,
-                    child: Column(
-                      children: [
-                        _buildSessionBlocksCard(isDark),
-                        const SizedBox(height: 16),
-                        Expanded(child: _buildWhitelistCard(isDark)),
-                      ],
-                    ),
+                    child: _buildWhitelistCard(isDark),
                   ),
                 ],
               ),
@@ -633,126 +626,6 @@ class _BlockRulesScreenState extends ConsumerState<BlockRulesScreen> {
           const SizedBox(width: 48),
         ],
       ),
-    );
-  }
-
-  Widget _buildSessionBlocksCard(bool isDark) {
-    return Card(
-      child: Padding(
-        padding: const EdgeInsets.all(16),
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            Row(
-              children: [
-                Container(
-                  padding: const EdgeInsets.all(6),
-                  decoration: BoxDecoration(
-                    color: Colors.orange.withAlpha(25),
-                    borderRadius: BorderRadius.circular(6),
-                  ),
-                  child: const Icon(Icons.timer, color: Colors.orange, size: 16),
-                ),
-                const SizedBox(width: 8),
-                Expanded(
-                  child: Text(
-                    'Session Blocks',
-                    style: Theme.of(context).textTheme.titleSmall?.copyWith(
-                          fontWeight: FontWeight.bold,
-                        ),
-                  ),
-                ),
-              ],
-            ),
-            const SizedBox(height: 12),
-            Text(
-              'Session blocks are temporary and auto-expire when the IP becomes inactive for 1 hour.',
-              style: TextStyle(
-                fontSize: 12,
-                color: isDark ? Colors.white54 : Colors.black54,
-              ),
-            ),
-            const SizedBox(height: 16),
-            Container(
-              padding: const EdgeInsets.all(12),
-              decoration: BoxDecoration(
-                color: isDark ? Colors.white.withAlpha(5) : Colors.black.withAlpha(5),
-                borderRadius: BorderRadius.circular(8),
-                border: Border.all(
-                  color: isDark ? Colors.white12 : Colors.black12,
-                ),
-              ),
-              child: Column(
-                children: [
-                  Row(
-                    children: [
-                      Icon(Icons.info_outline, size: 16, color: isDark ? Colors.white38 : Colors.black38),
-                      const SizedBox(width: 8),
-                      Expanded(
-                        child: Text(
-                          'View and manage session blocks from the Connections screen.',
-                          style: TextStyle(
-                            fontSize: 12,
-                            color: isDark ? Colors.white54 : Colors.black54,
-                          ),
-                        ),
-                      ),
-                    ],
-                  ),
-                  const SizedBox(height: 12),
-                  SizedBox(
-                    width: double.infinity,
-                    child: OutlinedButton.icon(
-                      onPressed: () => context.go('/connections'),
-                      icon: const Icon(Icons.arrow_forward, size: 16),
-                      label: const Text('View Connections'),
-                    ),
-                  ),
-                ],
-              ),
-            ),
-            const SizedBox(height: 16),
-            const Divider(),
-            const SizedBox(height: 16),
-            // Quick stats
-            Text(
-              'Quick Tips',
-              style: TextStyle(
-                fontWeight: FontWeight.w600,
-                fontSize: 12,
-                color: isDark ? Colors.white70 : Colors.black87,
-              ),
-            ),
-            const SizedBox(height: 8),
-            _buildTip(Icons.timer_off, 'Session blocks expire after 1h of inactivity', isDark),
-            const SizedBox(height: 6),
-            _buildTip(Icons.lock, 'Permanent blocks never expire', isDark),
-            const SizedBox(height: 6),
-            _buildTip(Icons.public, 'Country/ASN rules need GeoIP enabled', isDark),
-            const SizedBox(height: 6),
-            _buildTip(Icons.smart_toy, 'UA patterns use wildcard matching', isDark),
-          ],
-        ),
-      ),
-    );
-  }
-
-  Widget _buildTip(IconData icon, String text, bool isDark) {
-    return Row(
-      crossAxisAlignment: CrossAxisAlignment.start,
-      children: [
-        Icon(icon, size: 14, color: isDark ? Colors.white38 : Colors.black38),
-        const SizedBox(width: 8),
-        Expanded(
-          child: Text(
-            text,
-            style: TextStyle(
-              fontSize: 11,
-              color: isDark ? Colors.white54 : Colors.black54,
-            ),
-          ),
-        ),
-      ],
     );
   }
 
