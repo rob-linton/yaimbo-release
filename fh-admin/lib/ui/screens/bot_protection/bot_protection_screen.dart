@@ -1138,6 +1138,11 @@ class _BotProtectionScreenState extends ConsumerState<BotProtectionScreen> {
   }
 
   Widget _buildWhitelistPanel(String tenantId, BotProtectionState state, bool isDark) {
+    // Filter out IP entries - those are now managed globally via Block Rules
+    final botProtectionWhitelist = state.whitelist
+        .where((e) => !e.startsWith('ip:'))
+        .toList();
+
     return Card(
       child: Padding(
         padding: const EdgeInsets.all(16),
@@ -1155,32 +1160,58 @@ class _BotProtectionScreenState extends ConsumerState<BotProtectionScreen> {
                   child: Icon(Icons.verified_user, color: AppTheme.success, size: 16),
                 ),
                 const SizedBox(width: 8),
-                Text(
-                  'Whitelist',
-                  style: Theme.of(context).textTheme.titleSmall?.copyWith(
-                        fontWeight: FontWeight.bold,
-                      ),
+                Expanded(
+                  child: Text(
+                    'Bot Bypass Rules',
+                    style: Theme.of(context).textTheme.titleSmall?.copyWith(
+                          fontWeight: FontWeight.bold,
+                        ),
+                  ),
                 ),
-                const Spacer(),
                 IconButton(
                   icon: const Icon(Icons.add, size: 18),
                   onPressed: () => _showAddWhitelistDialog(context, tenantId),
-                  tooltip: 'Add exception',
+                  tooltip: 'Add path or user-agent exception',
                   visualDensity: VisualDensity.compact,
                 ),
               ],
             ),
+            const SizedBox(height: 4),
+            // Info about IP whitelisting moved to Block Rules
+            Container(
+              padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 6),
+              decoration: BoxDecoration(
+                color: Colors.blue.withAlpha(isDark ? 30 : 15),
+                borderRadius: BorderRadius.circular(6),
+                border: Border.all(color: Colors.blue.withAlpha(50)),
+              ),
+              child: Row(
+                children: [
+                  Icon(Icons.info_outline, size: 14, color: Colors.blue),
+                  const SizedBox(width: 6),
+                  Expanded(
+                    child: Text(
+                      'IP whitelisting is now in Block Rules',
+                      style: TextStyle(
+                        fontSize: 11,
+                        color: Colors.blue,
+                      ),
+                    ),
+                  ),
+                ],
+              ),
+            ),
             const SizedBox(height: 8),
-            if (state.whitelist.isEmpty)
+            if (botProtectionWhitelist.isEmpty)
               Text(
-                'No exceptions configured',
+                'No path or user-agent exceptions',
                 style: TextStyle(
                   fontSize: 12,
                   color: isDark ? Colors.white38 : Colors.black38,
                 ),
               )
             else
-              ...state.whitelist.map((entry) {
+              ...botProtectionWhitelist.map((entry) {
                 final parts = entry.split(':');
                 final type = parts.isNotEmpty ? parts[0] : '';
                 final pattern = parts.length > 1 ? parts.sublist(1).join(':') : '';
@@ -1250,6 +1281,11 @@ class _BotProtectionScreenState extends ConsumerState<BotProtectionScreen> {
   }
 
   Widget _buildStatsPanel(BotProtectionState state, bool isDark) {
+    // Count only path and UA bypass rules (not IP, which is now global)
+    final bypassRuleCount = state.whitelist
+        .where((e) => !e.startsWith('ip:'))
+        .length;
+
     return Card(
       child: Padding(
         padding: const EdgeInsets.all(16),
@@ -1293,8 +1329,8 @@ class _BotProtectionScreenState extends ConsumerState<BotProtectionScreen> {
             ),
             const SizedBox(height: 8),
             _buildStatRow(
-              'Whitelist Entries',
-              '${state.whitelist.length}',
+              'Bypass Rules',
+              '$bypassRuleCount',
               Icons.verified_user,
               AppTheme.success,
               isDark,
@@ -1626,29 +1662,28 @@ class _BotProtectionScreenState extends ConsumerState<BotProtectionScreen> {
   }
 
   Future<void> _showAddWhitelistDialog(BuildContext context, String tenantId) async {
-    final typeController = TextEditingController(text: 'ip');
+    final typeController = TextEditingController(text: 'path');
     final patternController = TextEditingController();
 
     final result = await showDialog<bool>(
       context: context,
       builder: (context) => AlertDialog(
-        title: const Text('Add Whitelist Exception'),
+        title: const Text('Add Bot Bypass Rule'),
         content: Column(
           mainAxisSize: MainAxisSize.min,
           children: [
             DropdownButtonFormField<String>(
-              initialValue: 'ip',
+              initialValue: 'path',
               decoration: const InputDecoration(
                 labelText: 'Type',
                 border: OutlineInputBorder(),
               ),
               items: const [
-                DropdownMenuItem(value: 'ip', child: Text('IP Address')),
                 DropdownMenuItem(value: 'path', child: Text('Path')),
                 DropdownMenuItem(value: 'ua', child: Text('User-Agent')),
               ],
               onChanged: (value) {
-                typeController.text = value ?? 'ip';
+                typeController.text = value ?? 'path';
               },
             ),
             const SizedBox(height: 16),
@@ -1656,10 +1691,30 @@ class _BotProtectionScreenState extends ConsumerState<BotProtectionScreen> {
               controller: patternController,
               decoration: const InputDecoration(
                 labelText: 'Pattern',
-                hintText: 'e.g., 192.168.1.1 or /api/health',
+                hintText: 'e.g., /api/health or Googlebot*',
                 border: OutlineInputBorder(),
               ),
               autofocus: true,
+            ),
+            const SizedBox(height: 12),
+            Container(
+              padding: const EdgeInsets.all(8),
+              decoration: BoxDecoration(
+                color: Colors.blue.withAlpha(20),
+                borderRadius: BorderRadius.circular(6),
+              ),
+              child: Row(
+                children: [
+                  Icon(Icons.info_outline, size: 14, color: Colors.blue),
+                  const SizedBox(width: 6),
+                  Expanded(
+                    child: Text(
+                      'To whitelist IP addresses, use Block Rules.',
+                      style: TextStyle(fontSize: 11, color: Colors.blue),
+                    ),
+                  ),
+                ],
+              ),
             ),
           ],
         ),

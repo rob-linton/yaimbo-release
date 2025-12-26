@@ -1019,7 +1019,7 @@ class _ConnectionsScreenState extends ConsumerState<ConnectionsScreen> {
     // Whitelisted IP - takes priority over other indicators
     if (conn.isWhitelisted) {
       return Tooltip(
-        message: 'IP is whitelisted (bypasses bot protection)',
+        message: 'IP is whitelisted (bypasses ALL blocking)',
         child: Container(
           padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
           decoration: BoxDecoration(
@@ -1526,7 +1526,7 @@ class _ConnectionsScreenState extends ConsumerState<ConnectionsScreen> {
             Column(
               children: [
                 Tooltip(
-                  message: 'Add to bot protection whitelist (same as shield icon in row)',
+                  message: 'Add to global whitelist (bypasses ALL blocking)',
                   child: OutlinedButton.icon(
                     icon: const Icon(Icons.verified_user_outlined, size: 18),
                     label: const Text('Whitelist IP'),
@@ -1606,7 +1606,7 @@ class _ConnectionsScreenState extends ConsumerState<ConnectionsScreen> {
             Column(
               children: [
                 Tooltip(
-                  message: 'Add to bot protection whitelist (same as shield icon in row)',
+                  message: 'Add to global whitelist (bypasses ALL blocking)',
                   child: OutlinedButton.icon(
                     icon: const Icon(Icons.verified_user_outlined, size: 18),
                     label: const Text('Whitelist IP'),
@@ -1647,10 +1647,10 @@ class _ConnectionsScreenState extends ConsumerState<ConnectionsScreen> {
           mainAxisSize: MainAxisSize.min,
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
-            Text('Add ${profile.ip} to the bot protection whitelist?'),
+            Text('Add ${profile.ip} to the global whitelist?'),
             const SizedBox(height: 8),
             Text(
-              'This IP will be exempt from bot protection rules and auto-blocking.',
+              'This IP will bypass ALL blocking rules (IP blocks, bot protection, and auto-blocking).',
               style: TextStyle(color: Colors.grey[600], fontSize: 12),
             ),
           ],
@@ -1672,15 +1672,16 @@ class _ConnectionsScreenState extends ConsumerState<ConnectionsScreen> {
     if (confirmed == true && _selectedTenantId != null) {
       try {
         final apiClient = ref.read(apiClientProvider);
-        await apiClient.post(
-          '/api/tenants/$_selectedTenantId/bot-protection/whitelist',
-          {'type': 'ip', 'pattern': profile.ip},
+        await apiClient.addGlobalWhitelistEntry(
+          _selectedTenantId!,
+          type: 'ip',
+          value: profile.ip,
         );
 
         if (mounted) {
           ScaffoldMessenger.of(context).showSnackBar(
             SnackBar(
-              content: Text('${profile.ip} added to whitelist'),
+              content: Text('${profile.ip} added to global whitelist'),
               backgroundColor: Colors.green,
             ),
           );

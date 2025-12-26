@@ -9,6 +9,7 @@ mod proxy;
 mod routes;
 mod state;
 mod websocket;
+mod whitelist;
 
 use bytes::Bytes;
 use http_body_util::combinators::BoxBody;
@@ -240,9 +241,19 @@ async fn handle_request(
     debug!("{} {} {} {}", remote_addr, method, host, path);
 
     // Check if request is blocked BEFORE route lookup
-    // This checks: IP (exact + CIDR), User-Agent patterns, Header rules, and GeoIP
+    // First check whitelist - whitelisted IPs bypass ALL blocking
+    // Then check: IP (exact + CIDR), User-Agent patterns, Header rules, GeoIP, and bot protection
     if let Some(tenant_id) = shared_routes.lookup_tenant(&host) {
-        // Get geo info only if tenant has geo rules and we have a Redis connection
+        // Check global whitelist FIRST - whitelisted IPs skip ALL blocking
+        let is_whitelisted = shared_routes.is_ip_whitelisted(&tenant_id, &client_ip);
+
+        if is_whitelisted {
+            debug!("IP {} is whitelisted for tenant {}, skipping all block checks", client_ip, tenant_id);
+        }
+
+        // Only check blocks if NOT whitelisted
+        if !is_whitelisted {
+            // Get geo info only if tenant has geo rules and we have a Redis connection
         let (country_code, asn) = if shared_routes.has_geo_rules(&tenant_id) {
             if let Some(ref redis_state) = state {
                 // Lookup geo info from Redis (GeoIP database loaded by fh-admin)
@@ -355,6 +366,7 @@ async fn handle_request(
                 "Access denied",
             ));
         }
+        } // end if !is_whitelisted
     }
 
     // Domain-first route lookup (with lazy loading)

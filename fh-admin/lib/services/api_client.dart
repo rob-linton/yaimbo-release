@@ -360,6 +360,40 @@ class ApiClient {
     return delete('/api/tenants/$tenantId/bot-protection/whitelist/$encodedEntry');
   }
 
+  // Global Whitelist (bypasses ALL blocking)
+  Future<Map<String, dynamic>> getGlobalWhitelist(String tenantId) async {
+    return get('/api/tenants/$tenantId/whitelist');
+  }
+
+  Future<Map<String, dynamic>> addGlobalWhitelistEntry(
+    String tenantId, {
+    required String type, // 'ip' or 'cidr'
+    required String value,
+    String? note,
+  }) async {
+    return post('/api/tenants/$tenantId/whitelist', {
+      'type': type,
+      'value': value,
+      if (note != null) 'note': note,
+    });
+  }
+
+  Future<Map<String, dynamic>> removeGlobalWhitelistEntry(String tenantId, String entry) async {
+    final encodedEntry = Uri.encodeComponent(entry);
+    return delete('/api/tenants/$tenantId/whitelist/$encodedEntry');
+  }
+
+  Future<Map<String, dynamic>> updateGlobalWhitelistEntry(
+    String tenantId,
+    String entry, {
+    String? note,
+  }) async {
+    final encodedEntry = Uri.encodeComponent(entry);
+    return put('/api/tenants/$tenantId/whitelist/$encodedEntry', {
+      if (note != null) 'note': note,
+    });
+  }
+
   // IP Blocking
   Future<Map<String, dynamic>> getBlockedIps(String tenantId) async {
     return get('/api/tenants/$tenantId/connections/blocked');

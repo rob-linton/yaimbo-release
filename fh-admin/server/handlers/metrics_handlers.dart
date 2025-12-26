@@ -15,6 +15,60 @@ class MetricsHandlers {
     required this.authService,
   });
 
+  /// Check if an IPv4 address is within a CIDR range
+  /// Returns true if the IP is within the range, false otherwise
+  bool _isIpInCidr(String ip, String cidr) {
+    try {
+      // Parse CIDR notation (e.g., "192.168.1.0/24")
+      final parts = cidr.split('/');
+      if (parts.length != 2) return false;
+
+      final networkAddr = parts[0];
+      final prefixLength = int.tryParse(parts[1]);
+      if (prefixLength == null || prefixLength < 0 || prefixLength > 32) return false;
+
+      // Parse IP addresses into 32-bit integers
+      final ipInt = _ipToInt(ip);
+      final networkInt = _ipToInt(networkAddr);
+      if (ipInt == null || networkInt == null) return false;
+
+      // Create mask from prefix length
+      final mask = prefixLength == 0 ? 0 : (~0 << (32 - prefixLength)) & 0xFFFFFFFF;
+
+      // Check if IP is in the network range
+      return (ipInt & mask) == (networkInt & mask);
+    } catch (_) {
+      return false;
+    }
+  }
+
+  /// Convert IPv4 address string to 32-bit integer
+  int? _ipToInt(String ip) {
+    final parts = ip.split('.');
+    if (parts.length != 4) return null;
+
+    int result = 0;
+    for (final part in parts) {
+      final octet = int.tryParse(part);
+      if (octet == null || octet < 0 || octet > 255) return null;
+      result = (result << 8) | octet;
+    }
+    return result;
+  }
+
+  /// Check if an IP is whitelisted (exact match or within a CIDR range)
+  bool _isIpWhitelisted(String ip, Set<String> whitelistedIps, List<String> whitelistedCidrs) {
+    // Check exact IP match first (fast)
+    if (whitelistedIps.contains(ip)) return true;
+
+    // Check CIDR ranges
+    for (final cidr in whitelistedCidrs) {
+      if (_isIpInCidr(ip, cidr)) return true;
+    }
+
+    return false;
+  }
+
   /// GET `/api/tenants/{id}/metrics/summary` - Get metrics summary
   Future<Response> getSummary(Request request, String id) async {
     final accessCheck = checkTenantAccess(request, id);
@@ -332,13 +386,18 @@ class MetricsHandlers {
     final blockedIps = await redisService.smembers('fh:tenant:$id:blocklist');
     final blockedSet = blockedIps.toSet();
 
-    // Fetch bot protection whitelist to check whitelist status
-    final whitelistEntries = await redisService.smembers('fh:tenant:$id:bot_protection:whitelist');
-    // Whitelist entries are prefixed with "ip:", "path:", "ua:" - extract IP entries
-    final whitelistedIps = whitelistEntries
-        .where((e) => e.startsWith('ip:'))
-        .map((e) => e.substring(3)) // Remove "ip:" prefix
-        .toSet();
+    // Fetch global whitelist to check whitelist status (includes CIDR support)
+    final whitelistEntries = await redisService.smembers('fh:tenant:$id:whitelist');
+    // Whitelist entries are prefixed with "ip:" or "cidr:"
+    final whitelistedIps = <String>{};
+    final whitelistedCidrs = <String>[];
+    for (final entry in whitelistEntries) {
+      if (entry.startsWith('ip:')) {
+        whitelistedIps.add(entry.substring(3));
+      } else if (entry.startsWith('cidr:')) {
+        whitelistedCidrs.add(entry.substring(5));
+      }
+    }
 
     // Fetch full profile for each IP
     final connections = <Map<String, dynamic>>[];
@@ -407,7 +466,7 @@ class MetricsHandlers {
       profile['bot_block_count'] = botBlockCount;
 
       // Add whitelist status
-      profile['is_whitelisted'] = whitelistedIps.contains(ip);
+      profile['is_whitelisted'] = _isIpWhitelisted(ip, whitelistedIps, whitelistedCidrs);
 
       connections.add(profile);
     }

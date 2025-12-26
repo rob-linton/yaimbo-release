@@ -5,6 +5,7 @@ import '../../../providers/auth_provider.dart';
 import '../../../providers/config_provider.dart';
 import '../../../providers/metrics_provider.dart';
 import '../../../providers/tenant_provider.dart';
+import '../../../providers/whitelist_provider.dart';
 import '../../theme/app_theme.dart';
 
 // ===== BLOCK RULE TYPES =====
@@ -146,14 +147,15 @@ final permanentBlocksProvider = FutureProvider.autoDispose
   return blocks.map((b) => PermanentBlock.fromJson(b as Map<String, dynamic>)).toList();
 });
 
-/// Provider for bot protection whitelist
-final whitelistProvider = FutureProvider.autoDispose
-    .family<List<String>, String>((ref, tenantId) async {
-  final apiClient = ref.watch(apiClientProvider);
-  final response = await apiClient.getBotProtection(tenantId);
-  final whitelist = response['whitelist'] as List<dynamic>? ?? [];
-  return whitelist.cast<String>();
-});
+/// Provider for global whitelist (uses new WhitelistNotifier)
+final globalWhitelistProvider = StateNotifierProvider.family<WhitelistNotifier, WhitelistState, String>(
+  (ref, tenantId) {
+    final apiClient = ref.watch(apiClientProvider);
+    final notifier = WhitelistNotifier(apiClient, tenantId);
+    notifier.load(); // Auto-load on creation
+    return notifier;
+  },
+);
 
 class BlockRulesScreen extends ConsumerStatefulWidget {
   const BlockRulesScreen({super.key});
@@ -632,7 +634,7 @@ class _BlockRulesScreenState extends ConsumerState<BlockRulesScreen> {
   Widget _buildWhitelistCard(bool isDark) {
     if (_selectedTenantId == null) return const SizedBox.shrink();
 
-    final whitelistAsync = ref.watch(whitelistProvider(_selectedTenantId!));
+    final whitelistState = ref.watch(globalWhitelistProvider(_selectedTenantId!));
 
     return Card(
       child: Padding(
@@ -640,6 +642,7 @@ class _BlockRulesScreenState extends ConsumerState<BlockRulesScreen> {
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
+            // Header
             Row(
               children: [
                 Container(
@@ -652,133 +655,278 @@ class _BlockRulesScreenState extends ConsumerState<BlockRulesScreen> {
                 ),
                 const SizedBox(width: 10),
                 const Text(
-                  'Bot Whitelist',
+                  'IP Whitelist',
                   style: TextStyle(fontWeight: FontWeight.bold, fontSize: 14),
                 ),
                 const Spacer(),
-                whitelistAsync.when(
-                  data: (entries) => Container(
-                    padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
-                    decoration: BoxDecoration(
-                      color: isDark ? Colors.white12 : Colors.black12,
-                      borderRadius: BorderRadius.circular(10),
-                    ),
-                    child: Text(
-                      '${entries.length}',
-                      style: const TextStyle(fontSize: 11, fontWeight: FontWeight.bold),
-                    ),
-                  ),
-                  loading: () => const SizedBox.shrink(),
-                  error: (_, __) => const SizedBox.shrink(),
+                IconButton(
+                  icon: const Icon(Icons.add, size: 18),
+                  tooltip: 'Add whitelist entry',
+                  onPressed: () => _showAddWhitelistDialog(context),
+                  padding: EdgeInsets.zero,
+                  constraints: const BoxConstraints(minWidth: 32, minHeight: 32),
                 ),
               ],
             ),
-            const SizedBox(height: 8),
+            const SizedBox(height: 4),
             Text(
-              'IPs that bypass bot protection rules.',
+              'Whitelisted IPs bypass ALL blocking rules',
               style: TextStyle(
                 fontSize: 11,
                 color: isDark ? AppTheme.darkTextSecondary : AppTheme.lightTextSecondary,
               ),
             ),
             const SizedBox(height: 12),
+
+            // Content
             Expanded(
-              child: whitelistAsync.when(
-                data: (entries) {
-                  if (entries.isEmpty) {
-                    return Center(
-                      child: Text(
-                        'No whitelist entries',
-                        style: TextStyle(
-                          color: isDark ? Colors.white38 : Colors.black38,
-                          fontSize: 12,
-                        ),
-                      ),
-                    );
-                  }
-                  return ListView.builder(
-                    itemCount: entries.length,
-                    itemBuilder: (context, index) {
-                      final entry = entries[index];
-                      // Parse entry type (ip:, path:, ua:)
-                      final parts = entry.split(':');
-                      final type = parts.isNotEmpty ? parts[0] : 'ip';
-                      final value = parts.length > 1 ? parts.sublist(1).join(':') : entry;
-
-                      IconData icon;
-                      Color color;
-                      switch (type) {
-                        case 'path':
-                          icon = Icons.route;
-                          color = Colors.blue;
-                        case 'ua':
-                          icon = Icons.smart_toy;
-                          color = Colors.amber;
-                        default:
-                          icon = Icons.pin_drop;
-                          color = Colors.green;
-                      }
-
-                      return Container(
-                        margin: const EdgeInsets.only(bottom: 6),
-                        padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
-                        decoration: BoxDecoration(
-                          color: isDark ? Colors.white.withAlpha(8) : Colors.black.withAlpha(8),
-                          borderRadius: BorderRadius.circular(6),
-                        ),
-                        child: Row(
-                          children: [
-                            Icon(icon, size: 14, color: color),
-                            const SizedBox(width: 8),
-                            Expanded(
-                              child: Text(
-                                value,
-                                style: const TextStyle(
-                                  fontFamily: 'monospace',
-                                  fontSize: 11,
-                                ),
-                                overflow: TextOverflow.ellipsis,
+              child: whitelistState.isLoading
+                  ? const Center(child: CircularProgressIndicator(strokeWidth: 2))
+                  : whitelistState.error != null
+                      ? Center(
+                          child: Column(
+                            mainAxisSize: MainAxisSize.min,
+                            children: [
+                              Text(
+                                'Error: ${whitelistState.error}',
+                                style: const TextStyle(color: Colors.red, fontSize: 11),
                               ),
-                            ),
-                            InkWell(
-                              onTap: () => _confirmRemoveWhitelist(entry),
-                              borderRadius: BorderRadius.circular(4),
-                              child: Padding(
-                                padding: const EdgeInsets.all(4),
-                                child: Icon(
-                                  Icons.close,
-                                  size: 14,
-                                  color: isDark ? Colors.white38 : Colors.black38,
-                                ),
+                              const SizedBox(height: 8),
+                              TextButton(
+                                onPressed: () => ref.read(globalWhitelistProvider(_selectedTenantId!).notifier).load(),
+                                child: const Text('Retry'),
                               ),
-                            ),
-                          ],
-                        ),
-                      );
-                    },
-                  );
-                },
-                loading: () => const Center(child: CircularProgressIndicator(strokeWidth: 2)),
-                error: (e, _) => Center(
-                  child: Text(
-                    'Error: $e',
-                    style: const TextStyle(color: Colors.red, fontSize: 11),
-                  ),
-                ),
-              ),
+                            ],
+                          ),
+                        )
+                      : whitelistState.isEmpty
+                          ? _buildEmptyWhitelist(isDark)
+                          : _buildWhitelistContent(whitelistState, isDark),
             ),
+
+            // Footer with count
+            if (!whitelistState.isEmpty) ...[
+              const Divider(height: 16),
+              Row(
+                children: [
+                  Icon(Icons.info_outline, size: 12, color: isDark ? Colors.white38 : Colors.black38),
+                  const SizedBox(width: 4),
+                  Text(
+                    '${whitelistState.ipCount} IP${whitelistState.ipCount != 1 ? 's' : ''}, '
+                    '${whitelistState.cidrCount} CIDR${whitelistState.cidrCount != 1 ? 's' : ''}',
+                    style: TextStyle(
+                      fontSize: 10,
+                      color: isDark ? Colors.white38 : Colors.black38,
+                    ),
+                  ),
+                ],
+              ),
+            ],
           ],
         ),
       ),
     );
   }
 
-  Future<void> _confirmRemoveWhitelist(String entry) async {
+  Widget _buildEmptyWhitelist(bool isDark) {
+    return Center(
+      child: Column(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          Icon(
+            Icons.verified_user_outlined,
+            size: 32,
+            color: isDark ? Colors.white24 : Colors.black26,
+          ),
+          const SizedBox(height: 8),
+          Text(
+            'No whitelist entries',
+            style: TextStyle(
+              color: isDark ? Colors.white38 : Colors.black38,
+              fontSize: 12,
+            ),
+          ),
+          const SizedBox(height: 4),
+          Text(
+            'Add IPs or CIDR ranges to bypass blocking',
+            style: TextStyle(
+              color: isDark ? Colors.white24 : Colors.black26,
+              fontSize: 10,
+            ),
+            textAlign: TextAlign.center,
+          ),
+        ],
+      ),
+    );
+  }
+
+  Widget _buildWhitelistContent(WhitelistState state, bool isDark) {
+    return ListView(
+      children: [
+        // Individual IPs section
+        if (state.ipEntries.isNotEmpty) ...[
+          _buildWhitelistSectionHeader('Individual IPs', Icons.pin_drop, Colors.green, state.ipCount, isDark),
+          const SizedBox(height: 6),
+          ...state.ipEntries.map((entry) => _buildWhitelistEntry(entry, isDark)),
+          const SizedBox(height: 12),
+        ],
+
+        // CIDR ranges section
+        if (state.cidrEntries.isNotEmpty) ...[
+          _buildWhitelistSectionHeader('CIDR Ranges', Icons.lan, Colors.orange, state.cidrCount, isDark),
+          const SizedBox(height: 6),
+          ...state.cidrEntries.map((entry) => _buildWhitelistEntry(entry, isDark)),
+        ],
+      ],
+    );
+  }
+
+  Widget _buildWhitelistSectionHeader(String title, IconData icon, Color color, int count, bool isDark) {
+    return Row(
+      children: [
+        Icon(icon, size: 12, color: color),
+        const SizedBox(width: 4),
+        Text(
+          title,
+          style: TextStyle(
+            fontSize: 10,
+            fontWeight: FontWeight.w600,
+            color: isDark ? Colors.white54 : Colors.black54,
+          ),
+        ),
+        const SizedBox(width: 4),
+        Container(
+          padding: const EdgeInsets.symmetric(horizontal: 4, vertical: 1),
+          decoration: BoxDecoration(
+            color: color.withAlpha(30),
+            borderRadius: BorderRadius.circular(6),
+          ),
+          child: Text(
+            '$count',
+            style: TextStyle(fontSize: 9, fontWeight: FontWeight.bold, color: color),
+          ),
+        ),
+      ],
+    );
+  }
+
+  Widget _buildWhitelistEntry(WhitelistEntry entry, bool isDark) {
+    final color = entry.type == 'cidr' ? Colors.orange : Colors.green;
+
+    return Container(
+      margin: const EdgeInsets.only(bottom: 6),
+      padding: const EdgeInsets.all(8),
+      decoration: BoxDecoration(
+        color: isDark ? Colors.white.withAlpha(8) : Colors.black.withAlpha(8),
+        borderRadius: BorderRadius.circular(6),
+        border: Border.all(
+          color: color.withAlpha(30),
+          width: 1,
+        ),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Row(
+            children: [
+              Expanded(
+                child: Text(
+                  entry.value,
+                  style: TextStyle(
+                    fontFamily: 'monospace',
+                    fontSize: 11,
+                    fontWeight: FontWeight.w600,
+                    color: color,
+                  ),
+                  overflow: TextOverflow.ellipsis,
+                ),
+              ),
+              InkWell(
+                onTap: () => _confirmRemoveGlobalWhitelist(entry),
+                borderRadius: BorderRadius.circular(4),
+                child: Padding(
+                  padding: const EdgeInsets.all(4),
+                  child: Icon(
+                    Icons.close,
+                    size: 14,
+                    color: isDark ? Colors.white38 : Colors.black38,
+                  ),
+                ),
+              ),
+            ],
+          ),
+          if (entry.note != null && entry.note!.isNotEmpty) ...[
+            const SizedBox(height: 2),
+            Text(
+              entry.note!,
+              style: TextStyle(
+                fontSize: 10,
+                color: isDark ? Colors.white54 : Colors.black54,
+              ),
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+            ),
+          ],
+          if (entry.type == 'cidr' && entry.addressCount != null) ...[
+            const SizedBox(height: 2),
+            Text(
+              entry.addressCountLabel,
+              style: TextStyle(
+                fontSize: 9,
+                color: isDark ? Colors.white38 : Colors.black38,
+              ),
+            ),
+          ],
+        ],
+      ),
+    );
+  }
+
+  Future<void> _showAddWhitelistDialog(BuildContext context) async {
+    final result = await showDialog<Map<String, dynamic>>(
+      context: context,
+      builder: (context) => _AddWhitelistDialog(),
+    );
+
+    if (result != null && _selectedTenantId != null) {
+      final success = await ref.read(globalWhitelistProvider(_selectedTenantId!).notifier).addEntry(
+            type: result['type'] as String,
+            value: result['value'] as String,
+            note: result['note'] as String?,
+          );
+
+      if (mounted) {
+        if (success) {
+          ScaffoldMessenger.of(context).showSnackBar(
+            SnackBar(
+              content: Text('Added ${result['value']} to whitelist'),
+              backgroundColor: AppTheme.success,
+            ),
+          );
+          // Also refresh connections to update isWhitelisted status
+          ref.invalidate(connectionsProvider(_selectedTenantId!));
+        } else {
+          final error = ref.read(globalWhitelistProvider(_selectedTenantId!)).error;
+          ScaffoldMessenger.of(context).showSnackBar(
+            SnackBar(
+              content: Text('Failed to add: ${error ?? 'Unknown error'}'),
+              backgroundColor: AppTheme.error,
+            ),
+          );
+        }
+      }
+    }
+  }
+
+  Future<void> _confirmRemoveGlobalWhitelist(WhitelistEntry entry) async {
     final confirmed = await showDialog<bool>(
       context: context,
       builder: (context) => AlertDialog(
         title: const Text('Remove Whitelist Entry'),
-        content: Text('Remove "$entry" from the whitelist?'),
+        content: Text(
+          'Remove "${entry.value}" from the whitelist?\n\n'
+          'This IP will no longer bypass blocking rules.',
+        ),
         actions: [
           TextButton(
             onPressed: () => Navigator.pop(context, false),
@@ -794,21 +942,20 @@ class _BlockRulesScreenState extends ConsumerState<BlockRulesScreen> {
     );
 
     if (confirmed == true && _selectedTenantId != null) {
-      try {
-        final apiClient = ref.read(apiClientProvider);
-        await apiClient.removeWhitelistEntry(_selectedTenantId!, entry);
-        ref.invalidate(whitelistProvider(_selectedTenantId!));
-        ref.invalidate(connectionsProvider(_selectedTenantId!));
-        if (mounted) {
+      final success = await ref.read(globalWhitelistProvider(_selectedTenantId!).notifier).removeEntry(entry.entry);
+
+      if (mounted) {
+        if (success) {
           ScaffoldMessenger.of(context).showSnackBar(
             const SnackBar(content: Text('Whitelist entry removed')),
           );
-        }
-      } catch (e) {
-        if (mounted) {
+          // Also refresh connections to update isWhitelisted status
+          ref.invalidate(connectionsProvider(_selectedTenantId!));
+        } else {
+          final error = ref.read(globalWhitelistProvider(_selectedTenantId!)).error;
           ScaffoldMessenger.of(context).showSnackBar(
             SnackBar(
-              content: Text('Failed to remove: $e'),
+              content: Text('Failed to remove: ${error ?? 'Unknown error'}'),
               backgroundColor: Colors.red,
             ),
           );
@@ -2077,6 +2224,351 @@ class _AddBlockRuleDialogState extends State<_AddBlockRuleDialog> {
               ),
             )),
       ],
+    );
+  }
+}
+
+// ===== ADD WHITELIST DIALOG =====
+
+class _AddWhitelistDialog extends StatefulWidget {
+  @override
+  State<_AddWhitelistDialog> createState() => _AddWhitelistDialogState();
+}
+
+class _AddWhitelistDialogState extends State<_AddWhitelistDialog> {
+  String _type = 'ip'; // 'ip' or 'cidr'
+  final _valueController = TextEditingController();
+  final _noteController = TextEditingController();
+  String? _validationError;
+  int? _addressCount;
+
+  @override
+  void dispose() {
+    _valueController.dispose();
+    _noteController.dispose();
+    super.dispose();
+  }
+
+  void _validate() {
+    final value = _valueController.text.trim();
+    if (value.isEmpty) {
+      setState(() {
+        _validationError = null;
+        _addressCount = null;
+      });
+      return;
+    }
+
+    if (_type == 'ip') {
+      // Validate IP address
+      if (_isValidIPv4(value) || _isValidIPv6(value)) {
+        setState(() {
+          _validationError = null;
+          _addressCount = null;
+        });
+      } else {
+        setState(() {
+          _validationError = 'Invalid IP address format';
+          _addressCount = null;
+        });
+      }
+    } else {
+      // Validate CIDR
+      final parts = value.split('/');
+      if (parts.length != 2) {
+        setState(() {
+          _validationError = 'Invalid CIDR format. Use IP/prefix (e.g., 10.0.0.0/8)';
+          _addressCount = null;
+        });
+        return;
+      }
+
+      final ip = parts[0];
+      final prefix = int.tryParse(parts[1]);
+
+      if (_isValidIPv4(ip)) {
+        if (prefix == null || prefix < 0 || prefix > 32) {
+          setState(() {
+            _validationError = 'Prefix must be 0-32 for IPv4';
+            _addressCount = null;
+          });
+        } else {
+          // Check if it's a valid network address
+          final ipParts = ip.split('.').map(int.parse).toList();
+          final ipNum = (ipParts[0] << 24) | (ipParts[1] << 16) | (ipParts[2] << 8) | ipParts[3];
+          final mask = prefix == 0 ? 0 : (0xFFFFFFFF << (32 - prefix)) & 0xFFFFFFFF;
+          final networkNum = ipNum & mask;
+
+          if (ipNum != networkNum) {
+            final correctedParts = [
+              (networkNum >> 24) & 0xFF,
+              (networkNum >> 16) & 0xFF,
+              (networkNum >> 8) & 0xFF,
+              networkNum & 0xFF,
+            ];
+            final suggested = '${correctedParts.join('.')}/$prefix';
+            setState(() {
+              _validationError = 'Invalid network address. Did you mean $suggested?';
+              _addressCount = null;
+            });
+          } else {
+            setState(() {
+              _validationError = null;
+              _addressCount = _calculateAddressCount(prefix);
+            });
+          }
+        }
+      } else if (_isValidIPv6(ip)) {
+        if (prefix == null || prefix < 0 || prefix > 128) {
+          setState(() {
+            _validationError = 'Prefix must be 0-128 for IPv6';
+            _addressCount = null;
+          });
+        } else {
+          setState(() {
+            _validationError = null;
+            _addressCount = prefix >= 64 ? _calculateAddressCount(128 - prefix) : -1;
+          });
+        }
+      } else {
+        setState(() {
+          _validationError = 'Invalid IP address in CIDR';
+          _addressCount = null;
+        });
+      }
+    }
+  }
+
+  bool _isValidIPv4(String ip) {
+    final parts = ip.split('.');
+    if (parts.length != 4) return false;
+    for (final part in parts) {
+      final n = int.tryParse(part);
+      if (n == null || n < 0 || n > 255) return false;
+    }
+    return true;
+  }
+
+  bool _isValidIPv6(String ip) {
+    if (!ip.contains(':')) return false;
+    final cleaned = ip.replaceAll('[', '').replaceAll(']', '');
+    final parts = cleaned.split(':');
+    if (parts.length < 2 || parts.length > 8) return false;
+    for (final part in parts) {
+      if (part.isEmpty) continue;
+      if (part.length > 4) return false;
+      if (!RegExp(r'^[0-9a-fA-F]+$').hasMatch(part)) return false;
+    }
+    return true;
+  }
+
+  int _calculateAddressCount(int hostBits) {
+    if (hostBits <= 0) return 1;
+    if (hostBits > 30) return -1; // Too large to display meaningfully
+    return 1 << hostBits;
+  }
+
+  String _formatAddressCount(int count) {
+    if (count < 0) return 'Very large range';
+    if (count == 1) return '1 address';
+    if (count < 1000) return '$count addresses';
+    if (count < 1000000) return '${(count / 1000).toStringAsFixed(0)}K addresses';
+    if (count < 1000000000) return '${(count / 1000000).toStringAsFixed(1)}M addresses';
+    return '${(count / 1000000000).toStringAsFixed(1)}B addresses';
+  }
+
+  bool get _isValid {
+    return _valueController.text.trim().isNotEmpty && _validationError == null;
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final isDark = Theme.of(context).brightness == Brightness.dark;
+
+    return Dialog(
+      child: Container(
+        width: 450,
+        padding: const EdgeInsets.all(24),
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            // Header
+            Row(
+              children: [
+                Container(
+                  padding: const EdgeInsets.all(8),
+                  decoration: BoxDecoration(
+                    color: Colors.green.withAlpha(25),
+                    borderRadius: BorderRadius.circular(8),
+                  ),
+                  child: const Icon(Icons.verified_user, color: Colors.green),
+                ),
+                const SizedBox(width: 12),
+                const Text(
+                  'Add Whitelist Entry',
+                  style: TextStyle(fontSize: 18, fontWeight: FontWeight.bold),
+                ),
+                const Spacer(),
+                IconButton(
+                  icon: const Icon(Icons.close),
+                  onPressed: () => Navigator.pop(context),
+                ),
+              ],
+            ),
+            const SizedBox(height: 20),
+
+            // Type selection
+            Text(
+              'Type',
+              style: TextStyle(
+                fontWeight: FontWeight.w600,
+                color: isDark ? Colors.white : Colors.black87,
+              ),
+            ),
+            const SizedBox(height: 8),
+            Row(
+              children: [
+                Expanded(
+                  child: _buildTypeOption('ip', 'Single IP', Icons.pin_drop, Colors.green, isDark),
+                ),
+                const SizedBox(width: 12),
+                Expanded(
+                  child: _buildTypeOption('cidr', 'CIDR Range', Icons.lan, Colors.orange, isDark),
+                ),
+              ],
+            ),
+            const SizedBox(height: 20),
+
+            // Value input
+            Text(
+              _type == 'ip' ? 'IP Address' : 'CIDR Range',
+              style: TextStyle(
+                fontWeight: FontWeight.w600,
+                color: isDark ? Colors.white : Colors.black87,
+              ),
+            ),
+            const SizedBox(height: 8),
+            TextField(
+              controller: _valueController,
+              decoration: InputDecoration(
+                hintText: _type == 'ip'
+                    ? 'e.g., 192.168.1.100 or 2001:db8::1'
+                    : 'e.g., 10.0.0.0/8 or 192.168.0.0/16',
+                border: const OutlineInputBorder(),
+                prefixIcon: Icon(
+                  _type == 'ip' ? Icons.pin_drop : Icons.lan,
+                  color: _type == 'ip' ? Colors.green : Colors.orange,
+                ),
+                errorText: _validationError,
+                suffixIcon: _validationError == null && _valueController.text.isNotEmpty
+                    ? const Icon(Icons.check_circle, color: Colors.green, size: 20)
+                    : null,
+              ),
+              onChanged: (_) => _validate(),
+              autofocus: true,
+            ),
+            if (_addressCount != null && _validationError == null) ...[
+              const SizedBox(height: 4),
+              Text(
+                'Covers ${_formatAddressCount(_addressCount!)}',
+                style: TextStyle(
+                  fontSize: 12,
+                  color: Colors.orange[700],
+                  fontWeight: FontWeight.w500,
+                ),
+              ),
+            ],
+            const SizedBox(height: 16),
+
+            // Note input
+            Text(
+              'Note (optional)',
+              style: TextStyle(
+                fontWeight: FontWeight.w600,
+                color: isDark ? Colors.white : Colors.black87,
+              ),
+            ),
+            const SizedBox(height: 8),
+            TextField(
+              controller: _noteController,
+              decoration: const InputDecoration(
+                hintText: 'e.g., Office IP, Internal network',
+                border: OutlineInputBorder(),
+              ),
+            ),
+            const SizedBox(height: 24),
+
+            // Actions
+            Row(
+              mainAxisAlignment: MainAxisAlignment.end,
+              children: [
+                TextButton(
+                  onPressed: () => Navigator.pop(context),
+                  child: const Text('Cancel'),
+                ),
+                const SizedBox(width: 12),
+                FilledButton.icon(
+                  icon: const Icon(Icons.add),
+                  label: const Text('Add to Whitelist'),
+                  style: FilledButton.styleFrom(
+                    backgroundColor: _type == 'ip' ? Colors.green : Colors.orange,
+                  ),
+                  onPressed: _isValid
+                      ? () {
+                          Navigator.pop(context, {
+                            'type': _type,
+                            'value': _valueController.text.trim(),
+                            'note': _noteController.text.trim().isEmpty
+                                ? null
+                                : _noteController.text.trim(),
+                          });
+                        }
+                      : null,
+                ),
+              ],
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+
+  Widget _buildTypeOption(String type, String label, IconData icon, Color color, bool isDark) {
+    final isSelected = _type == type;
+    return InkWell(
+      onTap: () {
+        setState(() {
+          _type = type;
+          _validate();
+        });
+      },
+      borderRadius: BorderRadius.circular(8),
+      child: Container(
+        padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
+        decoration: BoxDecoration(
+          color: isSelected ? color.withAlpha(isDark ? 60 : 40) : (isDark ? Colors.white10 : Colors.grey[100]),
+          borderRadius: BorderRadius.circular(8),
+          border: Border.all(
+            color: isSelected ? color : Colors.transparent,
+            width: 2,
+          ),
+        ),
+        child: Row(
+          mainAxisAlignment: MainAxisAlignment.center,
+          children: [
+            Icon(icon, size: 18, color: isSelected ? color : (isDark ? Colors.white54 : Colors.black54)),
+            const SizedBox(width: 8),
+            Text(
+              label,
+              style: TextStyle(
+                fontWeight: isSelected ? FontWeight.w600 : FontWeight.normal,
+                color: isSelected ? color : (isDark ? Colors.white70 : Colors.black87),
+              ),
+            ),
+          ],
+        ),
+      ),
     );
   }
 }

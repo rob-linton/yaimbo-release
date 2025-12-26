@@ -16,6 +16,7 @@ use crate::bot_protection::{BotCategory, BotCheckResult, BotProtectionConfig, Wh
 use crate::config::{Config, LoadBalancerConfig, UpstreamConfig};
 use crate::loadbalancer::LoadBalancer;
 use crate::state::SharedState;
+use crate::whitelist::GlobalWhitelist;
 
 /// Result of domain-first route lookup
 #[derive(Debug)]
@@ -121,6 +122,8 @@ pub struct CachedTenant {
     pub block_rules: Arc<RwLock<BlockRuleSet>>,
     /// Bot protection configuration (signature-based blocking)
     pub bot_protection: Option<Arc<BotProtectionConfig>>,
+    /// Global whitelist (bypasses ALL blocking)
+    pub global_whitelist: Arc<GlobalWhitelist>,
 }
 
 impl CachedTenant {
@@ -620,6 +623,9 @@ impl DynamicRoutes {
         // Load bot protection configuration
         let bot_protection = self.load_bot_protection(client, tenant_id).await;
 
+        // Load global whitelist (bypasses ALL blocking)
+        let global_whitelist = self.load_global_whitelist(client, tenant_id).await;
+
         info!("Lazy-loaded {} routes for tenant {}", routes.len(), tenant_id);
 
         Ok(Some(CachedTenant {
@@ -631,6 +637,7 @@ impl DynamicRoutes {
             permanent_blocks,
             block_rules: Arc::new(RwLock::new(block_rules)),
             bot_protection,
+            global_whitelist,
         }))
     }
 
@@ -697,6 +704,31 @@ impl DynamicRoutes {
         } else {
             None
         }
+    }
+
+    /// Load global whitelist for a tenant (bypasses ALL blocking)
+    async fn load_global_whitelist(
+        &self,
+        client: &RedisClient,
+        tenant_id: &str,
+    ) -> Arc<GlobalWhitelist> {
+        let entries: Vec<String> = client
+            .smembers(format!("fh:tenant:{}:whitelist", tenant_id))
+            .await
+            .unwrap_or_default();
+
+        let whitelist = GlobalWhitelist::from_entries(entries);
+
+        if !whitelist.is_empty() {
+            info!(
+                "Loaded global whitelist for tenant {}: {} IPs, {} CIDR ranges",
+                tenant_id,
+                whitelist.ip_count(),
+                whitelist.cidr_count()
+            );
+        }
+
+        Arc::new(whitelist)
     }
 
     /// Domain-first route lookup: find route for request
@@ -801,6 +833,16 @@ impl DynamicRoutes {
     pub fn clear_tenant_cache(&self) {
         self.tenant_cache.clear();
         info!("Cleared all tenant caches");
+    }
+
+    /// Check if an IP is whitelisted for a tenant (fast path - memory only)
+    /// Whitelisted IPs bypass ALL blocking (session, permanent, bot protection)
+    /// Returns true if whitelisted, false otherwise
+    pub fn is_ip_whitelisted(&self, tenant_id: &str, ip: &str) -> bool {
+        if let Some(tenant) = self.tenant_cache.get(tenant_id) {
+            return tenant.global_whitelist.is_whitelisted(ip);
+        }
+        false
     }
 
     /// Check if an IP is blocked for a tenant (fast path - memory only)
@@ -1161,6 +1203,14 @@ impl DynamicRoutes {
                                 pattern,
                                 msg.reason.as_deref(),
                             );
+                        }
+                    }
+
+                    // Global whitelist updates (invalidate tenant cache to reload)
+                    "whitelist_added" | "whitelist_removed" => {
+                        if let Some(tenant_id) = &msg.tenant_id {
+                            self.invalidate_tenant(tenant_id);
+                            info!("Whitelist updated for tenant {}, cache invalidated", tenant_id);
                         }
                     }
 

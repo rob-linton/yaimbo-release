@@ -18,6 +18,7 @@ import 'handlers/geoip_handlers.dart';
 import 'handlers/user_handlers.dart';
 import 'handlers/plan_handlers.dart';
 import 'handlers/bot_protection_handlers.dart';
+import 'handlers/whitelist_handlers.dart';
 import 'middleware/cors_middleware.dart';
 import 'middleware/auth_middleware.dart';
 import 'redis_service.dart';
@@ -99,6 +100,10 @@ Future<void> startServer(ServerConfig config) async {
     authService: authService,
   );
   final botProtectionHandlers = BotProtectionHandlers(
+    redisService: redisService,
+    authService: authService,
+  );
+  final whitelistHandlers = WhitelistHandlers(
     redisService: redisService,
     authService: authService,
   );
@@ -246,6 +251,12 @@ Future<void> startServer(ServerConfig config) async {
   protectedRouter.get('/api/tenants/<id>/bot-protection/auto-block', botProtectionHandlers.getAutoBlockConfig);
   protectedRouter.put('/api/tenants/<id>/bot-protection/auto-block', botProtectionHandlers.updateAutoBlockConfig);
   protectedRouter.post('/api/tenants/<id>/bot-protection/auto-block/reset-counts', botProtectionHandlers.resetAutoBlockCounts);
+
+  // Global whitelist routes (per-tenant)
+  protectedRouter.get('/api/tenants/<id>/whitelist', whitelistHandlers.getWhitelist);
+  protectedRouter.post('/api/tenants/<id>/whitelist', whitelistHandlers.addEntry);
+  protectedRouter.delete('/api/tenants/<id>/whitelist/<entry|.*>', whitelistHandlers.removeEntry);
+  protectedRouter.put('/api/tenants/<id>/whitelist/<entry|.*>', whitelistHandlers.updateEntry);
 
   // Raw access routes (super-admin only)
   protectedRouter.get('/api/raw/keys', rawHandlers.scanKeys);
