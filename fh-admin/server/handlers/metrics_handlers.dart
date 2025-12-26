@@ -332,6 +332,14 @@ class MetricsHandlers {
     final blockedIps = await redisService.smembers('fh:tenant:$id:blocklist');
     final blockedSet = blockedIps.toSet();
 
+    // Fetch bot protection whitelist to check whitelist status
+    final whitelistEntries = await redisService.smembers('fh:tenant:$id:bot_protection:whitelist');
+    // Whitelist entries are prefixed with "ip:", "path:", "ua:" - extract IP entries
+    final whitelistedIps = whitelistEntries
+        .where((e) => e.startsWith('ip:'))
+        .map((e) => e.substring(3)) // Remove "ip:" prefix
+        .toSet();
+
     // Fetch full profile for each IP
     final connections = <Map<String, dynamic>>[];
     for (final entry in ipScores.entries) {
@@ -398,18 +406,38 @@ class MetricsHandlers {
       // Add bot block count
       profile['bot_block_count'] = botBlockCount;
 
+      // Add whitelist status
+      profile['is_whitelisted'] = whitelistedIps.contains(ip);
+
       connections.add(profile);
     }
 
     // Sort connections based on sortBy parameter
+    // When not sorting by botBlocks, use bot_block_count as secondary sort
+    // to ensure IPs with bot activity don't get buried
     connections.sort((a, b) {
       final aVal = a['_sort_value'] as int? ?? 0;
       final bVal = b['_sort_value'] as int? ?? 0;
-      return bVal.compareTo(aVal); // Descending order
+      final comparison = bVal.compareTo(aVal); // Descending order
+      if (comparison != 0) return comparison;
+      // Tie-breaker: higher bot_block_count first
+      final aBotBlocks = a['bot_block_count'] as int? ?? 0;
+      final bBotBlocks = b['bot_block_count'] as int? ?? 0;
+      return bBotBlocks.compareTo(aBotBlocks);
     });
 
-    // Apply limit after sorting
-    final limitedConnections = connections.take(limit).toList();
+    // Ensure IPs with significant bot activity are always included
+    // Split into two groups: high bot activity and others
+    final highBotActivity = connections.where((c) => (c['bot_block_count'] as int? ?? 0) >= 10).toList();
+    final others = connections.where((c) => (c['bot_block_count'] as int? ?? 0) < 10).toList();
+
+    // Take high bot activity IPs first, then fill remaining slots with others
+    final limitedConnections = <Map<String, dynamic>>[];
+    limitedConnections.addAll(highBotActivity.take(limit));
+    final remaining = limit - limitedConnections.length;
+    if (remaining > 0) {
+      limitedConnections.addAll(others.take(remaining));
+    }
 
     return Response.ok(
       jsonEncode({

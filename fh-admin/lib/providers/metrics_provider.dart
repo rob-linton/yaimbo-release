@@ -760,6 +760,8 @@ class ConnectionProfile {
   final DateTime? expiresAt;
   // True if this IP only appears in bot blocks (no regular requests)
   final bool botBlockedOnly;
+  // True if this IP is in the bot protection whitelist
+  final bool isWhitelisted;
 
   const ConnectionProfile({
     required this.ip,
@@ -797,6 +799,7 @@ class ConnectionProfile {
     this.autoBlocked = false,
     this.expiresAt,
     this.botBlockedOnly = false,
+    this.isWhitelisted = false,
   });
 
   factory ConnectionProfile.fromJson(Map<String, dynamic> json) {
@@ -836,6 +839,7 @@ class ConnectionProfile {
       autoBlocked: json['auto_blocked'] as bool? ?? false,
       expiresAt: _toDateTime(json['expires_at']),
       botBlockedOnly: json['bot_blocked_only'] as bool? ?? false,
+      isWhitelisted: json['is_whitelisted'] as bool? ?? false,
     );
   }
 
@@ -1027,7 +1031,7 @@ class ConnectionsNotifier extends StateNotifier<ConnectionsState> {
 
   ConnectionsNotifier(this.apiClient, this.tenantId) : super(const ConnectionsState());
 
-  Future<void> loadConnections({int limit = 50, String? sortBy}) async {
+  Future<void> loadConnections({int limit = 100, String? sortBy}) async {
     final sort = sortBy ?? state.sortBy;
     state = state.copyWith(isLoading: true, error: null, sortBy: sort);
 

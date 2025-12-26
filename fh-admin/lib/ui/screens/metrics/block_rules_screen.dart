@@ -4,6 +4,7 @@ import 'package:go_router/go_router.dart';
 
 import '../../../providers/auth_provider.dart';
 import '../../../providers/config_provider.dart';
+import '../../../providers/metrics_provider.dart';
 import '../../../providers/tenant_provider.dart';
 import '../../theme/app_theme.dart';
 
@@ -144,6 +145,15 @@ final permanentBlocksProvider = FutureProvider.autoDispose
   final response = await apiClient.getPermanentBlocks(tenantId);
   final blocks = response['blocks'] as List<dynamic>? ?? [];
   return blocks.map((b) => PermanentBlock.fromJson(b as Map<String, dynamic>)).toList();
+});
+
+/// Provider for bot protection whitelist
+final whitelistProvider = FutureProvider.autoDispose
+    .family<List<String>, String>((ref, tenantId) async {
+  final apiClient = ref.watch(apiClientProvider);
+  final response = await apiClient.getBotProtection(tenantId);
+  final whitelist = response['whitelist'] as List<dynamic>? ?? [];
+  return whitelist.cast<String>();
 });
 
 class BlockRulesScreen extends ConsumerStatefulWidget {
@@ -350,10 +360,16 @@ class _BlockRulesScreenState extends ConsumerState<BlockRulesScreen> {
                   ),
                   const SizedBox(width: 16),
 
-                  // Session Blocks Sidebar
+                  // Sidebar (Session Blocks + Whitelist)
                   SizedBox(
                     width: 280,
-                    child: _buildSessionBlocksCard(isDark),
+                    child: Column(
+                      children: [
+                        _buildSessionBlocksCard(isDark),
+                        const SizedBox(height: 16),
+                        Expanded(child: _buildWhitelistCard(isDark)),
+                      ],
+                    ),
                   ),
                 ],
               ),
@@ -738,6 +754,194 @@ class _BlockRulesScreenState extends ConsumerState<BlockRulesScreen> {
         ),
       ],
     );
+  }
+
+  Widget _buildWhitelistCard(bool isDark) {
+    if (_selectedTenantId == null) return const SizedBox.shrink();
+
+    final whitelistAsync = ref.watch(whitelistProvider(_selectedTenantId!));
+
+    return Card(
+      child: Padding(
+        padding: const EdgeInsets.all(16),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Row(
+              children: [
+                Container(
+                  padding: const EdgeInsets.all(6),
+                  decoration: BoxDecoration(
+                    color: Colors.green.withAlpha(25),
+                    borderRadius: BorderRadius.circular(6),
+                  ),
+                  child: const Icon(Icons.verified_user, color: Colors.green, size: 16),
+                ),
+                const SizedBox(width: 10),
+                const Text(
+                  'Bot Whitelist',
+                  style: TextStyle(fontWeight: FontWeight.bold, fontSize: 14),
+                ),
+                const Spacer(),
+                whitelistAsync.when(
+                  data: (entries) => Container(
+                    padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
+                    decoration: BoxDecoration(
+                      color: isDark ? Colors.white12 : Colors.black12,
+                      borderRadius: BorderRadius.circular(10),
+                    ),
+                    child: Text(
+                      '${entries.length}',
+                      style: const TextStyle(fontSize: 11, fontWeight: FontWeight.bold),
+                    ),
+                  ),
+                  loading: () => const SizedBox.shrink(),
+                  error: (_, __) => const SizedBox.shrink(),
+                ),
+              ],
+            ),
+            const SizedBox(height: 8),
+            Text(
+              'IPs that bypass bot protection rules.',
+              style: TextStyle(
+                fontSize: 11,
+                color: isDark ? AppTheme.darkTextSecondary : AppTheme.lightTextSecondary,
+              ),
+            ),
+            const SizedBox(height: 12),
+            Expanded(
+              child: whitelistAsync.when(
+                data: (entries) {
+                  if (entries.isEmpty) {
+                    return Center(
+                      child: Text(
+                        'No whitelist entries',
+                        style: TextStyle(
+                          color: isDark ? Colors.white38 : Colors.black38,
+                          fontSize: 12,
+                        ),
+                      ),
+                    );
+                  }
+                  return ListView.builder(
+                    itemCount: entries.length,
+                    itemBuilder: (context, index) {
+                      final entry = entries[index];
+                      // Parse entry type (ip:, path:, ua:)
+                      final parts = entry.split(':');
+                      final type = parts.isNotEmpty ? parts[0] : 'ip';
+                      final value = parts.length > 1 ? parts.sublist(1).join(':') : entry;
+
+                      IconData icon;
+                      Color color;
+                      switch (type) {
+                        case 'path':
+                          icon = Icons.route;
+                          color = Colors.blue;
+                        case 'ua':
+                          icon = Icons.smart_toy;
+                          color = Colors.amber;
+                        default:
+                          icon = Icons.pin_drop;
+                          color = Colors.green;
+                      }
+
+                      return Container(
+                        margin: const EdgeInsets.only(bottom: 6),
+                        padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
+                        decoration: BoxDecoration(
+                          color: isDark ? Colors.white.withAlpha(8) : Colors.black.withAlpha(8),
+                          borderRadius: BorderRadius.circular(6),
+                        ),
+                        child: Row(
+                          children: [
+                            Icon(icon, size: 14, color: color),
+                            const SizedBox(width: 8),
+                            Expanded(
+                              child: Text(
+                                value,
+                                style: const TextStyle(
+                                  fontFamily: 'monospace',
+                                  fontSize: 11,
+                                ),
+                                overflow: TextOverflow.ellipsis,
+                              ),
+                            ),
+                            InkWell(
+                              onTap: () => _confirmRemoveWhitelist(entry),
+                              borderRadius: BorderRadius.circular(4),
+                              child: Padding(
+                                padding: const EdgeInsets.all(4),
+                                child: Icon(
+                                  Icons.close,
+                                  size: 14,
+                                  color: isDark ? Colors.white38 : Colors.black38,
+                                ),
+                              ),
+                            ),
+                          ],
+                        ),
+                      );
+                    },
+                  );
+                },
+                loading: () => const Center(child: CircularProgressIndicator(strokeWidth: 2)),
+                error: (e, _) => Center(
+                  child: Text(
+                    'Error: $e',
+                    style: const TextStyle(color: Colors.red, fontSize: 11),
+                  ),
+                ),
+              ),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+
+  Future<void> _confirmRemoveWhitelist(String entry) async {
+    final confirmed = await showDialog<bool>(
+      context: context,
+      builder: (context) => AlertDialog(
+        title: const Text('Remove Whitelist Entry'),
+        content: Text('Remove "$entry" from the whitelist?'),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(context, false),
+            child: const Text('Cancel'),
+          ),
+          ElevatedButton(
+            onPressed: () => Navigator.pop(context, true),
+            style: ElevatedButton.styleFrom(backgroundColor: Colors.red),
+            child: const Text('Remove'),
+          ),
+        ],
+      ),
+    );
+
+    if (confirmed == true && _selectedTenantId != null) {
+      try {
+        final apiClient = ref.read(apiClientProvider);
+        await apiClient.removeWhitelistEntry(_selectedTenantId!, entry);
+        ref.invalidate(whitelistProvider(_selectedTenantId!));
+        ref.invalidate(connectionsProvider(_selectedTenantId!));
+        if (mounted) {
+          ScaffoldMessenger.of(context).showSnackBar(
+            const SnackBar(content: Text('Whitelist entry removed')),
+          );
+        }
+      } catch (e) {
+        if (mounted) {
+          ScaffoldMessenger.of(context).showSnackBar(
+            SnackBar(
+              content: Text('Failed to remove: $e'),
+              backgroundColor: Colors.red,
+            ),
+          );
+        }
+      }
+    }
   }
 
   List<PermanentBlock> _filterBlocks(List<PermanentBlock> blocks) {

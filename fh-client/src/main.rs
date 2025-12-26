@@ -263,6 +263,36 @@ async fn handle_request(
             country_code.as_deref(),
             asn.as_deref(),
         ) {
+            // Record metrics for blocked requests - they should count toward request totals
+            if let Some(ref rs) = state {
+                rs.increment_tenant_rps(&tenant_id);
+
+                let latency_us = start_time.elapsed().as_micros() as u64;
+
+                rs.record_request_metrics(RequestMetrics {
+                    tenant_id: tenant_id.clone(),
+                    route_id: "ip_blocked".to_string(),
+                    method: method.clone(),
+                    status_code: 403,
+                    bytes_in: 0,
+                    bytes_out: 0,
+                    latency_us,
+                    is_error: false,
+                    error_info: None,
+                });
+
+                rs.record_connection_profile(
+                    &tenant_id,
+                    &client_ip,
+                    403,
+                    0,
+                    0,
+                    &user_agent,
+                    &headers_for_profile,
+                    "ip_blocked",
+                    &path,
+                );
+            }
             warn!("Blocked request from {} for tenant {}: {}", client_ip, tenant_id, block_reason);
             return Ok(proxy::error_response(
                 StatusCode::FORBIDDEN,
@@ -279,9 +309,42 @@ async fn handle_request(
             &headers_for_profile,
             &client_ip,
         ) {
-            // Record bot block metrics
+            // Record bot block metrics AND regular request metrics
+            // Bot-blocked requests should still count toward request totals and Rate/min
             if let Some(ref rs) = state {
                 rs.record_bot_block(&tenant_id, &category, &client_ip, &path);
+
+                // Increment tenant RPS for rate calculation
+                rs.increment_tenant_rps(&tenant_id);
+
+                // Calculate latency for this blocked request
+                let latency_us = start_time.elapsed().as_micros() as u64;
+
+                // Record as a regular request with 403 status
+                rs.record_request_metrics(RequestMetrics {
+                    tenant_id: tenant_id.clone(),
+                    route_id: format!("bot_blocked:{}", category),
+                    method: method.clone(),
+                    status_code: 403,
+                    bytes_in: 0, // No body read for blocked requests
+                    bytes_out: 0,
+                    latency_us,
+                    is_error: false, // Not a proxy error, intentional block
+                    error_info: None,
+                });
+
+                // Record connection profile for per-IP tracking
+                rs.record_connection_profile(
+                    &tenant_id,
+                    &client_ip,
+                    403,
+                    0,
+                    0,
+                    &user_agent,
+                    &headers_for_profile,
+                    &format!("bot_blocked:{}", category),
+                    &path,
+                );
             }
             warn!(
                 "Bot blocked: {} for tenant {} - category={}, reason={}",

@@ -633,7 +633,7 @@ class _ConnectionsScreenState extends ConsumerState<ConnectionsScreen> {
           const SizedBox(width: 12),
           // Bot? (sortable)
           SizedBox(
-            width: 70,
+            width: 85,
             child: _buildSortableHeader('Bot?', 'botStatus', isDark,
                 align: TextAlign.center),
           ),
@@ -653,7 +653,7 @@ class _ConnectionsScreenState extends ConsumerState<ConnectionsScreen> {
           ),
           const SizedBox(width: 12),
           // Actions (not sortable)
-          const SizedBox(width: 130),
+          const SizedBox(width: 165),
         ],
       ),
     );
@@ -664,6 +664,9 @@ class _ConnectionsScreenState extends ConsumerState<ConnectionsScreen> {
     if (isPermanentlyBlocked) {
       // Permanent block takes priority - red tint
       rowColor = isDark ? Colors.red.withAlpha(50) : Colors.red.withAlpha(30);
+    } else if (conn.isWhitelisted) {
+      // Whitelisted IP - green tint
+      rowColor = isDark ? Colors.green.withAlpha(40) : Colors.green.withAlpha(25);
     } else if (conn.autoBlocked) {
       // Auto-blocked by bot protection threshold - orange/red tint
       rowColor = isDark ? Colors.deepOrange.withAlpha(45) : Colors.deepOrange.withAlpha(25);
@@ -734,7 +737,7 @@ class _ConnectionsScreenState extends ConsumerState<ConnectionsScreen> {
             ),
           ),
           const SizedBox(width: 12),
-          SizedBox(width: 70, child: Center(child: _buildBotIndicator(conn, isDark))),
+          SizedBox(width: 85, child: Center(child: _buildBotIndicator(conn, isDark))),
           const SizedBox(width: 12),
           SizedBox(
             width: 85,
@@ -748,10 +751,20 @@ class _ConnectionsScreenState extends ConsumerState<ConnectionsScreen> {
           ),
           const SizedBox(width: 12),
           SizedBox(
-            width: 130,
+            width: 165,
             child: Row(
               mainAxisAlignment: MainAxisAlignment.end,
               children: [
+                // Whitelist icon (shield check)
+                IconButton(
+                  icon: Icon(
+                    conn.isWhitelisted ? Icons.verified_user : Icons.verified_user_outlined,
+                    size: 18,
+                    color: conn.isWhitelisted ? Colors.green : Colors.grey,
+                  ),
+                  onPressed: conn.isWhitelisted ? null : () => _confirmWhitelistIp(conn),
+                  tooltip: conn.isWhitelisted ? 'Already Whitelisted' : 'Add to Bot Whitelist',
+                ),
                 // Session block icon (timer)
                 IconButton(
                   icon: Icon(
@@ -1003,30 +1016,45 @@ class _ConnectionsScreenState extends ConsumerState<ConnectionsScreen> {
   }
 
   Widget _buildBotIndicator(ConnectionProfile conn, bool isDark) {
+    // Whitelisted IP - takes priority over other indicators
+    if (conn.isWhitelisted) {
+      return Tooltip(
+        message: 'IP is whitelisted (bypasses bot protection)',
+        child: Container(
+          padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
+          decoration: BoxDecoration(
+            color: Colors.green,
+            borderRadius: BorderRadius.circular(4),
+          ),
+          child: const Text(
+            'TRUSTED',
+            style: TextStyle(
+              color: Colors.white,
+              fontWeight: FontWeight.bold,
+              fontSize: 10,
+            ),
+          ),
+        ),
+      );
+    }
+
     // Bot-blocked-only IP (no regular requests, all requests were blocked by bot protection)
     if (conn.botBlockedOnly) {
       return Tooltip(
         message: 'Bot-blocked only (${conn.botBlockCount} blocked, no successful requests)',
         child: Container(
-          padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 2),
+          padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
           decoration: BoxDecoration(
-            color: Colors.purple.withAlpha(60),
+            color: Colors.deepPurple,
             borderRadius: BorderRadius.circular(4),
           ),
-          child: const Row(
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              Icon(Icons.block, color: Colors.purple, size: 12),
-              SizedBox(width: 4),
-              Text(
-                'BLOCKED',
-                style: TextStyle(
-                  color: Colors.purple,
-                  fontWeight: FontWeight.bold,
-                  fontSize: 10,
-                ),
-              ),
-            ],
+          child: const Text(
+            'BLOCKED',
+            style: TextStyle(
+              color: Colors.white,
+              fontWeight: FontWeight.bold,
+              fontSize: 10,
+            ),
           ),
         ),
       );
@@ -1497,18 +1525,24 @@ class _ConnectionsScreenState extends ConsumerState<ConnectionsScreen> {
             ),
             Column(
               children: [
-                OutlinedButton.icon(
-                  icon: const Icon(Icons.shield_outlined, size: 18),
-                  label: const Text('Whitelist'),
-                  style: OutlinedButton.styleFrom(foregroundColor: Colors.green),
-                  onPressed: () => _confirmWhitelistIp(profile),
+                Tooltip(
+                  message: 'Add to bot protection whitelist (same as shield icon in row)',
+                  child: OutlinedButton.icon(
+                    icon: const Icon(Icons.verified_user_outlined, size: 18),
+                    label: const Text('Whitelist IP'),
+                    style: OutlinedButton.styleFrom(foregroundColor: Colors.green),
+                    onPressed: () => _confirmWhitelistIp(profile),
+                  ),
                 ),
                 const SizedBox(height: 8),
-                OutlinedButton.icon(
-                  icon: const Icon(Icons.settings, size: 18),
-                  label: const Text('Settings'),
-                  style: OutlinedButton.styleFrom(foregroundColor: Colors.deepOrange),
-                  onPressed: () => context.go('/bot-protection'),
+                Tooltip(
+                  message: 'Go to Bot Protection settings',
+                  child: OutlinedButton.icon(
+                    icon: const Icon(Icons.settings, size: 18),
+                    label: const Text('Auto-Block Settings'),
+                    style: OutlinedButton.styleFrom(foregroundColor: Colors.deepOrange),
+                    onPressed: () => context.go('/bot-protection'),
+                  ),
                 ),
               ],
             ),
@@ -1571,18 +1605,24 @@ class _ConnectionsScreenState extends ConsumerState<ConnectionsScreen> {
             ),
             Column(
               children: [
-                OutlinedButton.icon(
-                  icon: const Icon(Icons.shield_outlined, size: 18),
-                  label: const Text('Whitelist'),
-                  style: OutlinedButton.styleFrom(foregroundColor: Colors.green),
-                  onPressed: () => _confirmWhitelistIp(profile),
+                Tooltip(
+                  message: 'Add to bot protection whitelist (same as shield icon in row)',
+                  child: OutlinedButton.icon(
+                    icon: const Icon(Icons.verified_user_outlined, size: 18),
+                    label: const Text('Whitelist IP'),
+                    style: OutlinedButton.styleFrom(foregroundColor: Colors.green),
+                    onPressed: () => _confirmWhitelistIp(profile),
+                  ),
                 ),
                 const SizedBox(height: 8),
-                OutlinedButton.icon(
-                  icon: const Icon(Icons.block, size: 18),
-                  label: const Text('Enable Block'),
-                  style: OutlinedButton.styleFrom(foregroundColor: Colors.amber),
-                  onPressed: () => context.go('/bot-protection'),
+                Tooltip(
+                  message: 'Go to Bot Protection settings to enable auto-block mode',
+                  child: OutlinedButton.icon(
+                    icon: const Icon(Icons.settings, size: 18),
+                    label: const Text('Auto-Block Settings'),
+                    style: OutlinedButton.styleFrom(foregroundColor: Colors.amber),
+                    onPressed: () => context.go('/bot-protection'),
+                  ),
                 ),
               ],
             ),
@@ -1851,11 +1891,14 @@ class _ConnectionsScreenState extends ConsumerState<ConnectionsScreen> {
             // Quick Block button for LIKELY BOT or KNOWN BOT (if not already blocked)
             if ((status == 'KNOWN BOT' || status == 'LIKELY BOT') && !profile.isBlocked) ...[
               const SizedBox(height: 16),
-              FilledButton.icon(
-                icon: const Icon(Icons.block),
-                label: const Text('Block This IP'),
-                style: FilledButton.styleFrom(backgroundColor: Colors.red),
-                onPressed: () => _confirmBlock(profile),
+              Tooltip(
+                message: 'Session block for 1 hour (same as timer icon in row)',
+                child: FilledButton.icon(
+                  icon: const Icon(Icons.timer),
+                  label: const Text('Session Block (1hr)'),
+                  style: FilledButton.styleFrom(backgroundColor: Colors.orange),
+                  onPressed: () => _confirmBlock(profile),
+                ),
               ),
             ],
           ],

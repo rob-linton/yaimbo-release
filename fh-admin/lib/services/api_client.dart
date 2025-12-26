@@ -346,6 +346,20 @@ class ApiClient {
     return post('/api/tenants/$tenantId/bot-protection/auto-block/reset-counts', null);
   }
 
+  // Bot Protection Whitelist
+  Future<Map<String, dynamic>> getBotProtection(String tenantId) async {
+    return get('/api/tenants/$tenantId/bot-protection');
+  }
+
+  Future<Map<String, dynamic>> addWhitelistEntry(String tenantId, String entry) async {
+    return post('/api/tenants/$tenantId/bot-protection/whitelist', {'entry': entry});
+  }
+
+  Future<Map<String, dynamic>> removeWhitelistEntry(String tenantId, String entry) async {
+    final encodedEntry = Uri.encodeComponent(entry);
+    return delete('/api/tenants/$tenantId/bot-protection/whitelist/$encodedEntry');
+  }
+
   // IP Blocking
   Future<Map<String, dynamic>> getBlockedIps(String tenantId) async {
     return get('/api/tenants/$tenantId/connections/blocked');
