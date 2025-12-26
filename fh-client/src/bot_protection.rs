@@ -214,6 +214,12 @@ impl HeaderCondition {
 }
 
 /// A bot protection category with compiled rules
+///
+/// Path patterns are split by type for optimal lookup:
+/// - exact_paths: O(1) HashSet lookup for exact matches
+/// - prefix_paths: O(n) iteration for prefix matches
+/// - contains_patterns: O(n*m) iteration for substring matches
+/// - regex_patterns: O(n*regex) iteration for regex matches
 #[derive(Debug)]
 pub struct BotCategory {
     /// Category identifier (e.g., "credential_probing")
@@ -226,8 +232,15 @@ pub struct BotCategory {
     pub performance: PerformanceImpact,
     /// User-Agent glob patterns (case-insensitive)
     pub ua_patterns: Vec<GlobMatcher>,
-    /// Path matchers
-    pub path_patterns: Vec<PathMatcher>,
+    // Optimized path storage - split by pattern type for fast lookup
+    /// Exact path matches - O(1) HashSet lookup
+    exact_paths: HashSet<String>,
+    /// Prefix path matches - checked with starts_with
+    prefix_paths: Vec<String>,
+    /// Contains patterns - substring search
+    contains_patterns: Vec<String>,
+    /// Regex patterns - compiled regex matchers
+    regex_patterns: Vec<Regex>,
     /// Header conditions
     pub header_rules: Vec<HeaderCondition>,
     /// HTTP method restrictions (empty = all methods)
@@ -243,7 +256,10 @@ impl BotCategory {
             description: description.to_string(),
             performance,
             ua_patterns: Vec::new(),
-            path_patterns: Vec::new(),
+            exact_paths: HashSet::new(),
+            prefix_paths: Vec::new(),
+            contains_patterns: Vec::new(),
+            regex_patterns: Vec::new(),
             header_rules: Vec::new(),
             methods: HashSet::new(),
         }
@@ -264,10 +280,23 @@ impl BotCategory {
         }
     }
 
-    /// Add a path pattern
+    /// Add a path pattern - routes to optimized storage by pattern type
     pub fn add_path_pattern(&mut self, pattern: &str) {
         if let Some(matcher) = PathMatcher::parse(pattern) {
-            self.path_patterns.push(matcher);
+            match matcher {
+                PathMatcher::Exact(s) => {
+                    self.exact_paths.insert(s);
+                }
+                PathMatcher::Prefix(s) => {
+                    self.prefix_paths.push(s);
+                }
+                PathMatcher::Contains(s) => {
+                    self.contains_patterns.push(s);
+                }
+                PathMatcher::Regex(r) => {
+                    self.regex_patterns.push(r);
+                }
+            }
         }
     }
 
@@ -278,8 +307,23 @@ impl BotCategory {
         }
     }
 
+    /// Get total path pattern count (for logging)
+    pub fn path_pattern_count(&self) -> usize {
+        self.exact_paths.len() + self.prefix_paths.len() +
+        self.contains_patterns.len() + self.regex_patterns.len()
+    }
+
     /// Check if a request matches this category
     /// Returns Some(reason) if blocked, None if allowed
+    ///
+    /// Check order is optimized for performance:
+    /// 1. Method restriction (fast, early exit)
+    /// 2. User-Agent patterns (glob matching)
+    /// 3. Exact paths (O(1) HashSet lookup)
+    /// 4. Prefix paths (O(n) starts_with)
+    /// 5. Contains patterns (O(n*m) substring search)
+    /// 6. Regex patterns (slowest)
+    /// 7. Header rules
     pub fn check_request(
         &self,
         method: &str,
@@ -287,7 +331,7 @@ impl BotCategory {
         user_agent: &str,
         headers: &[(String, String)],
     ) -> Option<String> {
-        // Check method restriction
+        // Check method restriction (fast, early exit)
         if !self.methods.is_empty() && !self.methods.contains(&method.to_uppercase()) {
             return None;
         }
@@ -299,9 +343,28 @@ impl BotCategory {
             }
         }
 
-        // Check path patterns
-        for matcher in &self.path_patterns {
-            if matcher.matches(path) {
+        // Check exact paths first - O(1) HashSet lookup
+        if self.exact_paths.contains(path) {
+            return Some(format!("[{}] Path matches pattern: {}", self.id, path));
+        }
+
+        // Check prefix paths - O(n) iteration with starts_with
+        for prefix in &self.prefix_paths {
+            if path.starts_with(prefix) {
+                return Some(format!("[{}] Path matches pattern: {}", self.id, path));
+            }
+        }
+
+        // Check contains patterns - O(n*m) substring search
+        for substring in &self.contains_patterns {
+            if path.contains(substring) {
+                return Some(format!("[{}] Path matches pattern: {}", self.id, path));
+            }
+        }
+
+        // Check regex patterns - slowest, check last
+        for regex in &self.regex_patterns {
+            if regex.is_match(path) {
                 return Some(format!("[{}] Path matches pattern: {}", self.id, path));
             }
         }
@@ -439,7 +502,7 @@ impl BotProtectionConfig {
             "Added bot protection category: {} ({} UA patterns, {} path patterns, {} header rules)",
             category.id,
             category.ua_patterns.len(),
-            category.path_patterns.len(),
+            category.path_pattern_count(),
             category.header_rules.len()
         );
         self.categories.insert(category.id.clone(), category);
@@ -535,7 +598,7 @@ impl BotProtectionConfig {
         stats.insert("whitelist_ua_patterns", self.whitelist_ua_patterns.len());
 
         let total_ua: usize = self.categories.values().map(|c| c.ua_patterns.len()).sum();
-        let total_path: usize = self.categories.values().map(|c| c.path_patterns.len()).sum();
+        let total_path: usize = self.categories.values().map(|c| c.path_pattern_count()).sum();
         let total_header: usize = self.categories.values().map(|c| c.header_rules.len()).sum();
 
         stats.insert("total_ua_patterns", total_ua);
