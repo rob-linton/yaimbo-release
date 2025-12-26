@@ -758,6 +758,8 @@ class ConnectionProfile {
   final int botBlockCount;
   final bool autoBlocked;
   final DateTime? expiresAt;
+  // True if this IP only appears in bot blocks (no regular requests)
+  final bool botBlockedOnly;
 
   const ConnectionProfile({
     required this.ip,
@@ -794,6 +796,7 @@ class ConnectionProfile {
     this.botBlockCount = 0,
     this.autoBlocked = false,
     this.expiresAt,
+    this.botBlockedOnly = false,
   });
 
   factory ConnectionProfile.fromJson(Map<String, dynamic> json) {
@@ -832,6 +835,7 @@ class ConnectionProfile {
       botBlockCount: _toInt(json['bot_block_count']),
       autoBlocked: json['auto_blocked'] as bool? ?? false,
       expiresAt: _toDateTime(json['expires_at']),
+      botBlockedOnly: json['bot_blocked_only'] as bool? ?? false,
     );
   }
 
@@ -850,6 +854,7 @@ class ConnectionProfile {
     bool? autoBlocked,
     DateTime? expiresAt,
     bool clearExpiresAt = false,
+    bool? botBlockedOnly,
   }) {
     return ConnectionProfile(
       ip: ip,
@@ -886,6 +891,7 @@ class ConnectionProfile {
       botBlockCount: botBlockCount ?? this.botBlockCount,
       autoBlocked: autoBlocked ?? this.autoBlocked,
       expiresAt: clearExpiresAt ? null : (expiresAt ?? this.expiresAt),
+      botBlockedOnly: botBlockedOnly ?? this.botBlockedOnly,
     );
   }
 

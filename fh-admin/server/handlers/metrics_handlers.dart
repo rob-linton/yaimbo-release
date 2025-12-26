@@ -272,7 +272,7 @@ class MetricsHandlers {
   ///
   /// Query params:
   /// - limit: Number of IPs to return (default 50, max 200)
-  /// - sort: Sort by 'requests' or 'errors' (default: requests)
+  /// - sort: Sort by 'requests', 'errors', or 'botBlocks' (default: requests)
   Future<Response> getConnections(Request request, String id) async {
     final accessCheck = checkTenantAccess(request, id);
     if (accessCheck != null) return accessCheck;
@@ -288,8 +288,35 @@ class MetricsHandlers {
 
     final topIps = await redisService.zrevrangeWithScores(zsetKey, 0, limit - 1);
 
-    // Get total tracked IPs count
-    final totalTracked = await redisService.zcard('fh:tenant:$id:metrics:ips:requests');
+    // ALSO get bot-blocked IPs - these may not appear in requests/errors
+    // if they were blocked before making any successful requests
+    final botBlockedIps = await redisService.zrevrangeWithScores(
+        'fh:tenant:$id:metrics:bot:top_ips', 0, limit - 1);
+
+    // Build a merged set of IPs to process
+    // Map: IP -> (requestScore, botBlockScore)
+    final ipScores = <String, (double, double)>{};
+
+    // Add IPs from main ZSET
+    for (final (ip, score) in topIps) {
+      ipScores[ip] = (score, 0.0);
+    }
+
+    // Add/update IPs from bot blocks ZSET
+    for (final (ip, botScore) in botBlockedIps) {
+      if (ipScores.containsKey(ip)) {
+        // IP exists in both - update bot score
+        final existing = ipScores[ip]!;
+        ipScores[ip] = (existing.$1, botScore);
+      } else {
+        // IP only in bot blocks - add with 0 request score
+        ipScores[ip] = (0.0, botScore);
+      }
+    }
+
+    // Get total tracked IPs count (including bot-blocked-only IPs)
+    // Use the merged count since it includes both regular and bot-blocked-only IPs
+    final totalTracked = ipScores.length;
 
     // Get auto-block configuration for threshold info
     final autoBlockConfig = await redisService.hgetall(
@@ -307,7 +334,14 @@ class MetricsHandlers {
 
     // Fetch full profile for each IP
     final connections = <Map<String, dynamic>>[];
-    for (final (ip, score) in topIps) {
+    for (final entry in ipScores.entries) {
+      final ip = entry.key;
+      final (requestScore, botBlockScore) = entry.value;
+      final botBlockCount = botBlockScore.toInt();
+
+      // Check if this IP only appears in bot blocks (no regular requests)
+      final botBlockedOnly = requestScore == 0.0 && botBlockScore > 0;
+
       final profileKey = 'fh:tenant:$id:metrics:ips:profile:$ip';
       final profileJson = await redisService.get(profileKey);
 
@@ -315,29 +349,35 @@ class MetricsHandlers {
       if (profileJson != null) {
         try {
           profile = jsonDecode(profileJson) as Map<String, dynamic>;
-          // Add the IP (from ZSET key) and sort value to the profile
+          // Add the IP and scores to the profile
           profile['ip'] = ip;
-          profile['_sort_value'] = score.toInt();
+          profile['_sort_value'] = sortBy == 'errors'
+              ? requestScore.toInt()
+              : (sortBy == 'botBlocks' ? botBlockCount : requestScore.toInt());
         } catch (_) {
           // If profile JSON is invalid, create minimal entry
           profile = {
             'ip': ip,
-            'requests': sortBy == 'requests' ? score.toInt() : 0,
+            'requests': requestScore.toInt(),
             'errors_4xx': 0,
-            'errors_5xx': sortBy == 'errors' ? score.toInt() : 0,
-            '_sort_value': score.toInt(),
+            'errors_5xx': 0,
+            '_sort_value': sortBy == 'botBlocks' ? botBlockCount : requestScore.toInt(),
           };
         }
       } else {
-        // No profile found, create minimal entry from ZSET score
+        // No profile found - create minimal entry
+        // For bot-blocked-only IPs, this is expected
         profile = {
           'ip': ip,
-          'requests': sortBy == 'requests' ? score.toInt() : 0,
+          'requests': requestScore.toInt(),
           'errors_4xx': 0,
-          'errors_5xx': sortBy == 'errors' ? score.toInt() : 0,
-          '_sort_value': score.toInt(),
+          'errors_5xx': 0,
+          '_sort_value': sortBy == 'botBlocks' ? botBlockCount : requestScore.toInt(),
         };
       }
+
+      // Mark if this IP only appears in bot blocks
+      profile['bot_blocked_only'] = botBlockedOnly;
 
       // Add block status to the profile
       final isBlocked = blockedSet.contains(ip);
@@ -355,17 +395,25 @@ class MetricsHandlers {
         }
       }
 
-      // Add bot block count from bot protection metrics
-      final botBlockScore = await redisService.zscore(
-          'fh:tenant:$id:metrics:bot:top_ips', ip);
-      profile['bot_block_count'] = botBlockScore?.toInt() ?? 0;
+      // Add bot block count
+      profile['bot_block_count'] = botBlockCount;
 
       connections.add(profile);
     }
 
+    // Sort connections based on sortBy parameter
+    connections.sort((a, b) {
+      final aVal = a['_sort_value'] as int? ?? 0;
+      final bVal = b['_sort_value'] as int? ?? 0;
+      return bVal.compareTo(aVal); // Descending order
+    });
+
+    // Apply limit after sorting
+    final limitedConnections = connections.take(limit).toList();
+
     return Response.ok(
       jsonEncode({
-        'connections': connections,
+        'connections': limitedConnections,
         'total_tracked': totalTracked,
         'sort_by': sortBy,
         'limit': limit,

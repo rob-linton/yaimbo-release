@@ -8,25 +8,8 @@ import '../../../providers/tenant_provider.dart';
 import '../../theme/app_theme.dart';
 import 'block_rules_screen.dart' show permanentBlocksProvider, PermanentBlock;
 
-/// Provider for bot protection blocked IPs (for cross-referencing)
-final botBlockedIpsProvider = FutureProvider.family<Map<String, int>, String>((ref, tenantId) async {
-  final apiClient = ref.watch(apiClientProvider);
-  try {
-    final result = await apiClient.getBotMetricsSummary(tenantId);
-    final topIps = result['top_ips'] as List? ?? [];
-    final blockedIps = <String, int>{};
-    for (final item in topIps) {
-      final ip = item['ip'] as String? ?? '';
-      final count = item['count'] as int? ?? 0;
-      if (ip.isNotEmpty) {
-        blockedIps[ip] = count;
-      }
-    }
-    return blockedIps;
-  } catch (_) {
-    return {};
-  }
-});
+// Note: Bot block counts are now included directly in ConnectionProfile from
+// the getConnections API, so we no longer need a separate provider lookup.
 
 class ConnectionsScreen extends ConsumerStatefulWidget {
   const ConnectionsScreen({super.key});
@@ -42,6 +25,11 @@ class _ConnectionsScreenState extends ConsumerState<ConnectionsScreen> {
   // Sorting state (client-side)
   String _sortColumn = 'requests'; // Default sort column
   bool _sortAscending = false; // Default descending (highest first)
+
+  // Filter state
+  bool _filterAutoBlocked = false;
+  bool _filterNearThreshold = false;
+  bool _filterHighBotActivity = false;
 
   @override
   void initState() {
@@ -63,12 +51,36 @@ class _ConnectionsScreenState extends ConsumerState<ConnectionsScreen> {
     }
   }
 
-  /// Sort connections based on current sort column and direction
-  List<ConnectionProfile> _getSortedConnections(
-      List<ConnectionProfile> connections) {
-    final sorted = List<ConnectionProfile>.from(connections);
+  /// Filter and sort connections based on current filter and sort state
+  List<ConnectionProfile> _getSortedConnections(ConnectionsState state) {
+    final threshold = state.autoBlockThreshold;
 
-    sorted.sort((a, b) {
+    // Apply filters first
+    var filtered = state.connections.where((conn) {
+      // If any filter is active, connection must match at least one active filter
+      if (_filterAutoBlocked || _filterNearThreshold || _filterHighBotActivity) {
+        bool matchesAnyFilter = false;
+
+        if (_filterAutoBlocked && conn.autoBlocked) {
+          matchesAnyFilter = true;
+        }
+        if (_filterNearThreshold &&
+            threshold > 0 &&
+            conn.botBlockCount >= threshold * 0.75 &&
+            !conn.autoBlocked) {
+          matchesAnyFilter = true;
+        }
+        if (_filterHighBotActivity && conn.botBlockCount > 10) {
+          matchesAnyFilter = true;
+        }
+
+        if (!matchesAnyFilter) return false;
+      }
+      return true;
+    }).toList();
+
+    // Then sort
+    filtered.sort((a, b) {
       int compare;
       switch (_sortColumn) {
         case 'ip':
@@ -94,7 +106,7 @@ class _ConnectionsScreenState extends ConsumerState<ConnectionsScreen> {
       return _sortAscending ? compare : -compare;
     });
 
-    return sorted;
+    return filtered;
   }
 
   /// Returns sort priority for bot status: KNOWN BOT (3) > LIKELY BOT (2) > SUS (1) > OK (0)
@@ -371,11 +383,93 @@ class _ConnectionsScreenState extends ConsumerState<ConnectionsScreen> {
               ],
             ),
           ),
+          // Filter chips row
+          _buildFilterChips(state, isDark),
           const Divider(height: 1),
           // Table with expansion support
           Expanded(
             child: _buildConnectionsList(state, isDark),
           ),
+        ],
+      ),
+    );
+  }
+
+  Widget _buildFilterChips(ConnectionsState state, bool isDark) {
+    final threshold = state.autoBlockThreshold;
+    final hasActiveFilters = _filterAutoBlocked || _filterNearThreshold || _filterHighBotActivity;
+
+    // Count matching IPs for each filter
+    int autoBlockedCount = 0;
+    int nearThresholdCount = 0;
+    int highBotActivityCount = 0;
+
+    for (final conn in state.connections) {
+      if (conn.autoBlocked) autoBlockedCount++;
+      if (threshold > 0 && conn.botBlockCount >= threshold * 0.75 && !conn.autoBlocked) {
+        nearThresholdCount++;
+      }
+      if (conn.botBlockCount > 10) highBotActivityCount++;
+    }
+
+    return Padding(
+      padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 8),
+      child: Row(
+        children: [
+          Text(
+            'Filter:',
+            style: TextStyle(
+              fontSize: 12,
+              color: isDark ? AppTheme.darkTextSecondary : AppTheme.lightTextSecondary,
+            ),
+          ),
+          const SizedBox(width: 12),
+          FilterChip(
+            label: Text('Auto-Blocked ($autoBlockedCount)'),
+            selected: _filterAutoBlocked,
+            onSelected: (value) => setState(() => _filterAutoBlocked = value),
+            selectedColor: Colors.deepOrange.withAlpha(60),
+            checkmarkColor: Colors.deepOrange,
+            avatar: _filterAutoBlocked
+                ? null
+                : Icon(Icons.auto_fix_high, size: 16, color: Colors.deepOrange.withAlpha(150)),
+          ),
+          const SizedBox(width: 8),
+          FilterChip(
+            label: Text('Near Threshold ($nearThresholdCount)'),
+            selected: _filterNearThreshold,
+            onSelected: (value) => setState(() => _filterNearThreshold = value),
+            selectedColor: Colors.orange.withAlpha(60),
+            checkmarkColor: Colors.orange,
+            avatar: _filterNearThreshold
+                ? null
+                : Icon(Icons.warning_amber, size: 16, color: Colors.orange.withAlpha(150)),
+          ),
+          const SizedBox(width: 8),
+          FilterChip(
+            label: Text('High Bot Activity ($highBotActivityCount)'),
+            selected: _filterHighBotActivity,
+            onSelected: (value) => setState(() => _filterHighBotActivity = value),
+            selectedColor: Colors.purple.withAlpha(60),
+            checkmarkColor: Colors.purple,
+            avatar: _filterHighBotActivity
+                ? null
+                : Icon(Icons.security, size: 16, color: Colors.purple.withAlpha(150)),
+          ),
+          const Spacer(),
+          if (hasActiveFilters)
+            TextButton.icon(
+              onPressed: () => setState(() {
+                _filterAutoBlocked = false;
+                _filterNearThreshold = false;
+                _filterHighBotActivity = false;
+              }),
+              icon: const Icon(Icons.clear, size: 16),
+              label: const Text('Clear filters'),
+              style: TextButton.styleFrom(
+                foregroundColor: isDark ? Colors.white70 : Colors.black54,
+              ),
+            ),
         ],
       ),
     );
@@ -396,13 +490,11 @@ class _ConnectionsScreenState extends ConsumerState<ConnectionsScreen> {
     // Also get the full list for finding metadata when needed
     final permanentBlocks = permanentBlocksAsync.valueOrNull ?? [];
 
-    // Watch bot protection blocked IPs for cross-referencing
-    final botBlockedIpsAsync =
-        ref.watch(botBlockedIpsProvider(_selectedTenantId!));
-    final botBlockedIps = botBlockedIpsAsync.valueOrNull ?? {};
+    // Note: Bot block counts are now included directly in ConnectionProfile
+    // from the API, so we don't need a separate provider lookup
 
     // Apply client-side sorting
-    final sortedConnections = _getSortedConnections(state.connections);
+    final sortedConnections = _getSortedConnections(state);
 
     return ListView.builder(
       itemCount: sortedConnections.length + 1, // +1 for header
@@ -416,7 +508,9 @@ class _ConnectionsScreenState extends ConsumerState<ConnectionsScreen> {
         final conn = sortedConnections[connIndex];
         final isExpanded = _expandedIndex == connIndex;
         final isPermanentlyBlocked = permanentlyBlockedIps.contains(conn.ip);
-        final botBlockCount = botBlockedIps[conn.ip] ?? 0;
+        // Use conn.botBlockCount directly - API now returns this for all IPs
+        // including bot-blocked-only IPs that have no regular requests
+        final botBlockCount = conn.botBlockCount;
 
         // Find the permanent block metadata if this IP is permanently blocked
         final permanentBlock = isPermanentlyBlocked
@@ -573,8 +667,11 @@ class _ConnectionsScreenState extends ConsumerState<ConnectionsScreen> {
     } else if (conn.autoBlocked) {
       // Auto-blocked by bot protection threshold - orange/red tint
       rowColor = isDark ? Colors.deepOrange.withAlpha(45) : Colors.deepOrange.withAlpha(25);
+    } else if (conn.botBlockedOnly) {
+      // Bot-blocked-only IP (no regular requests, only bot blocks) - deeper purple
+      rowColor = isDark ? Colors.purple.withAlpha(55) : Colors.purple.withAlpha(35);
     } else if (botBlockCount > 0) {
-      // Bot protection blocked - purple tint
+      // Bot protection blocked (but also has regular requests) - purple tint
       rowColor = isDark ? Colors.purple.withAlpha(40) : Colors.purple.withAlpha(25);
     } else if (conn.isBlocked) {
       // Session block - orange tint
@@ -906,6 +1003,35 @@ class _ConnectionsScreenState extends ConsumerState<ConnectionsScreen> {
   }
 
   Widget _buildBotIndicator(ConnectionProfile conn, bool isDark) {
+    // Bot-blocked-only IP (no regular requests, all requests were blocked by bot protection)
+    if (conn.botBlockedOnly) {
+      return Tooltip(
+        message: 'Bot-blocked only (${conn.botBlockCount} blocked, no successful requests)',
+        child: Container(
+          padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 2),
+          decoration: BoxDecoration(
+            color: Colors.purple.withAlpha(60),
+            borderRadius: BorderRadius.circular(4),
+          ),
+          child: const Row(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              Icon(Icons.block, color: Colors.purple, size: 12),
+              SizedBox(width: 4),
+              Text(
+                'BLOCKED',
+                style: TextStyle(
+                  color: Colors.purple,
+                  fontWeight: FontWeight.bold,
+                  fontSize: 10,
+                ),
+              ),
+            ],
+          ),
+        ),
+      );
+    }
+
     if (conn.isKnownBot) {
       return Tooltip(
         message: 'Known bot (UA contains bot/crawler/spider)',
