@@ -5,6 +5,7 @@ import 'package:go_router/go_router.dart';
 import '../../../providers/auth_provider.dart';
 import '../../../providers/metrics_provider.dart';
 import '../../../providers/tenant_provider.dart';
+import '../../../providers/whitelist_provider.dart';
 import '../../theme/app_theme.dart';
 import 'block_rules_screen.dart' show permanentBlocksProvider, PermanentBlock;
 
@@ -1678,6 +1679,7 @@ class _ConnectionsScreenState extends ConsumerState<ConnectionsScreen> {
           _selectedTenantId!,
           type: 'ip',
           value: profile.ip,
+          note: 'Added from Connections view',
         );
 
         if (mounted) {
@@ -1689,6 +1691,8 @@ class _ConnectionsScreenState extends ConsumerState<ConnectionsScreen> {
           );
           // Refresh connections to reflect whitelist status
           _loadConnections();
+          // Also refresh Block Rules whitelist so it shows immediately
+          ref.read(whitelistProvider(_selectedTenantId!).notifier).load();
         }
       } catch (e) {
         if (mounted) {
@@ -1770,6 +1774,8 @@ class _ConnectionsScreenState extends ConsumerState<ConnectionsScreen> {
           );
           // Refresh connections to reflect whitelist status
           _loadConnections();
+          // Also refresh Block Rules whitelist so it shows immediately
+          ref.read(whitelistProvider(_selectedTenantId!).notifier).load();
         }
       } catch (e) {
         if (mounted) {
