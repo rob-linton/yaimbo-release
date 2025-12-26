@@ -1154,15 +1154,15 @@ class _BotProtectionScreenState extends ConsumerState<BotProtectionScreen> {
                 Container(
                   padding: const EdgeInsets.all(6),
                   decoration: BoxDecoration(
-                    color: AppTheme.success.withAlpha(25),
+                    color: Colors.amber.withAlpha(25),
                     borderRadius: BorderRadius.circular(6),
                   ),
-                  child: Icon(Icons.verified_user, color: AppTheme.success, size: 16),
+                  child: Icon(Icons.route, color: Colors.amber[700], size: 16),
                 ),
                 const SizedBox(width: 8),
                 Expanded(
                   child: Text(
-                    'Bot Bypass Rules',
+                    'Path & User-Agent Bypass',
                     style: Theme.of(context).textTheme.titleSmall?.copyWith(
                           fontWeight: FontWeight.bold,
                         ),
@@ -1177,28 +1177,11 @@ class _BotProtectionScreenState extends ConsumerState<BotProtectionScreen> {
               ],
             ),
             const SizedBox(height: 4),
-            // Info about IP whitelisting moved to Block Rules
-            Container(
-              padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 6),
-              decoration: BoxDecoration(
-                color: Colors.blue.withAlpha(isDark ? 30 : 15),
-                borderRadius: BorderRadius.circular(6),
-                border: Border.all(color: Colors.blue.withAlpha(50)),
-              ),
-              child: Row(
-                children: [
-                  Icon(Icons.info_outline, size: 14, color: Colors.blue),
-                  const SizedBox(width: 6),
-                  Expanded(
-                    child: Text(
-                      'IP whitelisting is now in Block Rules',
-                      style: TextStyle(
-                        fontSize: 11,
-                        color: Colors.blue,
-                      ),
-                    ),
-                  ),
-                ],
+            Text(
+              'Exempt specific paths or user-agents from bot protection',
+              style: TextStyle(
+                fontSize: 11,
+                color: isDark ? Colors.white54 : Colors.black54,
               ),
             ),
             const SizedBox(height: 8),
@@ -1329,10 +1312,10 @@ class _BotProtectionScreenState extends ConsumerState<BotProtectionScreen> {
             ),
             const SizedBox(height: 8),
             _buildStatRow(
-              'Bypass Rules',
+              'Path/UA Bypass',
               '$bypassRuleCount',
-              Icons.verified_user,
-              AppTheme.success,
+              Icons.route,
+              Colors.amber,
               isDark,
             ),
           ],
@@ -1668,7 +1651,7 @@ class _BotProtectionScreenState extends ConsumerState<BotProtectionScreen> {
     final result = await showDialog<bool>(
       context: context,
       builder: (context) => AlertDialog(
-        title: const Text('Add Bot Bypass Rule'),
+        title: const Text('Add Path or User-Agent Bypass'),
         content: Column(
           mainAxisSize: MainAxisSize.min,
           children: [
@@ -1695,26 +1678,6 @@ class _BotProtectionScreenState extends ConsumerState<BotProtectionScreen> {
                 border: OutlineInputBorder(),
               ),
               autofocus: true,
-            ),
-            const SizedBox(height: 12),
-            Container(
-              padding: const EdgeInsets.all(8),
-              decoration: BoxDecoration(
-                color: Colors.blue.withAlpha(20),
-                borderRadius: BorderRadius.circular(6),
-              ),
-              child: Row(
-                children: [
-                  Icon(Icons.info_outline, size: 14, color: Colors.blue),
-                  const SizedBox(width: 6),
-                  Expanded(
-                    child: Text(
-                      'To whitelist IP addresses, use Block Rules.',
-                      style: TextStyle(fontSize: 11, color: Colors.blue),
-                    ),
-                  ),
-                ],
-              ),
             ),
           ],
         ),
