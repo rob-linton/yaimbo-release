@@ -1687,17 +1687,30 @@ class _ConnectionsScreenState extends ConsumerState<ConnectionsScreen> {
               backgroundColor: Colors.green,
             ),
           );
-          // Refresh connections to reflect the change
-          _loadConnections();
+          // Force complete refresh to reflect whitelist status
+          ref.invalidate(connectionsProvider(_selectedTenantId!));
         }
       } catch (e) {
         if (mounted) {
-          ScaffoldMessenger.of(context).showSnackBar(
-            SnackBar(
-              content: Text('Failed to whitelist IP: $e'),
-              backgroundColor: Colors.red,
-            ),
-          );
+          final errorStr = e.toString();
+          // If already exists (409), the UI is stale - refresh to sync
+          if (errorStr.contains('409') || errorStr.contains('already exists')) {
+            ScaffoldMessenger.of(context).showSnackBar(
+              const SnackBar(
+                content: Text('IP is already whitelisted'),
+                backgroundColor: Colors.green,
+              ),
+            );
+            // Refresh to sync the UI with actual state
+            ref.invalidate(connectionsProvider(_selectedTenantId!));
+          } else {
+            ScaffoldMessenger.of(context).showSnackBar(
+              SnackBar(
+                content: Text('Failed to whitelist IP: $e'),
+                backgroundColor: Colors.red,
+              ),
+            );
+          }
         }
       }
     }
@@ -1755,8 +1768,8 @@ class _ConnectionsScreenState extends ConsumerState<ConnectionsScreen> {
               backgroundColor: Colors.orange,
             ),
           );
-          // Refresh connections to reflect the change
-          _loadConnections();
+          // Force complete refresh to reflect whitelist status
+          ref.invalidate(connectionsProvider(_selectedTenantId!));
         }
       } catch (e) {
         if (mounted) {
