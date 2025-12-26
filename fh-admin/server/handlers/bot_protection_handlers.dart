@@ -121,8 +121,8 @@ class BotProtectionHandlers {
 
     return Response.ok(
       jsonEncode({
-        'enabled_categories': enabledCategories,
-        'whitelist': whitelist,
+        'enabled_categories': enabledCategories.toList(),
+        'whitelist': whitelist.toList(),
         'stats': stats,
         'category_stats': categoryStats,
         'total_blocks': int.tryParse(totalBlocks ?? '0') ?? 0,
