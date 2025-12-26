@@ -762,8 +762,10 @@ class _ConnectionsScreenState extends ConsumerState<ConnectionsScreen> {
                     size: 18,
                     color: conn.isWhitelisted ? Colors.green : Colors.grey,
                   ),
-                  onPressed: conn.isWhitelisted ? null : () => _confirmWhitelistIp(conn),
-                  tooltip: conn.isWhitelisted ? 'Already Whitelisted' : 'Add to Bot Whitelist',
+                  onPressed: () => conn.isWhitelisted
+                      ? _confirmRemoveWhitelist(conn)
+                      : _confirmWhitelistIp(conn),
+                  tooltip: conn.isWhitelisted ? 'Remove from Whitelist' : 'Add to Whitelist',
                 ),
                 // Session block icon (timer)
                 IconButton(
@@ -1230,7 +1232,7 @@ class _ConnectionsScreenState extends ConsumerState<ConnectionsScreen> {
             const SizedBox(height: 12),
           ],
           // Bot Detection Summary (full width, prominent)
-          _buildBotSummary(profile, isDark),
+          _buildBotSummary(profile, isDark, isPermanentlyBlocked),
           const SizedBox(height: 16),
 
           // Row 1: Timeline, Request Patterns, Traffic Breakdown
@@ -1701,6 +1703,74 @@ class _ConnectionsScreenState extends ConsumerState<ConnectionsScreen> {
     }
   }
 
+  Future<void> _confirmRemoveWhitelist(ConnectionProfile profile) async {
+    final confirmed = await showDialog<bool>(
+      context: context,
+      builder: (context) => AlertDialog(
+        title: const Row(
+          children: [
+            Icon(Icons.remove_circle_outline, color: Colors.orange),
+            SizedBox(width: 8),
+            Text('Remove from Whitelist'),
+          ],
+        ),
+        content: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Text('Remove ${profile.ip} from the global whitelist?'),
+            const SizedBox(height: 8),
+            Text(
+              'This IP will no longer bypass blocking rules.',
+              style: TextStyle(color: Colors.grey[600], fontSize: 12),
+            ),
+          ],
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(context, false),
+            child: const Text('Cancel'),
+          ),
+          FilledButton(
+            style: FilledButton.styleFrom(backgroundColor: Colors.orange),
+            onPressed: () => Navigator.pop(context, true),
+            child: const Text('Remove'),
+          ),
+        ],
+      ),
+    );
+
+    if (confirmed == true && _selectedTenantId != null) {
+      try {
+        final apiClient = ref.read(apiClientProvider);
+        await apiClient.removeGlobalWhitelistEntry(
+          _selectedTenantId!,
+          'ip:${profile.ip}',
+        );
+
+        if (mounted) {
+          ScaffoldMessenger.of(context).showSnackBar(
+            SnackBar(
+              content: Text('${profile.ip} removed from whitelist'),
+              backgroundColor: Colors.orange,
+            ),
+          );
+          // Refresh connections to reflect the change
+          _loadConnections();
+        }
+      } catch (e) {
+        if (mounted) {
+          ScaffoldMessenger.of(context).showSnackBar(
+            SnackBar(
+              content: Text('Failed to remove from whitelist: $e'),
+              backgroundColor: Colors.red,
+            ),
+          );
+        }
+      }
+    }
+  }
+
   String _formatDateTime(DateTime dt) {
     final now = DateTime.now();
     final diff = now.difference(dt);
@@ -1710,7 +1780,7 @@ class _ConnectionsScreenState extends ConsumerState<ConnectionsScreen> {
     return '${dt.month}/${dt.day} ${dt.hour}:${dt.minute.toString().padLeft(2, '0')}';
   }
 
-  Widget _buildBotSummary(ConnectionProfile profile, bool isDark) {
+  Widget _buildBotSummary(ConnectionProfile profile, bool isDark, bool isPermanentlyBlocked) {
     // Compute status and signals
     final negativeSignals = <String>[];
     final positiveSignals = <String>[];
@@ -1889,19 +1959,80 @@ class _ConnectionsScreenState extends ConsumerState<ConnectionsScreen> {
                 'This connection shows normal browser-like behavior.',
                 style: TextStyle(color: isDark ? Colors.white70 : Colors.black87),
               ),
-            // Quick Block button for LIKELY BOT or KNOWN BOT (if not already blocked)
-            if ((status == 'KNOWN BOT' || status == 'LIKELY BOT') && !profile.isBlocked) ...[
-              const SizedBox(height: 16),
-              Tooltip(
-                message: 'Session block for 1 hour (same as timer icon in row)',
-                child: FilledButton.icon(
-                  icon: const Icon(Icons.timer),
-                  label: const Text('Session Block (1hr)'),
-                  style: FilledButton.styleFrom(backgroundColor: Colors.orange),
-                  onPressed: () => _confirmBlock(profile),
+            // Quick action buttons
+            const SizedBox(height: 16),
+            Wrap(
+              spacing: 8,
+              runSpacing: 8,
+              children: [
+                // Session Block button
+                Tooltip(
+                  message: profile.isBlocked
+                      ? 'Remove the 1-hour session block'
+                      : 'Session block for 1 hour',
+                  child: profile.isBlocked
+                      ? OutlinedButton.icon(
+                          icon: const Icon(Icons.timer_off, size: 18),
+                          label: const Text('Unblock Session'),
+                          style: OutlinedButton.styleFrom(
+                            foregroundColor: Colors.orange,
+                            side: const BorderSide(color: Colors.orange),
+                          ),
+                          onPressed: () => _confirmUnblock(profile),
+                        )
+                      : FilledButton.icon(
+                          icon: const Icon(Icons.timer, size: 18),
+                          label: const Text('Session Block'),
+                          style: FilledButton.styleFrom(backgroundColor: Colors.orange),
+                          onPressed: () => _confirmBlock(profile),
+                        ),
                 ),
-              ),
-            ],
+                // Permanent Block button
+                Tooltip(
+                  message: isPermanentlyBlocked
+                      ? 'Remove permanent block'
+                      : 'Permanently block this IP',
+                  child: isPermanentlyBlocked
+                      ? OutlinedButton.icon(
+                          icon: const Icon(Icons.lock_open, size: 18),
+                          label: const Text('Remove Block'),
+                          style: OutlinedButton.styleFrom(
+                            foregroundColor: AppTheme.error,
+                            side: BorderSide(color: AppTheme.error),
+                          ),
+                          onPressed: () => _confirmRemovePermanentBlock(profile),
+                        )
+                      : FilledButton.icon(
+                          icon: const Icon(Icons.lock, size: 18),
+                          label: const Text('Permanent Block'),
+                          style: FilledButton.styleFrom(backgroundColor: AppTheme.error),
+                          onPressed: () => _confirmPermanentBlock(profile),
+                        ),
+                ),
+                // Whitelist button
+                Tooltip(
+                  message: profile.isWhitelisted
+                      ? 'Remove from whitelist'
+                      : 'Add to global whitelist (bypasses ALL blocking)',
+                  child: profile.isWhitelisted
+                      ? OutlinedButton.icon(
+                          icon: const Icon(Icons.shield, size: 18),
+                          label: const Text('Remove Whitelist'),
+                          style: OutlinedButton.styleFrom(
+                            foregroundColor: Colors.green,
+                            side: const BorderSide(color: Colors.green),
+                          ),
+                          onPressed: () => _confirmRemoveWhitelist(profile),
+                        )
+                      : FilledButton.icon(
+                          icon: const Icon(Icons.verified_user, size: 18),
+                          label: const Text('Whitelist'),
+                          style: FilledButton.styleFrom(backgroundColor: Colors.green),
+                          onPressed: () => _confirmWhitelistIp(profile),
+                        ),
+                ),
+              ],
+            ),
           ],
         ),
       ),
