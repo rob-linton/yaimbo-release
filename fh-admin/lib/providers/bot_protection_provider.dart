@@ -80,6 +80,77 @@ class BotBlockEntry {
   }
 }
 
+/// Auto-block configuration model
+class AutoBlockConfig {
+  final bool enabled;
+  final int threshold;
+  final int durationHours;
+  final String resetMode;
+  final int lastReset;
+
+  const AutoBlockConfig({
+    this.enabled = false,
+    this.threshold = 25,
+    this.durationHours = 24,
+    this.resetMode = 'daily',
+    this.lastReset = 0,
+  });
+
+  factory AutoBlockConfig.fromJson(Map<String, dynamic> json) {
+    return AutoBlockConfig(
+      enabled: json['enabled'] as bool? ?? false,
+      threshold: json['threshold'] as int? ?? 25,
+      durationHours: json['duration_hours'] as int? ?? 24,
+      resetMode: json['reset_mode'] as String? ?? 'daily',
+      lastReset: json['last_reset'] as int? ?? 0,
+    );
+  }
+
+  AutoBlockConfig copyWith({
+    bool? enabled,
+    int? threshold,
+    int? durationHours,
+    String? resetMode,
+    int? lastReset,
+  }) {
+    return AutoBlockConfig(
+      enabled: enabled ?? this.enabled,
+      threshold: threshold ?? this.threshold,
+      durationHours: durationHours ?? this.durationHours,
+      resetMode: resetMode ?? this.resetMode,
+      lastReset: lastReset ?? this.lastReset,
+    );
+  }
+
+  /// Returns the threshold preset name based on current value
+  String get presetName {
+    switch (threshold) {
+      case 10:
+        return 'Strict';
+      case 25:
+        return 'Moderate';
+      case 50:
+        return 'Permissive';
+      case 100:
+        return 'Very Permissive';
+      case 0:
+        return 'Disabled';
+      default:
+        return 'Custom ($threshold)';
+    }
+  }
+
+  /// Returns human-readable duration
+  String get durationLabel {
+    if (durationHours == 1) return '1 hour';
+    if (durationHours < 24) return '$durationHours hours';
+    if (durationHours == 24) return '1 day';
+    if (durationHours == 168) return '7 days';
+    if (durationHours == 720) return '30 days';
+    return '$durationHours hours';
+  }
+}
+
 /// Bot protection state
 class BotProtectionState {
   final List<BotCategory> categories;
@@ -87,6 +158,7 @@ class BotProtectionState {
   final List<String> whitelist;
   final List<BotBlockEntry> recentBlocks;
   final int totalBlocks;
+  final AutoBlockConfig autoBlockConfig;
   final bool isLoading;
   final String? error;
 
@@ -96,6 +168,7 @@ class BotProtectionState {
     this.whitelist = const [],
     this.recentBlocks = const [],
     this.totalBlocks = 0,
+    this.autoBlockConfig = const AutoBlockConfig(),
     this.isLoading = false,
     this.error,
   });
@@ -106,6 +179,7 @@ class BotProtectionState {
     List<String>? whitelist,
     List<BotBlockEntry>? recentBlocks,
     int? totalBlocks,
+    AutoBlockConfig? autoBlockConfig,
     bool? isLoading,
     String? error,
   }) {
@@ -115,6 +189,7 @@ class BotProtectionState {
       whitelist: whitelist ?? this.whitelist,
       recentBlocks: recentBlocks ?? this.recentBlocks,
       totalBlocks: totalBlocks ?? this.totalBlocks,
+      autoBlockConfig: autoBlockConfig ?? this.autoBlockConfig,
       isLoading: isLoading ?? this.isLoading,
       error: error,
     );
@@ -156,12 +231,17 @@ class BotProtectionNotifier extends StateNotifier<BotProtectionState> {
       final blocksList = (blocksData['blocks'] as List<dynamic>?) ?? [];
       final recentBlocks = blocksList.map((json) => BotBlockEntry.fromJson(json as Map<String, dynamic>)).toList();
 
+      // Load auto-block configuration
+      final autoBlockData = await _apiClient.getAutoBlockConfig(_tenantId);
+      final autoBlockConfig = AutoBlockConfig.fromJson(autoBlockData);
+
       state = BotProtectionState(
         categories: categories,
         enabledCategories: enabledCategories,
         whitelist: whitelist,
         recentBlocks: recentBlocks,
         totalBlocks: totalBlocks,
+        autoBlockConfig: autoBlockConfig,
         isLoading: false,
       );
     } catch (e) {
@@ -221,6 +301,37 @@ class BotProtectionNotifier extends StateNotifier<BotProtectionState> {
 
       state = state.copyWith(
         whitelist: state.whitelist.where((e) => e != entry).toList(),
+      );
+    } catch (e) {
+      state = state.copyWith(error: e.toString());
+    }
+  }
+
+  Future<void> updateAutoBlockConfig(AutoBlockConfig config) async {
+    try {
+      await _apiClient.updateAutoBlockConfig(
+        _tenantId,
+        enabled: config.enabled,
+        threshold: config.threshold,
+        durationHours: config.durationHours,
+        resetMode: config.resetMode,
+      );
+
+      state = state.copyWith(autoBlockConfig: config);
+    } catch (e) {
+      state = state.copyWith(error: e.toString());
+    }
+  }
+
+  Future<void> resetAutoBlockCounts() async {
+    try {
+      await _apiClient.resetAutoBlockCounts(_tenantId);
+
+      // Update local state with new lastReset timestamp
+      state = state.copyWith(
+        autoBlockConfig: state.autoBlockConfig.copyWith(
+          lastReset: DateTime.now().millisecondsSinceEpoch ~/ 1000,
+        ),
       );
     } catch (e) {
       state = state.copyWith(error: e.toString());

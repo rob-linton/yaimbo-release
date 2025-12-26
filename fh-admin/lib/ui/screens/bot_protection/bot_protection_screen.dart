@@ -240,6 +240,9 @@ class _BotProtectionScreenState extends ConsumerState<BotProtectionScreen> {
                 child: _buildRecentBlocksPanel(state, isDark),
               ),
               const SizedBox(height: 16),
+              // Auto-block settings
+              _buildAutoBlockSettingsCard(tenantId, state, isDark),
+              const SizedBox(height: 16),
               // Whitelist
               _buildWhitelistPanel(tenantId, state, isDark),
               const SizedBox(height: 16),
@@ -1325,6 +1328,223 @@ class _BotProtectionScreenState extends ConsumerState<BotProtectionScreen> {
         ),
       ],
     );
+  }
+
+  Widget _buildAutoBlockSettingsCard(String tenantId, BotProtectionState state, bool isDark) {
+    final config = state.autoBlockConfig;
+
+    return Card(
+      child: Padding(
+        padding: const EdgeInsets.all(16),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Row(
+              children: [
+                Container(
+                  padding: const EdgeInsets.all(6),
+                  decoration: BoxDecoration(
+                    color: Colors.orange.withAlpha(25),
+                    borderRadius: BorderRadius.circular(6),
+                  ),
+                  child: Icon(Icons.auto_fix_high, color: Colors.orange, size: 16),
+                ),
+                const SizedBox(width: 8),
+                Text(
+                  'Auto-Block',
+                  style: Theme.of(context).textTheme.titleSmall?.copyWith(
+                        fontWeight: FontWeight.bold,
+                      ),
+                ),
+                const Spacer(),
+                Switch(
+                  value: config.enabled,
+                  onChanged: (enabled) async {
+                    await ref
+                        .read(botProtectionProvider(tenantId).notifier)
+                        .updateAutoBlockConfig(config.copyWith(enabled: enabled));
+                  },
+                  activeTrackColor: Colors.orange.withAlpha(100),
+                  activeThumbColor: Colors.orange,
+                ),
+              ],
+            ),
+            const SizedBox(height: 8),
+            Text(
+              'Automatically block IPs that exceed the bot block threshold.',
+              style: TextStyle(
+                fontSize: 11,
+                color: isDark ? AppTheme.darkTextSecondary : AppTheme.lightTextSecondary,
+              ),
+            ),
+            const SizedBox(height: 12),
+            // Threshold setting
+            Row(
+              children: [
+                Icon(Icons.tune, size: 14, color: isDark ? Colors.white54 : Colors.black54),
+                const SizedBox(width: 6),
+                Text(
+                  'Threshold:',
+                  style: TextStyle(
+                    fontSize: 12,
+                    color: isDark ? Colors.white70 : Colors.black87,
+                  ),
+                ),
+                const Spacer(),
+                _buildThresholdDropdown(tenantId, config, isDark),
+              ],
+            ),
+            const SizedBox(height: 8),
+            // Duration setting
+            Row(
+              children: [
+                Icon(Icons.timer, size: 14, color: isDark ? Colors.white54 : Colors.black54),
+                const SizedBox(width: 6),
+                Text(
+                  'Duration:',
+                  style: TextStyle(
+                    fontSize: 12,
+                    color: isDark ? Colors.white70 : Colors.black87,
+                  ),
+                ),
+                const Spacer(),
+                _buildDurationDropdown(tenantId, config, isDark),
+              ],
+            ),
+            const SizedBox(height: 12),
+            // Reset counts button
+            SizedBox(
+              width: double.infinity,
+              child: OutlinedButton.icon(
+                onPressed: () => _showResetCountsDialog(context, tenantId),
+                icon: const Icon(Icons.restart_alt, size: 16),
+                label: const Text('Reset Block Counts'),
+                style: OutlinedButton.styleFrom(
+                  foregroundColor: Colors.orange,
+                  side: BorderSide(color: Colors.orange.withAlpha(100)),
+                  padding: const EdgeInsets.symmetric(vertical: 8),
+                ),
+              ),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+
+  Widget _buildThresholdDropdown(String tenantId, AutoBlockConfig config, bool isDark) {
+    return Container(
+      padding: const EdgeInsets.symmetric(horizontal: 8),
+      decoration: BoxDecoration(
+        color: isDark ? Colors.white10 : Colors.grey[100],
+        borderRadius: BorderRadius.circular(6),
+      ),
+      child: DropdownButtonHideUnderline(
+        child: DropdownButton<int>(
+          value: _getThresholdPresetValue(config.threshold),
+          isDense: true,
+          style: TextStyle(
+            fontSize: 12,
+            fontWeight: FontWeight.w500,
+            color: isDark ? Colors.white : Colors.black87,
+          ),
+          items: const [
+            DropdownMenuItem(value: 10, child: Text('Strict (10)')),
+            DropdownMenuItem(value: 25, child: Text('Moderate (25)')),
+            DropdownMenuItem(value: 50, child: Text('Permissive (50)')),
+            DropdownMenuItem(value: 100, child: Text('Very Permissive (100)')),
+          ],
+          onChanged: (value) async {
+            if (value != null) {
+              await ref
+                  .read(botProtectionProvider(tenantId).notifier)
+                  .updateAutoBlockConfig(config.copyWith(threshold: value));
+            }
+          },
+        ),
+      ),
+    );
+  }
+
+  int _getThresholdPresetValue(int threshold) {
+    // Map custom thresholds to nearest preset
+    if (threshold <= 10) return 10;
+    if (threshold <= 25) return 25;
+    if (threshold <= 50) return 50;
+    return 100;
+  }
+
+  Widget _buildDurationDropdown(String tenantId, AutoBlockConfig config, bool isDark) {
+    return Container(
+      padding: const EdgeInsets.symmetric(horizontal: 8),
+      decoration: BoxDecoration(
+        color: isDark ? Colors.white10 : Colors.grey[100],
+        borderRadius: BorderRadius.circular(6),
+      ),
+      child: DropdownButtonHideUnderline(
+        child: DropdownButton<int>(
+          value: _getDurationPresetValue(config.durationHours),
+          isDense: true,
+          style: TextStyle(
+            fontSize: 12,
+            fontWeight: FontWeight.w500,
+            color: isDark ? Colors.white : Colors.black87,
+          ),
+          items: const [
+            DropdownMenuItem(value: 1, child: Text('1 hour')),
+            DropdownMenuItem(value: 6, child: Text('6 hours')),
+            DropdownMenuItem(value: 24, child: Text('1 day')),
+            DropdownMenuItem(value: 168, child: Text('7 days')),
+            DropdownMenuItem(value: 720, child: Text('30 days')),
+          ],
+          onChanged: (value) async {
+            if (value != null) {
+              await ref
+                  .read(botProtectionProvider(tenantId).notifier)
+                  .updateAutoBlockConfig(config.copyWith(durationHours: value));
+            }
+          },
+        ),
+      ),
+    );
+  }
+
+  int _getDurationPresetValue(int durationHours) {
+    // Map custom durations to nearest preset
+    if (durationHours <= 1) return 1;
+    if (durationHours <= 6) return 6;
+    if (durationHours <= 24) return 24;
+    if (durationHours <= 168) return 168;
+    return 720;
+  }
+
+  Future<void> _showResetCountsDialog(BuildContext context, String tenantId) async {
+    final result = await showDialog<bool>(
+      context: context,
+      builder: (context) => AlertDialog(
+        title: const Text('Reset Block Counts'),
+        content: const Text(
+          'This will reset all bot block counts for all IPs. '
+          'IPs that were auto-blocked will remain blocked until their duration expires.\n\n'
+          'Are you sure you want to continue?',
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(context, false),
+            child: const Text('Cancel'),
+          ),
+          FilledButton(
+            onPressed: () => Navigator.pop(context, true),
+            style: FilledButton.styleFrom(backgroundColor: Colors.orange),
+            child: const Text('Reset Counts'),
+          ),
+        ],
+      ),
+    );
+
+    if (result == true) {
+      await ref.read(botProtectionProvider(tenantId).notifier).resetAutoBlockCounts();
+    }
   }
 
   String _formatNumber(int number) {

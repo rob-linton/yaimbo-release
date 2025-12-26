@@ -243,6 +243,9 @@ Future<void> startServer(ServerConfig config) async {
   protectedRouter.delete('/api/tenants/<id>/bot-protection/whitelist/<entry|.*>', botProtectionHandlers.removeWhitelist);
   protectedRouter.get('/api/tenants/<id>/bot-protection/recent-blocks', botProtectionHandlers.getRecentBlocks);
   protectedRouter.get('/api/tenants/<id>/metrics/bot-summary', botProtectionHandlers.getBotMetricsSummary);
+  protectedRouter.get('/api/tenants/<id>/bot-protection/auto-block', botProtectionHandlers.getAutoBlockConfig);
+  protectedRouter.put('/api/tenants/<id>/bot-protection/auto-block', botProtectionHandlers.updateAutoBlockConfig);
+  protectedRouter.post('/api/tenants/<id>/bot-protection/auto-block/reset-counts', botProtectionHandlers.resetAutoBlockCounts);
 
   // Raw access routes (super-admin only)
   protectedRouter.get('/api/raw/keys', rawHandlers.scanKeys);

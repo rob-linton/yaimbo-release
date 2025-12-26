@@ -1744,6 +1744,17 @@ impl MetricsAccumulator {
             for (_tenant_id, _ip, profile, _deltas, snapshot) in &profiles_to_flush {
                 profile.commit_flush(snapshot);
             }
+
+            // === PHASE 5: Check auto-block thresholds for bot blocks ===
+            // Collect unique IPs per tenant from bot blocks
+            for (tenant_id, entries) in &bot_blocks_by_tenant {
+                let ips: Vec<String> = entries.iter().map(|e| e.ip.clone()).collect::<std::collections::HashSet<_>>().into_iter().collect();
+                if !ips.is_empty() {
+                    if let Err(e) = Self::check_auto_block_thresholds(client, tenant_id, &ips).await {
+                        warn!("Failed to check auto-block thresholds for tenant {}: {}", tenant_id, e);
+                    }
+                }
+            }
         } else if let Err(ref e) = result {
             debug!("Pipeline execution failed: {}, restoring buffers", e);
             // Restore errors and bot blocks to buffer for retry
@@ -1763,5 +1774,123 @@ impl MetricsAccumulator {
     pub fn shutdown(&self) {
         debug!("Signaling metrics accumulator shutdown");
         self.shutdown.store(true, Ordering::Relaxed);
+    }
+
+    /// Check and trigger auto-blocks for IPs that exceed the bot block threshold
+    ///
+    /// This is called after bot blocks are flushed. It checks each IP's current
+    /// score in the bot:top_ips ZSET against the tenant's threshold configuration.
+    pub async fn check_auto_block_thresholds(
+        client: &RedisClient,
+        tenant_id: &str,
+        ips: &[String],
+    ) -> Result<(), RedisError> {
+        if ips.is_empty() {
+            return Ok(());
+        }
+
+        // Load auto-block config for this tenant
+        let config_key = format!("fh:tenant:{}:bot_protection:auto_block_config", tenant_id);
+        let config: std::collections::HashMap<String, String> = client.hgetall(&config_key).await.unwrap_or_default();
+
+        let enabled = config.get("enabled").map(|v| v == "true").unwrap_or(false);
+        if !enabled {
+            return Ok(());
+        }
+
+        let threshold: u64 = config.get("threshold")
+            .and_then(|v| v.parse().ok())
+            .unwrap_or(25);
+
+        let duration_hours: u64 = config.get("duration_hours")
+            .and_then(|v| v.parse().ok())
+            .unwrap_or(24);
+
+        if threshold == 0 {
+            return Ok(());  // Disabled via threshold=0
+        }
+
+        // Load whitelist to skip whitelisted IPs
+        let whitelist_key = format!("fh:tenant:{}:bot_protection:whitelist", tenant_id);
+        let whitelist: Vec<String> = client.smembers(&whitelist_key).await.unwrap_or_default();
+        let whitelisted_ips: std::collections::HashSet<String> = whitelist.iter()
+            .filter_map(|entry| {
+                if entry.starts_with("ip:") {
+                    Some(entry[3..].to_string())
+                } else {
+                    None
+                }
+            })
+            .collect();
+
+        let top_ips_key = format!("fh:tenant:{}:metrics:bot:top_ips", tenant_id);
+
+        // Check each IP's current score
+        for ip in ips {
+            // Skip if whitelisted
+            if whitelisted_ips.contains(ip) {
+                continue;
+            }
+
+            // Get current score
+            let score: Option<f64> = client.zscore(&top_ips_key, ip).await.ok().flatten();
+            let current_count = score.map(|s| s as u64).unwrap_or(0);
+
+            if current_count >= threshold {
+                // Check if already blocked
+                let blocklist_key = format!("fh:tenant:{}:blocklist", tenant_id);
+                let is_blocked: bool = client.sismember(&blocklist_key, ip).await.unwrap_or(false);
+
+                if !is_blocked {
+                    // Trigger auto-block
+                    let now = SystemTime::now()
+                        .duration_since(UNIX_EPOCH)
+                        .unwrap_or_default()
+                        .as_secs();
+
+                    let expires_at = now + (duration_hours * 3600);
+
+                    // Add to blocklist
+                    let _: Result<i64, _> = client.sadd(&blocklist_key, ip).await;
+
+                    // Add metadata
+                    let meta_key = format!("fh:tenant:{}:blocklist:meta:{}", tenant_id, ip);
+                    let reason = format!("Auto-blocked: exceeded {} bot blocks", threshold);
+
+                    // Build metadata as a vector of (field, value) tuples
+                    let meta_values: Vec<(&str, String)> = vec![
+                        ("reason", reason.clone()),
+                        ("blocked_at", now.to_string()),
+                        ("blocked_by", "auto-block".to_string()),
+                        ("auto_blocked", "true".to_string()),
+                        ("trigger_threshold", threshold.to_string()),
+                        ("block_count", current_count.to_string()),
+                        ("expires_at", expires_at.to_string()),
+                    ];
+
+                    let _: Result<i64, _> = client.hset(&meta_key, meta_values).await;
+                    // Set TTL on metadata to match expiry
+                    let _: Result<bool, _> = client.expire(&meta_key, (duration_hours * 3600) as i64).await;
+
+                    // Publish notification
+                    let msg = serde_json::json!({
+                        "action": "ip_blocked",
+                        "tenant_id": tenant_id,
+                        "ip": ip,
+                        "reason": reason,
+                        "auto_blocked": true,
+                        "expires_at": expires_at,
+                    });
+                    let _: Result<i64, _> = client.publish("fh:routes:updates", msg.to_string()).await;
+
+                    info!(
+                        "Auto-blocked IP {} for tenant {} (bot blocks: {} >= threshold: {})",
+                        ip, tenant_id, current_count, threshold
+                    );
+                }
+            }
+        }
+
+        Ok(())
     }
 }

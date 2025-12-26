@@ -291,6 +291,12 @@ class MetricsHandlers {
     // Get total tracked IPs count
     final totalTracked = await redisService.zcard('fh:tenant:$id:metrics:ips:requests');
 
+    // Get auto-block configuration for threshold info
+    final autoBlockConfig = await redisService.hgetall(
+        'fh:tenant:$id:bot_protection:auto_block_config');
+    final autoBlockEnabled = autoBlockConfig['enabled'] == 'true';
+    final autoBlockThreshold = int.tryParse(autoBlockConfig['threshold'] ?? '25') ?? 25;
+
     // Fetch blocklist to check block status for each IP
     final blockedIps = await redisService.smembers('fh:tenant:$id:blocklist');
     final blockedSet = blockedIps.toSet();
@@ -338,7 +344,17 @@ class MetricsHandlers {
         final meta = await redisService.hgetall('fh:tenant:$id:blocklist:meta:$ip');
         profile['block_reason'] = meta['reason'];
         profile['blocked_at'] = int.tryParse(meta['blocked_at'] ?? '0');
+        profile['auto_blocked'] = meta['auto_blocked'] == 'true';
+        final expiresAt = meta['expires_at'];
+        if (expiresAt != null) {
+          profile['expires_at'] = int.tryParse(expiresAt);
+        }
       }
+
+      // Add bot block count from bot protection metrics
+      final botBlockScore = await redisService.zscore(
+          'fh:tenant:$id:metrics:bot:top_ips', ip);
+      profile['bot_block_count'] = botBlockScore?.toInt() ?? 0;
 
       connections.add(profile);
     }
@@ -349,6 +365,8 @@ class MetricsHandlers {
         'total_tracked': totalTracked,
         'sort_by': sortBy,
         'limit': limit,
+        'auto_block_enabled': autoBlockEnabled,
+        'auto_block_threshold': autoBlockThreshold,
       }),
       headers: {'content-type': 'application/json'},
     );

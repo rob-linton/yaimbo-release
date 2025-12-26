@@ -86,6 +86,8 @@ class _ConnectionsScreenState extends ConsumerState<ConnectionsScreen> {
           compare = _botSortOrder(a).compareTo(_botSortOrder(b));
         case 'ratePerMin':
           compare = a.requestsPerMinute.compareTo(b.requestsPerMinute);
+        case 'botBlocks':
+          compare = a.botBlockCount.compareTo(b.botBlockCount);
         default:
           compare = 0;
       }
@@ -549,6 +551,13 @@ class _ConnectionsScreenState extends ConsumerState<ConnectionsScreen> {
                 align: TextAlign.right),
           ),
           const SizedBox(width: 12),
+          // Bot Blocks (sortable)
+          SizedBox(
+            width: 80,
+            child: _buildSortableHeader('Bot Blks', 'botBlocks', isDark,
+                align: TextAlign.right),
+          ),
+          const SizedBox(width: 12),
           // Actions (not sortable)
           const SizedBox(width: 130),
         ],
@@ -561,6 +570,9 @@ class _ConnectionsScreenState extends ConsumerState<ConnectionsScreen> {
     if (isPermanentlyBlocked) {
       // Permanent block takes priority - red tint
       rowColor = isDark ? Colors.red.withAlpha(50) : Colors.red.withAlpha(30);
+    } else if (conn.autoBlocked) {
+      // Auto-blocked by bot protection threshold - orange/red tint
+      rowColor = isDark ? Colors.deepOrange.withAlpha(45) : Colors.deepOrange.withAlpha(25);
     } else if (botBlockCount > 0) {
       // Bot protection blocked - purple tint
       rowColor = isDark ? Colors.purple.withAlpha(40) : Colors.purple.withAlpha(25);
@@ -630,6 +642,12 @@ class _ConnectionsScreenState extends ConsumerState<ConnectionsScreen> {
           SizedBox(
             width: 85,
             child: Text(conn.requestsPerMinute.toStringAsFixed(1), textAlign: TextAlign.right),
+          ),
+          const SizedBox(width: 12),
+          // Bot Blocks column
+          SizedBox(
+            width: 80,
+            child: _buildBotBlocksCell(conn, isDark),
           ),
           const SizedBox(width: 12),
           SizedBox(
@@ -933,6 +951,70 @@ class _ConnectionsScreenState extends ConsumerState<ConnectionsScreen> {
     return const Icon(Icons.check_circle_outline, color: Colors.green, size: 18);
   }
 
+  Widget _buildBotBlocksCell(ConnectionProfile conn, bool isDark) {
+    final state = ref.watch(connectionsProvider(_selectedTenantId!));
+    final threshold = state.autoBlockThreshold;
+    final count = conn.botBlockCount;
+
+    if (count == 0) {
+      return Text(
+        '-',
+        textAlign: TextAlign.right,
+        style: TextStyle(color: isDark ? Colors.white38 : Colors.black38),
+      );
+    }
+
+    // Determine color based on threshold proximity
+    Color textColor;
+    Color? bgColor;
+    if (conn.autoBlocked) {
+      // Auto-blocked - red
+      textColor = Colors.red;
+      bgColor = Colors.red.withAlpha(isDark ? 40 : 25);
+    } else if (threshold > 0 && count >= threshold) {
+      // At or above threshold
+      textColor = Colors.red;
+      bgColor = Colors.red.withAlpha(isDark ? 30 : 20);
+    } else if (threshold > 0 && count >= threshold * 0.75) {
+      // Approaching threshold (75%+)
+      textColor = Colors.orange;
+      bgColor = Colors.orange.withAlpha(isDark ? 30 : 20);
+    } else {
+      textColor = Colors.purple;
+    }
+
+    return Container(
+      padding: bgColor != null
+          ? const EdgeInsets.symmetric(horizontal: 6, vertical: 2)
+          : null,
+      decoration: bgColor != null
+          ? BoxDecoration(
+              color: bgColor,
+              borderRadius: BorderRadius.circular(4),
+            )
+          : null,
+      child: Row(
+        mainAxisAlignment: MainAxisAlignment.end,
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          if (conn.autoBlocked)
+            Padding(
+              padding: const EdgeInsets.only(right: 4),
+              child: Icon(Icons.auto_fix_high, size: 12, color: textColor),
+            ),
+          Text(
+            formatNumber(count),
+            textAlign: TextAlign.right,
+            style: TextStyle(
+              color: textColor,
+              fontWeight: conn.autoBlocked ? FontWeight.bold : null,
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+
   String _getSuspicionReasons(ConnectionProfile conn) {
     final reasons = <String>[];
     if (!conn.hasAcceptLanguage) reasons.add('No Accept-Language header');
@@ -968,8 +1050,13 @@ class _ConnectionsScreenState extends ConsumerState<ConnectionsScreen> {
             _buildSessionBlockedCard(profile, isDark),
             const SizedBox(height: 12),
           ],
-          // Bot Protection Block Card (if blocked by bot protection rules)
-          if (botBlockCount > 0) ...[
+          // Auto-Block Card (if auto-blocked by threshold)
+          if (profile.autoBlocked) ...[
+            _buildAutoBlockedCard(profile, isDark),
+            const SizedBox(height: 12),
+          ]
+          // Bot Protection Block Card (if has bot protection blocks but not auto-blocked)
+          else if (botBlockCount > 0) ...[
             _buildBotProtectionBlockCard(profile, botBlockCount, isDark),
             const SizedBox(height: 12),
           ],
@@ -1190,6 +1277,172 @@ class _ConnectionsScreenState extends ConsumerState<ConnectionsScreen> {
         ),
       ),
     );
+  }
+
+  Widget _buildAutoBlockedCard(ConnectionProfile profile, bool isDark) {
+    final state = ref.watch(connectionsProvider(_selectedTenantId!));
+    final threshold = state.autoBlockThreshold;
+
+    // Calculate time remaining if we have expiry info
+    String expiryText = '';
+    if (profile.expiresAt != null) {
+      final now = DateTime.now();
+      final diff = profile.expiresAt!.difference(now);
+      if (diff.isNegative) {
+        expiryText = 'Expired (pending cleanup)';
+      } else if (diff.inHours > 0) {
+        expiryText = '${diff.inHours}h ${diff.inMinutes % 60}m remaining';
+      } else if (diff.inMinutes > 0) {
+        expiryText = '${diff.inMinutes}m remaining';
+      } else {
+        expiryText = 'Less than 1 minute remaining';
+      }
+    }
+
+    return Card(
+      color: Colors.deepOrange.withAlpha(isDark ? 45 : 30),
+      child: Padding(
+        padding: const EdgeInsets.all(16),
+        child: Row(
+          children: [
+            const Icon(Icons.auto_fix_high, color: Colors.deepOrange, size: 32),
+            const SizedBox(width: 16),
+            Expanded(
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  const Text(
+                    'AUTO-BLOCKED',
+                    style: TextStyle(
+                      fontWeight: FontWeight.bold,
+                      color: Colors.deepOrange,
+                      fontSize: 16,
+                    ),
+                  ),
+                  const SizedBox(height: 4),
+                  Text(
+                    'This IP was automatically blocked after exceeding the bot block threshold ($threshold blocks).',
+                    style: TextStyle(
+                      fontSize: 13,
+                      color: isDark ? Colors.white70 : Colors.black87,
+                    ),
+                  ),
+                  const SizedBox(height: 4),
+                  Row(
+                    children: [
+                      Text(
+                        'Bot blocks: ${formatNumber(profile.botBlockCount)}',
+                        style: TextStyle(
+                          fontSize: 12,
+                          color: isDark ? Colors.white60 : Colors.black54,
+                        ),
+                      ),
+                      if (expiryText.isNotEmpty) ...[
+                        const SizedBox(width: 16),
+                        Icon(Icons.timer, size: 14, color: isDark ? Colors.white60 : Colors.black54),
+                        const SizedBox(width: 4),
+                        Text(
+                          expiryText,
+                          style: TextStyle(
+                            fontSize: 12,
+                            color: isDark ? Colors.white60 : Colors.black54,
+                          ),
+                        ),
+                      ],
+                    ],
+                  ),
+                ],
+              ),
+            ),
+            Column(
+              children: [
+                OutlinedButton.icon(
+                  icon: const Icon(Icons.shield_outlined, size: 18),
+                  label: const Text('Whitelist'),
+                  style: OutlinedButton.styleFrom(foregroundColor: Colors.green),
+                  onPressed: () => _confirmWhitelistIp(profile),
+                ),
+                const SizedBox(height: 8),
+                OutlinedButton.icon(
+                  icon: const Icon(Icons.settings, size: 18),
+                  label: const Text('Settings'),
+                  style: OutlinedButton.styleFrom(foregroundColor: Colors.deepOrange),
+                  onPressed: () => context.go('/bot-protection'),
+                ),
+              ],
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+
+  Future<void> _confirmWhitelistIp(ConnectionProfile profile) async {
+    final confirmed = await showDialog<bool>(
+      context: context,
+      builder: (context) => AlertDialog(
+        title: const Row(
+          children: [
+            Icon(Icons.shield_outlined, color: Colors.green),
+            SizedBox(width: 8),
+            Text('Whitelist IP'),
+          ],
+        ),
+        content: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Text('Add ${profile.ip} to the bot protection whitelist?'),
+            const SizedBox(height: 8),
+            Text(
+              'This IP will be exempt from bot protection rules and auto-blocking.',
+              style: TextStyle(color: Colors.grey[600], fontSize: 12),
+            ),
+          ],
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(context, false),
+            child: const Text('Cancel'),
+          ),
+          FilledButton(
+            style: FilledButton.styleFrom(backgroundColor: Colors.green),
+            onPressed: () => Navigator.pop(context, true),
+            child: const Text('Whitelist'),
+          ),
+        ],
+      ),
+    );
+
+    if (confirmed == true && _selectedTenantId != null) {
+      try {
+        final apiClient = ref.read(apiClientProvider);
+        await apiClient.post(
+          '/api/tenants/$_selectedTenantId/bot-protection/whitelist',
+          {'type': 'ip', 'pattern': profile.ip},
+        );
+
+        if (mounted) {
+          ScaffoldMessenger.of(context).showSnackBar(
+            SnackBar(
+              content: Text('${profile.ip} added to whitelist'),
+              backgroundColor: Colors.green,
+            ),
+          );
+          // Refresh connections to reflect the change
+          _loadConnections();
+        }
+      } catch (e) {
+        if (mounted) {
+          ScaffoldMessenger.of(context).showSnackBar(
+            SnackBar(
+              content: Text('Failed to whitelist IP: $e'),
+              backgroundColor: Colors.red,
+            ),
+          );
+        }
+      }
+    }
   }
 
   String _formatDateTime(DateTime dt) {

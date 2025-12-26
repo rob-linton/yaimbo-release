@@ -351,4 +351,123 @@ class BotProtectionHandlers {
       return Response(400, body: jsonEncode({'error': 'Invalid request: $e'}));
     }
   }
+
+  /// GET `/api/tenants/{id}/bot-protection/auto-block` - Get auto-block configuration
+  Future<Response> getAutoBlockConfig(Request request, String id) async {
+    final accessCheck = checkTenantAccess(request, id);
+    if (accessCheck != null) return accessCheck;
+
+    final config =
+        await redisService.hgetall('fh:tenant:$id:bot_protection:auto_block_config');
+
+    // Return defaults if not configured
+    final enabled = config['enabled'] == 'true';
+    final threshold = int.tryParse(config['threshold'] ?? '25') ?? 25;
+    final durationHours = int.tryParse(config['duration_hours'] ?? '24') ?? 24;
+    final resetMode = config['reset_mode'] ?? 'daily';
+    final lastReset = int.tryParse(config['last_reset'] ?? '0') ?? 0;
+
+    return Response.ok(
+      jsonEncode({
+        'enabled': enabled,
+        'threshold': threshold,
+        'duration_hours': durationHours,
+        'reset_mode': resetMode,
+        'last_reset': lastReset,
+      }),
+      headers: {'content-type': 'application/json'},
+    );
+  }
+
+  /// PUT `/api/tenants/{id}/bot-protection/auto-block` - Update auto-block configuration
+  Future<Response> updateAutoBlockConfig(Request request, String id) async {
+    final accessCheck = checkTenantAccess(request, id);
+    if (accessCheck != null) return accessCheck;
+    final writeCheck = checkWriteAccess(request);
+    if (writeCheck != null) return writeCheck;
+
+    try {
+      final body = await request.readAsString();
+      final json = jsonDecode(body) as Map<String, dynamic>;
+
+      final enabled = json['enabled'] as bool? ?? false;
+      final threshold = json['threshold'] as int? ?? 25;
+      final durationHours = json['duration_hours'] as int? ?? 24;
+      final resetMode = json['reset_mode'] as String? ?? 'daily';
+
+      // Validate threshold
+      if (threshold < 0 || threshold > 1000) {
+        return Response(400,
+            body: jsonEncode({'error': 'Threshold must be between 0 and 1000'}));
+      }
+
+      // Validate duration
+      if (durationHours < 1 || durationHours > 720) { // Max 30 days
+        return Response(400,
+            body: jsonEncode({'error': 'Duration must be between 1 and 720 hours'}));
+      }
+
+      // Validate reset mode
+      if (!['daily', 'rolling'].contains(resetMode)) {
+        return Response(400,
+            body: jsonEncode({'error': 'Reset mode must be daily or rolling'}));
+      }
+
+      // Save configuration
+      final configKey = 'fh:tenant:$id:bot_protection:auto_block_config';
+      await redisService.hset(configKey, 'enabled', enabled.toString());
+      await redisService.hset(configKey, 'threshold', threshold.toString());
+      await redisService.hset(configKey, 'duration_hours', durationHours.toString());
+      await redisService.hset(configKey, 'reset_mode', resetMode);
+
+      // Publish update notification for fh-client
+      await redisService.publish('fh:routes:updates', jsonEncode({
+        'action': 'auto_block_config_updated',
+        'tenant_id': id,
+      }));
+
+      return Response.ok(
+        jsonEncode({
+          'updated': true,
+          'enabled': enabled,
+          'threshold': threshold,
+          'duration_hours': durationHours,
+          'reset_mode': resetMode,
+        }),
+        headers: {'content-type': 'application/json'},
+      );
+    } catch (e) {
+      return Response(400, body: jsonEncode({'error': 'Invalid request: $e'}));
+    }
+  }
+
+  /// POST `/api/tenants/{id}/bot-protection/auto-block/reset-counts` - Reset bot block counts
+  Future<Response> resetAutoBlockCounts(Request request, String id) async {
+    final accessCheck = checkTenantAccess(request, id);
+    if (accessCheck != null) return accessCheck;
+    final writeCheck = checkWriteAccess(request);
+    if (writeCheck != null) return writeCheck;
+
+    // Delete the top_ips ZSET to reset all counts
+    await redisService.del('fh:tenant:$id:metrics:bot:top_ips');
+
+    // Update last_reset timestamp
+    final now = DateTime.now().millisecondsSinceEpoch ~/ 1000;
+    await redisService.hset(
+      'fh:tenant:$id:bot_protection:auto_block_config',
+      'last_reset',
+      now.toString(),
+    );
+
+    // Publish update
+    await redisService.publish('fh:routes:updates', jsonEncode({
+      'action': 'bot_protection_updated',
+      'tenant_id': id,
+    }));
+
+    return Response.ok(
+      jsonEncode({'reset': true, 'timestamp': now}),
+      headers: {'content-type': 'application/json'},
+    );
+  }
 }

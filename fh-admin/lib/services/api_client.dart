@@ -322,6 +322,30 @@ class ApiClient {
     return get('/api/tenants/$tenantId/metrics/bot-summary');
   }
 
+  // Auto-block configuration
+  Future<Map<String, dynamic>> getAutoBlockConfig(String tenantId) async {
+    return get('/api/tenants/$tenantId/bot-protection/auto-block');
+  }
+
+  Future<Map<String, dynamic>> updateAutoBlockConfig(
+    String tenantId, {
+    required bool enabled,
+    required int threshold,
+    required int durationHours,
+    required String resetMode,
+  }) async {
+    return put('/api/tenants/$tenantId/bot-protection/auto-block', {
+      'enabled': enabled,
+      'threshold': threshold,
+      'duration_hours': durationHours,
+      'reset_mode': resetMode,
+    });
+  }
+
+  Future<Map<String, dynamic>> resetAutoBlockCounts(String tenantId) async {
+    return post('/api/tenants/$tenantId/bot-protection/auto-block/reset-counts', null);
+  }
+
   // IP Blocking
   Future<Map<String, dynamic>> getBlockedIps(String tenantId) async {
     return get('/api/tenants/$tenantId/connections/blocked');

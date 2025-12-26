@@ -754,6 +754,10 @@ class ConnectionProfile {
   final bool isBlocked;
   final String? blockReason;
   final DateTime? blockedAt;
+  // Bot protection block tracking
+  final int botBlockCount;
+  final bool autoBlocked;
+  final DateTime? expiresAt;
 
   const ConnectionProfile({
     required this.ip,
@@ -787,6 +791,9 @@ class ConnectionProfile {
     this.isBlocked = false,
     this.blockReason,
     this.blockedAt,
+    this.botBlockCount = 0,
+    this.autoBlocked = false,
+    this.expiresAt,
   });
 
   factory ConnectionProfile.fromJson(Map<String, dynamic> json) {
@@ -822,12 +829,15 @@ class ConnectionProfile {
       isBlocked: json['is_blocked'] as bool? ?? false,
       blockReason: json['block_reason'] as String?,
       blockedAt: _toDateTime(json['blocked_at']),
+      botBlockCount: _toInt(json['bot_block_count']),
+      autoBlocked: json['auto_blocked'] as bool? ?? false,
+      expiresAt: _toDateTime(json['expires_at']),
     );
   }
 
   /// Create a copy with updated fields
   ///
-  /// For nullable fields (blockReason, blockedAt), use the `clearXxx` flags
+  /// For nullable fields (blockReason, blockedAt, expiresAt), use the `clearXxx` flags
   /// to explicitly set them to null. The `??` operator alone cannot distinguish
   /// between "not provided" and "explicitly null".
   ConnectionProfile copyWith({
@@ -836,6 +846,10 @@ class ConnectionProfile {
     DateTime? blockedAt,
     bool clearBlockReason = false,
     bool clearBlockedAt = false,
+    int? botBlockCount,
+    bool? autoBlocked,
+    DateTime? expiresAt,
+    bool clearExpiresAt = false,
   }) {
     return ConnectionProfile(
       ip: ip,
@@ -869,6 +883,9 @@ class ConnectionProfile {
       isBlocked: isBlocked ?? this.isBlocked,
       blockReason: clearBlockReason ? null : (blockReason ?? this.blockReason),
       blockedAt: clearBlockedAt ? null : (blockedAt ?? this.blockedAt),
+      botBlockCount: botBlockCount ?? this.botBlockCount,
+      autoBlocked: autoBlocked ?? this.autoBlocked,
+      expiresAt: clearExpiresAt ? null : (expiresAt ?? this.expiresAt),
     );
   }
 
@@ -954,6 +971,9 @@ class ConnectionsState {
   final String sortBy;
   final bool isLoading;
   final String? error;
+  // Auto-block configuration
+  final bool autoBlockEnabled;
+  final int autoBlockThreshold;
 
   const ConnectionsState({
     this.connections = const [],
@@ -961,6 +981,8 @@ class ConnectionsState {
     this.sortBy = 'requests',
     this.isLoading = false,
     this.error,
+    this.autoBlockEnabled = false,
+    this.autoBlockThreshold = 25,
   });
 
   ConnectionsState copyWith({
@@ -969,6 +991,8 @@ class ConnectionsState {
     String? sortBy,
     bool? isLoading,
     String? error,
+    bool? autoBlockEnabled,
+    int? autoBlockThreshold,
   }) {
     return ConnectionsState(
       connections: connections ?? this.connections,
@@ -976,6 +1000,8 @@ class ConnectionsState {
       sortBy: sortBy ?? this.sortBy,
       isLoading: isLoading ?? this.isLoading,
       error: error,
+      autoBlockEnabled: autoBlockEnabled ?? this.autoBlockEnabled,
+      autoBlockThreshold: autoBlockThreshold ?? this.autoBlockThreshold,
     );
   }
 }
@@ -1003,6 +1029,8 @@ class ConnectionsNotifier extends StateNotifier<ConnectionsState> {
       state = state.copyWith(
         connections: connections,
         totalTracked: result['total_tracked'] as int? ?? 0,
+        autoBlockEnabled: result['auto_block_enabled'] as bool? ?? false,
+        autoBlockThreshold: result['auto_block_threshold'] as int? ?? 25,
         isLoading: false,
       );
     } catch (e) {
