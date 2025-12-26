@@ -857,27 +857,14 @@ class _BlockRulesScreenState extends ConsumerState<BlockRulesScreen> {
           ),
           if (entry.note != null && entry.note!.isNotEmpty) ...[
             const SizedBox(height: 4),
-            Row(
-              children: [
-                Icon(
-                  Icons.note_outlined,
-                  size: 12,
-                  color: isDark ? Colors.white38 : Colors.black38,
-                ),
-                const SizedBox(width: 4),
-                Expanded(
-                  child: Text(
-                    entry.note!,
-                    style: TextStyle(
-                      fontSize: 11,
-                      fontStyle: FontStyle.italic,
-                      color: isDark ? Colors.white70 : Colors.black54,
-                    ),
-                    maxLines: 1,
-                    overflow: TextOverflow.ellipsis,
-                  ),
-                ),
-              ],
+            Text(
+              entry.note!,
+              style: TextStyle(
+                fontSize: 11,
+                color: isDark ? Colors.white60 : Colors.black54,
+              ),
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
             ),
           ],
           if (entry.type == 'cidr' && entry.addressCount != null) ...[
