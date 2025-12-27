@@ -4,7 +4,11 @@
 //! all request data needed for WAF rule evaluation.
 
 use super::WafVariable;
+use std::borrow::Cow;
 use std::collections::HashMap;
+
+/// A variable value with its name - using Cow for zero-copy where possible
+pub type VarValue<'a> = (Cow<'a, str>, Cow<'a, str>);
 
 /// Request context for WAF evaluation
 ///
@@ -155,77 +159,77 @@ impl WafRequestContext {
 
     /// Get values for a variable specification
     ///
-    /// Returns a vector of (variable_name, value) pairs.
-    pub fn get_variable(&self, var: &WafVariable) -> Vec<(String, String)> {
+    /// Returns a vector of (variable_name, value) pairs using Cow for zero-copy.
+    pub fn get_variable(&self, var: &WafVariable) -> Vec<VarValue<'_>> {
         match var {
             WafVariable::RequestMethod => {
-                vec![("REQUEST_METHOD".to_string(), self.method.clone())]
+                vec![(Cow::Borrowed("REQUEST_METHOD"), Cow::Borrowed(&self.method))]
             }
 
             WafVariable::RequestUri => {
-                vec![("REQUEST_URI".to_string(), self.uri.clone())]
+                vec![(Cow::Borrowed("REQUEST_URI"), Cow::Borrowed(&self.uri))]
             }
 
             WafVariable::RequestUriRaw => {
-                vec![("REQUEST_URI_RAW".to_string(), self.uri_raw.clone())]
+                vec![(Cow::Borrowed("REQUEST_URI_RAW"), Cow::Borrowed(&self.uri_raw))]
             }
 
             WafVariable::QueryString => {
                 if let Some(ref qs) = self.query_string {
-                    vec![("QUERY_STRING".to_string(), qs.clone())]
+                    vec![(Cow::Borrowed("QUERY_STRING"), Cow::Borrowed(qs))]
                 } else {
                     vec![]
                 }
             }
 
             WafVariable::RequestFilename => {
-                vec![("REQUEST_FILENAME".to_string(), self.path.clone())]
+                vec![(Cow::Borrowed("REQUEST_FILENAME"), Cow::Borrowed(&self.path))]
             }
 
             WafVariable::RequestBasename => {
                 let basename = self.path.rsplit('/').next().unwrap_or(&self.path);
-                vec![("REQUEST_BASENAME".to_string(), basename.to_string())]
+                vec![(Cow::Borrowed("REQUEST_BASENAME"), Cow::Borrowed(basename))]
             }
 
             WafVariable::RequestProtocol => {
-                vec![("REQUEST_PROTOCOL".to_string(), self.protocol.clone())]
+                vec![(Cow::Borrowed("REQUEST_PROTOCOL"), Cow::Borrowed(&self.protocol))]
             }
 
             WafVariable::RequestHeaders => self
                 .headers
                 .iter()
-                .map(|(k, v)| (format!("REQUEST_HEADERS:{}", k), v.clone()))
+                .map(|(k, v)| (Cow::Owned(format!("REQUEST_HEADERS:{}", k)), Cow::Borrowed(v.as_str())))
                 .collect(),
 
             WafVariable::RequestHeadersNames => self
                 .headers
                 .iter()
-                .map(|(k, _)| ("REQUEST_HEADERS_NAMES".to_string(), k.clone()))
+                .map(|(k, _)| (Cow::Borrowed("REQUEST_HEADERS_NAMES"), Cow::Borrowed(k.as_str())))
                 .collect(),
 
             WafVariable::RequestHeaderByName(name) => {
                 self.headers
                     .iter()
                     .filter(|(k, _)| k.eq_ignore_ascii_case(name))
-                    .map(|(k, v)| (format!("REQUEST_HEADERS:{}", k), v.clone()))
+                    .map(|(k, v)| (Cow::Owned(format!("REQUEST_HEADERS:{}", k)), Cow::Borrowed(v.as_str())))
                     .collect()
             }
 
             WafVariable::RequestCookies => self
                 .cookies
                 .iter()
-                .map(|(k, v)| (format!("REQUEST_COOKIES:{}", k), v.clone()))
+                .map(|(k, v)| (Cow::Owned(format!("REQUEST_COOKIES:{}", k)), Cow::Borrowed(v.as_str())))
                 .collect(),
 
             WafVariable::RequestCookiesNames => self
                 .cookies
                 .keys()
-                .map(|k| ("REQUEST_COOKIES_NAMES".to_string(), k.clone()))
+                .map(|k| (Cow::Borrowed("REQUEST_COOKIES_NAMES"), Cow::Borrowed(k.as_str())))
                 .collect(),
 
             WafVariable::RequestCookieByName(name) => {
                 if let Some(v) = self.cookies.get(name) {
-                    vec![(format!("REQUEST_COOKIES:{}", name), v.clone())]
+                    vec![(Cow::Owned(format!("REQUEST_COOKIES:{}", name)), Cow::Borrowed(v.as_str()))]
                 } else {
                     vec![]
                 }
@@ -236,13 +240,13 @@ impl WafRequestContext {
 
                 for (k, values) in &self.args_get {
                     for v in values {
-                        result.push((format!("ARGS:{}", k), v.clone()));
+                        result.push((Cow::Owned(format!("ARGS:{}", k)), Cow::Borrowed(v.as_str())));
                     }
                 }
 
                 for (k, values) in &self.args_post {
                     for v in values {
-                        result.push((format!("ARGS:{}", k), v.clone()));
+                        result.push((Cow::Owned(format!("ARGS:{}", k)), Cow::Borrowed(v.as_str())));
                     }
                 }
 
@@ -252,14 +256,14 @@ impl WafRequestContext {
             WafVariable::ArgsGet => self
                 .args_get
                 .iter()
-                .flat_map(|(k, vs)| vs.iter().map(move |v| (format!("ARGS_GET:{}", k), v.clone())))
+                .flat_map(|(k, vs)| vs.iter().map(move |v| (Cow::Owned(format!("ARGS_GET:{}", k)), Cow::Borrowed(v.as_str()))))
                 .collect(),
 
             WafVariable::ArgsPost => self
                 .args_post
                 .iter()
                 .flat_map(|(k, vs)| {
-                    vs.iter().map(move |v| (format!("ARGS_POST:{}", k), v.clone()))
+                    vs.iter().map(move |v| (Cow::Owned(format!("ARGS_POST:{}", k)), Cow::Borrowed(v.as_str())))
                 })
                 .collect(),
 
@@ -268,13 +272,13 @@ impl WafRequestContext {
 
                 if let Some(values) = self.args_get.get(name) {
                     for v in values {
-                        result.push((format!("ARGS:{}", name), v.clone()));
+                        result.push((Cow::Owned(format!("ARGS:{}", name)), Cow::Borrowed(v.as_str())));
                     }
                 }
 
                 if let Some(values) = self.args_post.get(name) {
                     for v in values {
-                        result.push((format!("ARGS:{}", name), v.clone()));
+                        result.push((Cow::Owned(format!("ARGS:{}", name)), Cow::Borrowed(v.as_str())));
                     }
                 }
 
@@ -286,46 +290,46 @@ impl WafRequestContext {
                 names.dedup();
                 names
                     .into_iter()
-                    .map(|k| ("ARGS_NAMES".to_string(), k.clone()))
+                    .map(|k| (Cow::Borrowed("ARGS_NAMES"), Cow::Borrowed(k.as_str())))
                     .collect()
             }
 
             WafVariable::ArgsGetNames => self
                 .args_get
                 .keys()
-                .map(|k| ("ARGS_GET_NAMES".to_string(), k.clone()))
+                .map(|k| (Cow::Borrowed("ARGS_GET_NAMES"), Cow::Borrowed(k.as_str())))
                 .collect(),
 
             WafVariable::ArgsPostNames => self
                 .args_post
                 .keys()
-                .map(|k| ("ARGS_POST_NAMES".to_string(), k.clone()))
+                .map(|k| (Cow::Borrowed("ARGS_POST_NAMES"), Cow::Borrowed(k.as_str())))
                 .collect(),
 
             WafVariable::RequestBody => {
                 if let Some(ref body) = self.body {
-                    let body_str = String::from_utf8_lossy(body).into_owned();
-                    vec![("REQUEST_BODY".to_string(), body_str)]
+                    let body_str = String::from_utf8_lossy(body);
+                    vec![(Cow::Borrowed("REQUEST_BODY"), body_str)]
                 } else {
                     vec![]
                 }
             }
 
             WafVariable::RequestBodyLength => {
-                vec![("REQUEST_BODY_LENGTH".to_string(), self.body_length.to_string())]
+                vec![(Cow::Borrowed("REQUEST_BODY_LENGTH"), Cow::Owned(self.body_length.to_string()))]
             }
 
             WafVariable::RemoteAddr => {
-                vec![("REMOTE_ADDR".to_string(), self.remote_addr.clone())]
+                vec![(Cow::Borrowed("REMOTE_ADDR"), Cow::Borrowed(&self.remote_addr))]
             }
 
             WafVariable::RemotePort => {
-                vec![("REMOTE_PORT".to_string(), self.remote_port.to_string())]
+                vec![(Cow::Borrowed("REMOTE_PORT"), Cow::Owned(self.remote_port.to_string()))]
             }
 
             WafVariable::Tx(name) => {
                 if let Some(v) = self.tx.get(name) {
-                    vec![(format!("TX:{}", name), v.clone())]
+                    vec![(Cow::Owned(format!("TX:{}", name)), Cow::Borrowed(v.as_str()))]
                 } else {
                     vec![]
                 }
@@ -344,12 +348,12 @@ impl WafRequestContext {
                     .flat_map(|vs| vs.iter())
                     .map(|v| v.len())
                     .sum();
-                vec![("ARGS_COMBINED_SIZE".to_string(), size.to_string())]
+                vec![(Cow::Borrowed("ARGS_COMBINED_SIZE"), Cow::Owned(size.to_string()))]
             }
 
             WafVariable::FilesCombinedSize => {
                 // File upload handling not implemented yet
-                vec![("FILES_COMBINED_SIZE".to_string(), "0".to_string())]
+                vec![(Cow::Borrowed("FILES_COMBINED_SIZE"), Cow::Borrowed("0"))]
             }
         }
     }

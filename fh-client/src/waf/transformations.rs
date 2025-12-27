@@ -6,30 +6,63 @@
 
 use super::Transformation;
 use regex::Regex;
+use std::borrow::Cow;
 use std::sync::LazyLock;
 
 /// Apply a chain of transformations to a value
+///
+/// Uses Cow<str> internally to minimize allocations when possible.
 pub fn apply_transformations(value: &str, transforms: &[Transformation]) -> String {
-    let mut result = value.to_string();
-
-    for t in transforms {
-        // t:none clears all transformations
-        if *t == Transformation::None {
-            return value.to_string();
-        }
-
-        result = apply_single_transformation(&result, *t);
+    // Fast path: no transformations
+    if transforms.is_empty() {
+        return value.to_string();
     }
 
-    result
+    // Fast path: only t:none
+    if transforms.len() == 1 && transforms[0] == Transformation::None {
+        return value.to_string();
+    }
+
+    // Check for t:none anywhere in the chain (it clears all)
+    if transforms.contains(&Transformation::None) {
+        return value.to_string();
+    }
+
+    // Single transformation - avoid intermediate allocation
+    if transforms.len() == 1 {
+        return apply_single_transformation(value, transforms[0]);
+    }
+
+    // Multiple transformations - chain them
+    let mut result = Cow::Borrowed(value);
+
+    for t in transforms {
+        result = Cow::Owned(apply_single_transformation(&result, *t));
+    }
+
+    result.into_owned()
 }
 
 /// Apply a single transformation
 fn apply_single_transformation(value: &str, transform: Transformation) -> String {
     match transform {
-        Transformation::Lowercase => value.to_lowercase(),
+        Transformation::Lowercase => {
+            // Fast path: check if already lowercase
+            if value.bytes().all(|b| !b.is_ascii_uppercase()) {
+                value.to_string()
+            } else {
+                value.to_lowercase()
+            }
+        }
 
-        Transformation::Uppercase => value.to_uppercase(),
+        Transformation::Uppercase => {
+            // Fast path: check if already uppercase
+            if value.bytes().all(|b| !b.is_ascii_lowercase()) {
+                value.to_string()
+            } else {
+                value.to_uppercase()
+            }
+        }
 
         Transformation::UrlDecode => url_decode(value),
 
@@ -47,9 +80,23 @@ fn apply_single_transformation(value: &str, transform: Transformation) -> String
 
         Transformation::Utf8ToUnicode => value.to_string(), // TODO: Implement if needed
 
-        Transformation::RemoveNulls => value.replace('\0', ""),
+        Transformation::RemoveNulls => {
+            // Fast path: no nulls
+            if !value.contains('\0') {
+                value.to_string()
+            } else {
+                value.replace('\0', "")
+            }
+        }
 
-        Transformation::RemoveWhitespace => value.chars().filter(|c| !c.is_whitespace()).collect(),
+        Transformation::RemoveWhitespace => {
+            // Fast path: no whitespace
+            if !value.bytes().any(|b| b.is_ascii_whitespace()) {
+                value.to_string()
+            } else {
+                value.chars().filter(|c| !c.is_whitespace()).collect()
+            }
+        }
 
         Transformation::CompressWhitespace => compress_whitespace(value),
 
@@ -57,11 +104,32 @@ fn apply_single_transformation(value: &str, transform: Transformation) -> String
 
         Transformation::NormalizePathWin => normalize_path_win(value),
 
-        Transformation::Trim => value.trim().to_string(),
+        Transformation::Trim => {
+            let trimmed = value.trim();
+            if trimmed.len() == value.len() {
+                value.to_string()
+            } else {
+                trimmed.to_string()
+            }
+        }
 
-        Transformation::TrimLeft => value.trim_start().to_string(),
+        Transformation::TrimLeft => {
+            let trimmed = value.trim_start();
+            if trimmed.len() == value.len() {
+                value.to_string()
+            } else {
+                trimmed.to_string()
+            }
+        }
 
-        Transformation::TrimRight => value.trim_end().to_string(),
+        Transformation::TrimRight => {
+            let trimmed = value.trim_end();
+            if trimmed.len() == value.len() {
+                value.to_string()
+            } else {
+                trimmed.to_string()
+            }
+        }
 
         Transformation::Length => value.len().to_string(),
 
@@ -77,6 +145,10 @@ fn apply_single_transformation(value: &str, transform: Transformation) -> String
 
 /// URL decode (standard percent-encoding)
 fn url_decode(value: &str) -> String {
+    // Fast path: no percent encoding
+    if !value.contains('%') {
+        return value.to_string();
+    }
     percent_encoding::percent_decode_str(value)
         .decode_utf8_lossy()
         .into_owned()
@@ -84,6 +156,10 @@ fn url_decode(value: &str) -> String {
 
 /// URL decode with Unicode support
 fn url_decode_uni(value: &str) -> String {
+    // Fast path: no percent encoding
+    if !value.contains('%') {
+        return value.to_string();
+    }
     let mut result = String::with_capacity(value.len());
     let bytes = value.as_bytes();
     let mut i = 0;

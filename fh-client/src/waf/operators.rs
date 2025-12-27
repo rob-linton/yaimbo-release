@@ -57,6 +57,7 @@ impl WafOperator {
     /// Returns true if the operator matches the value.
     /// For most operators, this means the rule should trigger.
     /// For validation operators, true means INVALID (triggers rule).
+    #[inline]
     pub fn evaluate(&self, value: &str) -> bool {
         match self {
             WafOperator::Regex(regex) => regex.is_match(value),
@@ -64,28 +65,72 @@ impl WafOperator {
             WafOperator::PatternMatch(ac) => ac.is_match(value),
 
             WafOperator::DetectSqli => {
-                // Placeholder SQLi detection using regex patterns
-                // TODO: Replace with libinjection when Rust 2024 edition is stable
+                // Fast path: skip if value is too short or has no SQL-like chars
+                if value.len() < 6 {
+                    return false;
+                }
+                // Quick check for SQL keywords before expensive regex
+                let lower = value.as_bytes();
+                let has_sql_hint = lower.windows(4).any(|w| {
+                    matches!(w, b"sele" | b"SELE" | b"unio" | b"UNIO" | b"inse" | b"INSE"
+                        | b"upda" | b"UPDA" | b"dele" | b"DELE" | b"drop" | b"DROP"
+                        | b"benc" | b"BENC" | b"slee" | b"SLEE")
+                }) || value.contains("--") || value.contains("/*");
+                if !has_sql_hint {
+                    return false;
+                }
                 SQLI_PATTERNS.is_match(value)
             }
 
             WafOperator::DetectXss => {
-                // Placeholder XSS detection using regex patterns
-                // TODO: Replace with libinjection when Rust 2024 edition is stable
+                // Fast path: skip if no angle brackets or common XSS triggers
+                if value.len() < 4 {
+                    return false;
+                }
+                let has_xss_hint = value.contains('<')
+                    || value.contains("javascript:")
+                    || value.contains("vbscript:");
+                if !has_xss_hint {
+                    return false;
+                }
                 XSS_PATTERNS.is_match(value)
             }
 
-            WafOperator::BeginsWith(pattern) => value.starts_with(pattern),
+            WafOperator::BeginsWith(pattern) => {
+                // Fast path: length check
+                value.len() >= pattern.len() && value.starts_with(pattern)
+            }
 
-            WafOperator::Contains(pattern) => value.contains(pattern),
+            WafOperator::Contains(pattern) => {
+                // Fast path: length check
+                value.len() >= pattern.len() && value.contains(pattern)
+            }
 
-            WafOperator::EndsWith(pattern) => value.ends_with(pattern),
+            WafOperator::EndsWith(pattern) => {
+                // Fast path: length check
+                value.len() >= pattern.len() && value.ends_with(pattern)
+            }
 
-            WafOperator::StrEq(pattern) => value == pattern,
+            WafOperator::StrEq(pattern) => {
+                // Fast path: length check first
+                value.len() == pattern.len() && value == pattern
+            }
 
-            WafOperator::Within(patterns) => patterns.iter().any(|p| p == value),
+            WafOperator::Within(patterns) => {
+                // Fast path: check if any pattern matches the value's length
+                let vlen = value.len();
+                patterns.iter().any(|p| p.len() == vlen && p == value)
+            }
 
             WafOperator::IpMatch(networks) => {
+                // Fast path: basic IP format check
+                if value.is_empty() || value.len() > 45 {
+                    return false;
+                }
+                // Quick check for IP-like characters
+                if !value.bytes().all(|b| b.is_ascii_digit() || b == b'.' || b == b':') {
+                    return false;
+                }
                 if let Ok(ip) = value.parse::<IpAddr>() {
                     networks.iter().any(|n| n.contains(ip))
                 } else {
@@ -105,15 +150,27 @@ impl WafOperator {
 
             WafOperator::ValidateUtf8 => {
                 // Return true if INVALID (triggers rule)
+                // Fast path: all ASCII bytes are valid UTF-8
+                if value.is_ascii() {
+                    return false;
+                }
                 std::str::from_utf8(value.as_bytes()).is_err()
             }
 
             WafOperator::ValidateUrlEncoding => {
+                // Fast path: no percent signs means valid
+                if !value.contains('%') {
+                    return false;
+                }
                 // Return true if INVALID (triggers rule)
                 !is_valid_url_encoding(value)
             }
 
             WafOperator::ValidateByteRange(min, max) => {
+                // Fast path: empty string is valid
+                if value.is_empty() {
+                    return false;
+                }
                 // Return true if any byte is outside range (triggers rule)
                 value.as_bytes().iter().any(|&b| b < *min || b > *max)
             }

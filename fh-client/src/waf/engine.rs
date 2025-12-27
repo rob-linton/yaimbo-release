@@ -176,11 +176,11 @@ impl WafEngine {
             let values = request.get_variable(var);
 
             for (var_name, value) in values {
-                // Apply transformation chain
-                let transformed = if rule.transformations.is_empty() {
-                    value.clone()
+                // Apply transformation chain (avoid allocation if no transforms)
+                let transformed: std::borrow::Cow<'_, str> = if rule.transformations.is_empty() {
+                    value
                 } else {
-                    apply_transformations(&value, &rule.transformations)
+                    std::borrow::Cow::Owned(apply_transformations(&value, &rule.transformations))
                 };
 
                 // Execute operator (handle negation)
@@ -199,7 +199,7 @@ impl WafEngine {
                         rule_id: rule.id.clone(),
                         category: rule.category.clone(),
                         score_delta: rule.score_delta,
-                        matched_var: var_name,
+                        matched_var: var_name.into_owned(),
                         matched_data: truncate_matched_data(&transformed),
                         message: rule.msg.clone(),
                     });
