@@ -520,6 +520,11 @@ class CrsHandlers {
       };
     }
 
+    // Get global CRS version for display to tenant users
+    final settings = await redisService.hgetall(_settingsKey);
+    final crsVersion = settings['version'];
+    final crsLoadedAt = settings['loaded_at'];
+
     return Response.ok(
       jsonEncode({
         'enabled': enabled,
@@ -531,6 +536,8 @@ class CrsHandlers {
         'total_blocked': int.tryParse(totalBlocked ?? '0') ?? 0,
         'total_warned': int.tryParse(totalWarned ?? '0') ?? 0,
         'categories': categoryInfo,
+        'crs_version': crsVersion,
+        'crs_loaded_at': crsLoadedAt,
       }),
       headers: {'content-type': 'application/json'},
     );
@@ -794,7 +801,7 @@ class CrsHandlers {
     // Get tenant's exclusions
     final exclusions = await redisService.smembers('fh:tenant:$id:crs:exclusions');
 
-    // Build response with exclusion status
+    // Build response with exclusion status and full rule details
     final rules = <Map<String, dynamic>>[];
     for (final entry in rulesHash.entries) {
       final ruleId = entry.key;
@@ -807,6 +814,12 @@ class CrsHandlers {
           'paranoia_level': ruleJson['paranoia_level'] ?? 1,
           'phase': ruleJson['phase'] ?? 1,
           'excluded': exclusions.contains(ruleId),
+          // Include full rule details for display
+          'variables': ruleJson['variables'] ?? [],
+          'operator_type': ruleJson['operator_type'] ?? '',
+          'operator_value': ruleJson['operator_value'] ?? '',
+          'operator_negated': ruleJson['operator_negated'] ?? false,
+          'transformations': ruleJson['transformations'] ?? [],
         });
       } catch (e) {
         // Skip malformed rules

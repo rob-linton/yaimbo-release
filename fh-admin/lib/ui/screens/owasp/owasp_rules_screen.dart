@@ -578,11 +578,73 @@ class _OwaspRulesScreenState extends ConsumerState<OwaspRulesScreen>
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
-            Text(
-              'WAF Configuration',
-              style: Theme.of(context).textTheme.titleMedium?.copyWith(
-                    fontWeight: FontWeight.bold,
+            Row(
+              children: [
+                Text(
+                  'WAF Configuration',
+                  style: Theme.of(context).textTheme.titleMedium?.copyWith(
+                        fontWeight: FontWeight.bold,
+                      ),
+                ),
+                const Spacer(),
+                // Display CRS version
+                if (state.crsVersion != null)
+                  Container(
+                    padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
+                    decoration: BoxDecoration(
+                      color: AppTheme.primary.withAlpha(20),
+                      borderRadius: BorderRadius.circular(12),
+                      border: Border.all(color: AppTheme.primary.withAlpha(50)),
+                    ),
+                    child: Row(
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        Icon(
+                          Icons.verified_outlined,
+                          size: 14,
+                          color: AppTheme.primary,
+                        ),
+                        const SizedBox(width: 6),
+                        Text(
+                          'OWASP CRS ${state.crsVersion}',
+                          style: TextStyle(
+                            fontSize: 12,
+                            fontWeight: FontWeight.w600,
+                            color: AppTheme.primary,
+                          ),
+                        ),
+                      ],
+                    ),
+                  )
+                else
+                  Container(
+                    padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
+                    decoration: BoxDecoration(
+                      color: AppTheme.warning.withAlpha(20),
+                      borderRadius: BorderRadius.circular(12),
+                      border: Border.all(color: AppTheme.warning.withAlpha(50)),
+                    ),
+                    child: Row(
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        Icon(
+                          Icons.warning_outlined,
+                          size: 14,
+                          color: AppTheme.warning,
+                        ),
+                        const SizedBox(width: 6),
+                        Text(
+                          'CRS Not Loaded',
+                          style: TextStyle(
+                            fontSize: 12,
+                            fontWeight: FontWeight.w600,
+                            color: AppTheme.warning,
+                          ),
+                        ),
+                      ],
+                    ),
                   ),
+              ],
             ),
             const SizedBox(height: 20),
 
@@ -885,37 +947,59 @@ class _OwaspRulesScreenState extends ConsumerState<OwaspRulesScreen>
 
               return ListTile(
                 leading: _buildSeverityIcon(rule.severity),
-                title: Text(
-                  details?.title ?? rule.msg,
-                  maxLines: 1,
-                  overflow: TextOverflow.ellipsis,
-                  style: TextStyle(
-                    color: rule.excluded
-                        ? (isDark
-                            ? AppTheme.darkTextSecondary
-                            : AppTheme.lightTextSecondary)
-                        : null,
-                  ),
-                ),
-                subtitle: details != null
-                    ? Text(
-                        details.description,
+                title: Row(
+                  children: [
+                    // Always show rule ID prominently
+                    Container(
+                      padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
+                      margin: const EdgeInsets.only(right: 8),
+                      decoration: BoxDecoration(
+                        color: (isDark ? Colors.white : Colors.black).withAlpha(15),
+                        borderRadius: BorderRadius.circular(4),
+                        border: Border.all(
+                          color: (isDark ? Colors.white : Colors.black).withAlpha(30),
+                        ),
+                      ),
+                      child: Text(
+                        rule.id,
+                        style: TextStyle(
+                          fontSize: 12,
+                          fontWeight: FontWeight.w600,
+                          fontFamily: 'monospace',
+                          color: rule.excluded
+                              ? (isDark
+                                  ? AppTheme.darkTextSecondary
+                                  : AppTheme.lightTextSecondary)
+                              : null,
+                        ),
+                      ),
+                    ),
+                    Expanded(
+                      child: Text(
+                        details?.title ?? rule.msg,
                         maxLines: 1,
                         overflow: TextOverflow.ellipsis,
                         style: TextStyle(
-                          color: isDark
-                              ? AppTheme.darkTextSecondary
-                              : AppTheme.lightTextSecondary,
-                        ),
-                      )
-                    : Text(
-                        'Rule ${rule.id} • PL${rule.paranoiaLevel}',
-                        style: TextStyle(
-                          color: isDark
-                              ? AppTheme.darkTextSecondary
-                              : AppTheme.lightTextSecondary,
+                          color: rule.excluded
+                              ? (isDark
+                                  ? AppTheme.darkTextSecondary
+                                  : AppTheme.lightTextSecondary)
+                              : null,
                         ),
                       ),
+                    ),
+                  ],
+                ),
+                subtitle: Text(
+                  details?.description ?? 'PL${rule.paranoiaLevel} • Phase ${rule.phase}',
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: TextStyle(
+                    color: isDark
+                        ? AppTheme.darkTextSecondary
+                        : AppTheme.lightTextSecondary,
+                  ),
+                ),
                 trailing: Switch(
                   value: isActive,
                   onChanged: categoryEnabled
@@ -1083,6 +1167,39 @@ class _OwaspRulesScreenState extends ConsumerState<OwaspRulesScreen>
                       ),
                   ],
                 ),
+
+                // Original rule definition
+                if (rule.operatorType.isNotEmpty) ...[
+                  const SizedBox(height: 20),
+                  const Divider(),
+                  const SizedBox(height: 12),
+                  Text(
+                    'Original Rule Definition',
+                    style: Theme.of(context).textTheme.titleSmall?.copyWith(
+                          fontWeight: FontWeight.bold,
+                        ),
+                  ),
+                  const SizedBox(height: 8),
+                  Container(
+                    width: double.infinity,
+                    padding: const EdgeInsets.all(12),
+                    decoration: BoxDecoration(
+                      color: isDark ? Colors.black26 : Colors.grey.shade100,
+                      borderRadius: BorderRadius.circular(8),
+                      border: Border.all(
+                        color: isDark ? Colors.white12 : Colors.grey.shade300,
+                      ),
+                    ),
+                    child: SelectableText(
+                      _formatSecRule(rule),
+                      style: TextStyle(
+                        fontFamily: 'monospace',
+                        fontSize: 12,
+                        color: isDark ? Colors.white70 : Colors.black87,
+                      ),
+                    ),
+                  ),
+                ],
               ],
             ),
           ),
@@ -1484,6 +1601,49 @@ class _OwaspRulesScreenState extends ConsumerState<OwaspRulesScreen>
   }
 
   // ==================== Helpers ====================
+
+  /// Format a CRS rule into SecRule-style syntax for display
+  String _formatSecRule(CrsRule rule) {
+    // Build variables string
+    final varsStr = rule.variables.map((v) {
+      final type = v['type'] as String? ?? '';
+      final name = v['name'] as String?;
+      if (name != null && name.isNotEmpty) {
+        return '$type:$name';
+      }
+      return type;
+    }).join('|');
+
+    // Build operator string
+    final negation = rule.operatorNegated ? '!' : '';
+    final opValue = _truncateForDisplay(rule.operatorValue, 60);
+    final opStr = '@${rule.operatorType} $opValue';
+
+    // Build transformations string
+    final tStr = rule.transformations.isNotEmpty
+        ? rule.transformations.map((t) => 't:$t').join(',')
+        : '';
+
+    // Format as readable SecRule
+    final buffer = StringBuffer();
+    buffer.writeln('SecRule $varsStr \\');
+    buffer.writeln('    "$negation$opStr" \\');
+    buffer.write('    "id:${rule.id},');
+    buffer.write('phase:${rule.phase},');
+    if (tStr.isNotEmpty) {
+      buffer.write('$tStr,');
+    }
+    buffer.write('...');
+    buffer.write('"');
+
+    return buffer.toString();
+  }
+
+  /// Truncate a string for display
+  String _truncateForDisplay(String value, int maxLen) {
+    if (value.length <= maxLen) return value;
+    return '${value.substring(0, maxLen - 3)}...';
+  }
 
   String _getModeDescription(CrsMode mode) {
     switch (mode) {

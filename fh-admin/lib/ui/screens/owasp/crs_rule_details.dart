@@ -1113,4 +1113,338 @@ const Map<String, CrsRuleDetailInfo> crsRuleDetails = {
       'Legitimate non-standard charsets',
     ],
   ),
+
+  // ============================================
+  // Remote File Inclusion Rules (931xxx)
+  // ============================================
+  '931100': CrsRuleDetailInfo(
+    title: 'Possible RFI Attack: URL Parameter using IP Address',
+    description:
+        'Detects Remote File Inclusion attempts using IP addresses in URL '
+        'parameters with protocols like file://, http://, https://.',
+    importance:
+        'Critical - RFI can lead to remote code execution by including '
+        'malicious files from attacker-controlled servers.',
+    commonFalsePositives: [
+      'OAuth/OIDC callbacks with external redirect URIs',
+      'Webhook integrations with external URLs',
+      'API calls that reference external resources',
+    ],
+  ),
+  '931110': CrsRuleDetailInfo(
+    title: 'Possible RFI Attack: Common Vulnerable Parameter Name with URL',
+    description:
+        'Detects RFI attacks targeting commonly vulnerable parameter names like '
+        '"include", "path", "file" containing URL protocols.',
+    importance:
+        'Critical - These parameters are frequently targeted by automated '
+        'scanners looking for inclusion vulnerabilities.',
+    commonFalsePositives: [
+      'File browser applications',
+      'URL redirect parameters',
+      'External resource references',
+    ],
+  ),
+  '931120': CrsRuleDetailInfo(
+    title: 'Possible RFI Attack: URL Payload with Trailing Question Mark',
+    description:
+        'Detects RFI attempts using trailing question marks to truncate '
+        'file extensions or add parameters to included files.',
+    importance:
+        'High - Trailing question mark is a common evasion technique.',
+    commonFalsePositives: [
+      'URLs with query strings in parameters',
+    ],
+  ),
+  '931130': CrsRuleDetailInfo(
+    title: 'Possible RFI Attack: Off-Domain Reference/Link',
+    description:
+        'Detects requests containing references to external domains that '
+        'could be used for remote file inclusion.',
+    importance:
+        'High - Off-domain references in include paths are suspicious.',
+    commonFalsePositives: [
+      'Single sign-on (SSO) redirects',
+      'External API integrations',
+      'Social sharing features',
+    ],
+  ),
+
+  // ============================================
+  // PHP Injection Rules (933xxx)
+  // ============================================
+  '933100': CrsRuleDetailInfo(
+    title: 'PHP Injection Attack: Opening/Closing Tag Found',
+    description:
+        'Detects PHP opening tags (<?php, <?, <%=) in request data that '
+        'could indicate code injection attempts.',
+    importance:
+        'Critical - PHP tags in input can lead to server-side code execution.',
+    commonFalsePositives: [
+      'Code submission forms',
+      'Developer tools',
+      'CMS with code editing features',
+    ],
+  ),
+  '933110': CrsRuleDetailInfo(
+    title: 'PHP Injection Attack: PHP Script File Upload Found',
+    description:
+        'Detects attempts to upload files with PHP extensions (.php, .phtml, '
+        '.php5) that could be executed on the server.',
+    importance:
+        'Critical - Uploaded PHP files can provide a backdoor for attackers.',
+    commonFalsePositives: [
+      'Legitimate code file uploads in developer tools',
+      'CMS theme/plugin uploads',
+    ],
+  ),
+  '933120': CrsRuleDetailInfo(
+    title: 'PHP Injection Attack: Configuration Directive Found',
+    description:
+        'Detects PHP configuration directives like ini_set, disable_functions '
+        'that could be used to modify PHP behavior.',
+    importance:
+        'High - Configuration manipulation can disable security features.',
+    commonFalsePositives: [
+      'PHP admin panels',
+      'Configuration documentation',
+    ],
+  ),
+  '933130': CrsRuleDetailInfo(
+    title: 'PHP Injection Attack: Variables Found',
+    description:
+        r'Detects PHP superglobals like $_GET, $_POST, $_SERVER, $_REQUEST '
+        'in request data.',
+    importance:
+        'High - PHP variables in input can be used for injection.',
+    commonFalsePositives: [
+      'PHP tutorials and documentation',
+      'Code review tools',
+    ],
+  ),
+  '933140': CrsRuleDetailInfo(
+    title: 'PHP Injection Attack: I/O Stream Found',
+    description:
+        'Detects PHP I/O streams like php://input, php://filter that can be '
+        'abused to read files or execute code.',
+    importance:
+        'Critical - PHP wrappers can bypass file inclusion restrictions.',
+    commonFalsePositives: [
+      'Very rare in legitimate applications',
+    ],
+  ),
+  '933150': CrsRuleDetailInfo(
+    title: 'PHP Injection Attack: High-Risk PHP Function Name Found',
+    description:
+        'Detects high-risk PHP function names like eval, exec, system, '
+        'passthru that could execute arbitrary code.',
+    importance:
+        'Critical - These functions can execute system commands.',
+    commonFalsePositives: [
+      'Security research content',
+      'Programming tutorials',
+    ],
+  ),
+  '933160': CrsRuleDetailInfo(
+    title: 'PHP Injection Attack: High-Risk PHP Function Call Found',
+    description:
+        'Detects actual function call syntax for high-risk PHP functions '
+        'including parentheses and arguments.',
+    importance:
+        'Critical - Complete function calls indicate active exploitation.',
+    commonFalsePositives: [
+      'Code examples in documentation',
+    ],
+  ),
+  '933170': CrsRuleDetailInfo(
+    title: 'PHP Injection Attack: Serialized Object Injection',
+    description:
+        'Detects PHP serialized objects that could be used for object '
+        'injection attacks via unserialize().',
+    importance:
+        'Critical - Object injection can lead to RCE via magic methods.',
+    commonFalsePositives: [
+      'Legitimate serialized data (should use JSON instead)',
+    ],
+  ),
+  '933180': CrsRuleDetailInfo(
+    title: 'PHP Injection Attack: Variable Function Call Found',
+    description:
+        r'Detects PHP variable function calls like $func() that can execute '
+        'arbitrary functions dynamically.',
+    importance:
+        'High - Variable functions can bypass function name restrictions.',
+    commonFalsePositives: [
+      'Complex PHP code submissions',
+    ],
+  ),
+  '933190': CrsRuleDetailInfo(
+    title: 'PHP Injection Attack: PHP Closing Tag Found',
+    description:
+        'Detects PHP closing tags (?>) in unexpected contexts.',
+    importance:
+        'Medium - Closing tags may indicate injection attempts.',
+    commonFalsePositives: [
+      'PHP code snippets in content',
+    ],
+  ),
+  '933200': CrsRuleDetailInfo(
+    title: 'PHP Injection Attack: PHP Wrappers',
+    description:
+        'Detects PHP stream wrappers like data://, expect://, phar:// '
+        'that can be used for code execution.',
+    importance:
+        'Critical - Stream wrappers enable various attack techniques.',
+    commonFalsePositives: [
+      'Legitimate data URIs',
+    ],
+  ),
+  '933210': CrsRuleDetailInfo(
+    title: 'PHP Injection Attack: Variable Function Prevent Bypass',
+    description:
+        'Additional detection for variable function bypass techniques.',
+    importance:
+        'High - Covers evasion attempts for variable functions.',
+    commonFalsePositives: [
+      'Obfuscated PHP code',
+    ],
+  ),
+
+  // ============================================
+  // Session Fixation Rules (943xxx)
+  // ============================================
+  '943100': CrsRuleDetailInfo(
+    title: 'Possible Session Fixation Attack: Setting Cookie Values in HTML',
+    description:
+        'Detects attempts to manipulate session cookies through HTML, including '
+        'document.cookie access with expires/domain attributes or http-equiv.',
+    importance:
+        'High - Session fixation allows attackers to hijack user sessions.',
+    commonFalsePositives: [
+      'JavaScript cookie management libraries',
+      'Cookie consent banners',
+    ],
+  ),
+  '943110': CrsRuleDetailInfo(
+    title: 'Possible Session Fixation Attack: SessionID Parameter with Off-Domain Referer',
+    description:
+        'Detects session ID parameters (JSESSIONID, PHPSESSID, ASP.NET_SessionId) '
+        'when the request comes from an external referrer.',
+    importance:
+        'High - External referrer with session ID suggests fixation attempt.',
+    commonFalsePositives: [
+      'Legitimate external links to authenticated pages',
+      'Single sign-on flows',
+    ],
+  ),
+  '943120': CrsRuleDetailInfo(
+    title: 'Possible Session Fixation Attack: SessionID Parameter with No Referer',
+    description:
+        'Detects session ID parameters when no Referer header is present, '
+        'which may indicate direct session injection.',
+    importance:
+        'Medium - Missing referer with session ID is suspicious.',
+    commonFalsePositives: [
+      'Bookmarked authenticated URLs',
+      'Privacy-conscious browsers that strip Referer',
+      'Direct navigation to authenticated pages',
+    ],
+  ),
+
+  // ============================================
+  // Java Application Attack Rules (944xxx)
+  // ============================================
+  '944100': CrsRuleDetailInfo(
+    title: 'Remote Command Execution: Apache Struts, Oracle WebLogic',
+    description:
+        'Detects exploitation attempts against Apache Struts OGNL injection '
+        'and Oracle WebLogic vulnerabilities.',
+    importance:
+        'Critical - Struts/WebLogic RCE vulnerabilities are actively exploited.',
+    commonFalsePositives: [
+      'Java debugging tools',
+      'Complex OGNL expressions in legitimate apps',
+    ],
+  ),
+  '944110': CrsRuleDetailInfo(
+    title: 'Remote Command Execution: Java Payload Execution',
+    description:
+        'Detects potential Java payload execution patterns including '
+        'class loading and reflection-based attacks.',
+    importance:
+        'Critical - Java payload execution leads to full system compromise.',
+    commonFalsePositives: [
+      'Java RMI administration',
+      'JMX monitoring',
+    ],
+  ),
+  '944120': CrsRuleDetailInfo(
+    title: 'Remote Command Execution: Java Serialization Attack',
+    description:
+        'Detects Java serialization attacks including common gadget chains '
+        'used for remote code execution.',
+    importance:
+        'Critical - Deserialization attacks are a major Java vulnerability.',
+    commonFalsePositives: [
+      'Legitimate serialized Java objects',
+      'Binary protocol communications',
+    ],
+  ),
+  '944130': CrsRuleDetailInfo(
+    title: 'Remote Command Execution: Suspicious Java Classes',
+    description:
+        'Detects references to dangerous Java classes like Runtime, '
+        'ProcessBuilder, and reflection APIs.',
+    importance:
+        'High - These classes are commonly used in exploitation.',
+    commonFalsePositives: [
+      'Java stack traces in error responses',
+      'Developer debugging',
+    ],
+  ),
+  '944200': CrsRuleDetailInfo(
+    title: 'Exploitation of Java Deserialization Apache Commons',
+    description:
+        'Detects Apache Commons Collections gadget chains and similar '
+        'deserialization attack patterns.',
+    importance:
+        'Critical - Commons Collections is a widely-exploited gadget chain.',
+    commonFalsePositives: [
+      'Legitimate use of Commons Collections classes',
+    ],
+  ),
+  '944210': CrsRuleDetailInfo(
+    title: 'Possible Use of Java Serialization',
+    description:
+        'Detects Java serialization magic bytes and object stream patterns.',
+    importance:
+        'Medium - Serialization detection may prevent unknown gadgets.',
+    commonFalsePositives: [
+      'Binary file uploads',
+      'Java RPC protocols',
+    ],
+  ),
+  '944240': CrsRuleDetailInfo(
+    title: 'Remote Command Execution: Log4j (CVE-2021-44228, CVE-2021-45046)',
+    description:
+        r'Detects Log4Shell exploitation attempts using ${jndi:ldap://}, '
+        r'${jndi:rmi://} and other JNDI lookup patterns.',
+    importance:
+        'Critical - Log4Shell affected millions of servers worldwide and is '
+        'actively exploited. This is one of the most severe vulnerabilities.',
+    commonFalsePositives: [
+      'Legitimate logging containing these patterns',
+      'Security research and testing',
+    ],
+  ),
+  '944250': CrsRuleDetailInfo(
+    title: 'Remote Command Execution: Suspicious Java Method Detected',
+    description:
+        'Detects suspicious Java method invocations commonly used in attacks.',
+    importance:
+        'High - Method-level detection for Java exploitation.',
+    commonFalsePositives: [
+      'Java debugging and profiling',
+    ],
+  ),
 };

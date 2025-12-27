@@ -92,6 +92,12 @@ class CrsRule {
   final int paranoiaLevel;
   final int phase;
   final bool excluded;
+  // Rule definition details
+  final List<Map<String, dynamic>> variables;
+  final String operatorType;
+  final String operatorValue;
+  final bool operatorNegated;
+  final List<String> transformations;
 
   CrsRule({
     required this.id,
@@ -100,6 +106,11 @@ class CrsRule {
     required this.paranoiaLevel,
     required this.phase,
     required this.excluded,
+    this.variables = const [],
+    this.operatorType = '',
+    this.operatorValue = '',
+    this.operatorNegated = false,
+    this.transformations = const [],
   });
 
   factory CrsRule.fromJson(Map<String, dynamic> json) {
@@ -110,6 +121,17 @@ class CrsRule {
       paranoiaLevel: json['paranoia_level'] as int? ?? 1,
       phase: json['phase'] as int? ?? 1,
       excluded: json['excluded'] as bool? ?? false,
+      variables: (json['variables'] as List<dynamic>?)
+              ?.map((v) => v as Map<String, dynamic>)
+              .toList() ??
+          [],
+      operatorType: json['operator_type'] as String? ?? '',
+      operatorValue: json['operator_value'] as String? ?? '',
+      operatorNegated: json['operator_negated'] as bool? ?? false,
+      transformations: (json['transformations'] as List<dynamic>?)
+              ?.map((t) => t.toString())
+              .toList() ??
+          [],
     );
   }
 
@@ -121,7 +143,51 @@ class CrsRule {
       paranoiaLevel: paranoiaLevel,
       phase: phase,
       excluded: excluded ?? this.excluded,
+      variables: variables,
+      operatorType: operatorType,
+      operatorValue: operatorValue,
+      operatorNegated: operatorNegated,
+      transformations: transformations,
     );
+  }
+
+  /// Reconstruct a simplified SecRule-style representation
+  String toSecRuleFormat() {
+    // Build variables string
+    final varsStr = variables.map((v) {
+      final type = v['type'] as String? ?? '';
+      final name = v['name'] as String?;
+      final exclusions = v['exclusions'] as List<dynamic>?;
+
+      String varStr = type;
+      if (name != null && name.isNotEmpty) {
+        varStr += ':$name';
+      }
+      if (exclusions != null && exclusions.isNotEmpty) {
+        for (final exc in exclusions) {
+          varStr = '!$varStr|${exc.toString()}';
+        }
+      }
+      return varStr;
+    }).join('|');
+
+    // Build operator string
+    final negation = operatorNegated ? '!' : '';
+    final opStr = '"$negation@$operatorType ${_truncateOperatorValue(operatorValue)}"';
+
+    // Build transformations
+    final tStr = transformations.isNotEmpty
+        ? 't:${transformations.join(',t:')}'
+        : '';
+
+    return 'SecRule $varsStr $opStr\n'
+        '    "id:$id,phase:$phase,${tStr.isNotEmpty ? '$tStr,' : ''}..."';
+  }
+
+  /// Truncate long operator values for display
+  String _truncateOperatorValue(String value) {
+    if (value.length <= 80) return value;
+    return '${value.substring(0, 77)}...';
   }
 }
 
@@ -154,6 +220,8 @@ class CrsConfigState {
   final List<CrsBlockEntry> recentBlocks;
   final int totalBlocked;
   final int totalWarned;
+  final String? crsVersion;
+  final String? crsLoadedAt;
   final bool isLoading;
   final String? error;
 
@@ -167,6 +235,8 @@ class CrsConfigState {
     this.recentBlocks = const [],
     this.totalBlocked = 0,
     this.totalWarned = 0,
+    this.crsVersion,
+    this.crsLoadedAt,
     this.isLoading = false,
     this.error,
   });
@@ -181,6 +251,8 @@ class CrsConfigState {
     List<CrsBlockEntry>? recentBlocks,
     int? totalBlocked,
     int? totalWarned,
+    String? crsVersion,
+    String? crsLoadedAt,
     bool? isLoading,
     String? error,
   }) {
@@ -194,6 +266,8 @@ class CrsConfigState {
       recentBlocks: recentBlocks ?? this.recentBlocks,
       totalBlocked: totalBlocked ?? this.totalBlocked,
       totalWarned: totalWarned ?? this.totalWarned,
+      crsVersion: crsVersion ?? this.crsVersion,
+      crsLoadedAt: crsLoadedAt ?? this.crsLoadedAt,
       isLoading: isLoading ?? this.isLoading,
       error: error,
     );
@@ -254,6 +328,8 @@ class CrsConfigNotifier extends StateNotifier<CrsConfigState> {
       final whitelist = (configData['whitelist'] as List<dynamic>?)?.cast<String>() ?? [];
       final totalBlocked = configData['total_blocked'] as int? ?? 0;
       final totalWarned = configData['total_warned'] as int? ?? 0;
+      final crsVersion = configData['crs_version'] as String?;
+      final crsLoadedAt = configData['crs_loaded_at'] as String?;
 
       // Parse categories
       final categoriesData = (configData['categories'] as Map<String, dynamic>?) ?? {};
@@ -278,6 +354,8 @@ class CrsConfigNotifier extends StateNotifier<CrsConfigState> {
         recentBlocks: recentBlocks,
         totalBlocked: totalBlocked,
         totalWarned: totalWarned,
+        crsVersion: crsVersion,
+        crsLoadedAt: crsLoadedAt,
         isLoading: false,
       );
     } catch (e) {
