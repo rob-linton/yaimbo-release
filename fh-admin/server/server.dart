@@ -278,6 +278,7 @@ Future<void> startServer(ServerConfig config) async {
   protectedRouter.get('/api/tenants/<id>/crs', crsHandlers.getTenantConfig);
   protectedRouter.put('/api/tenants/<id>/crs', crsHandlers.updateTenantConfig);
   protectedRouter.put('/api/tenants/<id>/crs/categories/<cat>', crsHandlers.updateCategory);
+  protectedRouter.get('/api/tenants/<id>/crs/categories/<cat>/rules', crsHandlers.getCategoryRules);
   protectedRouter.post('/api/tenants/<id>/crs/exclusions', crsHandlers.addExclusion);
   protectedRouter.delete('/api/tenants/<id>/crs/exclusions/<ruleId>', crsHandlers.removeExclusion);
   protectedRouter.post('/api/tenants/<id>/crs/whitelist', crsHandlers.addWhitelist);

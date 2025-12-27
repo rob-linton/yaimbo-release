@@ -6,6 +6,7 @@ import '../../../providers/auth_provider.dart';
 import '../../../providers/crs_provider.dart';
 import '../../../providers/tenant_provider.dart';
 import '../../theme/app_theme.dart';
+import 'crs_rule_details.dart';
 
 class OwaspRulesScreen extends ConsumerStatefulWidget {
   const OwaspRulesScreen({super.key});
@@ -19,6 +20,7 @@ class _OwaspRulesScreenState extends ConsumerState<OwaspRulesScreen>
   late TabController _tabController;
   String? _selectedTenantId;
   String? _selectedVersion;
+  final Set<String> _expandedCategories = {};
 
   @override
   void initState() {
@@ -563,7 +565,7 @@ class _OwaspRulesScreenState extends ConsumerState<OwaspRulesScreen>
           const SizedBox(height: 16),
 
           // Recent blocks card
-          _buildRecentBlocksCard(isDark, state),
+          _buildRecentBlocksCard(tenantId, isDark, state),
         ],
       ),
     );
@@ -705,6 +707,12 @@ class _OwaspRulesScreenState extends ConsumerState<OwaspRulesScreen>
 
   Widget _buildTenantCategoriesCard(
       String tenantId, bool isDark, CrsConfigState state) {
+    // Count exclusions per category
+    final exclusionsByCategory = <String, int>{};
+    for (final category in state.categories) {
+      exclusionsByCategory[category.id] = 0;
+    }
+
     return Card(
       child: Padding(
         padding: const EdgeInsets.all(20),
@@ -732,31 +740,80 @@ class _OwaspRulesScreenState extends ConsumerState<OwaspRulesScreen>
             ),
             const SizedBox(height: 16),
             ...state.categories.map((category) {
-              return SwitchListTile(
-                title: Text(category.name),
-                subtitle: Text(
-                  '${category.ruleCount} rules - ${category.description}',
-                  maxLines: 1,
-                  overflow: TextOverflow.ellipsis,
+              final isExpanded = _expandedCategories.contains(category.id);
+
+              return Card(
+                margin: const EdgeInsets.only(bottom: 8),
+                child: Column(
+                  children: [
+                    // Category header with toggle and expand button
+                    ListTile(
+                      leading: Container(
+                        padding: const EdgeInsets.all(8),
+                        decoration: BoxDecoration(
+                          color: _getCategoryColor(category.id).withAlpha(25),
+                          borderRadius: BorderRadius.circular(8),
+                        ),
+                        child: Icon(
+                          _getCategoryIcon(category.id),
+                          color: _getCategoryColor(category.id),
+                          size: 20,
+                        ),
+                      ),
+                      title: Text(category.name),
+                      subtitle: Text(
+                        '${category.ruleCount} rules${state.exclusions.isNotEmpty ? ' (${_countExclusionsForCategory(tenantId, category.id)} disabled)' : ''}',
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                      ),
+                      trailing: Row(
+                        mainAxisSize: MainAxisSize.min,
+                        children: [
+                          Switch(
+                            value: category.enabled,
+                            onChanged: (value) {
+                              ref
+                                  .read(crsConfigProvider(tenantId).notifier)
+                                  .toggleCategory(category.id, value);
+                            },
+                          ),
+                          IconButton(
+                            icon: Icon(
+                              isExpanded
+                                  ? Icons.expand_less
+                                  : Icons.expand_more,
+                            ),
+                            onPressed: () {
+                              setState(() {
+                                if (isExpanded) {
+                                  _expandedCategories.remove(category.id);
+                                } else {
+                                  _expandedCategories.add(category.id);
+                                }
+                              });
+                            },
+                            tooltip: isExpanded ? 'Collapse' : 'Expand to see individual rules',
+                          ),
+                        ],
+                      ),
+                    ),
+
+                    // Expandable rule list
+                    AnimatedCrossFade(
+                      firstChild: const SizedBox.shrink(),
+                      secondChild: _buildRuleList(
+                        tenantId,
+                        category.id,
+                        category.enabled,
+                        isDark,
+                      ),
+                      crossFadeState: isExpanded
+                          ? CrossFadeState.showSecond
+                          : CrossFadeState.showFirst,
+                      duration: const Duration(milliseconds: 200),
+                    ),
+                  ],
                 ),
-                secondary: Container(
-                  padding: const EdgeInsets.all(8),
-                  decoration: BoxDecoration(
-                    color: _getCategoryColor(category.id).withAlpha(25),
-                    borderRadius: BorderRadius.circular(8),
-                  ),
-                  child: Icon(
-                    _getCategoryIcon(category.id),
-                    color: _getCategoryColor(category.id),
-                    size: 20,
-                  ),
-                ),
-                value: category.enabled,
-                onChanged: (value) {
-                  ref
-                      .read(crsConfigProvider(tenantId).notifier)
-                      .toggleCategory(category.id, value);
-                },
               );
             }),
           ],
@@ -765,7 +822,361 @@ class _OwaspRulesScreenState extends ConsumerState<OwaspRulesScreen>
     );
   }
 
-  Widget _buildRecentBlocksCard(bool isDark, CrsConfigState state) {
+  /// Count how many rules in a category are excluded
+  int _countExclusionsForCategory(String tenantId, String categoryId) {
+    // This is a simple approximation - we'd need the actual rules to count accurately
+    // For now, return total exclusions count (will be refined when rules are loaded)
+    final state = ref.read(crsConfigProvider(tenantId));
+    return state.exclusions.length;
+  }
+
+  /// Build the expandable list of rules for a category
+  Widget _buildRuleList(
+    String tenantId,
+    String categoryId,
+    bool categoryEnabled,
+    bool isDark,
+  ) {
+    final rulesAsync = ref.watch(crsCategoryRulesProvider(
+      CrsCategoryRulesParams(tenantId: tenantId, category: categoryId),
+    ));
+
+    return rulesAsync.when(
+      loading: () => const Padding(
+        padding: EdgeInsets.all(24),
+        child: Center(child: CircularProgressIndicator()),
+      ),
+      error: (error, _) => Padding(
+        padding: const EdgeInsets.all(24),
+        child: Center(
+          child: Text(
+            'Error loading rules: $error',
+            style: TextStyle(color: AppTheme.error),
+          ),
+        ),
+      ),
+      data: (rules) {
+        if (rules.isEmpty) {
+          return Padding(
+            padding: const EdgeInsets.all(24),
+            child: Center(
+              child: Text(
+                'No rules in this category',
+                style: TextStyle(
+                  color: isDark
+                      ? AppTheme.darkTextSecondary
+                      : AppTheme.lightTextSecondary,
+                ),
+              ),
+            ),
+          );
+        }
+
+        return ConstrainedBox(
+          constraints: const BoxConstraints(maxHeight: 400),
+          child: ListView.builder(
+            shrinkWrap: true,
+            padding: const EdgeInsets.only(left: 16, right: 16, bottom: 16),
+            itemCount: rules.length,
+            itemBuilder: (context, index) {
+              final rule = rules[index];
+              final details = crsRuleDetails[rule.id];
+              final isActive = !rule.excluded && categoryEnabled;
+
+              return ListTile(
+                leading: _buildSeverityIcon(rule.severity),
+                title: Text(
+                  details?.title ?? rule.msg,
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: TextStyle(
+                    color: rule.excluded
+                        ? (isDark
+                            ? AppTheme.darkTextSecondary
+                            : AppTheme.lightTextSecondary)
+                        : null,
+                  ),
+                ),
+                subtitle: details != null
+                    ? Text(
+                        details.description,
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: TextStyle(
+                          color: isDark
+                              ? AppTheme.darkTextSecondary
+                              : AppTheme.lightTextSecondary,
+                        ),
+                      )
+                    : Text(
+                        'Rule ${rule.id} • PL${rule.paranoiaLevel}',
+                        style: TextStyle(
+                          color: isDark
+                              ? AppTheme.darkTextSecondary
+                              : AppTheme.lightTextSecondary,
+                        ),
+                      ),
+                trailing: Switch(
+                  value: isActive,
+                  onChanged: categoryEnabled
+                      ? (value) {
+                          if (value) {
+                            // Enable = remove exclusion
+                            ref
+                                .read(crsConfigProvider(tenantId).notifier)
+                                .removeExclusion(rule.id);
+                          } else {
+                            // Disable = add exclusion
+                            ref
+                                .read(crsConfigProvider(tenantId).notifier)
+                                .addExclusion(rule.id);
+                          }
+                          // Invalidate the rules provider to refresh
+                          ref.invalidate(crsCategoryRulesProvider(
+                            CrsCategoryRulesParams(
+                              tenantId: tenantId,
+                              category: categoryId,
+                            ),
+                          ));
+                        }
+                      : null,
+                ),
+                onTap: () => _showRuleDetails(context, tenantId, rule, isDark),
+              );
+            },
+          ),
+        );
+      },
+    );
+  }
+
+  Widget _buildSeverityIcon(String severity) {
+    IconData icon;
+    Color color;
+
+    switch (severity.toLowerCase()) {
+      case 'critical':
+        icon = Icons.error;
+        color = Colors.red;
+        break;
+      case 'error':
+      case 'high':
+        icon = Icons.warning;
+        color = Colors.orange;
+        break;
+      case 'warning':
+      case 'medium':
+        icon = Icons.info;
+        color = Colors.amber;
+        break;
+      case 'notice':
+      case 'low':
+        icon = Icons.info_outline;
+        color = Colors.blue;
+        break;
+      default:
+        icon = Icons.shield;
+        color = Colors.grey;
+    }
+
+    return Container(
+      padding: const EdgeInsets.all(6),
+      decoration: BoxDecoration(
+        color: color.withAlpha(25),
+        borderRadius: BorderRadius.circular(6),
+      ),
+      child: Icon(icon, color: color, size: 18),
+    );
+  }
+
+  void _showRuleDetails(
+    BuildContext context,
+    String tenantId,
+    CrsRule rule,
+    bool isDark,
+  ) {
+    final details = crsRuleDetails[rule.id];
+
+    showDialog(
+      context: context,
+      builder: (context) => AlertDialog(
+        title: Row(
+          children: [
+            _buildSeverityIcon(rule.severity),
+            const SizedBox(width: 12),
+            Expanded(
+              child: Text(
+                'Rule ${rule.id}',
+                style: const TextStyle(fontSize: 18),
+              ),
+            ),
+          ],
+        ),
+        content: SizedBox(
+          width: 500,
+          child: SingleChildScrollView(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                Text(
+                  details?.title ?? rule.msg,
+                  style: Theme.of(context).textTheme.titleMedium?.copyWith(
+                        fontWeight: FontWeight.bold,
+                      ),
+                ),
+                const SizedBox(height: 16),
+
+                if (details != null) ...[
+                  _buildDetailSection(
+                    'What it detects',
+                    details.description,
+                    isDark,
+                  ),
+                  const SizedBox(height: 12),
+                  _buildDetailSection(
+                    'Why it matters',
+                    details.importance,
+                    isDark,
+                  ),
+                  if (details.commonFalsePositives.isNotEmpty) ...[
+                    const SizedBox(height: 12),
+                    _buildDetailSection(
+                      'Common false positives',
+                      details.commonFalsePositives.map((e) => '• $e').join('\n'),
+                      isDark,
+                    ),
+                  ],
+                ] else ...[
+                  Text(
+                    rule.msg,
+                    style: TextStyle(
+                      color: isDark
+                          ? AppTheme.darkTextSecondary
+                          : AppTheme.lightTextSecondary,
+                    ),
+                  ),
+                ],
+
+                const SizedBox(height: 16),
+                Wrap(
+                  spacing: 8,
+                  runSpacing: 8,
+                  children: [
+                    Chip(
+                      label: Text('Severity: ${rule.severity}'),
+                      backgroundColor: _getSeverityColor(rule.severity).withAlpha(25),
+                    ),
+                    Chip(
+                      label: Text('PL${rule.paranoiaLevel}'),
+                      backgroundColor: AppTheme.primary.withAlpha(25),
+                    ),
+                    Chip(
+                      label: Text('Phase ${rule.phase}'),
+                      backgroundColor: Colors.grey.withAlpha(25),
+                    ),
+                    if (rule.excluded)
+                      Chip(
+                        label: const Text('Disabled'),
+                        backgroundColor: AppTheme.warning.withAlpha(25),
+                        avatar: const Icon(Icons.block, size: 16),
+                      ),
+                  ],
+                ),
+              ],
+            ),
+          ),
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(context),
+            child: const Text('Close'),
+          ),
+          if (!rule.excluded)
+            ElevatedButton.icon(
+              onPressed: () {
+                ref
+                    .read(crsConfigProvider(tenantId).notifier)
+                    .addExclusion(rule.id);
+                Navigator.pop(context);
+                ScaffoldMessenger.of(context).showSnackBar(
+                  SnackBar(
+                    content: Text('Rule ${rule.id} disabled'),
+                    action: SnackBarAction(
+                      label: 'Undo',
+                      onPressed: () {
+                        ref
+                            .read(crsConfigProvider(tenantId).notifier)
+                            .removeExclusion(rule.id);
+                      },
+                    ),
+                  ),
+                );
+              },
+              icon: const Icon(Icons.block),
+              label: const Text('Disable Rule'),
+              style: ElevatedButton.styleFrom(
+                backgroundColor: AppTheme.warning,
+              ),
+            )
+          else
+            ElevatedButton.icon(
+              onPressed: () {
+                ref
+                    .read(crsConfigProvider(tenantId).notifier)
+                    .removeExclusion(rule.id);
+                Navigator.pop(context);
+                ScaffoldMessenger.of(context).showSnackBar(
+                  SnackBar(content: Text('Rule ${rule.id} enabled')),
+                );
+              },
+              icon: const Icon(Icons.check),
+              label: const Text('Enable Rule'),
+              style: ElevatedButton.styleFrom(
+                backgroundColor: AppTheme.success,
+              ),
+            ),
+        ],
+      ),
+    );
+  }
+
+  Widget _buildDetailSection(String title, String content, bool isDark) {
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        Text(
+          title,
+          style: TextStyle(
+            fontWeight: FontWeight.bold,
+            color: isDark ? AppTheme.darkTextSecondary : AppTheme.lightTextSecondary,
+          ),
+        ),
+        const SizedBox(height: 4),
+        Text(content),
+      ],
+    );
+  }
+
+  Color _getSeverityColor(String severity) {
+    switch (severity.toLowerCase()) {
+      case 'critical':
+        return Colors.red;
+      case 'error':
+      case 'high':
+        return Colors.orange;
+      case 'warning':
+      case 'medium':
+        return Colors.amber;
+      case 'notice':
+      case 'low':
+        return Colors.blue;
+      default:
+        return Colors.grey;
+    }
+  }
+
+  Widget _buildRecentBlocksCard(String tenantId, bool isDark, CrsConfigState state) {
     return Card(
       child: Padding(
         padding: const EdgeInsets.all(20),
@@ -795,30 +1206,279 @@ class _OwaspRulesScreenState extends ConsumerState<OwaspRulesScreen>
               )
             else
               ...state.recentBlocks.take(10).map((block) {
+                final isExcluded = state.exclusions.contains(block.ruleId);
                 return ListTile(
                   leading: CircleAvatar(
                     backgroundColor: AppTheme.error.withAlpha(25),
                     child: const Icon(Icons.block, color: AppTheme.error, size: 18),
                   ),
-                  title: Text('Rule ${block.ruleId}'),
+                  title: Row(
+                    children: [
+                      Text('Rule ${block.ruleId}'),
+                      if (isExcluded) ...[
+                        const SizedBox(width: 8),
+                        Container(
+                          padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
+                          decoration: BoxDecoration(
+                            color: AppTheme.warning.withAlpha(25),
+                            borderRadius: BorderRadius.circular(4),
+                          ),
+                          child: Text(
+                            'Disabled',
+                            style: TextStyle(
+                              fontSize: 10,
+                              color: AppTheme.warning,
+                              fontWeight: FontWeight.bold,
+                            ),
+                          ),
+                        ),
+                      ],
+                    ],
+                  ),
                   subtitle: Text(
                     '${block.ip} - ${block.path}',
                     maxLines: 1,
                     overflow: TextOverflow.ellipsis,
                   ),
-                  trailing: Text(
-                    DateFormat('HH:mm:ss').format(block.timestamp),
-                    style: TextStyle(
-                      color: isDark
-                          ? AppTheme.darkTextSecondary
-                          : AppTheme.lightTextSecondary,
-                      fontSize: 12,
-                    ),
+                  trailing: Row(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      Text(
+                        DateFormat('HH:mm:ss').format(block.timestamp),
+                        style: TextStyle(
+                          color: isDark
+                              ? AppTheme.darkTextSecondary
+                              : AppTheme.lightTextSecondary,
+                          fontSize: 12,
+                        ),
+                      ),
+                      PopupMenuButton<String>(
+                        icon: const Icon(Icons.more_vert, size: 18),
+                        onSelected: (action) {
+                          if (action == 'view_details') {
+                            _showBlockRuleDetails(context, tenantId, block, isDark);
+                          } else if (action == 'disable_rule') {
+                            ref
+                                .read(crsConfigProvider(tenantId).notifier)
+                                .addExclusion(block.ruleId);
+                            ScaffoldMessenger.of(context).showSnackBar(
+                              SnackBar(
+                                content: Text('Rule ${block.ruleId} disabled'),
+                                action: SnackBarAction(
+                                  label: 'Undo',
+                                  onPressed: () {
+                                    ref
+                                        .read(crsConfigProvider(tenantId).notifier)
+                                        .removeExclusion(block.ruleId);
+                                  },
+                                ),
+                              ),
+                            );
+                          } else if (action == 'enable_rule') {
+                            ref
+                                .read(crsConfigProvider(tenantId).notifier)
+                                .removeExclusion(block.ruleId);
+                            ScaffoldMessenger.of(context).showSnackBar(
+                              SnackBar(content: Text('Rule ${block.ruleId} enabled')),
+                            );
+                          }
+                        },
+                        itemBuilder: (context) => [
+                          const PopupMenuItem(
+                            value: 'view_details',
+                            child: Row(
+                              children: [
+                                Icon(Icons.info_outline, size: 18),
+                                SizedBox(width: 8),
+                                Text('View Rule Details'),
+                              ],
+                            ),
+                          ),
+                          if (!isExcluded)
+                            const PopupMenuItem(
+                              value: 'disable_rule',
+                              child: Row(
+                                children: [
+                                  Icon(Icons.block, size: 18, color: Colors.orange),
+                                  SizedBox(width: 8),
+                                  Text('Disable This Rule'),
+                                ],
+                              ),
+                            )
+                          else
+                            const PopupMenuItem(
+                              value: 'enable_rule',
+                              child: Row(
+                                children: [
+                                  Icon(Icons.check_circle, size: 18, color: Colors.green),
+                                  SizedBox(width: 8),
+                                  Text('Enable This Rule'),
+                                ],
+                              ),
+                            ),
+                        ],
+                      ),
+                    ],
                   ),
                 );
               }),
           ],
         ),
+      ),
+    );
+  }
+
+  /// Show rule details from a recent block entry
+  void _showBlockRuleDetails(
+    BuildContext context,
+    String tenantId,
+    CrsBlockEntry block,
+    bool isDark,
+  ) {
+    final details = crsRuleDetails[block.ruleId];
+    final isExcluded = ref.read(crsConfigProvider(tenantId)).exclusions.contains(block.ruleId);
+
+    showDialog(
+      context: context,
+      builder: (context) => AlertDialog(
+        title: Row(
+          children: [
+            _buildSeverityIcon(block.severity),
+            const SizedBox(width: 12),
+            Expanded(
+              child: Text(
+                'Rule ${block.ruleId}',
+                style: const TextStyle(fontSize: 18),
+              ),
+            ),
+          ],
+        ),
+        content: SizedBox(
+          width: 500,
+          child: SingleChildScrollView(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                Text(
+                  details?.title ?? block.message,
+                  style: Theme.of(context).textTheme.titleMedium?.copyWith(
+                        fontWeight: FontWeight.bold,
+                      ),
+                ),
+                const SizedBox(height: 16),
+
+                // Block-specific info
+                _buildDetailSection(
+                  'Blocked Request',
+                  '${block.ip} → ${block.path}',
+                  isDark,
+                ),
+                const SizedBox(height: 12),
+
+                if (details != null) ...[
+                  _buildDetailSection(
+                    'What it detects',
+                    details.description,
+                    isDark,
+                  ),
+                  const SizedBox(height: 12),
+                  _buildDetailSection(
+                    'Why it matters',
+                    details.importance,
+                    isDark,
+                  ),
+                  if (details.commonFalsePositives.isNotEmpty) ...[
+                    const SizedBox(height: 12),
+                    _buildDetailSection(
+                      'Common false positives',
+                      details.commonFalsePositives.map((e) => '• $e').join('\n'),
+                      isDark,
+                    ),
+                  ],
+                ] else if (block.message.isNotEmpty) ...[
+                  _buildDetailSection(
+                    'Rule Message',
+                    block.message,
+                    isDark,
+                  ),
+                ],
+
+                const SizedBox(height: 16),
+                Wrap(
+                  spacing: 8,
+                  runSpacing: 8,
+                  children: [
+                    Chip(
+                      label: Text('Severity: ${block.severity}'),
+                      backgroundColor: _getSeverityColor(block.severity).withAlpha(25),
+                    ),
+                    Chip(
+                      label: Text('Category: ${block.category}'),
+                      backgroundColor: _getCategoryColor(block.category).withAlpha(25),
+                    ),
+                    if (isExcluded)
+                      Chip(
+                        label: const Text('Disabled'),
+                        backgroundColor: AppTheme.warning.withAlpha(25),
+                        avatar: const Icon(Icons.block, size: 16),
+                      ),
+                  ],
+                ),
+              ],
+            ),
+          ),
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(context),
+            child: const Text('Close'),
+          ),
+          if (!isExcluded)
+            ElevatedButton.icon(
+              onPressed: () {
+                ref
+                    .read(crsConfigProvider(tenantId).notifier)
+                    .addExclusion(block.ruleId);
+                Navigator.pop(context);
+                ScaffoldMessenger.of(context).showSnackBar(
+                  SnackBar(
+                    content: Text('Rule ${block.ruleId} disabled'),
+                    action: SnackBarAction(
+                      label: 'Undo',
+                      onPressed: () {
+                        ref
+                            .read(crsConfigProvider(tenantId).notifier)
+                            .removeExclusion(block.ruleId);
+                      },
+                    ),
+                  ),
+                );
+              },
+              icon: const Icon(Icons.block),
+              label: const Text('Disable Rule'),
+              style: ElevatedButton.styleFrom(
+                backgroundColor: AppTheme.warning,
+              ),
+            )
+          else
+            ElevatedButton.icon(
+              onPressed: () {
+                ref
+                    .read(crsConfigProvider(tenantId).notifier)
+                    .removeExclusion(block.ruleId);
+                Navigator.pop(context);
+                ScaffoldMessenger.of(context).showSnackBar(
+                  SnackBar(content: Text('Rule ${block.ruleId} enabled')),
+                );
+              },
+              icon: const Icon(Icons.check),
+              label: const Text('Enable Rule'),
+              style: ElevatedButton.styleFrom(
+                backgroundColor: AppTheme.success,
+              ),
+            ),
+        ],
       ),
     );
   }

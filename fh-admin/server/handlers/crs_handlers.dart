@@ -772,6 +772,57 @@ class CrsHandlers {
     );
   }
 
+  /// GET /api/tenants/{id}/crs/categories/{category}/rules - List all rules in a category
+  ///
+  /// Returns all rules in the specified category with their exclusion status
+  /// for the given tenant.
+  Future<Response> getCategoryRules(Request request, String id, String category) async {
+    final accessCheck = checkTenantAccess(request, id);
+    if (accessCheck != null) return accessCheck;
+
+    // Verify category exists
+    final catExists = await redisService.sismember(_categoriesKey, category);
+    if (!catExists) {
+      return Response(404,
+          body: jsonEncode({'error': 'Category not found: $category'}),
+          headers: {'content-type': 'application/json'});
+    }
+
+    // Get all rules in this category
+    final rulesHash = await redisService.hgetall('$_rulesPrefix$category');
+
+    // Get tenant's exclusions
+    final exclusions = await redisService.smembers('fh:tenant:$id:crs:exclusions');
+
+    // Build response with exclusion status
+    final rules = <Map<String, dynamic>>[];
+    for (final entry in rulesHash.entries) {
+      final ruleId = entry.key;
+      try {
+        final ruleJson = jsonDecode(entry.value) as Map<String, dynamic>;
+        rules.add({
+          'id': ruleId,
+          'msg': ruleJson['msg'] ?? '',
+          'severity': ruleJson['severity'] ?? 'unknown',
+          'paranoia_level': ruleJson['paranoia_level'] ?? 1,
+          'phase': ruleJson['phase'] ?? 1,
+          'excluded': exclusions.contains(ruleId),
+        });
+      } catch (e) {
+        // Skip malformed rules
+        continue;
+      }
+    }
+
+    // Sort by rule ID
+    rules.sort((a, b) => (a['id'] as String).compareTo(b['id'] as String));
+
+    return Response.ok(
+      jsonEncode({'rules': rules}),
+      headers: {'content-type': 'application/json'},
+    );
+  }
+
   /// GET /api/tenants/{id}/metrics/crs-summary - Get CRS metrics summary
   Future<Response> getCrsMetricsSummary(Request request, String id) async {
     final accessCheck = checkTenantAccess(request, id);

@@ -84,6 +84,65 @@ class CrsBlockEntry {
   }
 }
 
+/// Individual CRS rule with exclusion status
+class CrsRule {
+  final String id;
+  final String msg;
+  final String severity;
+  final int paranoiaLevel;
+  final int phase;
+  final bool excluded;
+
+  CrsRule({
+    required this.id,
+    required this.msg,
+    required this.severity,
+    required this.paranoiaLevel,
+    required this.phase,
+    required this.excluded,
+  });
+
+  factory CrsRule.fromJson(Map<String, dynamic> json) {
+    return CrsRule(
+      id: json['id'] as String? ?? '',
+      msg: json['msg'] as String? ?? '',
+      severity: json['severity'] as String? ?? 'unknown',
+      paranoiaLevel: json['paranoia_level'] as int? ?? 1,
+      phase: json['phase'] as int? ?? 1,
+      excluded: json['excluded'] as bool? ?? false,
+    );
+  }
+
+  CrsRule copyWith({bool? excluded}) {
+    return CrsRule(
+      id: id,
+      msg: msg,
+      severity: severity,
+      paranoiaLevel: paranoiaLevel,
+      phase: phase,
+      excluded: excluded ?? this.excluded,
+    );
+  }
+}
+
+/// Parameters for the category rules provider
+class CrsCategoryRulesParams {
+  final String tenantId;
+  final String category;
+
+  CrsCategoryRulesParams({required this.tenantId, required this.category});
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is CrsCategoryRulesParams &&
+          tenantId == other.tenantId &&
+          category == other.category;
+
+  @override
+  int get hashCode => Object.hash(tenantId, category);
+}
+
 /// Per-tenant CRS configuration state
 class CrsConfigState {
   final bool enabled;
@@ -503,5 +562,24 @@ final crsGlobalProvider = StateNotifierProvider<CrsGlobalNotifier, CrsGlobalStat
   (ref) {
     final apiClient = ref.watch(apiClientProvider);
     return CrsGlobalNotifier(apiClient);
+  },
+);
+
+/// Lazy-loaded provider for rules in a specific category
+///
+/// This provider fetches rules only when a category is expanded,
+/// avoiding loading all 600+ rules at once.
+final crsCategoryRulesProvider = FutureProvider.family<List<CrsRule>, CrsCategoryRulesParams>(
+  (ref, params) async {
+    final apiClient = ref.watch(apiClientProvider);
+
+    final data = await apiClient.get(
+      '/api/tenants/${params.tenantId}/crs/categories/${params.category}/rules',
+    );
+
+    final rulesList = (data['rules'] as List<dynamic>?) ?? [];
+    return rulesList
+        .map((json) => CrsRule.fromJson(json as Map<String, dynamic>))
+        .toList();
   },
 );
