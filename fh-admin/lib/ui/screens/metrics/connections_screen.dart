@@ -1231,6 +1231,11 @@ class _ConnectionsScreenState extends ConsumerState<ConnectionsScreen> {
             _buildBotProtectionBlockCard(profile, botBlockCount, isDark),
             const SizedBox(height: 12),
           ],
+          // CRS/WAF Block Card (if has CRS blocks)
+          if (profile.crsBlockCount > 0) ...[
+            _buildCrsBlockCard(profile, isDark),
+            const SizedBox(height: 12),
+          ],
           // Bot Detection Summary (full width, prominent)
           _buildBotSummary(profile, isDark, isPermanentlyBlocked),
           const SizedBox(height: 16),
@@ -1448,6 +1453,111 @@ class _ConnectionsScreenState extends ConsumerState<ConnectionsScreen> {
         ),
       ),
     );
+  }
+
+  Widget _buildCrsBlockCard(ConnectionProfile profile, bool isDark) {
+    final categoryLabel = profile.lastCrsCategory != null
+        ? _getCrsCategoryLabel(profile.lastCrsCategory!)
+        : 'WAF Rule';
+
+    return Card(
+      color: Colors.orange.withAlpha(isDark ? 40 : 25),
+      child: Padding(
+        padding: const EdgeInsets.all(16),
+        child: Row(
+          children: [
+            const Icon(Icons.shield, color: Colors.orange, size: 32),
+            const SizedBox(width: 16),
+            Expanded(
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  const Text(
+                    'WAF/CRS BLOCKED',
+                    style: TextStyle(
+                      fontWeight: FontWeight.bold,
+                      color: Colors.orange,
+                      fontSize: 16,
+                    ),
+                  ),
+                  const SizedBox(height: 4),
+                  Text(
+                    'This IP has triggered OWASP Core Rule Set (WAF) detections.',
+                    style: TextStyle(
+                      fontSize: 13,
+                      color: isDark ? Colors.white70 : Colors.black87,
+                    ),
+                  ),
+                  const SizedBox(height: 4),
+                  Row(
+                    children: [
+                      Text(
+                        'Requests blocked: ${formatNumber(profile.crsBlockCount)}',
+                        style: TextStyle(
+                          fontSize: 12,
+                          color: isDark ? Colors.white60 : Colors.black54,
+                        ),
+                      ),
+                      if (profile.lastCrsRule != null) ...[
+                        const SizedBox(width: 12),
+                        Container(
+                          padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
+                          decoration: BoxDecoration(
+                            color: Colors.orange.withAlpha(50),
+                            borderRadius: BorderRadius.circular(4),
+                          ),
+                          child: Text(
+                            '$categoryLabel (${profile.lastCrsRule})',
+                            style: const TextStyle(
+                              fontSize: 11,
+                              color: Colors.orange,
+                              fontWeight: FontWeight.w500,
+                            ),
+                          ),
+                        ),
+                      ],
+                    ],
+                  ),
+                ],
+              ),
+            ),
+            OutlinedButton.icon(
+              icon: const Icon(Icons.shield, size: 18),
+              label: const Text('View Rules'),
+              style: OutlinedButton.styleFrom(foregroundColor: Colors.orange),
+              onPressed: () => context.go('/owasp-rules'),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+
+  String _getCrsCategoryLabel(String category) {
+    switch (category) {
+      case 'sqli':
+        return 'SQL Injection';
+      case 'xss':
+        return 'XSS';
+      case 'rce':
+        return 'RCE';
+      case 'lfi':
+        return 'LFI';
+      case 'rfi':
+        return 'RFI';
+      case 'php':
+        return 'PHP';
+      case 'java':
+        return 'Java';
+      case 'protocol':
+        return 'Protocol';
+      case 'scanner':
+        return 'Scanner';
+      case 'session':
+        return 'Session';
+      default:
+        return category.toUpperCase();
+    }
   }
 
   Widget _buildAutoBlockedCard(ConnectionProfile profile, bool isDark) {

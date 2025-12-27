@@ -25,14 +25,19 @@ This document describes the complete Redis data model used by fh-client for conf
    - [Per-Tenant Bot Protection Configuration](#per-tenant-bot-protection-configuration)
    - [Bot Protection Metrics](#bot-protection-metrics)
    - [Bot Protection Pub/Sub](#bot-protection-pubsub)
-6. [Metrics Data Model](#metrics-data-model)
+6. [OWASP CRS / WAF](#owasp-crs--waf)
+   - [Global CRS Database](#global-crs-database)
+   - [Per-Tenant CRS Configuration](#per-tenant-crs-configuration)
+   - [CRS Metrics](#crs-metrics)
+   - [CRS Pub/Sub](#crs-pubsub)
+7. [Metrics Data Model](#metrics-data-model)
    - [Per-Tenant Metrics](#per-tenant-metrics)
    - [Global Metrics](#global-metrics)
    - [Multi-Instance Aggregation](#multi-instance-aggregation)
    - [Error Tracking](#error-tracking)
    - [Connection Profiles (Per-IP Behavioral Tracking)](#connection-profiles-per-ip-behavioral-tracking)
-7. [Key Reference](#key-reference)
-8. [Operations Guide](#operations-guide)
+8. [Key Reference](#key-reference)
+9. [Operations Guide](#operations-guide)
 
 ---
 
@@ -1290,6 +1295,402 @@ Bot protection configuration changes are published to `fh:routes:updates`:
 
 ---
 
+## OWASP CRS / WAF
+
+The OWASP Core Rule Set (CRS) provides Web Application Firewall (WAF) protection using ModSecurity-compatible rules. Rules are parsed from the official CRS repository, stored globally, and evaluated per-tenant with configurable paranoia levels and modes.
+
+### Evaluation Flow
+
+```
+Request arrives
+      │
+      ▼
+┌─────────────────────────────────────────────────────────────────┐
+│ WAF Phase 1: Headers Only (before body read)                    │
+│ - Evaluate REQUEST_METHOD, REQUEST_URI, REQUEST_HEADERS         │
+│ - Apply anomaly scoring                                         │
+│ - Block if threshold exceeded (blocking mode)                   │
+└──────────────────────┬──────────────────────────────────────────┘
+                       │
+                       ▼
+┌─────────────────────────────────────────────────────────────────┐
+│ WAF Phase 2: Headers + Body (after body buffered)               │
+│ - Evaluate REQUEST_BODY, ARGS_POST, FILES                       │
+│ - Accumulate with Phase 1 score                                 │
+│ - Final block decision                                          │
+└─────────────────────────────────────────────────────────────────┘
+```
+
+### Global CRS Database
+
+#### `fh:crs:settings` (Hash)
+
+Global CRS settings including version info and MaxMind-style metadata.
+
+```
+Type: HASH
+Fields:
+  - version: CRS version string (e.g., "4.0.0")
+  - loaded_at: Unix timestamp when rules were loaded
+  - rule_count: Total number of parsed rules
+  - source_url: GitHub release URL used for download
+```
+
+**Operations:**
+```bash
+# Get CRS settings
+redis-cli HGETALL fh:crs:settings
+
+# Check loaded version
+redis-cli HGET fh:crs:settings version
+```
+
+#### `fh:crs:status` (String)
+
+Current CRS loading status for progress indication.
+
+```
+Type: STRING
+Values: "not_configured" | "downloading" | "loading" | "ready" | "error"
+```
+
+**Operations:**
+```bash
+# Check status
+redis-cli GET fh:crs:status
+```
+
+#### `fh:crs:progress` (String)
+
+JSON progress details during download/load operations.
+
+```
+Type: STRING
+Value: JSON object with progress details
+```
+
+**Schema:**
+```json
+{
+  "phase": "downloading" | "parsing" | "loading",
+  "current_file": "REQUEST-942-APPLICATION-ATTACK-SQLI.conf",
+  "files_processed": 15,
+  "files_total": 25,
+  "rules_loaded": 450
+}
+```
+
+#### `fh:crs:categories` (Set)
+
+Set of all CRS category IDs loaded from rule files.
+
+```
+Type: SET
+Members: Category IDs derived from rule file names
+```
+
+**Standard CRS Categories:**
+
+| Category ID | Name | Rule Range | Description |
+|-------------|------|------------|-------------|
+| `sqli` | SQL Injection | 942xxx | SQL injection attacks |
+| `xss` | Cross-Site Scripting | 941xxx | XSS vectors |
+| `rce` | Remote Code Execution | 932xxx | Command injection |
+| `lfi` | Local File Inclusion | 930xxx | Path traversal |
+| `rfi` | Remote File Inclusion | 931xxx | Remote includes |
+| `php` | PHP Attacks | 933xxx | PHP-specific attacks |
+| `java` | Java Attacks | 944xxx | Java/Log4j attacks |
+| `protocol` | Protocol Enforcement | 920xxx, 921xxx | HTTP violations |
+| `scanner` | Scanner Detection | 913xxx | Security scanner detection |
+| `session` | Session Fixation | 943xxx | Session attacks |
+
+**Operations:**
+```bash
+# List all categories
+redis-cli SMEMBERS fh:crs:categories
+```
+
+#### `fh:crs:category:{id}` (Hash)
+
+Metadata for a single CRS category.
+
+```
+Type: HASH
+Fields:
+  - name: Human-readable category name
+  - description: What this category protects against
+  - rule_count: Number of rules in this category
+  - paranoia_levels: JSON array of supported paranoia levels [1,2,3,4]
+```
+
+**Operations:**
+```bash
+# Get category info
+redis-cli HGETALL fh:crs:category:sqli
+```
+
+#### `fh:crs:rules:{category}` (Hash)
+
+Pre-compiled rules for a category, stored as JSON for fh-client loading.
+
+```
+Type: HASH
+Fields: rule_id → JSON rule definition
+```
+
+**Rule JSON Schema:**
+```json
+{
+  "id": "942100",
+  "phase": 2,
+  "variables": ["REQUEST_COOKIES", "ARGS", "REQUEST_BODY"],
+  "operator": {"type": "detectSqli"},
+  "transformations": ["urlDecodeUni", "lowercase"],
+  "action": "block",
+  "severity": "critical",
+  "score": 5,
+  "paranoia_level": 1,
+  "category": "sqli",
+  "message": "SQL Injection Attack Detected via libinjection",
+  "chain_id": null
+}
+```
+
+**Operations:**
+```bash
+# Get all SQLi rules
+redis-cli HGETALL fh:crs:rules:sqli
+
+# Get specific rule
+redis-cli HGET fh:crs:rules:sqli 942100
+
+# Count rules in category
+redis-cli HLEN fh:crs:rules:sqli
+```
+
+---
+
+### Per-Tenant CRS Configuration
+
+#### `fh:tenant:{tenant_id}:crs:enabled` (String)
+
+Whether CRS is enabled for this tenant.
+
+```
+Type: STRING
+Values: "true" | "false"
+Default: "false" (CRS must be explicitly enabled)
+```
+
+#### `fh:tenant:{tenant_id}:crs:mode` (String)
+
+CRS evaluation mode for this tenant.
+
+```
+Type: STRING
+Values: "off" | "warn" | "block"
+Default: "warn" (log matches but don't block)
+```
+
+**Mode Descriptions:**
+
+| Mode | Behavior | Use Case |
+|------|----------|----------|
+| `off` | No evaluation | Temporarily disable WAF |
+| `warn` | Evaluate and log, never block | Testing, monitoring, false positive tuning |
+| `block` | Evaluate and block on threshold | Production protection |
+
+#### `fh:tenant:{tenant_id}:crs:paranoia_level` (String)
+
+CRS paranoia level (1-4). Higher levels enable more rules but may cause false positives.
+
+```
+Type: STRING
+Values: "1" | "2" | "3" | "4"
+Default: "1" (minimum false positives)
+```
+
+**Paranoia Level Descriptions:**
+
+| Level | Rules Active | False Positive Risk | Recommended For |
+|-------|-------------|---------------------|-----------------|
+| 1 | Core rules only | Very low | All sites (default) |
+| 2 | + Stricter patterns | Low | Standard web apps |
+| 3 | + Edge cases | Medium | High-security apps |
+| 4 | + Aggressive matching | High | Maximum security |
+
+#### `fh:tenant:{tenant_id}:crs:anomaly_threshold` (String)
+
+Anomaly score threshold before blocking/warning.
+
+```
+Type: STRING
+Values: Integer (default: "5")
+```
+
+Rules contribute scores (1-5 based on severity). When cumulative score exceeds threshold, request is blocked (block mode) or logged (warn mode).
+
+#### `fh:tenant:{tenant_id}:crs:categories` (Set)
+
+Enabled CRS categories for this tenant.
+
+```
+Type: SET
+Members: Category IDs (e.g., "sqli", "xss", "rce")
+Default: All categories enabled
+```
+
+**Operations:**
+```bash
+# Enable specific categories
+redis-cli SADD fh:tenant:acme:crs:categories sqli xss rce lfi
+
+# Disable a category
+redis-cli SREM fh:tenant:acme:crs:categories protocol
+
+# List enabled categories
+redis-cli SMEMBERS fh:tenant:acme:crs:categories
+```
+
+#### `fh:tenant:{tenant_id}:crs:exclusions` (Set)
+
+Rule IDs excluded from evaluation for this tenant.
+
+```
+Type: SET
+Members: Rule IDs to skip (e.g., "942100", "941100")
+```
+
+Use for false positive tuning when a specific rule consistently triggers on legitimate traffic.
+
+**Operations:**
+```bash
+# Exclude problematic rules
+redis-cli SADD fh:tenant:acme:crs:exclusions 942100 942430
+
+# List exclusions
+redis-cli SMEMBERS fh:tenant:acme:crs:exclusions
+```
+
+#### `fh:tenant:{tenant_id}:crs:whitelist` (Set)
+
+Path patterns exempted from CRS evaluation.
+
+```
+Type: SET
+Members: Path patterns (e.g., "/api/webhook", "/admin/*")
+```
+
+**Operations:**
+```bash
+# Whitelist paths
+redis-cli SADD fh:tenant:acme:crs:whitelist "/api/webhook" "/health"
+
+# List whitelisted paths
+redis-cli SMEMBERS fh:tenant:acme:crs:whitelist
+```
+
+#### `fh:tenant:{tenant_id}:crs:recent_blocks` (List)
+
+Recent CRS block/warn events for debugging and display.
+
+```
+Type: LIST
+Max Size: 100 (trimmed on insert)
+Order: LIFO (newest first)
+```
+
+**Block Event JSON Schema:**
+```json
+{
+  "ts": 1702656000,
+  "ip": "203.0.113.45",
+  "rule_id": "942100",
+  "category": "sqli",
+  "severity": "critical",
+  "score": 5,
+  "total_score": 5,
+  "message": "SQL Injection Attack Detected via libinjection",
+  "path": "/api/users",
+  "matched_data": "' OR 1=1--",
+  "mode": "block"
+}
+```
+
+**Operations:**
+```bash
+# Get recent blocks (last 10)
+redis-cli LRANGE fh:tenant:acme:crs:recent_blocks 0 9
+```
+
+---
+
+### CRS Metrics
+
+Metrics for CRS/WAF blocks use the same summary-based architecture as other metrics.
+
+#### Counters (INCRBY - Multi-Instance Safe)
+
+| Key Pattern | Description |
+|-------------|-------------|
+| `fh:tenant:{id}:metrics:crs:total_blocked` | Total requests blocked by CRS |
+| `fh:tenant:{id}:metrics:crs:total_warned` | Total requests logged in warn mode |
+| `fh:tenant:{id}:metrics:crs:category:{cat}` | Blocks per category (e.g., sqli, xss) |
+| `fh:tenant:{id}:metrics:crs:rule:{rule_id}` | Blocks per specific rule |
+
+**Operations:**
+```bash
+# Get total CRS blocks
+redis-cli GET fh:tenant:acme:metrics:crs:total_blocked
+
+# Get blocks per category
+redis-cli GET fh:tenant:acme:metrics:crs:category:sqli
+
+# Get blocks for specific rule
+redis-cli GET fh:tenant:acme:metrics:crs:rule:942100
+```
+
+#### Sorted Sets (Top N Tracking)
+
+| Key Pattern | Description |
+|-------------|-------------|
+| `fh:tenant:{id}:metrics:crs:top_ips` | ZSET: IP → block count (top blocked IPs) |
+| `fh:tenant:{id}:metrics:crs:top_rules` | ZSET: rule_id → count (most triggered rules) |
+| `fh:tenant:{id}:metrics:crs:top_paths` | ZSET: path → count (most attacked paths) |
+
+**Operations:**
+```bash
+# Get top 10 blocked IPs
+redis-cli ZREVRANGE fh:tenant:acme:metrics:crs:top_ips 0 9 WITHSCORES
+
+# Get top 10 triggered rules
+redis-cli ZREVRANGE fh:tenant:acme:metrics:crs:top_rules 0 9 WITHSCORES
+```
+
+---
+
+### CRS Pub/Sub
+
+CRS configuration changes are published to `fh:routes:updates`:
+
+```json
+{"action": "crs_rules_reloaded"}
+{"action": "crs_config_updated", "tenant_id": "acme"}
+{"action": "crs_category_toggled", "tenant_id": "acme", "category": "sqli", "enabled": false}
+```
+
+**Actions:**
+
+| Action | Fields | Description |
+|--------|--------|-------------|
+| `crs_rules_reloaded` | (none) | Global CRS rules were reloaded; all clients should reload |
+| `crs_config_updated` | `tenant_id` | Tenant CRS config changed (mode, paranoia, threshold) |
+| `crs_category_toggled` | `tenant_id`, `category`, `enabled` | Category enable/disable for tenant |
+| `crs_exclusion_added` | `tenant_id`, `rule_id` | Rule exclusion added |
+| `crs_whitelist_added` | `tenant_id`, `path` | Path whitelist entry added |
+
+---
+
 ## Metrics Data Model
 
 Metrics use a **summary-based architecture** with multi-instance support. Each fh-client instance:
@@ -1638,6 +2039,19 @@ fh:
 │   ├── header_rules                           # JSON array of header conditions
 │   └── methods                                # JSON array of blocked methods
 │
+│ # OWASP CRS / WAF (Global, Super-Admin Only)
+├── crs:
+│   ├── settings                               # HASH: version, loaded_at, rule_count
+│   ├── status                                 # STRING: not_configured|downloading|loading|ready|error
+│   ├── progress                               # STRING (JSON): Loading progress details
+│   ├── categories                             # SET: All category IDs
+│   ├── category:{id}                          # HASH: Category metadata
+│   │   ├── name                               # Display name
+│   │   ├── description                        # What this category protects against
+│   │   ├── rule_count                         # Number of rules
+│   │   └── paranoia_levels                    # JSON array [1,2,3,4]
+│   └── rules:{category}                       # HASH: rule_id → JSON rule definition
+│
 ├── domain:{domain}                            # STRING: tenant_id (ownership)
 ├── domain:{domain}:verified_at                # STRING: Unix timestamp
 │
@@ -1694,6 +2108,17 @@ fh:
     │   ├── whitelist                          # SET: Path/UA exceptions (path:X, ua:Y)
     │   └── recent_blocks                      # LIST: Last 100 blocks (JSON)
     │
+    │ # OWASP CRS / WAF (per-tenant configuration)
+    ├── crs:
+    │   ├── enabled                            # STRING: "true" | "false"
+    │   ├── mode                               # STRING: "off" | "warn" | "block"
+    │   ├── paranoia_level                     # STRING: "1" | "2" | "3" | "4"
+    │   ├── anomaly_threshold                  # STRING: Score threshold (default: "5")
+    │   ├── categories                         # SET: Enabled category IDs
+    │   ├── exclusions                         # SET: Excluded rule IDs
+    │   ├── whitelist                          # SET: Path patterns to skip
+    │   └── recent_blocks                      # LIST: Last 100 blocks (JSON)
+    │
     │ # Metrics (summary-based, multi-instance safe)
     └── metrics:
         ├── requests                           # Counter (INCRBY): Total requests
@@ -1710,11 +2135,19 @@ fh:
         │   ├── requests                       # ZSET: IP → request count
         │   ├── errors                         # ZSET: IP → error count
         │   └── profile:{ip}                   # STRING (JSON): Full behavioral profile (2h TTL)
-        └── bot:                               # Bot protection metrics
-            ├── total_blocked                  # Counter (INCRBY): Total bot blocks
-            ├── category:{cat_id}              # Counter (INCRBY): Blocks per category
+        ├── bot:                               # Bot protection metrics
+        │   ├── total_blocked                  # Counter (INCRBY): Total bot blocks
+        │   ├── category:{cat_id}              # Counter (INCRBY): Blocks per category
+        │   ├── top_ips                        # ZSET: IP → block count
+        │   └── top_paths                      # ZSET: path → block count
+        └── crs:                               # OWASP CRS / WAF metrics
+            ├── total_blocked                  # Counter (INCRBY): Total CRS blocks
+            ├── total_warned                   # Counter (INCRBY): Total warn-mode matches
+            ├── category:{cat}                 # Counter (INCRBY): Blocks per category
+            ├── rule:{rule_id}                 # Counter (INCRBY): Blocks per rule
             ├── top_ips                        # ZSET: IP → block count
-            └── top_paths                      # ZSET: path → block count
+            ├── top_rules                      # ZSET: rule_id → count
+            └── top_paths                      # ZSET: path → count
 ```
 
 ---

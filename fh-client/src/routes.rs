@@ -16,6 +16,7 @@ use crate::bot_protection::{BotCategory, BotCheckResult, BotProtectionConfig, Wh
 use crate::config::{Config, LoadBalancerConfig, UpstreamConfig};
 use crate::loadbalancer::LoadBalancer;
 use crate::state::SharedState;
+use crate::waf::{self, CompiledWafConfig};
 use crate::whitelist::GlobalWhitelist;
 
 /// Result of domain-first route lookup
@@ -124,6 +125,8 @@ pub struct CachedTenant {
     pub bot_protection: Option<Arc<BotProtectionConfig>>,
     /// Global whitelist (bypasses ALL blocking)
     pub global_whitelist: Arc<GlobalWhitelist>,
+    /// WAF configuration (OWASP CRS rules)
+    pub waf_config: Option<Arc<CompiledWafConfig>>,
 }
 
 impl CachedTenant {
@@ -626,6 +629,25 @@ impl DynamicRoutes {
         // Load global whitelist (bypasses ALL blocking)
         let global_whitelist = self.load_global_whitelist(client, tenant_id).await;
 
+        // Load WAF configuration (OWASP CRS rules)
+        let waf_config = match waf::load_waf_config(client, tenant_id).await {
+            Ok(Some(config)) => {
+                info!(
+                    "Loaded WAF config for tenant {}: {} phase1 rules, {} phase2 rules, mode={:?}",
+                    tenant_id,
+                    config.phase1_rules.len(),
+                    config.phase2_rules.len(),
+                    config.mode
+                );
+                Some(Arc::new(config))
+            }
+            Ok(None) => None,
+            Err(e) => {
+                warn!("Failed to load WAF config for tenant {}: {}", tenant_id, e);
+                None
+            }
+        };
+
         info!("Lazy-loaded {} routes for tenant {}", routes.len(), tenant_id);
 
         Ok(Some(CachedTenant {
@@ -638,6 +660,7 @@ impl DynamicRoutes {
             block_rules: Arc::new(RwLock::new(block_rules)),
             bot_protection,
             global_whitelist,
+            waf_config,
         }))
     }
 
@@ -982,6 +1005,22 @@ impl DynamicRoutes {
         false
     }
 
+    /// Get WAF config for a tenant (if enabled)
+    pub fn get_waf_config(&self, tenant_id: &str) -> Option<Arc<CompiledWafConfig>> {
+        if let Some(tenant) = self.tenant_cache.get(tenant_id) {
+            return tenant.waf_config.clone();
+        }
+        None
+    }
+
+    /// Check if a tenant has WAF enabled
+    pub fn has_waf(&self, tenant_id: &str) -> bool {
+        if let Some(tenant) = self.tenant_cache.get(tenant_id) {
+            return tenant.waf_config.is_some();
+        }
+        false
+    }
+
     /// Add an IP to the in-memory blocklist for a tenant
     pub fn add_to_blocklist(&self, tenant_id: &str, ip: &str) {
         if let Some(tenant) = self.tenant_cache.get(tenant_id) {
@@ -1211,6 +1250,20 @@ impl DynamicRoutes {
                         if let Some(tenant_id) = &msg.tenant_id {
                             self.invalidate_tenant(tenant_id);
                             info!("Whitelist updated for tenant {}, cache invalidated", tenant_id);
+                        }
+                    }
+
+                    // WAF/CRS config updates
+                    "crs_rules_reloaded" => {
+                        // Global CRS rules changed - clear all tenant caches
+                        self.clear_tenant_cache();
+                        info!("CRS rules reloaded, all tenant caches invalidated");
+                    }
+                    "crs_config_updated" => {
+                        // Tenant-specific CRS config changed - invalidate that tenant
+                        if let Some(tenant_id) = &msg.tenant_id {
+                            self.invalidate_tenant(tenant_id);
+                            info!("CRS config updated for tenant {}, cache invalidated", tenant_id);
                         }
                     }
 

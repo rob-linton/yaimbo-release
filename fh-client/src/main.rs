@@ -8,6 +8,7 @@ mod metrics;
 mod proxy;
 mod routes;
 mod state;
+mod waf;
 mod websocket;
 mod whitelist;
 
@@ -33,6 +34,7 @@ use health::HealthChecker;
 use routes::{new_shared_routes, RouteResult, SharedRoutes};
 use state::{new_shared_state, ErrorLogEntry, RedisState, RequestMetrics, SharedState};
 use metrics::extract_client_ip;
+use waf::{WafEngine, WafRequestContext, WafResult};
 
 const CONFIG_FILE: &str = "fh-client.config";
 
@@ -366,6 +368,85 @@ async fn handle_request(
                 "Access denied",
             ));
         }
+
+        // WAF Phase 1 evaluation (headers only - before body is read)
+        if let Some(waf_config) = shared_routes.get_waf_config(&tenant_id) {
+            let mut waf_ctx = WafRequestContext::from_headers(
+                &method,
+                &path,
+                &headers_for_profile,
+                &client_ip,
+            );
+
+            let waf_result = WafEngine::evaluate_phase1(&waf_config, &mut waf_ctx);
+
+            match waf_result {
+                WafResult::Block { rule_id, category, severity, message, matched_var, .. } => {
+                    // Record metrics for WAF blocked requests
+                    if let Some(ref rs) = state {
+                        rs.increment_tenant_rps(&tenant_id);
+
+                        let latency_us = start_time.elapsed().as_micros() as u64;
+
+                        rs.record_request_metrics(RequestMetrics {
+                            tenant_id: tenant_id.clone(),
+                            route_id: format!("waf_blocked:{}", rule_id),
+                            method: method.clone(),
+                            status_code: 403,
+                            bytes_in: 0,
+                            bytes_out: 0,
+                            latency_us,
+                            is_error: false,
+                            error_info: None,
+                        });
+
+                        rs.record_connection_profile(
+                            &tenant_id,
+                            &client_ip,
+                            403,
+                            0,
+                            0,
+                            &user_agent,
+                            &headers_for_profile,
+                            &format!("waf_blocked:{}", rule_id),
+                            &path,
+                        );
+
+                        // Record WAF-specific metrics for dashboard
+                        rs.record_waf_block(
+                            &tenant_id,
+                            &rule_id,
+                            &category,
+                            &format!("{:?}", severity),
+                            &message,
+                            &client_ip,
+                            &path,
+                        );
+                    }
+
+                    warn!(
+                        "WAF blocked: {} for tenant {} - rule={}, category={}, severity={:?}, var={}, msg={}",
+                        client_ip, tenant_id, rule_id, category, severity, matched_var, message
+                    );
+                    return Ok(proxy::error_response(
+                        StatusCode::FORBIDDEN,
+                        "Request blocked by security rules",
+                    ));
+                }
+                WafResult::Score { anomaly_score, matches } => {
+                    if !matches.is_empty() {
+                        debug!(
+                            "WAF Phase 1 scored {} for tenant {}: {} matches, score={}",
+                            client_ip, tenant_id, matches.len(), anomaly_score
+                        );
+                    }
+                    // Score continues - will be checked in Phase 2 after body read
+                }
+                WafResult::Allow => {
+                    // No WAF matches, continue
+                }
+            }
+        }
         } // end if !is_whitelisted
     }
 
@@ -523,10 +604,67 @@ async fn handle_request(
         // Use per-tenant max_body_size from route's load balancer config
         let max_body_size = route.load_balancer.max_body_size;
 
-        let result = proxy::proxy_request(req, &route, &proxy_client, max_body_size, remote_addr).await;
+        // Get WAF config for Phase 2 evaluation during body buffering
+        let waf_config = shared_routes.get_waf_config(&tenant_id);
+
+        let result = if let Some(waf_cfg) = waf_config {
+            // Use WAF-enabled proxy to run Phase 2 after body buffering
+            proxy::proxy_request_with_waf(req, &route, &proxy_client, max_body_size, remote_addr, waf_cfg).await
+        } else {
+            // No WAF - use regular proxy
+            proxy::proxy_request(req, &route, &proxy_client, max_body_size, remote_addr).await
+        };
 
         match result {
-            Ok(proxy::ProxyResult { response, bytes_in, bytes_out }) => {
+            Ok(proxy::ProxyResult { response, bytes_in, bytes_out, waf_block }) => {
+                // If WAF Phase 2 blocked, record metrics
+                if let Some(ref block_info) = waf_block {
+                    if let Some(ref rs) = state {
+                        let latency_us = start_time.elapsed().as_micros() as u64;
+
+                        rs.record_request_metrics(RequestMetrics {
+                            tenant_id: tenant_id.clone(),
+                            route_id: format!("waf_blocked:{}", block_info.rule_id),
+                            method: method.clone(),
+                            status_code: 403,
+                            bytes_in,
+                            bytes_out: 0,
+                            latency_us,
+                            is_error: false,
+                            error_info: None,
+                        });
+
+                        rs.record_connection_profile(
+                            &tenant_id,
+                            &client_ip,
+                            403,
+                            bytes_in,
+                            0,
+                            &user_agent,
+                            &headers_for_profile,
+                            &format!("waf_blocked:{}", block_info.rule_id),
+                            &path,
+                        );
+
+                        // Record WAF-specific metrics for dashboard
+                        rs.record_waf_block(
+                            &tenant_id,
+                            &block_info.rule_id,
+                            &block_info.category,
+                            &format!("{:?}", block_info.severity),
+                            &block_info.message,
+                            &client_ip,
+                            &path,
+                        );
+                    }
+
+                    warn!(
+                        "WAF Phase 2 blocked: {} for tenant {} - rule={}, category={}, severity={:?}, var={}, msg={}",
+                        client_ip, tenant_id, block_info.rule_id, block_info.category,
+                        block_info.severity, block_info.matched_var, block_info.message
+                    );
+                }
+
                 (response, false, None, String::new(), bytes_in, bytes_out)
             }
             Err(e) => {

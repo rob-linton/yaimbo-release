@@ -169,6 +169,24 @@ impl RedisState {
     pub fn record_bot_block(&self, tenant_id: &str, category: &str, client_ip: &str, path: &str) {
         self.metrics.record_bot_block(tenant_id, category, client_ip, path);
     }
+
+    /// Record a WAF/CRS block (HOT PATH)
+    ///
+    /// Tracks WAF blocks by rule ID and category for metrics dashboard.
+    /// Updates in-memory counters that get flushed to Redis every 100ms.
+    #[inline(always)]
+    pub fn record_waf_block(
+        &self,
+        tenant_id: &str,
+        rule_id: &str,
+        category: &str,
+        severity: &str,
+        message: &str,
+        client_ip: &str,
+        path: &str,
+    ) {
+        self.metrics.record_waf_block(tenant_id, rule_id, category, severity, message, client_ip, path);
+    }
 }
 
 /// Shared Redis state

@@ -287,6 +287,153 @@ class BotBlockedPath {
   }
 }
 
+// WAF/CRS metrics summary
+class WafMetricsSummary {
+  final int totalBlocked;
+  final int totalWarned;
+  final Map<String, int> byCategory;
+  final List<WafTopRule> topRules;
+  final List<WafBlockedIp> topIps;
+  final List<WafBlockedPath> topPaths;
+
+  const WafMetricsSummary({
+    this.totalBlocked = 0,
+    this.totalWarned = 0,
+    this.byCategory = const {},
+    this.topRules = const [],
+    this.topIps = const [],
+    this.topPaths = const [],
+  });
+
+  factory WafMetricsSummary.fromJson(Map<String, dynamic> json) {
+    final byCategory = <String, int>{};
+    if (json['by_category'] != null) {
+      (json['by_category'] as Map<String, dynamic>).forEach((key, value) {
+        byCategory[key] = _toInt(value);
+      });
+    }
+
+    final topRules = <WafTopRule>[];
+    if (json['top_rules'] != null) {
+      for (final item in json['top_rules'] as List) {
+        if (item is List && item.length == 2) {
+          topRules.add(WafTopRule(ruleId: item[0] as String, count: (item[1] as num).toInt()));
+        } else if (item is Map<String, dynamic>) {
+          topRules.add(WafTopRule.fromJson(item));
+        }
+      }
+    }
+
+    final topIps = <WafBlockedIp>[];
+    if (json['top_ips'] != null) {
+      for (final item in json['top_ips'] as List) {
+        if (item is List && item.length == 2) {
+          topIps.add(WafBlockedIp(ip: item[0] as String, count: (item[1] as num).toInt()));
+        } else if (item is Map<String, dynamic>) {
+          topIps.add(WafBlockedIp.fromJson(item));
+        }
+      }
+    }
+
+    final topPaths = <WafBlockedPath>[];
+    if (json['top_paths'] != null) {
+      for (final item in json['top_paths'] as List) {
+        if (item is List && item.length == 2) {
+          topPaths.add(WafBlockedPath(path: item[0] as String, count: (item[1] as num).toInt()));
+        } else if (item is Map<String, dynamic>) {
+          topPaths.add(WafBlockedPath.fromJson(item));
+        }
+      }
+    }
+
+    return WafMetricsSummary(
+      totalBlocked: _toInt(json['total_blocked']),
+      totalWarned: _toInt(json['total_warned']),
+      byCategory: byCategory,
+      topRules: topRules,
+      topIps: topIps,
+      topPaths: topPaths,
+    );
+  }
+
+  /// Total WAF events (blocked + warned)
+  int get totalEvents => totalBlocked + totalWarned;
+
+  static int _toInt(dynamic value) {
+    if (value == null) return 0;
+    if (value is int) return value;
+    if (value is double) return value.toInt();
+    if (value is String) return int.tryParse(value) ?? 0;
+    return 0;
+  }
+}
+
+class WafTopRule {
+  final String ruleId;
+  final int count;
+
+  const WafTopRule({required this.ruleId, required this.count});
+
+  factory WafTopRule.fromJson(Map<String, dynamic> json) {
+    return WafTopRule(
+      ruleId: json['rule_id'] as String? ?? json['ruleId'] as String? ?? '',
+      count: _toInt(json['count']),
+    );
+  }
+
+  static int _toInt(dynamic value) {
+    if (value == null) return 0;
+    if (value is int) return value;
+    if (value is double) return value.toInt();
+    if (value is String) return int.tryParse(value) ?? 0;
+    return 0;
+  }
+}
+
+class WafBlockedIp {
+  final String ip;
+  final int count;
+
+  const WafBlockedIp({required this.ip, required this.count});
+
+  factory WafBlockedIp.fromJson(Map<String, dynamic> json) {
+    return WafBlockedIp(
+      ip: json['ip'] as String? ?? '',
+      count: _toInt(json['count']),
+    );
+  }
+
+  static int _toInt(dynamic value) {
+    if (value == null) return 0;
+    if (value is int) return value;
+    if (value is double) return value.toInt();
+    if (value is String) return int.tryParse(value) ?? 0;
+    return 0;
+  }
+}
+
+class WafBlockedPath {
+  final String path;
+  final int count;
+
+  const WafBlockedPath({required this.path, required this.count});
+
+  factory WafBlockedPath.fromJson(Map<String, dynamic> json) {
+    return WafBlockedPath(
+      path: json['path'] as String? ?? '',
+      count: _toInt(json['count']),
+    );
+  }
+
+  static int _toInt(dynamic value) {
+    if (value == null) return 0;
+    if (value is int) return value;
+    if (value is double) return value.toInt();
+    if (value is String) return int.tryParse(value) ?? 0;
+    return 0;
+  }
+}
+
 // Recent error
 class RecentError {
   final DateTime timestamp;
@@ -348,6 +495,7 @@ class MetricsState {
   final List<RouteMetrics> routeMetrics;
   final List<RecentError> recentErrors;
   final BotMetricsSummary? botMetrics;
+  final WafMetricsSummary? wafMetrics;
   final MetricsPeriod selectedPeriod;
   final bool isLoading;
   final String? error;
@@ -365,6 +513,7 @@ class MetricsState {
     this.routeMetrics = const [],
     this.recentErrors = const [],
     this.botMetrics,
+    this.wafMetrics,
     this.selectedPeriod = MetricsPeriod.oneHour,
     this.isLoading = false,
     this.error,
@@ -382,6 +531,7 @@ class MetricsState {
     List<RouteMetrics>? routeMetrics,
     List<RecentError>? recentErrors,
     BotMetricsSummary? botMetrics,
+    WafMetricsSummary? wafMetrics,
     MetricsPeriod? selectedPeriod,
     bool? isLoading,
     String? error,
@@ -398,6 +548,7 @@ class MetricsState {
       routeMetrics: routeMetrics ?? this.routeMetrics,
       recentErrors: recentErrors ?? this.recentErrors,
       botMetrics: botMetrics ?? this.botMetrics,
+      wafMetrics: wafMetrics ?? this.wafMetrics,
       selectedPeriod: selectedPeriod ?? this.selectedPeriod,
       isLoading: isLoading ?? this.isLoading,
       error: error,
@@ -431,6 +582,7 @@ class MetricsNotifier extends StateNotifier<MetricsState> {
         apiClient.getRouteMetrics(tenantId),
         apiClient.getRecentErrors(tenantId),
         apiClient.getBotMetricsSummary(tenantId),
+        apiClient.getWafMetricsSummary(tenantId),
       ]);
 
       final summary = MetricsSummary.fromJson(results[0]);
@@ -464,6 +616,7 @@ class MetricsNotifier extends StateNotifier<MetricsState> {
       }
 
       final botMetrics = BotMetricsSummary.fromJson(results[5]);
+      final wafMetrics = WafMetricsSummary.fromJson(results[6]);
 
       state = state.copyWith(
         summary: summary,
@@ -472,6 +625,7 @@ class MetricsNotifier extends StateNotifier<MetricsState> {
         routeMetrics: routes,
         recentErrors: errors,
         botMetrics: botMetrics,
+        wafMetrics: wafMetrics,
         isLoading: false,
         lastUpdated: DateTime.now(),
       );
@@ -762,6 +916,10 @@ class ConnectionProfile {
   final bool botBlockedOnly;
   // True if this IP is in the bot protection whitelist
   final bool isWhitelisted;
+  // CRS/WAF block tracking
+  final int crsBlockCount;
+  final String? lastCrsRule;
+  final String? lastCrsCategory;
 
   const ConnectionProfile({
     required this.ip,
@@ -800,6 +958,9 @@ class ConnectionProfile {
     this.expiresAt,
     this.botBlockedOnly = false,
     this.isWhitelisted = false,
+    this.crsBlockCount = 0,
+    this.lastCrsRule,
+    this.lastCrsCategory,
   });
 
   factory ConnectionProfile.fromJson(Map<String, dynamic> json) {
@@ -840,6 +1001,9 @@ class ConnectionProfile {
       expiresAt: _toDateTime(json['expires_at']),
       botBlockedOnly: json['bot_blocked_only'] as bool? ?? false,
       isWhitelisted: json['is_whitelisted'] as bool? ?? false,
+      crsBlockCount: _toInt(json['crs_block_count']),
+      lastCrsRule: json['last_crs_rule'] as String?,
+      lastCrsCategory: json['last_crs_category'] as String?,
     );
   }
 
@@ -896,6 +1060,10 @@ class ConnectionProfile {
       autoBlocked: autoBlocked ?? this.autoBlocked,
       expiresAt: clearExpiresAt ? null : (expiresAt ?? this.expiresAt),
       botBlockedOnly: botBlockedOnly ?? this.botBlockedOnly,
+      isWhitelisted: isWhitelisted,
+      crsBlockCount: crsBlockCount,
+      lastCrsRule: lastCrsRule,
+      lastCrsCategory: lastCrsCategory,
     );
   }
 

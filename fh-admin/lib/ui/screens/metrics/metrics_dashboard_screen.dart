@@ -813,6 +813,40 @@ class _MetricsDashboardScreenState
               ),
             ),
           ],
+
+          // Row 5: WAF/CRS Metrics (only show if there are WAF events)
+          if (metricsState.wafMetrics != null && metricsState.wafMetrics!.totalEvents > 0) ...[
+            const SizedBox(height: 16),
+            IntrinsicHeight(
+              child: Row(
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: [
+                  // WAF blocks summary
+                  Expanded(
+                    child: StatCard(
+                      title: 'WAF Blocks',
+                      value: formatNumber(metricsState.wafMetrics!.totalBlocked),
+                      subtitle: '${formatNumber(metricsState.wafMetrics!.totalWarned)} warned',
+                      icon: Icons.shield,
+                      color: const Color(0xFFEA580C), // Orange
+                      isLoading: isLoading,
+                    ),
+                  ),
+                  const SizedBox(width: 16),
+                  // WAF blocks by category
+                  Expanded(
+                    flex: 2,
+                    child: _buildWafBlocksByCategory(metricsState, isDark),
+                  ),
+                  const SizedBox(width: 16),
+                  // Top triggered rules
+                  Expanded(
+                    child: _buildTopWafRules(metricsState, isDark),
+                  ),
+                ],
+              ),
+            ),
+          ],
         ],
       ),
     );
@@ -1290,6 +1324,197 @@ class _MetricsDashboardScreenState
         ),
       ),
     );
+  }
+
+  Widget _buildWafBlocksByCategory(MetricsState metricsState, bool isDark) {
+    final wafMetrics = metricsState.wafMetrics;
+    final categories = wafMetrics?.byCategory ?? {};
+
+    // Sort categories by count descending
+    final sortedEntries = categories.entries.toList()
+      ..sort((a, b) => b.value.compareTo(a.value));
+
+    final maxCount = sortedEntries.isNotEmpty ? sortedEntries.first.value : 1;
+
+    return Card(
+      child: Padding(
+        padding: const EdgeInsets.all(20),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Row(
+              children: [
+                Container(
+                  padding: const EdgeInsets.all(8),
+                  decoration: BoxDecoration(
+                    color: const Color(0xFFEA580C).withAlpha(25),
+                    borderRadius: BorderRadius.circular(8),
+                  ),
+                  child: const Icon(Icons.category, color: Color(0xFFEA580C), size: 20),
+                ),
+                const SizedBox(width: 12),
+                Text(
+                  'WAF Blocks by Category',
+                  style: Theme.of(context).textTheme.titleMedium?.copyWith(
+                        fontWeight: FontWeight.bold,
+                      ),
+                ),
+              ],
+            ),
+            const SizedBox(height: 16),
+            if (metricsState.isLoading)
+              const Center(child: CircularProgressIndicator())
+            else if (sortedEntries.isEmpty)
+              Text(
+                'No WAF blocks recorded',
+                style: TextStyle(
+                  color: isDark ? AppTheme.darkTextSecondary : AppTheme.lightTextSecondary,
+                  fontStyle: FontStyle.italic,
+                ),
+              )
+            else
+              ...sortedEntries.take(6).map((entry) {
+                final percentage = maxCount > 0 ? entry.value / maxCount : 0.0;
+                return Padding(
+                  padding: const EdgeInsets.only(bottom: 12),
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Row(
+                        children: [
+                          Expanded(
+                            child: Text(
+                              _formatWafCategoryName(entry.key),
+                              style: const TextStyle(fontSize: 13),
+                              overflow: TextOverflow.ellipsis,
+                            ),
+                          ),
+                          Text(
+                            formatNumber(entry.value),
+                            style: const TextStyle(
+                              fontWeight: FontWeight.w600,
+                              color: Color(0xFFEA580C),
+                            ),
+                          ),
+                        ],
+                      ),
+                      const SizedBox(height: 6),
+                      ClipRRect(
+                        borderRadius: BorderRadius.circular(2),
+                        child: LinearProgressIndicator(
+                          value: percentage,
+                          backgroundColor: const Color(0xFFEA580C).withAlpha(25),
+                          valueColor: const AlwaysStoppedAnimation(Color(0xFFEA580C)),
+                          minHeight: 4,
+                        ),
+                      ),
+                    ],
+                  ),
+                );
+              }),
+          ],
+        ),
+      ),
+    );
+  }
+
+  Widget _buildTopWafRules(MetricsState metricsState, bool isDark) {
+    final wafMetrics = metricsState.wafMetrics;
+    final topRules = wafMetrics?.topRules ?? [];
+
+    return Card(
+      child: Padding(
+        padding: const EdgeInsets.all(20),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Row(
+              children: [
+                Container(
+                  padding: const EdgeInsets.all(8),
+                  decoration: BoxDecoration(
+                    color: const Color(0xFFEA580C).withAlpha(25),
+                    borderRadius: BorderRadius.circular(8),
+                  ),
+                  child: const Icon(Icons.rule, color: Color(0xFFEA580C), size: 20),
+                ),
+                const SizedBox(width: 12),
+                Text(
+                  'Top Triggered Rules',
+                  style: Theme.of(context).textTheme.titleMedium?.copyWith(
+                        fontWeight: FontWeight.bold,
+                      ),
+                ),
+              ],
+            ),
+            const SizedBox(height: 16),
+            if (metricsState.isLoading)
+              const Center(child: CircularProgressIndicator())
+            else if (topRules.isEmpty)
+              Text(
+                'No rules triggered',
+                style: TextStyle(
+                  color: isDark ? AppTheme.darkTextSecondary : AppTheme.lightTextSecondary,
+                  fontStyle: FontStyle.italic,
+                ),
+              )
+            else
+              ...topRules.take(5).map((rule) {
+                return Padding(
+                  padding: const EdgeInsets.only(bottom: 8),
+                  child: Row(
+                    children: [
+                      Expanded(
+                        child: Text(
+                          rule.ruleId,
+                          style: const TextStyle(
+                            fontFamily: 'monospace',
+                            fontSize: 12,
+                          ),
+                          overflow: TextOverflow.ellipsis,
+                        ),
+                      ),
+                      Container(
+                        padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 2),
+                        decoration: BoxDecoration(
+                          color: const Color(0xFFEA580C).withAlpha(25),
+                          borderRadius: BorderRadius.circular(12),
+                        ),
+                        child: Text(
+                          formatNumber(rule.count),
+                          style: const TextStyle(
+                            fontSize: 11,
+                            fontWeight: FontWeight.w600,
+                            color: Color(0xFFEA580C),
+                          ),
+                        ),
+                      ),
+                    ],
+                  ),
+                );
+              }),
+          ],
+        ),
+      ),
+    );
+  }
+
+  String _formatWafCategoryName(String categoryId) {
+    // Map CRS category IDs to human-readable names
+    const categoryNames = {
+      'sqli': 'SQL Injection',
+      'xss': 'Cross-Site Scripting',
+      'rce': 'Remote Code Execution',
+      'lfi': 'Local File Inclusion',
+      'rfi': 'Remote File Inclusion',
+      'php': 'PHP Attacks',
+      'java': 'Java Attacks',
+      'protocol': 'Protocol Violations',
+      'session': 'Session Fixation',
+      'scanner': 'Scanner Detection',
+      'multipart': 'Multipart Attacks',
+    };
+    return categoryNames[categoryId] ?? _formatCategoryName(categoryId);
   }
 
   String _formatCategoryName(String categoryId) {

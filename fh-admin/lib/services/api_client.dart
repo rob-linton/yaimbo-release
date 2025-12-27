@@ -322,6 +322,10 @@ class ApiClient {
     return get('/api/tenants/$tenantId/metrics/bot-summary');
   }
 
+  Future<Map<String, dynamic>> getWafMetricsSummary(String tenantId) async {
+    return get('/api/tenants/$tenantId/metrics/crs-summary');
+  }
+
   // Auto-block configuration
   Future<Map<String, dynamic>> getAutoBlockConfig(String tenantId) async {
     return get('/api/tenants/$tenantId/bot-protection/auto-block');

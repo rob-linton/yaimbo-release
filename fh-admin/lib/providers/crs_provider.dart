@@ -1,0 +1,507 @@
+import 'package:flutter_riverpod/flutter_riverpod.dart';
+
+import 'auth_provider.dart';
+import '../services/api_client.dart';
+
+/// CRS WAF mode
+enum CrsMode {
+  off,   // Disabled
+  warn,  // Log only, no blocking
+  block, // Active blocking
+}
+
+/// CRS category model
+class CrsCategory {
+  final String id;
+  final String name;
+  final String description;
+  final int ruleCount;
+  final bool enabled;
+  final int blockCount;
+
+  CrsCategory({
+    required this.id,
+    required this.name,
+    required this.description,
+    this.ruleCount = 0,
+    this.enabled = false,
+    this.blockCount = 0,
+  });
+
+  factory CrsCategory.fromJson(String id, Map<String, dynamic> json, {bool enabled = false}) {
+    return CrsCategory(
+      id: id,
+      name: json['name'] as String? ?? id,
+      description: json['description'] as String? ?? '',
+      ruleCount: json['rule_count'] as int? ?? 0,
+      enabled: enabled,
+      blockCount: 0,
+    );
+  }
+
+  CrsCategory copyWith({bool? enabled, int? blockCount}) {
+    return CrsCategory(
+      id: id,
+      name: name,
+      description: description,
+      ruleCount: ruleCount,
+      enabled: enabled ?? this.enabled,
+      blockCount: blockCount ?? this.blockCount,
+    );
+  }
+}
+
+/// CRS block entry model
+class CrsBlockEntry {
+  final DateTime timestamp;
+  final String ip;
+  final String ruleId;
+  final String category;
+  final String severity;
+  final String message;
+  final String path;
+
+  CrsBlockEntry({
+    required this.timestamp,
+    required this.ip,
+    required this.ruleId,
+    required this.category,
+    required this.severity,
+    required this.message,
+    required this.path,
+  });
+
+  factory CrsBlockEntry.fromJson(Map<String, dynamic> json) {
+    return CrsBlockEntry(
+      timestamp: DateTime.fromMillisecondsSinceEpoch((json['ts'] as int? ?? 0) * 1000),
+      ip: json['ip'] as String? ?? '',
+      ruleId: json['rule_id'] as String? ?? '',
+      category: json['category'] as String? ?? '',
+      severity: json['severity'] as String? ?? '',
+      message: json['message'] as String? ?? '',
+      path: json['path'] as String? ?? '',
+    );
+  }
+}
+
+/// Per-tenant CRS configuration state
+class CrsConfigState {
+  final bool enabled;
+  final CrsMode mode;
+  final int paranoiaLevel;
+  final List<CrsCategory> categories;
+  final List<String> exclusions;
+  final List<String> whitelist;
+  final List<CrsBlockEntry> recentBlocks;
+  final int totalBlocked;
+  final int totalWarned;
+  final bool isLoading;
+  final String? error;
+
+  CrsConfigState({
+    this.enabled = false,
+    this.mode = CrsMode.warn,
+    this.paranoiaLevel = 1,
+    this.categories = const [],
+    this.exclusions = const [],
+    this.whitelist = const [],
+    this.recentBlocks = const [],
+    this.totalBlocked = 0,
+    this.totalWarned = 0,
+    this.isLoading = false,
+    this.error,
+  });
+
+  CrsConfigState copyWith({
+    bool? enabled,
+    CrsMode? mode,
+    int? paranoiaLevel,
+    List<CrsCategory>? categories,
+    List<String>? exclusions,
+    List<String>? whitelist,
+    List<CrsBlockEntry>? recentBlocks,
+    int? totalBlocked,
+    int? totalWarned,
+    bool? isLoading,
+    String? error,
+  }) {
+    return CrsConfigState(
+      enabled: enabled ?? this.enabled,
+      mode: mode ?? this.mode,
+      paranoiaLevel: paranoiaLevel ?? this.paranoiaLevel,
+      categories: categories ?? this.categories,
+      exclusions: exclusions ?? this.exclusions,
+      whitelist: whitelist ?? this.whitelist,
+      recentBlocks: recentBlocks ?? this.recentBlocks,
+      totalBlocked: totalBlocked ?? this.totalBlocked,
+      totalWarned: totalWarned ?? this.totalWarned,
+      isLoading: isLoading ?? this.isLoading,
+      error: error,
+    );
+  }
+
+  /// Human-readable mode label
+  String get modeLabel {
+    switch (mode) {
+      case CrsMode.off:
+        return 'Off';
+      case CrsMode.warn:
+        return 'Warn';
+      case CrsMode.block:
+        return 'Block';
+    }
+  }
+
+  /// Paranoia level description
+  String get paranoiaDescription {
+    switch (paranoiaLevel) {
+      case 1:
+        return 'PL1 - Low false positives, blocks common attacks';
+      case 2:
+        return 'PL2 - Moderate, additional evasion detection';
+      case 3:
+        return 'PL3 - Strict, more aggressive detection';
+      case 4:
+        return 'PL4 - Very strict, maximum protection';
+      default:
+        return 'Unknown';
+    }
+  }
+}
+
+/// Per-tenant CRS configuration notifier
+class CrsConfigNotifier extends StateNotifier<CrsConfigState> {
+  final ApiClient _apiClient;
+  final String _tenantId;
+
+  CrsConfigNotifier(this._apiClient, this._tenantId) : super(CrsConfigState());
+
+  Future<void> load() async {
+    state = state.copyWith(isLoading: true, error: null);
+
+    try {
+      // Load tenant CRS config
+      final configData = await _apiClient.get('/api/tenants/$_tenantId/crs');
+
+      final enabled = configData['enabled'] as bool? ?? false;
+      final modeStr = configData['mode'] as String? ?? 'warn';
+      final mode = CrsMode.values.firstWhere(
+        (m) => m.name == modeStr,
+        orElse: () => CrsMode.warn,
+      );
+      final paranoiaLevel = configData['paranoia_level'] as int? ?? 1;
+
+      final exclusions = (configData['exclusions'] as List<dynamic>?)?.cast<String>() ?? [];
+      final whitelist = (configData['whitelist'] as List<dynamic>?)?.cast<String>() ?? [];
+      final totalBlocked = configData['total_blocked'] as int? ?? 0;
+      final totalWarned = configData['total_warned'] as int? ?? 0;
+
+      // Parse categories
+      final categoriesData = (configData['categories'] as Map<String, dynamic>?) ?? {};
+      final categories = categoriesData.entries.map((entry) {
+        final catData = entry.value as Map<String, dynamic>;
+        final isEnabled = catData['enabled'] as bool? ?? false;
+        return CrsCategory.fromJson(entry.key, catData, enabled: isEnabled);
+      }).toList();
+
+      // Load recent blocks
+      final blocksData = await _apiClient.get('/api/tenants/$_tenantId/crs/recent-blocks');
+      final blocksList = (blocksData['blocks'] as List<dynamic>?) ?? [];
+      final recentBlocks = blocksList.map((json) => CrsBlockEntry.fromJson(json as Map<String, dynamic>)).toList();
+
+      state = CrsConfigState(
+        enabled: enabled,
+        mode: mode,
+        paranoiaLevel: paranoiaLevel,
+        categories: categories,
+        exclusions: exclusions,
+        whitelist: whitelist,
+        recentBlocks: recentBlocks,
+        totalBlocked: totalBlocked,
+        totalWarned: totalWarned,
+        isLoading: false,
+      );
+    } catch (e) {
+      state = state.copyWith(isLoading: false, error: e.toString());
+    }
+  }
+
+  Future<void> updateConfig({
+    bool? enabled,
+    CrsMode? mode,
+    int? paranoiaLevel,
+  }) async {
+    try {
+      final body = <String, dynamic>{};
+      if (enabled != null) body['enabled'] = enabled;
+      if (mode != null) body['mode'] = mode.name;
+      if (paranoiaLevel != null) body['paranoia_level'] = paranoiaLevel;
+
+      await _apiClient.put('/api/tenants/$_tenantId/crs', body);
+
+      state = state.copyWith(
+        enabled: enabled ?? state.enabled,
+        mode: mode ?? state.mode,
+        paranoiaLevel: paranoiaLevel ?? state.paranoiaLevel,
+      );
+    } catch (e) {
+      state = state.copyWith(error: e.toString());
+    }
+  }
+
+  Future<void> toggleCategory(String categoryId, bool enabled) async {
+    try {
+      await _apiClient.put(
+        '/api/tenants/$_tenantId/crs/categories/$categoryId',
+        {'enabled': enabled},
+      );
+
+      // Update local state
+      final updatedCategories = state.categories.map((cat) {
+        if (cat.id == categoryId) {
+          return cat.copyWith(enabled: enabled);
+        }
+        return cat;
+      }).toList();
+
+      state = state.copyWith(categories: updatedCategories);
+    } catch (e) {
+      state = state.copyWith(error: e.toString());
+    }
+  }
+
+  Future<void> addExclusion(String ruleId) async {
+    try {
+      await _apiClient.post(
+        '/api/tenants/$_tenantId/crs/exclusions',
+        {'rule_id': ruleId},
+      );
+
+      state = state.copyWith(
+        exclusions: [...state.exclusions, ruleId],
+      );
+    } catch (e) {
+      state = state.copyWith(error: e.toString());
+    }
+  }
+
+  Future<void> removeExclusion(String ruleId) async {
+    try {
+      await _apiClient.delete(
+        '/api/tenants/$_tenantId/crs/exclusions/$ruleId',
+      );
+
+      state = state.copyWith(
+        exclusions: state.exclusions.where((id) => id != ruleId).toList(),
+      );
+    } catch (e) {
+      state = state.copyWith(error: e.toString());
+    }
+  }
+
+  Future<void> addWhitelist(String path) async {
+    try {
+      await _apiClient.post(
+        '/api/tenants/$_tenantId/crs/whitelist',
+        {'path': path},
+      );
+
+      state = state.copyWith(
+        whitelist: [...state.whitelist, path],
+      );
+    } catch (e) {
+      state = state.copyWith(error: e.toString());
+    }
+  }
+
+  Future<void> removeWhitelist(String path) async {
+    try {
+      await _apiClient.delete(
+        '/api/tenants/$_tenantId/crs/whitelist/${Uri.encodeComponent(path)}',
+      );
+
+      state = state.copyWith(
+        whitelist: state.whitelist.where((p) => p != path).toList(),
+      );
+    } catch (e) {
+      state = state.copyWith(error: e.toString());
+    }
+  }
+}
+
+/// Provider for per-tenant CRS configuration
+final crsConfigProvider = StateNotifierProvider.family<CrsConfigNotifier, CrsConfigState, String>(
+  (ref, tenantId) {
+    final apiClient = ref.watch(apiClientProvider);
+    return CrsConfigNotifier(apiClient, tenantId);
+  },
+);
+
+// ==================== Global CRS Status (Super-Admin Only) ====================
+
+/// CRS GitHub release model
+class CrsRelease {
+  final String tag;
+  final String name;
+  final String publishedAt;
+  final bool prerelease;
+
+  CrsRelease({
+    required this.tag,
+    required this.name,
+    required this.publishedAt,
+    this.prerelease = false,
+  });
+
+  factory CrsRelease.fromJson(Map<String, dynamic> json) {
+    return CrsRelease(
+      tag: json['tag'] as String? ?? '',
+      name: json['name'] as String? ?? '',
+      publishedAt: json['published_at'] as String? ?? '',
+      prerelease: json['prerelease'] as bool? ?? false,
+    );
+  }
+}
+
+/// Global CRS database status
+class CrsStatus {
+  final String status; // not_configured, downloading, downloaded, loading, ready, error
+  final String? error;
+  final String? version;
+  final String? loadedAt;
+  final int totalRules;
+  final Map<String, int> categoryRuleCounts;
+  final Map<String, dynamic>? progress;
+
+  CrsStatus({
+    required this.status,
+    this.error,
+    this.version,
+    this.loadedAt,
+    this.totalRules = 0,
+    this.categoryRuleCounts = const {},
+    this.progress,
+  });
+
+  factory CrsStatus.fromJson(Map<String, dynamic> json) {
+    return CrsStatus(
+      status: json['status'] as String? ?? 'not_configured',
+      error: json['error'] as String?,
+      version: json['version'] as String?,
+      loadedAt: json['loaded_at']?.toString(),
+      totalRules: json['total_rules'] as int? ?? 0,
+      categoryRuleCounts: (json['categories'] as Map<String, dynamic>?)?.map(
+        (k, v) => MapEntry(k, v as int),
+      ) ?? {},
+    );
+  }
+
+  bool get isReady => status == 'ready';
+  bool get isLoading => status == 'loading' || status == 'downloading';
+  bool get hasError => status == 'error';
+  bool get needsConfiguration => status == 'not_configured';
+}
+
+/// Global CRS state (super-admin)
+class CrsGlobalState {
+  final CrsStatus? status;
+  final List<CrsRelease> releases;
+  final bool isLoading;
+  final String? error;
+
+  CrsGlobalState({
+    this.status,
+    this.releases = const [],
+    this.isLoading = false,
+    this.error,
+  });
+
+  CrsGlobalState copyWith({
+    CrsStatus? status,
+    List<CrsRelease>? releases,
+    bool? isLoading,
+    String? error,
+  }) {
+    return CrsGlobalState(
+      status: status ?? this.status,
+      releases: releases ?? this.releases,
+      isLoading: isLoading ?? this.isLoading,
+      error: error,
+    );
+  }
+}
+
+/// Global CRS notifier (super-admin operations)
+class CrsGlobalNotifier extends StateNotifier<CrsGlobalState> {
+  final ApiClient _apiClient;
+
+  CrsGlobalNotifier(this._apiClient) : super(CrsGlobalState());
+
+  Future<void> loadStatus() async {
+    state = state.copyWith(isLoading: true, error: null);
+
+    try {
+      final statusData = await _apiClient.get('/api/crs/status');
+      final status = CrsStatus.fromJson(statusData);
+
+      state = state.copyWith(status: status, isLoading: false);
+    } catch (e) {
+      state = state.copyWith(isLoading: false, error: e.toString());
+    }
+  }
+
+  Future<void> loadReleases() async {
+    try {
+      final releasesData = await _apiClient.get('/api/crs/releases');
+      final releasesList = (releasesData['releases'] as List<dynamic>?) ?? [];
+      final releases = releasesList.map((json) => CrsRelease.fromJson(json as Map<String, dynamic>)).toList();
+
+      state = state.copyWith(releases: releases);
+    } catch (e) {
+      state = state.copyWith(error: e.toString());
+    }
+  }
+
+  Future<void> downloadCrs(String version) async {
+    state = state.copyWith(isLoading: true, error: null);
+
+    try {
+      await _apiClient.post('/api/crs/download', {'version': version});
+
+      // Reload status after download
+      await loadStatus();
+    } catch (e) {
+      state = state.copyWith(isLoading: false, error: e.toString());
+    }
+  }
+
+  Future<void> loadCrs() async {
+    state = state.copyWith(isLoading: true, error: null);
+
+    try {
+      await _apiClient.post('/api/crs/load');
+
+      // Reload status after load
+      await loadStatus();
+    } catch (e) {
+      state = state.copyWith(isLoading: false, error: e.toString());
+    }
+  }
+
+  Future<Map<String, dynamic>?> getProgress() async {
+    try {
+      final data = await _apiClient.get('/api/crs/progress');
+      return data['progress'] as Map<String, dynamic>?;
+    } catch (e) {
+      return null;
+    }
+  }
+}
+
+/// Provider for global CRS state (super-admin)
+final crsGlobalProvider = StateNotifierProvider<CrsGlobalNotifier, CrsGlobalState>(
+  (ref) {
+    final apiClient = ref.watch(apiClientProvider);
+    return CrsGlobalNotifier(apiClient);
+  },
+);

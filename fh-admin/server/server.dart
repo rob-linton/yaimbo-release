@@ -19,6 +19,7 @@ import 'handlers/user_handlers.dart';
 import 'handlers/plan_handlers.dart';
 import 'handlers/bot_protection_handlers.dart';
 import 'handlers/whitelist_handlers.dart';
+import 'handlers/crs_handlers.dart';
 import 'middleware/cors_middleware.dart';
 import 'middleware/auth_middleware.dart';
 import 'redis_service.dart';
@@ -107,9 +108,16 @@ Future<void> startServer(ServerConfig config) async {
     redisService: redisService,
     authService: authService,
   );
+  final crsHandlers = CrsHandlers(
+    redisService: redisService,
+    authService: authService,
+  );
 
   // Initialize GeoIP state (reset stale loading states from crashed sessions)
   await geoipHandlers.initialize();
+
+  // Initialize CRS state (reset stale loading states from crashed sessions)
+  await crsHandlers.initialize();
 
   // Create real-time metrics streaming service
   final metricsStreamService = MetricsStreamService(
@@ -257,6 +265,25 @@ Future<void> startServer(ServerConfig config) async {
   protectedRouter.post('/api/tenants/<id>/whitelist', whitelistHandlers.addEntry);
   protectedRouter.delete('/api/tenants/<id>/whitelist/<entry|.*>', whitelistHandlers.removeEntry);
   protectedRouter.put('/api/tenants/<id>/whitelist/<entry|.*>', whitelistHandlers.updateEntry);
+
+  // CRS/WAF routes (global - super-admin only)
+  protectedRouter.get('/api/crs/releases', crsHandlers.getReleases);
+  protectedRouter.get('/api/crs/settings', crsHandlers.getSettings);
+  protectedRouter.get('/api/crs/status', crsHandlers.getStatus);
+  protectedRouter.get('/api/crs/progress', crsHandlers.getProgress);
+  protectedRouter.post('/api/crs/download', crsHandlers.downloadCrs);
+  protectedRouter.post('/api/crs/load', crsHandlers.loadCrs);
+
+  // CRS/WAF routes (per-tenant)
+  protectedRouter.get('/api/tenants/<id>/crs', crsHandlers.getTenantConfig);
+  protectedRouter.put('/api/tenants/<id>/crs', crsHandlers.updateTenantConfig);
+  protectedRouter.put('/api/tenants/<id>/crs/categories/<cat>', crsHandlers.updateCategory);
+  protectedRouter.post('/api/tenants/<id>/crs/exclusions', crsHandlers.addExclusion);
+  protectedRouter.delete('/api/tenants/<id>/crs/exclusions/<ruleId>', crsHandlers.removeExclusion);
+  protectedRouter.post('/api/tenants/<id>/crs/whitelist', crsHandlers.addWhitelist);
+  protectedRouter.delete('/api/tenants/<id>/crs/whitelist/<path|.*>', crsHandlers.removeWhitelist);
+  protectedRouter.get('/api/tenants/<id>/crs/recent-blocks', crsHandlers.getRecentBlocks);
+  protectedRouter.get('/api/tenants/<id>/metrics/crs-summary', crsHandlers.getCrsMetricsSummary);
 
   // Raw access routes (super-admin only)
   protectedRouter.get('/api/raw/keys', rawHandlers.scanKeys);

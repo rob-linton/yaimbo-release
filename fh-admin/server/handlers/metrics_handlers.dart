@@ -347,24 +347,40 @@ class MetricsHandlers {
     final botBlockedIps = await redisService.zrevrangeWithScores(
         'fh:tenant:$id:metrics:bot:top_ips', 0, limit - 1);
 
+    // ALSO get CRS/WAF-blocked IPs
+    final crsBlockedIps = await redisService.zrevrangeWithScores(
+        'fh:tenant:$id:metrics:crs:top_ips', 0, limit - 1);
+
     // Build a merged set of IPs to process
-    // Map: IP -> (requestScore, botBlockScore)
-    final ipScores = <String, (double, double)>{};
+    // Map: IP -> (requestScore, botBlockScore, crsBlockScore)
+    final ipScores = <String, (double, double, double)>{};
 
     // Add IPs from main ZSET
     for (final (ip, score) in topIps) {
-      ipScores[ip] = (score, 0.0);
+      ipScores[ip] = (score, 0.0, 0.0);
     }
 
     // Add/update IPs from bot blocks ZSET
     for (final (ip, botScore) in botBlockedIps) {
       if (ipScores.containsKey(ip)) {
-        // IP exists in both - update bot score
+        // IP exists - update bot score
         final existing = ipScores[ip]!;
-        ipScores[ip] = (existing.$1, botScore);
+        ipScores[ip] = (existing.$1, botScore, existing.$3);
       } else {
         // IP only in bot blocks - add with 0 request score
-        ipScores[ip] = (0.0, botScore);
+        ipScores[ip] = (0.0, botScore, 0.0);
+      }
+    }
+
+    // Add/update IPs from CRS blocks ZSET
+    for (final (ip, crsScore) in crsBlockedIps) {
+      if (ipScores.containsKey(ip)) {
+        // IP exists - update CRS score
+        final existing = ipScores[ip]!;
+        ipScores[ip] = (existing.$1, existing.$2, crsScore);
+      } else {
+        // IP only in CRS blocks - add with 0 request/bot scores
+        ipScores[ip] = (0.0, 0.0, crsScore);
       }
     }
 
@@ -403,11 +419,15 @@ class MetricsHandlers {
     final connections = <Map<String, dynamic>>[];
     for (final entry in ipScores.entries) {
       final ip = entry.key;
-      final (requestScore, botBlockScore) = entry.value;
+      final scores = entry.value;
+      final requestScore = scores.$1;
+      final botBlockScore = scores.$2;
+      final crsBlockScore = scores.$3;
       final botBlockCount = botBlockScore.toInt();
+      final crsBlockCount = crsBlockScore.toInt();
 
-      // Check if this IP only appears in bot blocks (no regular requests)
-      final botBlockedOnly = requestScore == 0.0 && botBlockScore > 0;
+      // Check if this IP only appears in bot/CRS blocks (no regular requests)
+      final botBlockedOnly = requestScore == 0.0 && (botBlockScore > 0 || crsBlockScore > 0);
 
       final profileKey = 'fh:tenant:$id:metrics:ips:profile:$ip';
       final profileJson = await redisService.get(profileKey);
@@ -443,7 +463,7 @@ class MetricsHandlers {
         };
       }
 
-      // Mark if this IP only appears in bot blocks
+      // Mark if this IP only appears in bot/CRS blocks
       profile['bot_blocked_only'] = botBlockedOnly;
 
       // Add block status to the profile
@@ -464,6 +484,27 @@ class MetricsHandlers {
 
       // Add bot block count
       profile['bot_block_count'] = botBlockCount;
+
+      // Add CRS block count
+      profile['crs_block_count'] = crsBlockCount;
+
+      // If IP has CRS blocks, try to get last rule/category from recent blocks
+      if (crsBlockCount > 0) {
+        final recentBlocks = await redisService.lrange(
+            'fh:tenant:$id:crs:recent_blocks', 0, 49);
+        for (final blockJson in recentBlocks) {
+          try {
+            final block = jsonDecode(blockJson) as Map<String, dynamic>;
+            if (block['ip'] == ip) {
+              profile['last_crs_rule'] = block['rule_id'];
+              profile['last_crs_category'] = block['category'];
+              break;
+            }
+          } catch (_) {
+            // Skip invalid JSON
+          }
+        }
+      }
 
       // Add whitelist status
       profile['is_whitelisted'] = _isIpWhitelisted(ip, whitelistedIps, whitelistedCidrs);

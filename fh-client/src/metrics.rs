@@ -43,6 +43,18 @@ pub struct BotBlockEntry {
     pub path: String,
 }
 
+/// WAF block entry for recent blocks list
+#[derive(Serialize, Clone)]
+pub struct WafBlockEntry {
+    pub ts: i64,
+    pub ip: String,
+    pub rule_id: String,
+    pub category: String,
+    pub severity: String,
+    pub message: String,
+    pub path: String,
+}
+
 /// Comprehensive metrics for a completed request
 pub struct RequestMetrics {
     pub tenant_id: String,
@@ -993,6 +1005,9 @@ pub struct MetricsAccumulator {
     /// Bot block entries channel (bounded, for recent blocks list)
     bot_block_tx: mpsc::Sender<(String, BotBlockEntry)>,
 
+    /// WAF block entries channel (bounded, for recent blocks list)
+    waf_block_tx: mpsc::Sender<(String, WafBlockEntry)>,
+
     /// Redis client reference
     client: RedisClient,
 
@@ -1016,6 +1031,9 @@ impl MetricsAccumulator {
         // Bounded channel for bot block entries (similar limits as errors)
         let (bot_block_tx, bot_block_rx) = mpsc::channel(100);
 
+        // Bounded channel for WAF block entries
+        let (waf_block_tx, waf_block_rx) = mpsc::channel(100);
+
         let connection_profiles = Arc::new(DashMap::new());
 
         let accumulator = Self {
@@ -1027,12 +1045,13 @@ impl MetricsAccumulator {
             connection_profiles: connection_profiles.clone(),
             error_tx,
             bot_block_tx,
+            waf_block_tx,
             client: client.clone(),
             shutdown: Arc::new(std::sync::atomic::AtomicBool::new(false)),
         };
 
         // Start single background flusher
-        accumulator.start_flusher(error_rx, bot_block_rx);
+        accumulator.start_flusher(error_rx, bot_block_rx, waf_block_rx);
 
         // Start connection profile eviction task
         Self::start_profile_evictor(
@@ -1121,6 +1140,36 @@ impl MetricsAccumulator {
             path: path.to_string(),
         };
         let _ = self.bot_block_tx.try_send((tenant_id.to_string(), entry));
+    }
+
+    /// Record a WAF block (HOT PATH - ~50ns)
+    ///
+    /// Sends block entry to channel for background flushing to Redis.
+    /// Non-blocking - drops entry if channel is full.
+    #[inline(always)]
+    pub fn record_waf_block(
+        &self,
+        tenant_id: &str,
+        rule_id: &str,
+        category: &str,
+        severity: &str,
+        message: &str,
+        client_ip: &str,
+        path: &str,
+    ) {
+        let entry = WafBlockEntry {
+            ts: SystemTime::now()
+                .duration_since(UNIX_EPOCH)
+                .map(|d| d.as_secs() as i64)
+                .unwrap_or(0),
+            ip: client_ip.to_string(),
+            rule_id: rule_id.to_string(),
+            category: category.to_string(),
+            severity: severity.to_string(),
+            message: message.to_string(),
+            path: path.to_string(),
+        };
+        let _ = self.waf_block_tx.try_send((tenant_id.to_string(), entry));
     }
 
     /// Increment connection gauge for tenant (and global)
@@ -1342,6 +1391,7 @@ impl MetricsAccumulator {
         &self,
         mut error_rx: mpsc::Receiver<(String, ErrorLogEntry)>,
         mut bot_block_rx: mpsc::Receiver<(String, BotBlockEntry)>,
+        mut waf_block_rx: mpsc::Receiver<(String, WafBlockEntry)>,
     ) {
         let instance_id = self.instance_id.clone();
         let tenants = self.tenants.clone();
@@ -1356,6 +1406,7 @@ impl MetricsAccumulator {
             let mut interval = tokio::time::interval(Duration::from_millis(100));
             let mut errors_buffer: Vec<(String, ErrorLogEntry)> = Vec::with_capacity(100);
             let mut bot_blocks_buffer: Vec<(String, BotBlockEntry)> = Vec::with_capacity(100);
+            let mut waf_blocks_buffer: Vec<(String, WafBlockEntry)> = Vec::with_capacity(100);
 
             loop {
                 interval.tick().await;
@@ -1373,6 +1424,7 @@ impl MetricsAccumulator {
                         &connection_profiles,
                         &mut errors_buffer,
                         &mut bot_blocks_buffer,
+                        &mut waf_blocks_buffer,
                     )
                     .await;
                     break;
@@ -1388,6 +1440,11 @@ impl MetricsAccumulator {
                     bot_blocks_buffer.push(entry);
                 }
 
+                // Drain WAF block channel into buffer
+                while let Ok(entry) = waf_block_rx.try_recv() {
+                    waf_blocks_buffer.push(entry);
+                }
+
                 // Single flush (INCRBY + SET pattern)
                 let result = Self::flush(
                     &client,
@@ -1399,6 +1456,7 @@ impl MetricsAccumulator {
                     &connection_profiles,
                     &mut errors_buffer,
                     &mut bot_blocks_buffer,
+                    &mut waf_blocks_buffer,
                 )
                 .await;
 
@@ -1426,6 +1484,7 @@ impl MetricsAccumulator {
         connection_profiles: &DashMap<String, Arc<ConnectionProfile>>,
         errors_buffer: &mut Vec<(String, ErrorLogEntry)>,
         bot_blocks_buffer: &mut Vec<(String, BotBlockEntry)>,
+        waf_blocks_buffer: &mut Vec<(String, WafBlockEntry)>,
     ) -> Result<(), RedisError> {
         let now = SystemTime::now()
             .duration_since(UNIX_EPOCH)
@@ -1464,6 +1523,9 @@ impl MetricsAccumulator {
 
         // Drain bot blocks
         let bot_blocks_to_flush: Vec<_> = bot_blocks_buffer.drain(..).collect();
+
+        // Drain WAF blocks
+        let waf_blocks_to_flush: Vec<_> = waf_blocks_buffer.drain(..).collect();
 
         // Collect connection profiles that need flushing (limit to 1000 per cycle)
         // Store (tenant_id, ip, profile, deltas, snapshot) for proper commit pattern
@@ -1690,6 +1752,76 @@ impl MetricsAccumulator {
             ).await?;
         }
 
+        // --- WAF block entries (INCRBY for counters, ZINCRBY for rankings, LPUSH for recent) ---
+        // Group WAF blocks by tenant
+        let mut waf_blocks_by_tenant: StdHashMap<String, Vec<&WafBlockEntry>> = StdHashMap::new();
+        for (tenant_id, entry) in &waf_blocks_to_flush {
+            waf_blocks_by_tenant
+                .entry(tenant_id.clone())
+                .or_default()
+                .push(entry);
+        }
+
+        for (tenant_id, entries) in &waf_blocks_by_tenant {
+            // Count blocks per category and per rule
+            let mut category_counts: StdHashMap<&str, i64> = StdHashMap::new();
+            let mut rule_counts: StdHashMap<&str, i64> = StdHashMap::new();
+            for entry in entries {
+                *category_counts.entry(&entry.category).or_default() += 1;
+                *rule_counts.entry(&entry.rule_id).or_default() += 1;
+            }
+
+            // Increment total WAF blocks
+            let total_blocks = entries.len() as i64;
+            pipeline.incr_by::<(), _>(
+                format!("fh:tenant:{}:metrics:crs:total_blocked", tenant_id),
+                total_blocks,
+            ).await?;
+
+            // Increment per-category counters
+            for (category, count) in &category_counts {
+                pipeline.incr_by::<(), _>(
+                    format!("fh:tenant:{}:metrics:crs:category:{}", tenant_id, category),
+                    *count,
+                ).await?;
+            }
+
+            // Update top IPs, rules, and paths ZSETs
+            for entry in entries {
+                pipeline.zincrby::<(), _, _>(
+                    format!("fh:tenant:{}:metrics:crs:top_ips", tenant_id),
+                    1.0,
+                    &entry.ip,
+                ).await?;
+                pipeline.zincrby::<(), _, _>(
+                    format!("fh:tenant:{}:metrics:crs:top_rules", tenant_id),
+                    1.0,
+                    &entry.rule_id,
+                ).await?;
+                pipeline.zincrby::<(), _, _>(
+                    format!("fh:tenant:{}:metrics:crs:top_paths", tenant_id),
+                    1.0,
+                    &entry.path,
+                ).await?;
+            }
+
+            // Add recent WAF blocks (limit to 100)
+            for entry in entries.iter().take(10) {
+                if let Ok(json) = serde_json::to_string(entry) {
+                    pipeline.lpush::<(), _, _>(
+                        format!("fh:tenant:{}:crs:recent_blocks", tenant_id),
+                        &json,
+                    ).await?;
+                }
+            }
+            // Trim to 100 entries
+            pipeline.ltrim::<(), _>(
+                format!("fh:tenant:{}:crs:recent_blocks", tenant_id),
+                0,
+                99,
+            ).await?;
+        }
+
         // --- Connection profiles (ZINCRBY for rankings, SET for profile data) ---
         for (tenant_id, ip, profile, deltas, _snapshot) in &profiles_to_flush {
             if tenant_id.is_empty() || ip.is_empty() {
@@ -1757,13 +1889,16 @@ impl MetricsAccumulator {
             }
         } else if let Err(ref e) = result {
             debug!("Pipeline execution failed: {}, restoring buffers", e);
-            // Restore errors and bot blocks to buffer for retry
+            // Restore errors, bot blocks, and WAF blocks to buffer for retry
             // Note: Counter deltas are NOT committed, so they'll be included in next flush
             for entry in errors_to_flush {
                 errors_buffer.push(entry);
             }
             for entry in bot_blocks_to_flush {
                 bot_blocks_buffer.push(entry);
+            }
+            for entry in waf_blocks_to_flush {
+                waf_blocks_buffer.push(entry);
             }
         }
 

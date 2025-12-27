@@ -16,12 +16,25 @@ use tracing::{debug, error, info, warn};
 use crate::health::{check_and_update_upstream, HealthChecker};
 use crate::loadbalancer::Upstream;
 use crate::routes::Route;
+use crate::waf::{CompiledWafConfig, WafEngine, WafMode, WafRequestContext, WafResult};
+
+/// WAF Phase 2 block result (returned when request is blocked after body inspection)
+#[derive(Debug, Clone)]
+pub struct WafBlockInfo {
+    pub rule_id: String,
+    pub category: String,
+    pub severity: crate::waf::Severity,
+    pub message: String,
+    pub matched_var: String,
+    pub matched_data: String,
+}
 
 /// Result of a proxy request including body size metrics
 pub struct ProxyResult {
     pub response: Response<BoxBody<Bytes, hyper::Error>>,
     pub bytes_in: u64,
     pub bytes_out: Option<u64>, // None if Content-Length not present (chunked/streaming)
+    pub waf_block: Option<WafBlockInfo>, // Set if WAF Phase 2 blocked the request
 }
 
 /// Type alias for HTTPS connector
@@ -133,12 +146,14 @@ impl ProxyClient {
     /// Proxy a request using load balancing with retry
     /// Buffers the request body to enable retry on failover
     /// Returns ProxyResult with response and body size metrics
+    /// If waf_params is provided, runs WAF Phase 2 evaluation after body buffering
     pub async fn proxy_request(
         &self,
         req: Request<Incoming>,
         route: &Route,
         max_body_size: usize,
         client_addr: SocketAddr,
+        waf_params: Option<(Arc<CompiledWafConfig>, Option<&mut WafRequestContext>)>,
     ) -> Result<ProxyResult, Box<dyn std::error::Error + Send + Sync>>
     {
         let lb = &route.load_balancer;
@@ -153,6 +168,7 @@ impl ProxyClient {
                 response: error_response,
                 bytes_in: 0,
                 bytes_out: Some(0), // Error responses have small known size
+                waf_block: None,
             }),
         };
 
@@ -165,6 +181,80 @@ impl ProxyClient {
             );
         }
 
+        // WAF Phase 2 evaluation (after body is available)
+        if let Some((waf_config, waf_ctx_opt)) = waf_params {
+            // Get content-type for body parsing
+            let content_type = parts.headers
+                .get(hyper::header::CONTENT_TYPE)
+                .and_then(|v| v.to_str().ok());
+
+            // Create a fresh context with body data if one wasn't provided
+            let mut owned_ctx;
+            let waf_ctx = if let Some(ctx) = waf_ctx_opt {
+                // Parse POST args into existing context
+                ctx.parse_post_args(&body_bytes, content_type);
+                ctx.set_body(&body_bytes);
+                ctx
+            } else {
+                // Create new context with body
+                let headers_vec: Vec<(String, String)> = parts.headers.iter()
+                    .filter_map(|(k, v)| v.to_str().ok().map(|v| (k.as_str().to_string(), v.to_string())))
+                    .collect();
+                owned_ctx = WafRequestContext::from_headers(
+                    &parts.method.to_string(),
+                    parts.uri.path(),
+                    &headers_vec,
+                    &client_addr.ip().to_string(),
+                );
+                owned_ctx.parse_post_args(&body_bytes, content_type);
+                owned_ctx.set_body(&body_bytes);
+                &mut owned_ctx
+            };
+
+            // Run Phase 2 evaluation
+            let waf_result = WafEngine::evaluate_phase2(&waf_config, waf_ctx);
+
+            match waf_result {
+                WafResult::Block { rule_id, category, severity, message, matched_data, matched_var } => {
+                    // Check mode - only actually block if in block mode
+                    if waf_config.mode == WafMode::Block {
+                        warn!(
+                            "WAF Phase 2 blocked request: rule={}, category={}, severity={:?}, var={}, msg={}",
+                            rule_id, category, severity, matched_var, message
+                        );
+                        return Ok(ProxyResult {
+                            response: error_response(StatusCode::FORBIDDEN, "Request blocked by security rules"),
+                            bytes_in,
+                            bytes_out: Some(0),
+                            waf_block: Some(WafBlockInfo {
+                                rule_id,
+                                category,
+                                severity,
+                                message,
+                                matched_var,
+                                matched_data,
+                            }),
+                        });
+                    } else {
+                        // Warn mode - log but continue
+                        warn!(
+                            "WAF Phase 2 would block (warn mode): rule={}, category={}, severity={:?}, var={}, msg={}",
+                            rule_id, category, severity, matched_var, message
+                        );
+                    }
+                }
+                WafResult::Score { anomaly_score, matches } => {
+                    if !matches.is_empty() {
+                        debug!(
+                            "WAF Phase 2 scored: {} matches, total score={}",
+                            matches.len(), anomaly_score
+                        );
+                    }
+                }
+                WafResult::Allow => {}
+            }
+        }
+
         // Select first upstream
         let upstream = match lb.select() {
             Some(u) => u,
@@ -174,6 +264,7 @@ impl ProxyClient {
                     response: error_response(StatusCode::BAD_GATEWAY, "No upstream servers available"),
                     bytes_in,
                     bytes_out: Some(0),
+                    waf_block: None,
                 });
             }
         };
@@ -190,7 +281,7 @@ impl ProxyClient {
             Ok((response, bytes_out)) => {
                 // Success - mark upstream healthy and return
                 upstream.mark_success();
-                Ok(ProxyResult { response, bytes_in, bytes_out })
+                Ok(ProxyResult { response, bytes_in, bytes_out, waf_block: None })
             }
             Err(e) => {
                 warn!(
@@ -231,6 +322,7 @@ impl ProxyClient {
                             response: error_response(StatusCode::BAD_GATEWAY, "All upstream servers are unavailable"),
                             bytes_in,
                             bytes_out: Some(0),
+                            waf_block: None,
                         });
                     }
                 };
@@ -244,7 +336,7 @@ impl ProxyClient {
                 match self.do_proxy_request(&parts, &body_bytes, &next_upstream, client_addr).await {
                     Ok((response, bytes_out)) => {
                         next_upstream.mark_success();
-                        Ok(ProxyResult { response, bytes_in, bytes_out })
+                        Ok(ProxyResult { response, bytes_in, bytes_out, waf_block: None })
                     }
                     Err(retry_err) => {
                         warn!(
@@ -257,6 +349,7 @@ impl ProxyClient {
                             response: error_response(StatusCode::BAD_GATEWAY, "All upstream servers failed"),
                             bytes_in,
                             bytes_out: Some(0),
+                            waf_block: None,
                         })
                     }
                 }
@@ -388,5 +481,18 @@ pub async fn proxy_request(
     max_body_size: usize,
     client_addr: SocketAddr,
 ) -> Result<ProxyResult, Box<dyn std::error::Error + Send + Sync>> {
-    client.proxy_request(req, route, max_body_size, client_addr).await
+    client.proxy_request(req, route, max_body_size, client_addr, None).await
+}
+
+/// Proxy an HTTP request with WAF Phase 2 body inspection
+/// The WAF context should already have Phase 1 data from main.rs
+pub async fn proxy_request_with_waf(
+    req: Request<Incoming>,
+    route: &Route,
+    client: &ProxyClient,
+    max_body_size: usize,
+    client_addr: SocketAddr,
+    waf_config: Arc<CompiledWafConfig>,
+) -> Result<ProxyResult, Box<dyn std::error::Error + Send + Sync>> {
+    client.proxy_request(req, route, max_body_size, client_addr, Some((waf_config, None))).await
 }
