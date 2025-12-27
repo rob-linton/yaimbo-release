@@ -19,19 +19,20 @@ This document describes the complete Redis data model used by fh-client for conf
    - [Routes](#routes)
    - [Pub/Sub Channels](#pubsub-channels)
 3. [Business Rules](#business-rules)
-4. [Bot Protection](#bot-protection)
+4. [Global IP Whitelist](#global-ip-whitelist)
+5. [Bot Protection](#bot-protection)
    - [Global Signature Definitions](#global-signature-definitions)
    - [Per-Tenant Bot Protection Configuration](#per-tenant-bot-protection-configuration)
    - [Bot Protection Metrics](#bot-protection-metrics)
    - [Bot Protection Pub/Sub](#bot-protection-pubsub)
-5. [Metrics Data Model](#metrics-data-model)
+6. [Metrics Data Model](#metrics-data-model)
    - [Per-Tenant Metrics](#per-tenant-metrics)
    - [Global Metrics](#global-metrics)
    - [Multi-Instance Aggregation](#multi-instance-aggregation)
    - [Error Tracking](#error-tracking)
    - [Connection Profiles (Per-IP Behavioral Tracking)](#connection-profiles-per-ip-behavioral-tracking)
-6. [Key Reference](#key-reference)
-7. [Operations Guide](#operations-guide)
+7. [Key Reference](#key-reference)
+8. [Operations Guide](#operations-guide)
 
 ---
 
@@ -804,6 +805,8 @@ Default channel: fh:routes:updates (configurable via routes_channel)
 | `domain_changed` | `domain`, `tenant_id` | Update domain ownership |
 | `tenant_updated` | `tenant_id` | Invalidate tenant cache (reloaded on next request) |
 | `tenant_removed` | `tenant_id` | Invalidate and remove tenant from cache |
+| `whitelist_added` | `tenant_id`, `entry` | IP/CIDR added to global whitelist (cache invalidated) |
+| `whitelist_removed` | `tenant_id`, `entry` | IP/CIDR removed from global whitelist (cache invalidated) |
 | `reload` | `tenant_id` | (Legacy) Reload routes for specific tenant |
 | `reload_all` | - | Reload domain registry + clear all tenant caches |
 
@@ -982,6 +985,97 @@ Route Validation (strict mode):
   - Check SISMEMBER fh:tenant:{id}:domains:verified {host}
   - Reject if domain not verified
 ```
+
+---
+
+## Global IP Whitelist
+
+The global IP whitelist allows IPs and CIDR ranges to bypass ALL blocking functionality. Whitelisted IPs skip:
+- IP blocklist (exact, CIDR, session blocks)
+- Bot protection (signature-based blocking)
+- Auto-block (threshold-based blocking)
+- Geo-blocking
+
+The whitelist is checked **before** any blocking logic in the request flow.
+
+### `fh:tenant:{tenant_id}:whitelist` (Set)
+
+Set of whitelisted IPs and CIDR ranges.
+
+```
+Type: SET
+Members: Whitelist entries in format "type:value"
+Format: "ip:{address}" | "cidr:{network/prefix}"
+```
+
+**Entry Format:**
+
+| Type | Format | Example | Description |
+|------|--------|---------|-------------|
+| `ip` | `ip:{address}` | `ip:192.168.1.100` | Single IPv4 or IPv6 address |
+| `cidr` | `cidr:{network/prefix}` | `cidr:10.0.0.0/8` | CIDR range (IPv4 or IPv6) |
+
+**Operations:**
+```bash
+# Add IP to whitelist
+redis-cli SADD fh:tenant:acme:whitelist "ip:192.168.1.100"
+
+# Add CIDR range to whitelist
+redis-cli SADD fh:tenant:acme:whitelist "cidr:10.0.0.0/8"
+
+# List whitelist entries
+redis-cli SMEMBERS fh:tenant:acme:whitelist
+
+# Remove entry
+redis-cli SREM fh:tenant:acme:whitelist "ip:192.168.1.100"
+
+# Check if entry exists
+redis-cli SISMEMBER fh:tenant:acme:whitelist "ip:192.168.1.100"
+```
+
+### `fh:tenant:{tenant_id}:whitelist:metadata` (Hash)
+
+Metadata for whitelist entries (notes, who added, when).
+
+```
+Type: HASH
+Fields: entry -> JSON metadata
+```
+
+**Metadata JSON Schema:**
+```json
+{
+  "added_at": "2024-01-15T10:30:00Z",
+  "added_by": "admin",
+  "note": "Office IP"
+}
+```
+
+**Operations:**
+```bash
+# Get metadata for entry
+redis-cli HGET fh:tenant:acme:whitelist:metadata "ip:192.168.1.100"
+
+# Set metadata
+redis-cli HSET fh:tenant:acme:whitelist:metadata "ip:192.168.1.100" \
+  '{"added_at":"2024-01-15T10:30:00Z","added_by":"admin","note":"Office IP"}'
+```
+
+### Global Whitelist Pub/Sub
+
+Whitelist changes are published to `fh:routes:updates`:
+
+```json
+{"action": "whitelist_added", "tenant_id": "acme", "entry": "ip:192.168.1.100"}
+{"action": "whitelist_removed", "tenant_id": "acme", "entry": "ip:192.168.1.100"}
+```
+
+| Action | Fields | Description |
+|--------|--------|-------------|
+| `whitelist_added` | `tenant_id`, `entry` | IP/CIDR added to whitelist |
+| `whitelist_removed` | `tenant_id`, `entry` | IP/CIDR removed from whitelist |
+
+**Note:** fh-client invalidates the tenant cache on these events, causing the whitelist to be reloaded on the next request.
 
 ---
 
@@ -1590,10 +1684,14 @@ fh:
     │ # Audit
     ├── audit                                  # LIST: Last 100 events (JSON)
     │
+    │ # Global IP Whitelist (bypasses ALL blocking)
+    ├── whitelist                              # SET: Entries (ip:X, cidr:Y)
+    ├── whitelist:metadata                     # HASH: Entry → JSON metadata
+    │
     │ # Bot Protection (per-tenant configuration)
     ├── bot_protection:
     │   ├── categories                         # SET: Enabled category IDs
-    │   ├── whitelist                          # SET: Exemption entries (ip:X, path:Y, ua:Z)
+    │   ├── whitelist                          # SET: Path/UA exceptions (path:X, ua:Y)
     │   └── recent_blocks                      # LIST: Last 100 blocks (JSON)
     │
     │ # Metrics (summary-based, multi-instance safe)
