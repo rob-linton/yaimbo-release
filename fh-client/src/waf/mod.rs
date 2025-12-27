@@ -230,8 +230,10 @@ pub enum WafVariable {
 
     // Headers
     RequestHeaders,
+    RequestHeadersNames,
     RequestHeaderByName(String),
     RequestCookies,
+    RequestCookiesNames,
     RequestCookieByName(String),
 
     // Arguments
@@ -301,7 +303,25 @@ impl WafVariable {
             "REMOTE_PORT" => Some(WafVariable::RemotePort),
             "ARGS_COMBINED_SIZE" => Some(WafVariable::ArgsCombinedSize),
             "FILES_COMBINED_SIZE" => Some(WafVariable::FilesCombinedSize),
+            "REQUEST_COOKIES_NAMES" => Some(WafVariable::RequestCookiesNames),
+            "REQUEST_HEADERS_NAMES" => Some(WafVariable::RequestHeadersNames),
             _ => None,
+        }
+    }
+
+    /// Create WafVariable from name and optional selector (for JSON format)
+    pub fn from_name_selector(name: &str, selector: Option<&str>) -> Option<Self> {
+        match (name.to_uppercase().as_str(), selector) {
+            // With selector - specific variable by name
+            ("REQUEST_HEADERS", Some(sel)) => Some(WafVariable::RequestHeaderByName(sel.to_string())),
+            ("REQUEST_COOKIES", Some(sel)) => Some(WafVariable::RequestCookieByName(sel.to_string())),
+            ("ARGS", Some(sel)) => Some(WafVariable::ArgsByName(sel.to_string())),
+            ("TX", Some(sel)) => Some(WafVariable::Tx(sel.to_string())),
+            ("XML", Some(sel)) => Some(WafVariable::Xml(sel.to_string())),
+            // Without selector - use from_str
+            (_, None) => Self::from_str(name),
+            // Selector with unknown var name - try without selector
+            _ => Self::from_str(name),
         }
     }
 }

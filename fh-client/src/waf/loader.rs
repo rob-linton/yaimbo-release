@@ -46,14 +46,24 @@ fn tenant_crs_whitelist(tenant_id: &str) -> String {
     format!("fh:tenant:{}:crs:whitelist", tenant_id)
 }
 
+/// Variable definition from Redis JSON
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct VariableDefinition {
+    pub name: String,
+    #[serde(default)]
+    pub selector: Option<String>,
+}
+
 /// JSON rule definition from Redis
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct RuleDefinition {
     pub id: String,
     pub phase: u8,
-    pub variables: Vec<String>,
-    pub operator: String,
-    pub operator_arg: String,
+    pub variables: Vec<VariableDefinition>,
+    #[serde(default)]
+    pub operator_type: String,
+    #[serde(default)]
+    pub operator_value: String,
     #[serde(default)]
     pub operator_negated: bool,
     #[serde(default)]
@@ -208,19 +218,19 @@ pub async fn load_waf_config(
 
 /// Compile a rule definition into a CompiledRule
 fn compile_rule(def: &RuleDefinition) -> Result<CompiledRule, String> {
-    // Parse variables
+    // Parse variables from {name, selector} format
     let variables: Vec<WafVariable> = def
         .variables
         .iter()
-        .filter_map(|v| WafVariable::from_str(v))
+        .filter_map(|v| WafVariable::from_name_selector(&v.name, v.selector.as_deref()))
         .collect();
 
     if variables.is_empty() {
         return Err(format!("No valid variables for rule {}", def.id));
     }
 
-    // Parse operator
-    let operator = parse_operator(&def.operator, &def.operator_arg)?;
+    // Parse operator (using operator_type and operator_value)
+    let operator = parse_operator(&def.operator_type, &def.operator_value)?;
 
     // Parse transformations
     let transformations: Vec<Transformation> = def
@@ -424,9 +434,12 @@ mod tests {
         let def = RuleDefinition {
             id: "942100".to_string(),
             phase: 2,
-            variables: vec!["ARGS".to_string(), "REQUEST_COOKIES".to_string()],
-            operator: "@rx".to_string(),
-            operator_arg: r"(?i)select.*from".to_string(),
+            variables: vec![
+                VariableDefinition { name: "ARGS".to_string(), selector: None },
+                VariableDefinition { name: "REQUEST_COOKIES".to_string(), selector: None },
+            ],
+            operator_type: "@rx".to_string(),
+            operator_value: r"(?i)select.*from".to_string(),
             operator_negated: false,
             transformations: vec!["lowercase".to_string(), "urlDecodeUni".to_string()],
             action: "block".to_string(),

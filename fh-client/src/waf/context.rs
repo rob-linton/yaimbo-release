@@ -197,6 +197,12 @@ impl WafRequestContext {
                 .map(|(k, v)| (format!("REQUEST_HEADERS:{}", k), v.clone()))
                 .collect(),
 
+            WafVariable::RequestHeadersNames => self
+                .headers
+                .iter()
+                .map(|(k, _)| ("REQUEST_HEADERS_NAMES".to_string(), k.clone()))
+                .collect(),
+
             WafVariable::RequestHeaderByName(name) => {
                 self.headers
                     .iter()
@@ -209,6 +215,12 @@ impl WafRequestContext {
                 .cookies
                 .iter()
                 .map(|(k, v)| (format!("REQUEST_COOKIES:{}", k), v.clone()))
+                .collect(),
+
+            WafVariable::RequestCookiesNames => self
+                .cookies
+                .keys()
+                .map(|k| ("REQUEST_COOKIES_NAMES".to_string(), k.clone()))
                 .collect(),
 
             WafVariable::RequestCookieByName(name) => {

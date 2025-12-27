@@ -200,9 +200,13 @@ impl ProxyClient {
                 let headers_vec: Vec<(String, String)> = parts.headers.iter()
                     .filter_map(|(k, v)| v.to_str().ok().map(|v| (k.as_str().to_string(), v.to_string())))
                     .collect();
+                // Include query string for ARGS parsing
+                let uri_with_query = parts.uri.path_and_query()
+                    .map(|pq| pq.as_str())
+                    .unwrap_or(parts.uri.path());
                 owned_ctx = WafRequestContext::from_headers(
                     &parts.method.to_string(),
-                    parts.uri.path(),
+                    uri_with_query,
                     &headers_vec,
                     &client_addr.ip().to_string(),
                 );
