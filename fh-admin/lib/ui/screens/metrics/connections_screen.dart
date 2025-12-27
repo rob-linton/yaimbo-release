@@ -5,9 +5,8 @@ import 'package:go_router/go_router.dart';
 import '../../../providers/auth_provider.dart';
 import '../../../providers/metrics_provider.dart';
 import '../../../providers/tenant_provider.dart';
-import '../../../providers/whitelist_provider.dart';
 import '../../theme/app_theme.dart';
-import 'block_rules_screen.dart' show permanentBlocksProvider, PermanentBlock;
+import 'block_rules_screen.dart' show permanentBlocksProvider, PermanentBlock, globalWhitelistProvider;
 
 // Note: Bot block counts are now included directly in ConnectionProfile from
 // the getConnections API, so we no longer need a separate provider lookup.
@@ -1692,7 +1691,7 @@ class _ConnectionsScreenState extends ConsumerState<ConnectionsScreen> {
           // Refresh connections to reflect whitelist status
           _loadConnections();
           // Also refresh Block Rules whitelist so it shows immediately
-          ref.read(whitelistProvider(_selectedTenantId!).notifier).load();
+          ref.read(globalWhitelistProvider(_selectedTenantId!).notifier).load();
         }
       } catch (e) {
         if (mounted) {
@@ -1775,7 +1774,7 @@ class _ConnectionsScreenState extends ConsumerState<ConnectionsScreen> {
           // Refresh connections to reflect whitelist status
           _loadConnections();
           // Also refresh Block Rules whitelist so it shows immediately
-          ref.read(whitelistProvider(_selectedTenantId!).notifier).load();
+          ref.read(globalWhitelistProvider(_selectedTenantId!).notifier).load();
         }
       } catch (e) {
         if (mounted) {
