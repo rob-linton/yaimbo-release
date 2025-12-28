@@ -34,7 +34,7 @@ use health::HealthChecker;
 use routes::{new_shared_routes, RouteResult, SharedRoutes};
 use state::{new_shared_state, ErrorLogEntry, RedisState, RequestMetrics, SharedState};
 use metrics::extract_client_ip;
-use waf::{WafEngine, WafRequestContext, WafResult};
+use waf::{WafEngine, WafRequestContext, WafResult, WafResultCache};
 
 const CONFIG_FILE: &str = "fh-client.config";
 
@@ -371,14 +371,40 @@ async fn handle_request(
 
         // WAF Phase 1 evaluation (headers only - before body is read)
         if let Some(waf_config) = shared_routes.get_waf_config(&tenant_id) {
-            let mut waf_ctx = WafRequestContext::from_headers(
+            // Compute cache signature for this request (Phase 1 - no body)
+            let query_string = req.uri().query();
+            let waf_sig = WafResultCache::compute_signature(
+                &tenant_id,
                 &method,
                 &path,
-                &headers_for_profile,
-                &client_ip,
+                query_string,
+                None, // No body in Phase 1
             );
 
-            let waf_result = WafEngine::evaluate_phase1(&waf_config, &mut waf_ctx);
+            // Check cache first
+            let waf_cache = shared_routes.waf_cache();
+            let (waf_result, cache_hit) = if let Some(cached) = waf_cache.get(waf_sig) {
+                (cached.result, true)
+            } else {
+                // Cache miss - evaluate WAF rules
+                let mut waf_ctx = WafRequestContext::from_headers(
+                    &method,
+                    &path,
+                    &headers_for_profile,
+                    &client_ip,
+                );
+
+                let result = WafEngine::evaluate_phase1(&waf_config, &mut waf_ctx);
+                let anomaly_score = waf_ctx.get_anomaly_score();
+
+                // Cache the result
+                waf_cache.put(waf_sig, result.clone(), anomaly_score);
+                (result, false)
+            };
+
+            if cache_hit {
+                debug!("WAF cache hit for tenant {} path {}", tenant_id, path);
+            }
 
             match waf_result {
                 WafResult::Block { rule_id, category, severity, message, matched_var, .. } => {

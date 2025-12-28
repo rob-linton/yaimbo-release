@@ -3,12 +3,63 @@
 //! This module provides the request context structure that holds
 //! all request data needed for WAF rule evaluation.
 
-use super::WafVariable;
+use super::{Transformation, WafVariable};
 use std::borrow::Cow;
 use std::collections::HashMap;
+use xxhash_rust::xxh3::xxh3_64;
 
 /// A variable value with its name - using Cow for zero-copy where possible
 pub type VarValue<'a> = (Cow<'a, str>, Cow<'a, str>);
+
+/// Cache for transformation results
+///
+/// Memoizes (value_hash, transforms_hash) -> transformed_value
+/// to avoid re-computing the same transformations repeatedly.
+#[derive(Debug, Clone, Default)]
+pub struct TransformCache {
+    cache: HashMap<u64, String>,
+}
+
+impl TransformCache {
+    /// Create a new transform cache
+    pub fn new() -> Self {
+        Self {
+            cache: HashMap::with_capacity(64),
+        }
+    }
+
+    /// Get cached transformation result
+    #[inline]
+    pub fn get(&self, key: u64) -> Option<&String> {
+        self.cache.get(&key)
+    }
+
+    /// Store a transformation result
+    #[inline]
+    pub fn put(&mut self, key: u64, value: String) {
+        self.cache.insert(key, value);
+    }
+
+    /// Compute cache key for a value + transformation chain
+    #[inline]
+    pub fn compute_key(value: &str, transforms: &[Transformation]) -> u64 {
+        // Use xxh3 for fast hashing
+        let mut data = Vec::with_capacity(value.len() + transforms.len() * 2);
+        data.extend_from_slice(value.as_bytes());
+
+        // Add transform IDs to hash
+        for t in transforms {
+            data.push(*t as u8);
+        }
+
+        xxh3_64(&data)
+    }
+
+    /// Clear the cache (for reuse between requests)
+    pub fn clear(&mut self) {
+        self.cache.clear();
+    }
+}
 
 /// Request context for WAF evaluation
 ///
@@ -44,6 +95,12 @@ pub struct WafRequestContext {
 
     // Transaction variables (for scoring/chaining)
     pub tx: HashMap<String, String>,
+
+    // Transformation cache (for memoization)
+    pub transform_cache: TransformCache,
+
+    // Cached prefilter input (lazily computed)
+    prefilter_input: Option<String>,
 }
 
 impl WafRequestContext {
@@ -86,6 +143,8 @@ impl WafRequestContext {
             remote_addr: remote_addr.to_string(),
             remote_port: 0,
             tx: HashMap::new(),
+            transform_cache: TransformCache::new(),
+            prefilter_input: None,
         }
     }
 
@@ -93,6 +152,64 @@ impl WafRequestContext {
     pub fn set_body(&mut self, body: &[u8]) {
         self.body_length = body.len();
         self.body = Some(body.to_vec());
+        // Invalidate prefilter cache since body changed
+        self.prefilter_input = None;
+    }
+
+    /// Get concatenated input for category prefiltering
+    ///
+    /// Lazily computes and caches a string containing all attackable values:
+    /// - Query string
+    /// - All GET and POST argument values
+    /// - Cookie values
+    /// - Request body (first 4KB)
+    ///
+    /// This is used by the category prefilter to quickly determine if
+    /// a category's rules should be evaluated.
+    pub fn get_prefilter_input(&mut self) -> &str {
+        if self.prefilter_input.is_none() {
+            let mut input = String::with_capacity(4096);
+
+            // Add query string
+            if let Some(ref qs) = self.query_string {
+                input.push_str(qs);
+                input.push(' ');
+            }
+
+            // Add all GET argument values
+            for values in self.args_get.values() {
+                for v in values {
+                    input.push_str(v);
+                    input.push(' ');
+                }
+            }
+
+            // Add all POST argument values
+            for values in self.args_post.values() {
+                for v in values {
+                    input.push_str(v);
+                    input.push(' ');
+                }
+            }
+
+            // Add cookie values
+            for v in self.cookies.values() {
+                input.push_str(v);
+                input.push(' ');
+            }
+
+            // Add first 4KB of body (if text)
+            if let Some(ref body) = self.body {
+                let max_len = body.len().min(4096);
+                if let Ok(body_str) = std::str::from_utf8(&body[..max_len]) {
+                    input.push_str(body_str);
+                }
+            }
+
+            self.prefilter_input = Some(input);
+        }
+
+        self.prefilter_input.as_ref().unwrap()
     }
 
     /// Parse POST arguments from form body

@@ -195,13 +195,18 @@ pub async fn load_waf_config(
         }
     }
 
+    // Sort rules by operator cost (cheapest first)
+    // This ensures cheap checks (numeric, string eq) run before expensive ones (regex)
+    phase1_rules.sort_by_key(|r| r.operator.cost());
+    phase2_rules.sort_by_key(|r| r.operator.cost());
+
     debug!(
         tenant = %tenant_id,
         phase1_rules = phase1_rules.len(),
         phase2_rules = phase2_rules.len(),
         paranoia = paranoia_level,
         mode = ?mode,
-        "WAF config loaded"
+        "WAF config loaded (rules sorted by cost)"
     );
 
     Ok(Some(CompiledWafConfig {

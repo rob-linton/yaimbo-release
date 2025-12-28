@@ -34,6 +34,8 @@ aho-corasick = "1"               # Multi-pattern matching for @pm/@pmFromFile op
 base64 = "0.22"                  # base64Decode transformation
 percent-encoding = "2"           # URL decode transformations
 html-escape = "0.2"              # htmlEntityDecode transformation
+moka = { version = "0.12", features = ["sync"] }  # High-performance concurrent cache for request signature caching
+xxhash-rust = { version = "0.8", features = ["xxh3"] }  # Fast non-cryptographic hashing for request signatures
 # NOTE: libinjection requires Rust 2024 edition (not yet stable in Cargo 1.84)
 # Using placeholder implementation until Rust 2024 is released
 # libinjection = "0.3.4"         # SQLi/XSS detection (crates.io)

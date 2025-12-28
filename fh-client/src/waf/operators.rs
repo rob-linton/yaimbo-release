@@ -65,35 +65,116 @@ impl WafOperator {
             WafOperator::PatternMatch(ac) => ac.is_match(value),
 
             WafOperator::DetectSqli => {
-                // Fast path: skip if value is too short or has no SQL-like chars
+                // Fast path 1: skip very short values
                 if value.len() < 6 {
                     return false;
                 }
-                // Quick check for SQL keywords before expensive regex
-                let lower = value.as_bytes();
-                let has_sql_hint = lower.windows(4).any(|w| {
-                    matches!(w, b"sele" | b"SELE" | b"unio" | b"UNIO" | b"inse" | b"INSE"
-                        | b"upda" | b"UPDA" | b"dele" | b"DELE" | b"drop" | b"DROP"
-                        | b"benc" | b"BENC" | b"slee" | b"SLEE")
-                }) || value.contains("--") || value.contains("/*");
-                if !has_sql_hint {
+
+                // Fast path 2: check for SQL metacharacters first (very fast)
+                // If none present, can't be SQL injection
+                let has_sql_chars = value.bytes().any(|b| {
+                    matches!(b, b'\'' | b'"' | b'-' | b';' | b'=' | b'(' | b')' | b'*' | b'/' | b'\\')
+                });
+                if !has_sql_chars {
                     return false;
                 }
+
+                // Fast path 3: check for SQL keyword prefixes
+                let lower = value.as_bytes();
+                let has_sql_keyword = lower.windows(4).any(|w| {
+                    // Check for common SQL keyword prefixes (case-insensitive via OR with 0x20)
+                    let w0 = w[0] | 0x20;
+                    let w1 = w[1] | 0x20;
+                    let w2 = w[2] | 0x20;
+                    let w3 = w[3] | 0x20;
+                    matches!(
+                        (w0, w1, w2, w3),
+                        (b's', b'e', b'l', b'e')  // select
+                        | (b'u', b'n', b'i', b'o')  // union
+                        | (b'i', b'n', b's', b'e')  // insert
+                        | (b'u', b'p', b'd', b'a')  // update
+                        | (b'd', b'e', b'l', b'e')  // delete
+                        | (b'd', b'r', b'o', b'p')  // drop
+                        | (b'e', b'x', b'e', b'c')  // exec
+                        | (b'b', b'e', b'n', b'c')  // benchmark
+                        | (b's', b'l', b'e', b'e')  // sleep
+                        | (b'w', b'a', b'i', b't')  // waitfor
+                        | (b'h', b'a', b'v', b'i')  // having
+                        | (b'o', b'r', b'd', b'e')  // order
+                        | (b'g', b'r', b'o', b'u')  // group
+                    )
+                });
+
+                // Also check for comment sequences
+                let has_comment = value.contains("--") || value.contains("/*");
+
+                if !has_sql_keyword && !has_comment {
+                    return false;
+                }
+
+                // Full regex check (expensive)
                 SQLI_PATTERNS.is_match(value)
             }
 
             WafOperator::DetectXss => {
-                // Fast path: skip if no angle brackets or common XSS triggers
+                // Fast path 1: skip very short values
                 if value.len() < 4 {
                     return false;
                 }
-                let has_xss_hint = value.contains('<')
-                    || value.contains("javascript:")
-                    || value.contains("vbscript:");
-                if !has_xss_hint {
+
+                // Fast path 2: check for XSS-indicative characters
+                // Most XSS requires < or : for protocol handlers
+                let has_xss_chars = value.bytes().any(|b| {
+                    matches!(b, b'<' | b'>' | b':' | b'"' | b'\'' | b'(' | b')')
+                });
+                if !has_xss_chars {
                     return false;
                 }
-                XSS_PATTERNS.is_match(value)
+
+                // Fast path 3: for values with <, check for tag-like patterns
+                if value.contains('<') {
+                    // Check for script/img/svg/iframe/etc tag prefixes
+                    let lower = value.to_ascii_lowercase();
+                    let has_tag = lower.contains("<script")
+                        || lower.contains("<img")
+                        || lower.contains("<svg")
+                        || lower.contains("<iframe")
+                        || lower.contains("<object")
+                        || lower.contains("<embed")
+                        || lower.contains("<body")
+                        || lower.contains("<style")
+                        || lower.contains("<form")
+                        || lower.contains("<input");
+
+                    if has_tag {
+                        return XSS_PATTERNS.is_match(value);
+                    }
+
+                    // Check for event handlers in any tag
+                    let has_event = lower.contains("onerror")
+                        || lower.contains("onload")
+                        || lower.contains("onclick")
+                        || lower.contains("onmouseover")
+                        || lower.contains("onfocus");
+
+                    if has_event {
+                        return XSS_PATTERNS.is_match(value);
+                    }
+                }
+
+                // Fast path 4: check for javascript:/vbscript: protocols
+                let lower = value.to_ascii_lowercase();
+                if lower.contains("javascript:") || lower.contains("vbscript:") {
+                    return XSS_PATTERNS.is_match(value);
+                }
+
+                // Fast path 5: check for expression() (old IE)
+                if lower.contains("expression(") {
+                    return XSS_PATTERNS.is_match(value);
+                }
+
+                // No XSS indicators found
+                false
             }
 
             WafOperator::BeginsWith(pattern) => {

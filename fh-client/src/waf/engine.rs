@@ -3,10 +3,19 @@
 //! This module provides the main rule evaluation logic for the WAF.
 //! Rules are evaluated in phases (1 = headers, 2 = body) with support
 //! for anomaly scoring and rule chaining.
+//!
+//! ## Performance Optimizations
+//!
+//! 1. **Category Prefiltering**: Uses PREFILTER to skip categories with no attack tokens
+//! 2. **Transform Caching**: Memoizes transformation results via context.transform_cache
+//! 3. **Cost-Based Ordering**: Rules are sorted by operator cost (done in loader)
+//! 4. **Early Exit**: Cheap rules evaluate first, enabling early detection
 
-use super::context::WafRequestContext;
+use super::context::{TransformCache, WafRequestContext};
+use super::prefilter::PREFILTER;
 use super::transformations::apply_transformations;
 use super::{CompiledRule, CompiledWafConfig, RuleAction, RuleMatch, Severity, WafMode, WafResult};
+use std::collections::HashSet;
 use std::sync::Arc;
 use tracing::{debug, trace, warn};
 
@@ -55,7 +64,26 @@ impl WafEngine {
             }
         }
 
+        // OPTIMIZATION: Category prefiltering
+        // Determine which categories can be skipped based on input content
+        let prefilter_input = request.get_prefilter_input();
+        let mut skipped_categories: HashSet<&str> = HashSet::new();
+
+        // Check each unique category against the prefilter
+        for rule in rules.iter() {
+            let cat = rule.category.as_str();
+            if !skipped_categories.contains(cat) && !PREFILTER.may_contain(cat, prefilter_input) {
+                skipped_categories.insert(cat);
+                trace!(category = %cat, "Category prefilter: no attack tokens found, skipping");
+            }
+        }
+
         for rule in rules {
+            // OPTIMIZATION: Skip rules from prefiltered categories
+            if skipped_categories.contains(rule.category.as_str()) {
+                continue;
+            }
+
             // Skip rules above configured paranoia level
             if rule.paranoia_level > config.paranoia_level {
                 continue;
@@ -168,19 +196,33 @@ impl WafEngine {
     /// Evaluate a single rule against request context
     fn evaluate_rule(
         rule: &CompiledRule,
-        request: &WafRequestContext,
+        request: &mut WafRequestContext,
         config: &CompiledWafConfig,
     ) -> Option<RuleMatch> {
         // Get values for each variable
         for var in &rule.variables {
-            let values = request.get_variable(var);
+            // Collect values into owned vector to avoid borrow conflicts
+            let values: Vec<(String, String)> = request
+                .get_variable(var)
+                .into_iter()
+                .map(|(name, value)| (name.into_owned(), value.into_owned()))
+                .collect();
 
             for (var_name, value) in values {
-                // Apply transformation chain (avoid allocation if no transforms)
-                let transformed: std::borrow::Cow<'_, str> = if rule.transformations.is_empty() {
-                    value
+                // OPTIMIZATION: Use transform cache for memoization
+                let transformed: String = if rule.transformations.is_empty() {
+                    value.clone()
                 } else {
-                    std::borrow::Cow::Owned(apply_transformations(&value, &rule.transformations))
+                    // Check cache first
+                    let cache_key = TransformCache::compute_key(&value, &rule.transformations);
+                    if let Some(cached) = request.transform_cache.get(cache_key) {
+                        cached.clone()
+                    } else {
+                        // Compute and cache
+                        let result = apply_transformations(&value, &rule.transformations);
+                        request.transform_cache.put(cache_key, result.clone());
+                        result
+                    }
                 };
 
                 // Execute operator (handle negation)
@@ -199,7 +241,7 @@ impl WafEngine {
                         rule_id: rule.id.clone(),
                         category: rule.category.clone(),
                         score_delta: rule.score_delta,
-                        matched_var: var_name.into_owned(),
+                        matched_var: var_name,
                         matched_data: truncate_matched_data(&transformed),
                         message: rule.msg.clone(),
                     });

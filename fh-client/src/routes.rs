@@ -16,7 +16,7 @@ use crate::bot_protection::{BotCategory, BotCheckResult, BotProtectionConfig, Wh
 use crate::config::{Config, LoadBalancerConfig, UpstreamConfig};
 use crate::loadbalancer::LoadBalancer;
 use crate::state::SharedState;
-use crate::waf::{self, CompiledWafConfig};
+use crate::waf::{self, CompiledWafConfig, WafResultCache};
 use crate::whitelist::GlobalWhitelist;
 
 /// Result of domain-first route lookup
@@ -372,6 +372,8 @@ pub struct DynamicRoutes {
     forced_tenant: Option<String>,
     /// Load balancer config for creating new load balancers
     lb_config: LoadBalancerConfig,
+    /// WAF result cache for identical request optimization
+    waf_cache: Arc<WafResultCache>,
 }
 
 impl DynamicRoutes {
@@ -392,6 +394,7 @@ impl DynamicRoutes {
             tenant_cache: TenantCache::new(),
             forced_tenant,
             lb_config: config.loadbalancer.clone(),
+            waf_cache: Arc::new(WafResultCache::new()),
         }
     }
 
@@ -1019,6 +1022,11 @@ impl DynamicRoutes {
             return tenant.waf_config.is_some();
         }
         false
+    }
+
+    /// Get the shared WAF result cache
+    pub fn waf_cache(&self) -> &WafResultCache {
+        &self.waf_cache
     }
 
     /// Add an IP to the in-memory blocklist for a tenant

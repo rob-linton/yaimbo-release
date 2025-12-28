@@ -10,6 +10,7 @@ use std::sync::Arc;
 use fh_client::waf::{
     CompiledRule, CompiledWafConfig, RuleAction, Severity, Transformation,
     WafEngine, WafMode, WafOperator, WafRequestContext, WafVariable,
+    WafResultCache,
     transformations::apply_transformations,
 };
 use regex::Regex;
@@ -267,6 +268,64 @@ fn bench_variable_extraction(c: &mut Criterion) {
     });
 }
 
+fn bench_cache_operations(c: &mut Criterion) {
+    let cache = WafResultCache::new();
+
+    // Pre-populate cache with some entries
+    for i in 0..100 {
+        let sig = WafResultCache::compute_signature(
+            "tenant1",
+            "GET",
+            &format!("/api/endpoint{}", i),
+            Some("param=value"),
+            None,
+        );
+        cache.put(sig, fh_client::waf::WafResult::Allow, 0);
+    }
+
+    // Benchmark cache hit
+    let sig = WafResultCache::compute_signature(
+        "tenant1",
+        "GET",
+        "/api/endpoint50",
+        Some("param=value"),
+        None,
+    );
+
+    c.bench_function("cache_hit", |b| {
+        b.iter(|| {
+            black_box(cache.get(sig))
+        })
+    });
+
+    // Benchmark cache miss (signature computation + lookup)
+    c.bench_function("cache_miss_lookup", |b| {
+        b.iter(|| {
+            let sig = WafResultCache::compute_signature(
+                "tenant1",
+                "GET",
+                "/api/nonexistent",
+                Some("q=some_value"),
+                None,
+            );
+            black_box(cache.get(sig))
+        })
+    });
+
+    // Benchmark signature computation only
+    c.bench_function("cache_signature_compute", |b| {
+        b.iter(|| {
+            black_box(WafResultCache::compute_signature(
+                "tenant1",
+                "GET",
+                "/api/users/profile",
+                Some("id=12345&format=json"),
+                None,
+            ))
+        })
+    });
+}
+
 criterion_group!(
     benches,
     bench_clean_request,
@@ -276,6 +335,7 @@ criterion_group!(
     bench_transformations,
     bench_many_rules,
     bench_variable_extraction,
+    bench_cache_operations,
 );
 
 criterion_main!(benches);
