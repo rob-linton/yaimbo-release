@@ -779,7 +779,8 @@ class _OwaspRulesScreenState extends ConsumerState<OwaspRulesScreen>
 
   Widget _buildPerformanceTierCard(
       String tenantId, bool isDark, CrsConfigState state) {
-    final isControlledByPreset = state.appliedPreset != null;
+    // Treat empty string as null for preset check
+    final isControlledByPreset = state.appliedPreset != null && state.appliedPreset!.isNotEmpty;
 
     return Card(
       child: Padding(
@@ -1020,7 +1021,17 @@ class _OwaspRulesScreenState extends ConsumerState<OwaspRulesScreen>
       if (!confirmed) return;
     }
 
-    ref.read(crsConfigProvider(tenantId).notifier).updatePerformanceTier(tier);
+    await ref.read(crsConfigProvider(tenantId).notifier).updatePerformanceTier(tier);
+
+    if (mounted) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text('Performance tier set to ${tier.displayName}. '
+              'fh-client will load ${tier.ruleCountDescription} on next request.'),
+          duration: const Duration(seconds: 4),
+        ),
+      );
+    }
   }
 
   Future<bool> _showEssentialTierWarning() async {
@@ -1606,10 +1617,11 @@ class _OwaspRulesScreenState extends ConsumerState<OwaspRulesScreen>
                         ),
                       ),
                       title: Text(category.name),
-                      subtitle: Text(
-                        '${category.ruleCount} rules${state.exclusions.isNotEmpty ? ' (${_countExclusionsForCategory(tenantId, category.id)} disabled)' : ''}',
-                        maxLines: 1,
-                        overflow: TextOverflow.ellipsis,
+                      subtitle: _buildCategorySubtitle(
+                        category,
+                        state.performanceTier,
+                        state.paranoiaLevel,
+                        state.exclusions,
                       ),
                       trailing: Row(
                         mainAxisSize: MainAxisSize.min,
@@ -1651,6 +1663,7 @@ class _OwaspRulesScreenState extends ConsumerState<OwaspRulesScreen>
                         category.id,
                         category.enabled,
                         isDark,
+                        state.performanceTier,
                       ),
                       crossFadeState: isExpanded
                           ? CrossFadeState.showSecond
@@ -1667,12 +1680,77 @@ class _OwaspRulesScreenState extends ConsumerState<OwaspRulesScreen>
     );
   }
 
-  /// Count how many rules in a category are excluded
-  int _countExclusionsForCategory(String tenantId, String categoryId) {
-    // This is a simple approximation - we'd need the actual rules to count accurately
-    // For now, return total exclusions count (will be refined when rules are loaded)
-    final state = ref.read(crsConfigProvider(tenantId));
-    return state.exclusions.length;
+  /// Build subtitle for category showing active rule count based on tier and paranoia
+  Widget _buildCategorySubtitle(
+    CrsCategory category,
+    PerformanceTier tier,
+    int paranoiaLevel,
+    List<String> exclusions,
+  ) {
+    final activeCount = category.activeRuleCount(tier, paranoiaLevel);
+    final totalCount = category.ruleCount;
+
+    // Check if we have tier data
+    final hasTierData = category.essentialCount > 0 ||
+                        category.balancedCount > 0 ||
+                        category.comprehensiveCount > 0;
+
+    if (!hasTierData) {
+      // Fall back to simple display
+      return Text(
+        '$totalCount rules',
+        maxLines: 1,
+        overflow: TextOverflow.ellipsis,
+      );
+    }
+
+    // Show "X of Y rules active" with color coding
+    final isFiltered = activeCount < totalCount;
+
+    return Row(
+      mainAxisSize: MainAxisSize.min,
+      children: [
+        RichText(
+          text: TextSpan(
+            style: TextStyle(
+              fontSize: 12,
+              color: Theme.of(context).textTheme.bodySmall?.color,
+            ),
+            children: [
+              TextSpan(
+                text: '$activeCount',
+                style: TextStyle(
+                  fontWeight: FontWeight.bold,
+                  color: isFiltered ? AppTheme.primary : null,
+                ),
+              ),
+              TextSpan(text: ' of $totalCount rules active'),
+            ],
+          ),
+        ),
+        if (isFiltered) ...[
+          const SizedBox(width: 8),
+          Tooltip(
+            message: 'Filtered by ${tier.displayName} tier',
+            child: Container(
+              padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
+              decoration: BoxDecoration(
+                color: AppTheme.primary.withAlpha(20),
+                borderRadius: BorderRadius.circular(4),
+              ),
+              child: Text(
+                tier.displayName,
+                style: TextStyle(
+                  fontSize: 10,
+                  fontWeight: FontWeight.w600,
+                  color: AppTheme.primary,
+                ),
+              ),
+            ),
+          ),
+        ],
+      ],
+    );
   }
 
   /// Build the expandable list of rules for a category
@@ -1681,6 +1759,7 @@ class _OwaspRulesScreenState extends ConsumerState<OwaspRulesScreen>
     String categoryId,
     bool categoryEnabled,
     bool isDark,
+    PerformanceTier currentTier,
   ) {
     final rulesAsync = ref.watch(crsCategoryRulesProvider(
       CrsCategoryRulesParams(tenantId: tenantId, category: categoryId),
@@ -1726,67 +1805,112 @@ class _OwaspRulesScreenState extends ConsumerState<OwaspRulesScreen>
             itemBuilder: (context, index) {
               final rule = rules[index];
               final details = crsRuleDetails[rule.id];
-              final isActive = !rule.excluded && categoryEnabled;
+              final isActiveForTier = rule.isActiveForTier(currentTier);
+              final isExcluded = rule.excluded;
+              final isActive = !isExcluded && categoryEnabled && isActiveForTier;
+              final isFilteredByTier = !isActiveForTier;
 
-              return ListTile(
-                leading: _buildSeverityIcon(rule.severity),
-                title: Row(
-                  children: [
-                    // Always show rule ID prominently
-                    Container(
-                      padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
-                      margin: const EdgeInsets.only(right: 8),
-                      decoration: BoxDecoration(
-                        color: (isDark ? Colors.white : Colors.black).withAlpha(15),
-                        borderRadius: BorderRadius.circular(4),
-                        border: Border.all(
-                          color: (isDark ? Colors.white : Colors.black).withAlpha(30),
+              return Opacity(
+                opacity: isFilteredByTier ? 0.5 : 1.0,
+                child: ListTile(
+                  leading: _buildSeverityIcon(rule.severity),
+                  title: Row(
+                    children: [
+                      // Always show rule ID prominently
+                      Container(
+                        padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
+                        margin: const EdgeInsets.only(right: 8),
+                        decoration: BoxDecoration(
+                          color: isFilteredByTier
+                              ? Colors.grey.withAlpha(20)
+                              : (isDark ? Colors.white : Colors.black).withAlpha(15),
+                          borderRadius: BorderRadius.circular(4),
+                          border: Border.all(
+                            color: isFilteredByTier
+                                ? Colors.grey.withAlpha(40)
+                                : (isDark ? Colors.white : Colors.black).withAlpha(30),
+                          ),
+                        ),
+                        child: Text(
+                          rule.id,
+                          style: TextStyle(
+                            fontSize: 12,
+                            fontWeight: FontWeight.w600,
+                            fontFamily: 'monospace',
+                            color: (isExcluded || isFilteredByTier)
+                                ? (isDark
+                                    ? AppTheme.darkTextSecondary
+                                    : AppTheme.lightTextSecondary)
+                                : null,
+                          ),
                         ),
                       ),
-                      child: Text(
-                        rule.id,
-                        style: TextStyle(
-                          fontSize: 12,
-                          fontWeight: FontWeight.w600,
-                          fontFamily: 'monospace',
-                          color: rule.excluded
-                              ? (isDark
-                                  ? AppTheme.darkTextSecondary
-                                  : AppTheme.lightTextSecondary)
-                              : null,
+                      // Show tier badge for filtered rules
+                      if (isFilteredByTier) ...[
+                        Tooltip(
+                          message: 'This rule requires ${rule.performanceTier.toUpperCase()} tier or higher',
+                          child: Container(
+                            padding: const EdgeInsets.symmetric(horizontal: 4, vertical: 1),
+                            margin: const EdgeInsets.only(right: 6),
+                            decoration: BoxDecoration(
+                              color: Colors.grey.withAlpha(30),
+                              borderRadius: BorderRadius.circular(3),
+                            ),
+                            child: Text(
+                              rule.performanceTier.toUpperCase().substring(0, 3),
+                              style: TextStyle(
+                                fontSize: 9,
+                                fontWeight: FontWeight.bold,
+                                color: isDark
+                                    ? AppTheme.darkTextSecondary
+                                    : AppTheme.lightTextSecondary,
+                              ),
+                            ),
+                          ),
+                        ),
+                      ],
+                      Expanded(
+                        child: Text(
+                          details?.title ?? rule.msg,
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: TextStyle(
+                            color: (isExcluded || isFilteredByTier)
+                                ? (isDark
+                                    ? AppTheme.darkTextSecondary
+                                    : AppTheme.lightTextSecondary)
+                                : null,
+                          ),
                         ),
                       ),
-                    ),
-                    Expanded(
-                      child: Text(
-                        details?.title ?? rule.msg,
-                        maxLines: 1,
-                        overflow: TextOverflow.ellipsis,
-                        style: TextStyle(
-                          color: rule.excluded
-                              ? (isDark
-                                  ? AppTheme.darkTextSecondary
-                                  : AppTheme.lightTextSecondary)
-                              : null,
-                        ),
-                      ),
-                    ),
-                  ],
-                ),
-                subtitle: Text(
-                  details?.description ?? 'PL${rule.paranoiaLevel} • Phase ${rule.phase}',
-                  maxLines: 1,
-                  overflow: TextOverflow.ellipsis,
-                  style: TextStyle(
-                    color: isDark
-                        ? AppTheme.darkTextSecondary
-                        : AppTheme.lightTextSecondary,
+                    ],
                   ),
-                ),
-                trailing: Switch(
-                  value: isActive,
-                  onChanged: categoryEnabled
-                      ? (value) {
+                  subtitle: Text(
+                    isFilteredByTier
+                        ? 'Requires ${rule.performanceTier} tier • PL${rule.paranoiaLevel}'
+                        : (details?.description ?? 'PL${rule.paranoiaLevel} • Phase ${rule.phase}'),
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: TextStyle(
+                      color: isDark
+                          ? AppTheme.darkTextSecondary
+                          : AppTheme.lightTextSecondary,
+                      fontStyle: isFilteredByTier ? FontStyle.italic : FontStyle.normal,
+                    ),
+                  ),
+                  trailing: isFilteredByTier
+                      ? Tooltip(
+                          message: 'Switch to ${rule.performanceTier} tier to enable this rule',
+                          child: Icon(
+                            Icons.block,
+                            color: Colors.grey,
+                            size: 20,
+                          ),
+                        )
+                      : Switch(
+                          value: isActive,
+                          onChanged: categoryEnabled
+                              ? (value) {
                           if (value) {
                             // Enable = remove exclusion
                             ref
@@ -1806,9 +1930,10 @@ class _OwaspRulesScreenState extends ConsumerState<OwaspRulesScreen>
                             ),
                           ));
                         }
-                      : null,
+                              : null,
+                        ),
+                  onTap: () => _showRuleDetails(context, tenantId, rule, isDark),
                 ),
-                onTap: () => _showRuleDetails(context, tenantId, rule, isDark),
               );
             },
           ),

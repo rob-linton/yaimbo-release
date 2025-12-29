@@ -49,6 +49,103 @@ class ParsedRule {
     this.chainNext,
   });
 
+  /// Calculate the performance tier for this rule
+  /// Returns 'essential', 'balanced', or 'comprehensive'
+  String get performanceTier {
+    final cost = _operatorCost;
+    final varCount = variables.length;
+    final hasChain = chainNext != null;
+
+    // Comprehensive tier indicators
+    if (cost >= 150) return 'comprehensive';
+    if (_isCharacterAnomalyRule) return 'comprehensive';
+    if (paranoiaLevel >= 3) return 'comprehensive';
+
+    // Essential tier requirements
+    if (cost < 50 &&
+        varCount <= 3 &&
+        !hasChain &&
+        paranoiaLevel == 1 &&
+        _isHighSeverity) {
+      return 'essential';
+    }
+
+    // Everything else is balanced
+    return 'balanced';
+  }
+
+  /// Calculate operator cost (matches Rust implementation)
+  int get _operatorCost {
+    switch (operatorType.toLowerCase()) {
+      case '@eq':
+      case '@ge':
+      case '@gt':
+      case '@le':
+      case '@lt':
+        return 5;
+      case '@streq':
+        return 10;
+      case '@beginswith':
+      case '@endswith':
+        return 12;
+      case '@contains':
+      case '@within':
+        return 15;
+      case '@validateutf8':
+        return 20;
+      case '@validatebyterange':
+        return 22;
+      case '@validateurlencoding':
+        return 25;
+      case '@pm':
+      case '@pmfromfile':
+        return 50;
+      case '@ipmatch':
+        return 60;
+      case '@rx':
+        // Regex cost scales with pattern complexity
+        final base = 100;
+        final lenCost = operatorValue.length ~/ 10;
+        final complexity = _regexComplexity;
+        return base + lenCost + complexity;
+      case '@detectsqli':
+      case '@detectxss':
+        return 200;
+      default:
+        return 30;
+    }
+  }
+
+  /// Estimate regex complexity
+  int get _regexComplexity {
+    var score = 0;
+    final pattern = operatorValue;
+
+    if (pattern.contains('.*')) score += 20;
+    if (pattern.contains('.+')) score += 15;
+    if (pattern.contains('.*?') || pattern.contains('.+?')) score += 10;
+
+    // Count alternations
+    score += '|'.allMatches(pattern).length * 5;
+
+    // Lookahead/lookbehind
+    if (pattern.contains('(?=') || pattern.contains('(?!')) score += 30;
+    if (pattern.contains('(?<=') || pattern.contains('(?<!')) score += 40;
+
+    return score;
+  }
+
+  /// Check if this is a character anomaly rule
+  bool get _isCharacterAnomalyRule {
+    return ['942420', '942430', '942431', '942432'].contains(id);
+  }
+
+  /// Check if this is a high severity rule (Critical or Error)
+  bool get _isHighSeverity {
+    final s = severity.toUpperCase();
+    return s == 'CRITICAL' || s == 'ERROR';
+  }
+
   Map<String, dynamic> toJson() {
     final json = <String, dynamic>{
       'id': id,
@@ -65,6 +162,7 @@ class ParsedRule {
       'paranoia_level': paranoiaLevel,
       'msg': msg,
       'tags': tags,
+      'performance_tier': performanceTier, // Add tier to JSON
     };
     if (chainNext != null) {
       json['chain_next'] = chainNext!.toJson();

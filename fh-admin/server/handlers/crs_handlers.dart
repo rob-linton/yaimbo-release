@@ -390,7 +390,46 @@ class CrsHandlers {
         // Add to temp categories set
         await redisService.sadd(tempCategoriesKey, category);
 
-        // Store category metadata
+        // Calculate tier and paranoia level counts for this category
+        var essentialCount = 0;
+        var balancedCount = 0;
+        var comprehensiveCount = 0;
+        var pl1Count = 0;
+        var pl2Count = 0;
+        var pl3Count = 0;
+        var pl4Count = 0;
+
+        for (final rule in categoryRules) {
+          // Count by tier
+          switch (rule.performanceTier) {
+            case 'essential':
+              essentialCount++;
+              break;
+            case 'balanced':
+              balancedCount++;
+              break;
+            case 'comprehensive':
+              comprehensiveCount++;
+              break;
+          }
+          // Count by paranoia level
+          switch (rule.paranoiaLevel) {
+            case 1:
+              pl1Count++;
+              break;
+            case 2:
+              pl2Count++;
+              break;
+            case 3:
+              pl3Count++;
+              break;
+            case 4:
+              pl4Count++;
+              break;
+          }
+        }
+
+        // Store category metadata with tier and paranoia counts
         final catInfo = crsCategories[category] ?? CrsCategory(
           id: category,
           name: category,
@@ -401,6 +440,15 @@ class CrsHandlers {
           'name': catInfo.name,
           'description': catInfo.description,
           'rule_count': categoryRules.length.toString(),
+          // Tier counts
+          'essential_count': essentialCount.toString(),
+          'balanced_count': balancedCount.toString(),
+          'comprehensive_count': comprehensiveCount.toString(),
+          // Paranoia level counts
+          'pl1_count': pl1Count.toString(),
+          'pl2_count': pl2Count.toString(),
+          'pl3_count': pl3Count.toString(),
+          'pl4_count': pl4Count.toString(),
         });
 
         // Store rules as JSON in hash
@@ -509,7 +557,7 @@ class CrsHandlers {
     final totalBlocked = await redisService.get('fh:tenant:$id:metrics:crs:total_blocked');
     final totalWarned = await redisService.get('fh:tenant:$id:metrics:crs:total_warned');
 
-    // Get available categories with rule counts
+    // Get available categories with rule counts and tier/paranoia breakdowns
     final allCategories = await redisService.smembers(_categoriesKey);
     final categoryInfo = <String, Map<String, dynamic>>{};
     for (final cat in allCategories) {
@@ -519,6 +567,15 @@ class CrsHandlers {
         'description': info['description'] ?? '',
         'rule_count': int.tryParse(info['rule_count'] ?? '0') ?? 0,
         'enabled': enabledCategories.contains(cat),
+        // Tier counts
+        'essential_count': int.tryParse(info['essential_count'] ?? '0') ?? 0,
+        'balanced_count': int.tryParse(info['balanced_count'] ?? '0') ?? 0,
+        'comprehensive_count': int.tryParse(info['comprehensive_count'] ?? '0') ?? 0,
+        // Paranoia level counts
+        'pl1_count': int.tryParse(info['pl1_count'] ?? '0') ?? 0,
+        'pl2_count': int.tryParse(info['pl2_count'] ?? '0') ?? 0,
+        'pl3_count': int.tryParse(info['pl3_count'] ?? '0') ?? 0,
+        'pl4_count': int.tryParse(info['pl4_count'] ?? '0') ?? 0,
       };
     }
 
@@ -830,6 +887,8 @@ class CrsHandlers {
           'paranoia_level': ruleJson['paranoia_level'] ?? 1,
           'phase': ruleJson['phase'] ?? 1,
           'excluded': exclusions.contains(ruleId),
+          // Performance tier (computed during CRS load)
+          'performance_tier': ruleJson['performance_tier'] ?? 'balanced',
           // Include full rule details for display
           'variables': ruleJson['variables'] ?? [],
           'operator_type': ruleJson['operator_type'] ?? '',

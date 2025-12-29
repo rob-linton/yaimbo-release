@@ -52,6 +52,17 @@ extension PerformanceTierExtension on PerformanceTier {
     }
   }
 
+  String get ruleCountDescription {
+    switch (this) {
+      case PerformanceTier.essential:
+        return '~100 rules';
+      case PerformanceTier.balanced:
+        return '~300 rules';
+      case PerformanceTier.comprehensive:
+        return '~500 rules';
+    }
+  }
+
   String get performanceEstimate {
     switch (this) {
       case PerformanceTier.essential:
@@ -83,6 +94,15 @@ class CrsCategory {
   final int ruleCount;
   final bool enabled;
   final int blockCount;
+  // Tier counts - rules per performance tier
+  final int essentialCount;
+  final int balancedCount;
+  final int comprehensiveCount;
+  // Paranoia level counts
+  final int pl1Count;
+  final int pl2Count;
+  final int pl3Count;
+  final int pl4Count;
 
   CrsCategory({
     required this.id,
@@ -91,6 +111,13 @@ class CrsCategory {
     this.ruleCount = 0,
     this.enabled = false,
     this.blockCount = 0,
+    this.essentialCount = 0,
+    this.balancedCount = 0,
+    this.comprehensiveCount = 0,
+    this.pl1Count = 0,
+    this.pl2Count = 0,
+    this.pl3Count = 0,
+    this.pl4Count = 0,
   });
 
   factory CrsCategory.fromJson(String id, Map<String, dynamic> json, {bool enabled = false}) {
@@ -101,6 +128,13 @@ class CrsCategory {
       ruleCount: json['rule_count'] as int? ?? 0,
       enabled: enabled,
       blockCount: 0,
+      essentialCount: json['essential_count'] as int? ?? 0,
+      balancedCount: json['balanced_count'] as int? ?? 0,
+      comprehensiveCount: json['comprehensive_count'] as int? ?? 0,
+      pl1Count: json['pl1_count'] as int? ?? 0,
+      pl2Count: json['pl2_count'] as int? ?? 0,
+      pl3Count: json['pl3_count'] as int? ?? 0,
+      pl4Count: json['pl4_count'] as int? ?? 0,
     );
   }
 
@@ -112,7 +146,47 @@ class CrsCategory {
       ruleCount: ruleCount,
       enabled: enabled ?? this.enabled,
       blockCount: blockCount ?? this.blockCount,
+      essentialCount: essentialCount,
+      balancedCount: balancedCount,
+      comprehensiveCount: comprehensiveCount,
+      pl1Count: pl1Count,
+      pl2Count: pl2Count,
+      pl3Count: pl3Count,
+      pl4Count: pl4Count,
     );
+  }
+
+  /// Calculate active rule count based on performance tier and paranoia level
+  int activeRuleCount(PerformanceTier tier, int paranoiaLevel) {
+    // First filter by tier
+    int tierFiltered;
+    switch (tier) {
+      case PerformanceTier.essential:
+        tierFiltered = essentialCount;
+        break;
+      case PerformanceTier.balanced:
+        tierFiltered = essentialCount + balancedCount;
+        break;
+      case PerformanceTier.comprehensive:
+        tierFiltered = ruleCount; // All rules
+        break;
+    }
+
+    // If no tier data available, fall back to paranoia-level-only calculation
+    if (essentialCount == 0 && balancedCount == 0 && comprehensiveCount == 0) {
+      // Fall back to paranoia level filtering only
+      int plFiltered = 0;
+      if (paranoiaLevel >= 1) plFiltered += pl1Count;
+      if (paranoiaLevel >= 2) plFiltered += pl2Count;
+      if (paranoiaLevel >= 3) plFiltered += pl3Count;
+      if (paranoiaLevel >= 4) plFiltered += pl4Count;
+      return plFiltered > 0 ? plFiltered : ruleCount;
+    }
+
+    // For simplicity, return the tier-filtered count
+    // In practice, the intersection of tier and paranoia level is complex
+    // but tier is the primary filter in fh-client
+    return tierFiltered;
   }
 }
 
@@ -157,6 +231,7 @@ class CrsRule {
   final int paranoiaLevel;
   final int phase;
   final bool excluded;
+  final String performanceTier; // 'essential', 'balanced', or 'comprehensive'
   // Rule definition details
   final List<Map<String, dynamic>> variables;
   final String operatorType;
@@ -171,6 +246,7 @@ class CrsRule {
     required this.paranoiaLevel,
     required this.phase,
     required this.excluded,
+    this.performanceTier = 'balanced',
     this.variables = const [],
     this.operatorType = '',
     this.operatorValue = '',
@@ -186,6 +262,7 @@ class CrsRule {
       paranoiaLevel: json['paranoia_level'] as int? ?? 1,
       phase: json['phase'] as int? ?? 1,
       excluded: json['excluded'] as bool? ?? false,
+      performanceTier: json['performance_tier'] as String? ?? 'balanced',
       variables: (json['variables'] as List<dynamic>?)
               ?.map((v) => v as Map<String, dynamic>)
               .toList() ??
@@ -208,12 +285,25 @@ class CrsRule {
       paranoiaLevel: paranoiaLevel,
       phase: phase,
       excluded: excluded ?? this.excluded,
+      performanceTier: performanceTier,
       variables: variables,
       operatorType: operatorType,
       operatorValue: operatorValue,
       operatorNegated: operatorNegated,
       transformations: transformations,
     );
+  }
+
+  /// Check if this rule is active for the given performance tier
+  bool isActiveForTier(PerformanceTier tier) {
+    switch (tier) {
+      case PerformanceTier.essential:
+        return performanceTier == 'essential';
+      case PerformanceTier.balanced:
+        return performanceTier == 'essential' || performanceTier == 'balanced';
+      case PerformanceTier.comprehensive:
+        return true; // All rules included
+    }
   }
 
   /// Reconstruct a simplified SecRule-style representation
