@@ -273,6 +273,8 @@ Future<void> startServer(ServerConfig config) async {
   protectedRouter.get('/api/crs/progress', crsHandlers.getProgress);
   protectedRouter.post('/api/crs/download', crsHandlers.downloadCrs);
   protectedRouter.post('/api/crs/load', crsHandlers.loadCrs);
+  protectedRouter.get('/api/crs/presets', crsHandlers.getPresets);
+  protectedRouter.get('/api/crs/performance-stats', crsHandlers.getPerformanceStats);
 
   // CRS/WAF routes (per-tenant)
   protectedRouter.get('/api/tenants/<id>/crs', crsHandlers.getTenantConfig);
@@ -284,6 +286,8 @@ Future<void> startServer(ServerConfig config) async {
   protectedRouter.post('/api/tenants/<id>/crs/whitelist', crsHandlers.addWhitelist);
   protectedRouter.delete('/api/tenants/<id>/crs/whitelist/<path|.*>', crsHandlers.removeWhitelist);
   protectedRouter.get('/api/tenants/<id>/crs/recent-blocks', crsHandlers.getRecentBlocks);
+  protectedRouter.post('/api/tenants/<id>/crs/preset', crsHandlers.applyPreset);
+  protectedRouter.delete('/api/tenants/<id>/crs/preset', crsHandlers.clearPreset);
   protectedRouter.get('/api/tenants/<id>/metrics/crs-summary', crsHandlers.getCrsMetricsSummary);
 
   // Raw access routes (super-admin only)

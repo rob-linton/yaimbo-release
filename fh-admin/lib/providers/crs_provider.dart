@@ -10,6 +10,71 @@ enum CrsMode {
   block, // Active blocking
 }
 
+/// Performance tier for CRS rules
+enum PerformanceTier {
+  essential,     // High performance, basic protection (~100 rules)
+  balanced,      // Medium performance, standard protection (~300 rules)
+  comprehensive, // Low performance, maximum protection (~500 rules)
+}
+
+/// Extension for PerformanceTier
+extension PerformanceTierExtension on PerformanceTier {
+  String get displayName {
+    switch (this) {
+      case PerformanceTier.essential:
+        return 'Essential';
+      case PerformanceTier.balanced:
+        return 'Balanced';
+      case PerformanceTier.comprehensive:
+        return 'Comprehensive';
+    }
+  }
+
+  String get subtitle {
+    switch (this) {
+      case PerformanceTier.essential:
+        return 'High Performance (~100 rules)';
+      case PerformanceTier.balanced:
+        return 'Medium Performance (~300 rules)';
+      case PerformanceTier.comprehensive:
+        return 'Maximum Protection (~500 rules)';
+    }
+  }
+
+  String get description {
+    switch (this) {
+      case PerformanceTier.essential:
+        return 'Basic protection using fast pattern matching. Best for static sites and high-RPS APIs.';
+      case PerformanceTier.balanced:
+        return 'Standard protection with regex patterns. Suitable for most web applications.';
+      case PerformanceTier.comprehensive:
+        return 'Full protection including libinjection and character anomaly detection. For high-value targets.';
+    }
+  }
+
+  String get performanceEstimate {
+    switch (this) {
+      case PerformanceTier.essential:
+        return '50,000+ RPS';
+      case PerformanceTier.balanced:
+        return '25,000+ RPS';
+      case PerformanceTier.comprehensive:
+        return '10,000+ RPS';
+    }
+  }
+
+  String get protectionLevel {
+    switch (this) {
+      case PerformanceTier.essential:
+        return 'Basic';
+      case PerformanceTier.balanced:
+        return 'Standard';
+      case PerformanceTier.comprehensive:
+        return 'Maximum';
+    }
+  }
+}
+
 /// CRS category model
 class CrsCategory {
   final String id;
@@ -214,6 +279,8 @@ class CrsConfigState {
   final bool enabled;
   final CrsMode mode;
   final int paranoiaLevel;
+  final PerformanceTier performanceTier;
+  final String? appliedPreset;
   final List<CrsCategory> categories;
   final List<String> exclusions;
   final List<String> whitelist;
@@ -229,6 +296,8 @@ class CrsConfigState {
     this.enabled = false,
     this.mode = CrsMode.warn,
     this.paranoiaLevel = 1,
+    this.performanceTier = PerformanceTier.balanced,
+    this.appliedPreset,
     this.categories = const [],
     this.exclusions = const [],
     this.whitelist = const [],
@@ -245,6 +314,9 @@ class CrsConfigState {
     bool? enabled,
     CrsMode? mode,
     int? paranoiaLevel,
+    PerformanceTier? performanceTier,
+    String? appliedPreset,
+    bool clearPreset = false,
     List<CrsCategory>? categories,
     List<String>? exclusions,
     List<String>? whitelist,
@@ -260,6 +332,8 @@ class CrsConfigState {
       enabled: enabled ?? this.enabled,
       mode: mode ?? this.mode,
       paranoiaLevel: paranoiaLevel ?? this.paranoiaLevel,
+      performanceTier: performanceTier ?? this.performanceTier,
+      appliedPreset: clearPreset ? null : (appliedPreset ?? this.appliedPreset),
       categories: categories ?? this.categories,
       exclusions: exclusions ?? this.exclusions,
       whitelist: whitelist ?? this.whitelist,
@@ -324,6 +398,14 @@ class CrsConfigNotifier extends StateNotifier<CrsConfigState> {
       );
       final paranoiaLevel = configData['paranoia_level'] as int? ?? 1;
 
+      // Parse performance tier
+      final tierStr = configData['performance_tier'] as String? ?? 'balanced';
+      final performanceTier = PerformanceTier.values.firstWhere(
+        (t) => t.name == tierStr,
+        orElse: () => PerformanceTier.balanced,
+      );
+      final appliedPreset = configData['applied_preset'] as String?;
+
       final exclusions = (configData['exclusions'] as List<dynamic>?)?.cast<String>() ?? [];
       final whitelist = (configData['whitelist'] as List<dynamic>?)?.cast<String>() ?? [];
       final totalBlocked = configData['total_blocked'] as int? ?? 0;
@@ -348,6 +430,8 @@ class CrsConfigNotifier extends StateNotifier<CrsConfigState> {
         enabled: enabled,
         mode: mode,
         paranoiaLevel: paranoiaLevel,
+        performanceTier: performanceTier,
+        appliedPreset: appliedPreset,
         categories: categories,
         exclusions: exclusions,
         whitelist: whitelist,
@@ -367,12 +451,14 @@ class CrsConfigNotifier extends StateNotifier<CrsConfigState> {
     bool? enabled,
     CrsMode? mode,
     int? paranoiaLevel,
+    PerformanceTier? performanceTier,
   }) async {
     try {
       final body = <String, dynamic>{};
       if (enabled != null) body['enabled'] = enabled;
       if (mode != null) body['mode'] = mode.name;
       if (paranoiaLevel != null) body['paranoia_level'] = paranoiaLevel;
+      if (performanceTier != null) body['performance_tier'] = performanceTier.name;
 
       await _apiClient.put('/api/tenants/$_tenantId/crs', body);
 
@@ -380,7 +466,50 @@ class CrsConfigNotifier extends StateNotifier<CrsConfigState> {
         enabled: enabled ?? state.enabled,
         mode: mode ?? state.mode,
         paranoiaLevel: paranoiaLevel ?? state.paranoiaLevel,
+        performanceTier: performanceTier ?? state.performanceTier,
       );
+    } catch (e) {
+      state = state.copyWith(error: e.toString());
+    }
+  }
+
+  /// Update performance tier (with optional preset clear)
+  Future<void> updatePerformanceTier(PerformanceTier tier) async {
+    try {
+      await _apiClient.put('/api/tenants/$_tenantId/crs', {
+        'performance_tier': tier.name,
+      });
+
+      // Clear applied preset when manually changing tier
+      state = state.copyWith(
+        performanceTier: tier,
+        clearPreset: true,
+      );
+    } catch (e) {
+      state = state.copyWith(error: e.toString());
+    }
+  }
+
+  /// Apply an application preset
+  Future<void> applyPreset(String presetId) async {
+    try {
+      await _apiClient.post('/api/tenants/$_tenantId/crs/preset', {
+        'preset_id': presetId,
+      });
+
+      // Reload to get updated config
+      await load();
+    } catch (e) {
+      state = state.copyWith(error: e.toString());
+    }
+  }
+
+  /// Clear applied preset (restore manual configuration)
+  Future<void> clearPreset() async {
+    try {
+      await _apiClient.delete('/api/tenants/$_tenantId/crs/preset');
+
+      state = state.copyWith(clearPreset: true);
     } catch (e) {
       state = state.copyWith(error: e.toString());
     }
@@ -659,5 +788,99 @@ final crsCategoryRulesProvider = FutureProvider.family<List<CrsRule>, CrsCategor
     return rulesList
         .map((json) => CrsRule.fromJson(json as Map<String, dynamic>))
         .toList();
+  },
+);
+
+// ==================== Application Presets ====================
+
+/// Application preset model
+class ApplicationPreset {
+  final String id;
+  final String name;
+  final String description;
+  final String recommendedTier;
+  final List<String> enabledCategories;
+  final List<String> disabledCategories;
+  final List<String> ruleExclusions;
+  final List<String> pathWhitelist;
+  final int recommendedAnomalyThreshold;
+  final String warningMessage;
+  final List<String> importantNotes;
+
+  ApplicationPreset({
+    required this.id,
+    required this.name,
+    required this.description,
+    required this.recommendedTier,
+    this.enabledCategories = const [],
+    this.disabledCategories = const [],
+    this.ruleExclusions = const [],
+    this.pathWhitelist = const [],
+    this.recommendedAnomalyThreshold = 5,
+    this.warningMessage = '',
+    this.importantNotes = const [],
+  });
+
+  factory ApplicationPreset.fromJson(Map<String, dynamic> json) {
+    return ApplicationPreset(
+      id: json['id'] as String? ?? '',
+      name: json['name'] as String? ?? '',
+      description: json['description'] as String? ?? '',
+      recommendedTier: json['recommended_tier'] as String? ?? 'balanced',
+      enabledCategories: (json['enabled_categories'] as List<dynamic>?)?.cast<String>() ?? [],
+      disabledCategories: (json['disabled_categories'] as List<dynamic>?)?.cast<String>() ?? [],
+      ruleExclusions: (json['rule_exclusions'] as List<dynamic>?)?.cast<String>() ?? [],
+      pathWhitelist: (json['path_whitelist'] as List<dynamic>?)?.cast<String>() ?? [],
+      recommendedAnomalyThreshold: json['recommended_anomaly_threshold'] as int? ?? 5,
+      warningMessage: json['warning_message'] as String? ?? '',
+      importantNotes: (json['important_notes'] as List<dynamic>?)?.cast<String>() ?? [],
+    );
+  }
+}
+
+/// Provider for fetching application presets
+final crsPresetsProvider = FutureProvider<List<ApplicationPreset>>(
+  (ref) async {
+    final apiClient = ref.watch(apiClientProvider);
+
+    final data = await apiClient.get('/api/crs/presets');
+    final presetsList = (data['presets'] as List<dynamic>?) ?? [];
+    return presetsList
+        .map((json) => ApplicationPreset.fromJson(json as Map<String, dynamic>))
+        .toList();
+  },
+);
+
+/// Performance stats model
+class CrsPerformanceStats {
+  final int essentialCount;
+  final int balancedCount;
+  final int comprehensiveCount;
+  final int totalRules;
+
+  CrsPerformanceStats({
+    this.essentialCount = 0,
+    this.balancedCount = 0,
+    this.comprehensiveCount = 0,
+    this.totalRules = 0,
+  });
+
+  factory CrsPerformanceStats.fromJson(Map<String, dynamic> json) {
+    return CrsPerformanceStats(
+      essentialCount: json['essential_count'] as int? ?? 0,
+      balancedCount: json['balanced_count'] as int? ?? 0,
+      comprehensiveCount: json['comprehensive_count'] as int? ?? 0,
+      totalRules: json['total_rules'] as int? ?? 0,
+    );
+  }
+}
+
+/// Provider for fetching CRS performance stats
+final crsPerformanceStatsProvider = FutureProvider<CrsPerformanceStats>(
+  (ref) async {
+    final apiClient = ref.watch(apiClientProvider);
+
+    final data = await apiClient.get('/api/crs/performance-stats');
+    return CrsPerformanceStats.fromJson(data);
   },
 );

@@ -4,8 +4,8 @@
 //! and building the CompiledWafConfig for a tenant.
 
 use super::{
-    CompiledRule, CompiledWafConfig, RuleAction, Severity, Transformation, WafMode, WafOperator,
-    WafVariable,
+    CompiledRule, CompiledWafConfig, PerformanceTier, RuleAction, Severity, Transformation,
+    WafMode, WafOperator, WafVariable,
 };
 use fred::prelude::*;
 use ipnetwork::IpNetwork;
@@ -44,6 +44,14 @@ fn tenant_crs_exclusions(tenant_id: &str) -> String {
 
 fn tenant_crs_whitelist(tenant_id: &str) -> String {
     format!("fh:tenant:{}:crs:whitelist", tenant_id)
+}
+
+fn tenant_crs_performance_tier(tenant_id: &str) -> String {
+    format!("fh:tenant:{}:crs:performance_tier", tenant_id)
+}
+
+fn tenant_crs_preset(tenant_id: &str) -> String {
+    format!("fh:tenant:{}:crs:preset", tenant_id)
 }
 
 /// Variable definition from Redis JSON
@@ -124,6 +132,17 @@ pub async fn load_waf_config(
         .and_then(|s| s.parse().ok())
         .unwrap_or(1);
 
+    // Load performance tier (defaults to Balanced)
+    let tier_str: Option<String> = redis.get(tenant_crs_performance_tier(tenant_id)).await?;
+    let performance_tier = tier_str
+        .as_deref()
+        .and_then(PerformanceTier::from_str)
+        .unwrap_or_default();
+
+    // Load applied preset (if any)
+    let applied_preset: Option<String> = redis.get(tenant_crs_preset(tenant_id)).await?;
+    let applied_preset = applied_preset.filter(|s| !s.is_empty());
+
     // Load enabled categories (empty = all)
     let enabled_categories: HashSet<String> = redis
         .smembers(tenant_crs_categories(tenant_id))
@@ -176,6 +195,17 @@ pub async fn load_waf_config(
                 Ok(def) => {
                     match compile_rule(&def) {
                         Ok(rule) => {
+                            // Filter by performance tier
+                            if !rule.matches_tier(performance_tier) {
+                                trace!(
+                                    rule_id = %rule_id,
+                                    rule_tier = ?rule.calculate_performance_tier(),
+                                    selected_tier = ?performance_tier,
+                                    "Rule excluded by performance tier"
+                                );
+                                continue;
+                            }
+
                             let rule = Arc::new(rule);
                             match def.phase {
                                 1 => phase1_rules.push(rule),
@@ -206,7 +236,9 @@ pub async fn load_waf_config(
         phase2_rules = phase2_rules.len(),
         paranoia = paranoia_level,
         mode = ?mode,
-        "WAF config loaded (rules sorted by cost)"
+        tier = ?performance_tier,
+        preset = ?applied_preset,
+        "WAF config loaded (rules sorted by cost, filtered by tier)"
     );
 
     Ok(Some(CompiledWafConfig {
@@ -215,9 +247,11 @@ pub async fn load_waf_config(
         paranoia_level,
         anomaly_threshold: 5, // Default threshold
         mode,
+        performance_tier,
         exclusions,
         path_whitelist,
         enabled_categories,
+        applied_preset,
     }))
 }
 

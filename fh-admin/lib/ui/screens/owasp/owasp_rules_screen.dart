@@ -560,6 +560,14 @@ class _OwaspRulesScreenState extends ConsumerState<OwaspRulesScreen>
           _buildConfigCard(tenantId, isDark, state),
           const SizedBox(height: 16),
 
+          // Performance tier card
+          _buildPerformanceTierCard(tenantId, isDark, state),
+          const SizedBox(height: 16),
+
+          // Application presets card
+          _buildApplicationPresetsCard(tenantId, isDark, state),
+          const SizedBox(height: 16),
+
           // Categories card
           _buildTenantCategoriesCard(tenantId, isDark, state),
           const SizedBox(height: 16),
@@ -764,6 +772,781 @@ class _OwaspRulesScreenState extends ConsumerState<OwaspRulesScreen>
           ),
         ],
       ),
+    );
+  }
+
+  // ==================== Performance Tier Card ====================
+
+  Widget _buildPerformanceTierCard(
+      String tenantId, bool isDark, CrsConfigState state) {
+    final isControlledByPreset = state.appliedPreset != null;
+
+    return Card(
+      child: Padding(
+        padding: const EdgeInsets.all(20),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Row(
+              children: [
+                Icon(Icons.speed,
+                  color: isControlledByPreset
+                    ? (isDark ? AppTheme.darkTextSecondary : AppTheme.lightTextSecondary)
+                    : AppTheme.primary),
+                const SizedBox(width: 8),
+                Text(
+                  'Performance Mode',
+                  style: Theme.of(context).textTheme.titleMedium?.copyWith(
+                        fontWeight: FontWeight.bold,
+                        color: isControlledByPreset
+                          ? (isDark ? AppTheme.darkTextSecondary : AppTheme.lightTextSecondary)
+                          : null,
+                      ),
+                ),
+                const Spacer(),
+                if (isControlledByPreset)
+                  Container(
+                    padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
+                    decoration: BoxDecoration(
+                      color: AppTheme.primary.withAlpha(20),
+                      borderRadius: BorderRadius.circular(12),
+                      border: Border.all(color: AppTheme.primary.withAlpha(50)),
+                    ),
+                    child: Row(
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        Icon(Icons.link, size: 14, color: AppTheme.primary),
+                        const SizedBox(width: 4),
+                        Text(
+                          'Controlled by ${state.appliedPreset} preset',
+                          style: TextStyle(
+                            fontSize: 12,
+                            color: AppTheme.primary,
+                            fontWeight: FontWeight.w500,
+                          ),
+                        ),
+                      ],
+                    ),
+                  )
+                else
+                  Text(
+                    'Balance between speed and protection',
+                    style: TextStyle(
+                      color:
+                          isDark ? AppTheme.darkTextSecondary : AppTheme.lightTextSecondary,
+                      fontSize: 13,
+                    ),
+                  ),
+              ],
+            ),
+            const SizedBox(height: 20),
+            Opacity(
+              opacity: isControlledByPreset ? 0.5 : 1.0,
+              child: IgnorePointer(
+                ignoring: isControlledByPreset,
+                child: Row(
+                  children: [
+                    Expanded(
+                      child: _buildTierOption(
+                        tenantId,
+                        isDark,
+                        tier: PerformanceTier.essential,
+                        selected: state.performanceTier == PerformanceTier.essential,
+                        icon: Icons.bolt,
+                        iconColor: Colors.green,
+                        disabled: isControlledByPreset,
+                      ),
+                    ),
+                    const SizedBox(width: 12),
+                    Expanded(
+                      child: _buildTierOption(
+                        tenantId,
+                        isDark,
+                        tier: PerformanceTier.balanced,
+                        selected: state.performanceTier == PerformanceTier.balanced,
+                        icon: Icons.balance,
+                        iconColor: Colors.blue,
+                        recommended: true,
+                        disabled: isControlledByPreset,
+                      ),
+                    ),
+                    const SizedBox(width: 12),
+                    Expanded(
+                      child: _buildTierOption(
+                        tenantId,
+                        isDark,
+                        tier: PerformanceTier.comprehensive,
+                        selected: state.performanceTier == PerformanceTier.comprehensive,
+                        icon: Icons.shield,
+                        iconColor: Colors.orange,
+                        disabled: isControlledByPreset,
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+            ),
+            if (isControlledByPreset) ...[
+              const SizedBox(height: 12),
+              Text(
+                'Click the selected preset tile above to remove it and enable manual tier selection.',
+                style: TextStyle(
+                  fontSize: 12,
+                  fontStyle: FontStyle.italic,
+                  color: isDark ? AppTheme.darkTextSecondary : AppTheme.lightTextSecondary,
+                ),
+              ),
+            ],
+          ],
+        ),
+      ),
+    );
+  }
+
+  Widget _buildTierOption(
+    String tenantId,
+    bool isDark, {
+    required PerformanceTier tier,
+    required bool selected,
+    required IconData icon,
+    required Color iconColor,
+    bool recommended = false,
+    bool disabled = false,
+  }) {
+    final borderColor = selected ? iconColor : (isDark ? AppTheme.darkBorder : AppTheme.lightBorder);
+
+    return InkWell(
+      onTap: () => _onTierSelected(tenantId, tier),
+      borderRadius: BorderRadius.circular(12),
+      child: Container(
+        padding: const EdgeInsets.all(16),
+        decoration: BoxDecoration(
+          color: selected ? iconColor.withAlpha(20) : null,
+          borderRadius: BorderRadius.circular(12),
+          border: Border.all(color: borderColor, width: selected ? 2 : 1),
+        ),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Row(
+              children: [
+                Icon(icon, color: iconColor, size: 24),
+                const Spacer(),
+                if (recommended)
+                  Container(
+                    padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 2),
+                    decoration: BoxDecoration(
+                      color: Colors.blue.withAlpha(30),
+                      borderRadius: BorderRadius.circular(8),
+                    ),
+                    child: const Text(
+                      'Recommended',
+                      style: TextStyle(fontSize: 10, color: Colors.blue, fontWeight: FontWeight.w600),
+                    ),
+                  ),
+                if (selected)
+                  Icon(Icons.check_circle, color: iconColor, size: 20),
+              ],
+            ),
+            const SizedBox(height: 12),
+            Text(
+              tier.displayName,
+              style: TextStyle(
+                fontWeight: FontWeight.bold,
+                fontSize: 16,
+                color: selected ? iconColor : null,
+              ),
+            ),
+            const SizedBox(height: 4),
+            Text(
+              tier.subtitle,
+              style: TextStyle(
+                fontSize: 12,
+                color: isDark ? AppTheme.darkTextSecondary : AppTheme.lightTextSecondary,
+              ),
+            ),
+            const SizedBox(height: 8),
+            Text(
+              tier.description,
+              style: TextStyle(
+                fontSize: 11,
+                color: isDark ? AppTheme.darkTextSecondary : AppTheme.lightTextSecondary,
+              ),
+              maxLines: 2,
+              overflow: TextOverflow.ellipsis,
+            ),
+            const SizedBox(height: 12),
+            Row(
+              children: [
+                _buildTierMetric(Icons.speed, tier.performanceEstimate, isDark),
+                const Spacer(),
+                _buildTierMetric(Icons.security, tier.protectionLevel, isDark),
+              ],
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+
+  Widget _buildTierMetric(IconData icon, String value, bool isDark) {
+    return Row(
+      mainAxisSize: MainAxisSize.min,
+      children: [
+        Icon(icon, size: 14, color: isDark ? AppTheme.darkTextSecondary : AppTheme.lightTextSecondary),
+        const SizedBox(width: 4),
+        Text(
+          value,
+          style: TextStyle(
+            fontSize: 11,
+            fontWeight: FontWeight.w500,
+            color: isDark ? AppTheme.darkTextSecondary : AppTheme.lightTextSecondary,
+          ),
+        ),
+      ],
+    );
+  }
+
+  Future<void> _onTierSelected(String tenantId, PerformanceTier tier) async {
+    // Show warning for Essential tier
+    if (tier == PerformanceTier.essential) {
+      final confirmed = await _showEssentialTierWarning();
+      if (!confirmed) return;
+    }
+
+    // Show performance notice for Comprehensive tier
+    if (tier == PerformanceTier.comprehensive) {
+      final confirmed = await _showComprehensiveTierNotice();
+      if (!confirmed) return;
+    }
+
+    ref.read(crsConfigProvider(tenantId).notifier).updatePerformanceTier(tier);
+  }
+
+  Future<bool> _showEssentialTierWarning() async {
+    return await showDialog<bool>(
+          context: context,
+          builder: (context) => AlertDialog(
+            title: Row(
+              children: [
+                Icon(Icons.warning, color: Colors.orange),
+                const SizedBox(width: 8),
+                const Text('Reduced Security Warning'),
+              ],
+            ),
+            content: SingleChildScrollView(
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  const Text(
+                    'Essential mode provides basic protection only.',
+                    style: TextStyle(fontWeight: FontWeight.bold),
+                  ),
+                  const SizedBox(height: 12),
+                  const Text('The following attacks may NOT be detected:'),
+                  const SizedBox(height: 8),
+                  _buildBulletPoint('Advanced SQL injection (obfuscated patterns)'),
+                  _buildBulletPoint('Complex XSS attacks (event handlers, DOM-based)'),
+                  _buildBulletPoint('Encoded command injection'),
+                  _buildBulletPoint('PHP object injection'),
+                  _buildBulletPoint('Java deserialization attacks'),
+                  const SizedBox(height: 12),
+                  const Text(
+                    'Recommended only for:',
+                    style: TextStyle(fontWeight: FontWeight.bold),
+                  ),
+                  _buildBulletPoint('Static websites'),
+                  _buildBulletPoint('CDN edge caching'),
+                  _buildBulletPoint('Rate-limited APIs with >40k RPS'),
+                  const SizedBox(height: 16),
+                  Container(
+                    padding: const EdgeInsets.all(12),
+                    decoration: BoxDecoration(
+                      color: Colors.red.withAlpha(25),
+                      borderRadius: BorderRadius.circular(8),
+                      border: Border.all(color: Colors.red.withAlpha(75)),
+                    ),
+                    child: Row(
+                      children: [
+                        Icon(Icons.info_outline, color: Colors.red[700]),
+                        const SizedBox(width: 8),
+                        Expanded(
+                          child: Text(
+                            'Consider using Balanced mode for applications that process user input.',
+                            style: TextStyle(color: Colors.red[700]),
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
+                ],
+              ),
+            ),
+            actions: [
+              TextButton(
+                onPressed: () => Navigator.pop(context, false),
+                child: const Text('Cancel'),
+              ),
+              ElevatedButton(
+                onPressed: () => Navigator.pop(context, true),
+                style: ElevatedButton.styleFrom(backgroundColor: Colors.orange),
+                child: const Text('I Understand the Risks'),
+              ),
+            ],
+          ),
+        ) ??
+        false;
+  }
+
+  Future<bool> _showComprehensiveTierNotice() async {
+    return await showDialog<bool>(
+          context: context,
+          builder: (context) => AlertDialog(
+            title: Row(
+              children: [
+                Icon(Icons.info, color: Colors.blue),
+                const SizedBox(width: 8),
+                const Text('Performance Impact Notice'),
+              ],
+            ),
+            content: SingleChildScrollView(
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  const Text(
+                    'Comprehensive mode provides maximum protection but reduces throughput by approximately 75%.',
+                    style: TextStyle(fontWeight: FontWeight.bold),
+                  ),
+                  const SizedBox(height: 12),
+                  _buildInfoRow('Expected Throughput:', '10,000-15,000 RPS'),
+                  _buildInfoRow('Latency Impact:', '+5-20ms per request'),
+                  _buildInfoRow('Rules Evaluated:', '~500'),
+                  const SizedBox(height: 16),
+                  const Text('Recommended for:', style: TextStyle(fontWeight: FontWeight.bold)),
+                  _buildBulletPoint('Banking and financial applications'),
+                  _buildBulletPoint('Healthcare/HIPAA compliance'),
+                  _buildBulletPoint('PCI DSS environments'),
+                  _buildBulletPoint('Government systems'),
+                  const SizedBox(height: 16),
+                  Container(
+                    padding: const EdgeInsets.all(12),
+                    decoration: BoxDecoration(
+                      color: Colors.blue.withAlpha(25),
+                      borderRadius: BorderRadius.circular(8),
+                    ),
+                    child: Row(
+                      children: [
+                        Icon(Icons.lightbulb, color: Colors.blue),
+                        const SizedBox(width: 8),
+                        const Expanded(
+                          child: Text(
+                            'Tip: Monitor your error rates and latency after enabling. Some rules may need tuning for your app.',
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
+                ],
+              ),
+            ),
+            actions: [
+              TextButton(
+                onPressed: () => Navigator.pop(context, false),
+                child: const Text('Cancel'),
+              ),
+              ElevatedButton(
+                onPressed: () => Navigator.pop(context, true),
+                child: const Text('Enable Maximum Protection'),
+              ),
+            ],
+          ),
+        ) ??
+        false;
+  }
+
+  Widget _buildBulletPoint(String text) {
+    return Padding(
+      padding: const EdgeInsets.only(left: 8, top: 4),
+      child: Row(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          const Text('• ', style: TextStyle(fontWeight: FontWeight.bold)),
+          Expanded(child: Text(text)),
+        ],
+      ),
+    );
+  }
+
+  Widget _buildInfoRow(String label, String value) {
+    return Padding(
+      padding: const EdgeInsets.symmetric(vertical: 2),
+      child: Row(
+        children: [
+          Text(label, style: const TextStyle(fontWeight: FontWeight.w500)),
+          const SizedBox(width: 8),
+          Text(value),
+        ],
+      ),
+    );
+  }
+
+  // ==================== Application Presets Card ====================
+
+  Widget _buildApplicationPresetsCard(
+      String tenantId, bool isDark, CrsConfigState state) {
+    final presetsAsync = ref.watch(crsPresetsProvider);
+
+    return Card(
+      child: Padding(
+        padding: const EdgeInsets.all(20),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Row(
+              children: [
+                Icon(Icons.apps, color: AppTheme.primary),
+                const SizedBox(width: 8),
+                Text(
+                  'Application Presets',
+                  style: Theme.of(context).textTheme.titleMedium?.copyWith(
+                        fontWeight: FontWeight.bold,
+                      ),
+                ),
+                const Spacer(),
+                if (state.appliedPreset != null)
+                  Chip(
+                    label: Text(state.appliedPreset!),
+                    deleteIcon: const Icon(Icons.close, size: 16),
+                    onDeleted: () {
+                      ref.read(crsConfigProvider(tenantId).notifier).clearPreset();
+                    },
+                  ),
+              ],
+            ),
+            const SizedBox(height: 8),
+            Text(
+              'Quick configuration for common platforms',
+              style: TextStyle(
+                color: isDark ? AppTheme.darkTextSecondary : AppTheme.lightTextSecondary,
+                fontSize: 13,
+              ),
+            ),
+            const Divider(height: 24),
+            presetsAsync.when(
+              loading: () => const Center(child: CircularProgressIndicator()),
+              error: (e, _) => Text('Error loading presets: $e'),
+              data: (presets) => GridView.builder(
+                shrinkWrap: true,
+                physics: const NeverScrollableScrollPhysics(),
+                gridDelegate: const SliverGridDelegateWithMaxCrossAxisExtent(
+                  maxCrossAxisExtent: 140,
+                  mainAxisSpacing: 12,
+                  crossAxisSpacing: 12,
+                  childAspectRatio: 1.0, // Square tiles
+                ),
+                itemCount: presets.length,
+                itemBuilder: (context, index) {
+                  final preset = presets[index];
+                  final isSelected = state.appliedPreset == preset.id;
+                  return _buildPresetTile(tenantId, preset, isSelected, isDark);
+                },
+              ),
+            ),
+            if (state.appliedPreset != null) ...[
+              const SizedBox(height: 16),
+              _buildAppliedPresetDetails(tenantId, isDark, state),
+            ],
+          ],
+        ),
+      ),
+    );
+  }
+
+  Widget _buildPresetTile(
+    String tenantId,
+    ApplicationPreset preset,
+    bool isSelected,
+    bool isDark,
+  ) {
+    final color = _getPresetColor(preset.id);
+    final icon = _getPresetIcon(preset.id);
+    final borderColor = isSelected ? color : (isDark ? AppTheme.darkBorder : AppTheme.lightBorder);
+
+    return InkWell(
+      onTap: () => _applyPreset(tenantId, preset),
+      borderRadius: BorderRadius.circular(12),
+      child: Container(
+        decoration: BoxDecoration(
+          color: isSelected ? color.withAlpha(25) : (isDark ? AppTheme.darkSurface : Colors.white),
+          borderRadius: BorderRadius.circular(12),
+          border: Border.all(color: borderColor, width: isSelected ? 2 : 1),
+        ),
+        child: Column(
+          mainAxisAlignment: MainAxisAlignment.center,
+          children: [
+            // Icon with colored background circle
+            Container(
+              width: 48,
+              height: 48,
+              decoration: BoxDecoration(
+                color: color.withAlpha(isSelected ? 50 : 25),
+                shape: BoxShape.circle,
+              ),
+              child: Icon(
+                icon,
+                color: color,
+                size: 26,
+              ),
+            ),
+            const SizedBox(height: 8),
+            // Preset name
+            Text(
+              preset.name,
+              style: TextStyle(
+                fontSize: 12,
+                fontWeight: isSelected ? FontWeight.bold : FontWeight.w500,
+                color: isSelected ? color : (isDark ? AppTheme.darkText : AppTheme.lightText),
+              ),
+              textAlign: TextAlign.center,
+              maxLines: 2,
+              overflow: TextOverflow.ellipsis,
+            ),
+            // Checkmark for selected
+            if (isSelected) ...[
+              const SizedBox(height: 4),
+              Icon(Icons.check_circle, color: color, size: 16),
+            ],
+          ],
+        ),
+      ),
+    );
+  }
+
+  IconData _getPresetIcon(String presetId) {
+    switch (presetId) {
+      case 'wordpress':
+        return Icons.article;
+      case 'nodejs':
+        return Icons.code;
+      case 'django':
+        return Icons.web;
+      case 'rails':
+        return Icons.train;
+      case 'laravel':
+        return Icons.php;
+      case 'nextjs':
+        return Icons.javascript;
+      case 'api':
+        return Icons.api;
+      case 'ecommerce':
+        return Icons.shopping_cart;
+      case 'static':
+        return Icons.web_asset;
+      case 'dbadmin':
+        return Icons.storage;
+      default:
+        return Icons.apps;
+    }
+  }
+
+  Color _getPresetColor(String presetId) {
+    switch (presetId) {
+      case 'wordpress':
+        return Colors.blue;
+      case 'nodejs':
+        return Colors.green;
+      case 'django':
+        return Colors.teal;
+      case 'rails':
+        return Colors.red;
+      case 'laravel':
+        return Colors.purple;
+      case 'nextjs':
+        return Colors.cyan;
+      case 'api':
+        return Colors.indigo;
+      case 'ecommerce':
+        return Colors.orange;
+      case 'static':
+        return Colors.grey;
+      case 'dbadmin':
+        return Colors.brown;
+      default:
+        return AppTheme.primary;
+    }
+  }
+
+  Future<void> _applyPreset(String tenantId, ApplicationPreset preset) async {
+    // Toggle behavior: if already selected, unselect it
+    final currentState = ref.read(crsConfigProvider(tenantId));
+    if (currentState.appliedPreset == preset.id) {
+      ref.read(crsConfigProvider(tenantId).notifier).clearPreset();
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(
+            content: Text('${preset.name} preset removed'),
+          ),
+        );
+      }
+      return;
+    }
+
+    final confirmed = await showDialog<bool>(
+      context: context,
+      builder: (context) => AlertDialog(
+        title: Row(
+          children: [
+            Icon(_getPresetIcon(preset.id), color: _getPresetColor(preset.id)),
+            const SizedBox(width: 8),
+            Text('Apply ${preset.name} Preset'),
+          ],
+        ),
+        content: SingleChildScrollView(
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Text(preset.description),
+              const SizedBox(height: 16),
+              _buildPresetSummary(preset),
+              if (preset.warningMessage.isNotEmpty) ...[
+                const SizedBox(height: 16),
+                Container(
+                  padding: const EdgeInsets.all(12),
+                  decoration: BoxDecoration(
+                    color: Colors.orange.withAlpha(25),
+                    borderRadius: BorderRadius.circular(8),
+                    border: Border.all(color: Colors.orange.withAlpha(75)),
+                  ),
+                  child: Row(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      const Icon(Icons.warning, color: Colors.orange),
+                      const SizedBox(width: 8),
+                      Expanded(child: Text(preset.warningMessage)),
+                    ],
+                  ),
+                ),
+              ],
+            ],
+          ),
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(context, false),
+            child: const Text('Cancel'),
+          ),
+          ElevatedButton.icon(
+            onPressed: () => Navigator.pop(context, true),
+            icon: const Icon(Icons.check),
+            label: const Text('Apply Preset'),
+          ),
+        ],
+      ),
+    );
+
+    if (confirmed == true) {
+      ref.read(crsConfigProvider(tenantId).notifier).applyPreset(preset.id);
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(
+            content: Text('${preset.name} preset applied'),
+            action: SnackBarAction(
+              label: 'UNDO',
+              onPressed: () {
+                ref.read(crsConfigProvider(tenantId).notifier).clearPreset();
+              },
+            ),
+          ),
+        );
+      }
+    }
+  }
+
+  Widget _buildPresetSummary(ApplicationPreset preset) {
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        _buildInfoRow('Performance Tier:', preset.recommendedTier.toUpperCase()),
+        if (preset.ruleExclusions.isNotEmpty)
+          _buildInfoRow('Rule Exclusions:', '${preset.ruleExclusions.length} rules'),
+        if (preset.pathWhitelist.isNotEmpty)
+          _buildInfoRow('Path Whitelist:', '${preset.pathWhitelist.length} paths'),
+        if (preset.disabledCategories.isNotEmpty)
+          _buildInfoRow('Disabled Categories:', preset.disabledCategories.join(', ')),
+      ],
+    );
+  }
+
+  Widget _buildAppliedPresetDetails(
+      String tenantId, bool isDark, CrsConfigState state) {
+    final presetsAsync = ref.watch(crsPresetsProvider);
+
+    return presetsAsync.when(
+      loading: () => const SizedBox.shrink(),
+      error: (_, __) => const SizedBox.shrink(),
+      data: (presets) {
+        final preset = presets.where((p) => p.id == state.appliedPreset).firstOrNull;
+        if (preset == null) return const SizedBox.shrink();
+
+        return Container(
+          padding: const EdgeInsets.all(12),
+          decoration: BoxDecoration(
+            color: _getPresetColor(preset.id).withAlpha(15),
+            borderRadius: BorderRadius.circular(8),
+            border: Border.all(color: _getPresetColor(preset.id).withAlpha(50)),
+          ),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Row(
+                children: [
+                  Icon(_getPresetIcon(preset.id),
+                      color: _getPresetColor(preset.id), size: 20),
+                  const SizedBox(width: 8),
+                  Text(
+                    '${preset.name} Preset Applied',
+                    style: TextStyle(
+                      fontWeight: FontWeight.bold,
+                      color: _getPresetColor(preset.id),
+                    ),
+                  ),
+                ],
+              ),
+              if (preset.importantNotes.isNotEmpty) ...[
+                const SizedBox(height: 8),
+                ...preset.importantNotes.map((note) => Padding(
+                      padding: const EdgeInsets.only(top: 4),
+                      child: Row(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          Icon(Icons.info_outline,
+                              size: 14,
+                              color: isDark
+                                  ? AppTheme.darkTextSecondary
+                                  : AppTheme.lightTextSecondary),
+                          const SizedBox(width: 6),
+                          Expanded(
+                            child: Text(
+                              note,
+                              style: TextStyle(
+                                fontSize: 12,
+                                color: isDark
+                                    ? AppTheme.darkTextSecondary
+                                    : AppTheme.lightTextSecondary,
+                              ),
+                            ),
+                          ),
+                        ],
+                      ),
+                    )),
+              ],
+            ],
+          ),
+        );
+      },
     );
   }
 

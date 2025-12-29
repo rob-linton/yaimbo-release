@@ -489,6 +489,8 @@ class CrsHandlers {
     final mode = await redisService.get('fh:tenant:$id:crs:mode') ?? 'warn';
     final paranoiaLevel = int.tryParse(
         await redisService.get('fh:tenant:$id:crs:paranoia_level') ?? '1') ?? 1;
+    final performanceTier = await redisService.get('fh:tenant:$id:crs:performance_tier') ?? 'balanced';
+    final appliedPreset = await redisService.get('fh:tenant:$id:crs:preset');
 
     // Get enabled categories (default: all)
     var enabledCategories = await redisService.smembers('fh:tenant:$id:crs:categories');
@@ -530,6 +532,8 @@ class CrsHandlers {
         'enabled': enabled,
         'mode': mode,
         'paranoia_level': paranoiaLevel,
+        'performance_tier': performanceTier,
+        'applied_preset': appliedPreset,
         'enabled_categories': enabledCategories.toList(),
         'exclusions': exclusions.toList(),
         'whitelist': whitelist.toList(),
@@ -579,6 +583,18 @@ class CrsHandlers {
               headers: {'content-type': 'application/json'});
         }
         await redisService.set('fh:tenant:$id:crs:paranoia_level', pl.toString());
+      }
+
+      if (json.containsKey('performance_tier')) {
+        final tier = json['performance_tier'] as String;
+        if (!['essential', 'balanced', 'comprehensive'].contains(tier)) {
+          return Response(400,
+              body: jsonEncode({'error': 'performance_tier must be essential, balanced, or comprehensive'}),
+              headers: {'content-type': 'application/json'});
+        }
+        await redisService.set('fh:tenant:$id:crs:performance_tier', tier);
+        // Clear preset when manually changing tier
+        await redisService.del('fh:tenant:$id:crs:preset');
       }
 
       // Notify fh-client
@@ -887,4 +903,473 @@ class CrsHandlers {
       headers: {'content-type': 'application/json'},
     );
   }
+
+  // ==================== Performance Tier & Preset Endpoints ====================
+
+  /// GET /api/crs/presets - List all application presets
+  Future<Response> getPresets(Request request) async {
+    // Available to all authenticated users
+    return Response.ok(
+      jsonEncode({'presets': applicationPresets.values.map((p) => p.toJson()).toList()}),
+      headers: {'content-type': 'application/json'},
+    );
+  }
+
+  /// GET /api/crs/performance-stats - Get rule counts by performance tier
+  Future<Response> getPerformanceStats(Request request) async {
+    final accessCheck = checkSuperAdmin(request);
+    if (accessCheck != null) return accessCheck;
+
+    // Count rules by tier - this is computed dynamically
+    // In a real implementation, you'd analyze rule characteristics
+    // For now, return approximate counts based on tier definitions
+    return Response.ok(
+      jsonEncode({
+        'tiers': {
+          'essential': {
+            'name': 'Essential',
+            'description': 'High performance, basic protection',
+            'expected_rules': '~100',
+            'expected_rps': '50,000+',
+          },
+          'balanced': {
+            'name': 'Balanced',
+            'description': 'Medium performance, standard protection',
+            'expected_rules': '~300',
+            'expected_rps': '25,000+',
+          },
+          'comprehensive': {
+            'name': 'Comprehensive',
+            'description': 'Low performance, maximum protection',
+            'expected_rules': '~500',
+            'expected_rps': '10,000+',
+          },
+        },
+      }),
+      headers: {'content-type': 'application/json'},
+    );
+  }
+
+  /// POST /api/tenants/{id}/crs/preset - Apply an application preset
+  Future<Response> applyPreset(Request request, String id) async {
+    final accessCheck = checkTenantAccess(request, id);
+    if (accessCheck != null) return accessCheck;
+    final writeCheck = checkWriteAccess(request);
+    if (writeCheck != null) return writeCheck;
+
+    try {
+      final body = await request.readAsString();
+      final json = jsonDecode(body) as Map<String, dynamic>;
+      final presetId = json['preset_id'] as String?;
+
+      if (presetId == null || presetId.isEmpty) {
+        return Response(400,
+            body: jsonEncode({'error': 'preset_id is required'}),
+            headers: {'content-type': 'application/json'});
+      }
+
+      final preset = applicationPresets[presetId];
+      if (preset == null) {
+        return Response(404,
+            body: jsonEncode({'error': 'Preset not found: $presetId'}),
+            headers: {'content-type': 'application/json'});
+      }
+
+      // Apply preset settings
+      await redisService.set('fh:tenant:$id:crs:performance_tier', preset.recommendedTier);
+      await redisService.set('fh:tenant:$id:crs:preset', presetId);
+
+      // Clear and set categories
+      await redisService.del('fh:tenant:$id:crs:categories');
+      for (final cat in preset.enabledCategories) {
+        await redisService.sadd('fh:tenant:$id:crs:categories', cat);
+      }
+
+      // Add preset exclusions (don't remove existing ones)
+      for (final ruleId in preset.ruleExclusions) {
+        await redisService.sadd('fh:tenant:$id:crs:exclusions', ruleId);
+      }
+
+      // Add path whitelist entries
+      for (final path in preset.pathWhitelist) {
+        await redisService.sadd('fh:tenant:$id:crs:whitelist', 'path:$path');
+      }
+
+      // Store preset application timestamp
+      await redisService.set(
+        'fh:tenant:$id:crs:preset_applied_at',
+        DateTime.now().millisecondsSinceEpoch.toString(),
+      );
+
+      // Notify fh-client
+      await redisService.publish('fh:routes:updates', jsonEncode({
+        'action': 'crs_config_updated',
+        'tenant_id': id,
+      }));
+
+      return Response.ok(
+        jsonEncode({
+          'applied': true,
+          'preset_id': presetId,
+          'preset_name': preset.name,
+          'performance_tier': preset.recommendedTier,
+          'enabled_categories': preset.enabledCategories,
+          'exclusions_added': preset.ruleExclusions.length,
+          'paths_whitelisted': preset.pathWhitelist.length,
+        }),
+        headers: {'content-type': 'application/json'},
+      );
+    } catch (e) {
+      return Response(400,
+          body: jsonEncode({'error': 'Invalid request: $e'}),
+          headers: {'content-type': 'application/json'});
+    }
+  }
+
+  /// DELETE /api/tenants/{id}/crs/preset - Clear applied preset
+  Future<Response> clearPreset(Request request, String id) async {
+    final accessCheck = checkTenantAccess(request, id);
+    if (accessCheck != null) return accessCheck;
+    final writeCheck = checkWriteAccess(request);
+    if (writeCheck != null) return writeCheck;
+
+    await redisService.del('fh:tenant:$id:crs:preset');
+    await redisService.del('fh:tenant:$id:crs:preset_applied_at');
+
+    // Notify fh-client
+    await redisService.publish('fh:routes:updates', jsonEncode({
+      'action': 'crs_config_updated',
+      'tenant_id': id,
+    }));
+
+    return Response.ok(
+      jsonEncode({'cleared': true}),
+      headers: {'content-type': 'application/json'},
+    );
+  }
 }
+
+/// Application preset for common platforms
+class ApplicationPreset {
+  final String id;
+  final String name;
+  final String description;
+  final String icon;
+  final String color;
+  final String recommendedTier;
+  final List<String> enabledCategories;
+  final List<String> disabledCategories;
+  final List<String> ruleExclusions;
+  final List<String> pathWhitelist;
+  final int recommendedAnomalyThreshold;
+  final String warningMessage;
+  final List<String> importantNotes;
+
+  const ApplicationPreset({
+    required this.id,
+    required this.name,
+    required this.description,
+    required this.icon,
+    required this.color,
+    required this.recommendedTier,
+    required this.enabledCategories,
+    required this.disabledCategories,
+    required this.ruleExclusions,
+    required this.pathWhitelist,
+    required this.recommendedAnomalyThreshold,
+    required this.warningMessage,
+    required this.importantNotes,
+  });
+
+  Map<String, dynamic> toJson() => {
+    'id': id,
+    'name': name,
+    'description': description,
+    'icon': icon,
+    'color': color,
+    'recommended_tier': recommendedTier,
+    'enabled_categories': enabledCategories,
+    'disabled_categories': disabledCategories,
+    'rule_exclusions': ruleExclusions,
+    'path_whitelist': pathWhitelist,
+    'recommended_anomaly_threshold': recommendedAnomalyThreshold,
+    'warning_message': warningMessage,
+    'important_notes': importantNotes,
+  };
+}
+
+/// All available application presets
+const Map<String, ApplicationPreset> applicationPresets = {
+  'wordpress': ApplicationPreset(
+    id: 'wordpress',
+    name: 'WordPress',
+    description: 'Optimized for WordPress, WooCommerce, and common plugins',
+    icon: 'article',
+    color: 'blue',
+    recommendedTier: 'balanced',
+    enabledCategories: ['sqli', 'xss', 'rce', 'lfi', 'php', 'protocol'],
+    disabledCategories: [],
+    ruleExclusions: [
+      '920420', // Request content type not allowed
+      '942100', // SQL Injection via libinjection (Gutenberg)
+      '942200', // MySQL/MariaDB comment injection (post content)
+      '941160', // NoScript XSS InjectionChecker (post content)
+      '941310', // XSS Filter - IE encoding (editor content)
+      '941350', // XSS Filter - IE encoding (editor content)
+      '949110', // Inbound Anomaly Score (for complex posts)
+      '942430', // Character anomaly (checkout forms)
+      '942440', // SQL comment sequence (product descriptions)
+    ],
+    pathWhitelist: [
+      '/wp-admin/admin-ajax.php',
+      '/wp-admin/post.php',
+      '/wp-json/wp/v2/',
+      '/wp-cron.php',
+    ],
+    recommendedAnomalyThreshold: 10,
+    warningMessage: 'This preset is optimized for vanilla WordPress. Custom plugins may require additional rule exclusions.',
+    importantNotes: [
+      'Monitor /wp-admin for false positives',
+      'WooCommerce checkout may need tuning',
+      'Rich text editor content may trigger XSS rules',
+    ],
+  ),
+
+  'nodejs': ApplicationPreset(
+    id: 'nodejs',
+    name: 'Node.js / Express',
+    description: 'Optimized for Node.js APIs and Express applications',
+    icon: 'code',
+    color: 'green',
+    recommendedTier: 'balanced',
+    enabledCategories: ['sqli', 'xss', 'rce', 'lfi', 'protocol'],
+    disabledCategories: ['php', 'java'],
+    ruleExclusions: [
+      '920300', // Missing Accept header (API clients)
+      '920420', // Request content type (JSON)
+      '941130', // XSS Filter (JSON field names)
+      '942100', // SQLi via libinjection (query builders)
+      '932100', // RCE (require/import patterns)
+      '932105', // RCE (npm scripts)
+    ],
+    pathWhitelist: ['/health', '/ready', '/metrics'],
+    recommendedAnomalyThreshold: 8,
+    warningMessage: 'Ensure JSON body parsing is enabled. GraphQL endpoints may need additional tuning.',
+    importantNotes: [
+      'JSON payloads are inspected - check field names',
+      'require() patterns may trigger RCE rules',
+      'MongoDB query operators may trigger NoSQL rules',
+    ],
+  ),
+
+  'django': ApplicationPreset(
+    id: 'django',
+    name: 'Django / Python',
+    description: 'Optimized for Django web applications',
+    icon: 'web',
+    color: 'teal',
+    recommendedTier: 'balanced',
+    enabledCategories: ['sqli', 'xss', 'rce', 'lfi', 'protocol'],
+    disabledCategories: ['php', 'java'],
+    ruleExclusions: [
+      '941100', // XSS Filter (template content)
+      '942100', // SQLi (ORM query patterns)
+    ],
+    pathWhitelist: ['/admin/jsi18n/', '/static/'],
+    recommendedAnomalyThreshold: 5,
+    warningMessage: 'Django provides built-in CSRF and XSS protection. These rules complement Django\'s defenses.',
+    importantNotes: [
+      'Django admin may trigger some rules',
+      'Template content is escaped by Django',
+      'ORM prevents most SQL injection by design',
+    ],
+  ),
+
+  'rails': ApplicationPreset(
+    id: 'rails',
+    name: 'Ruby on Rails',
+    description: 'Optimized for Rails applications with known false positive fixes',
+    icon: 'train',
+    color: 'red',
+    recommendedTier: 'balanced',
+    enabledCategories: ['sqli', 'xss', 'rce', 'lfi', 'protocol'],
+    disabledCategories: ['php', 'java'],
+    ruleExclusions: [
+      '942110', // SQL Injection - utf8=✓ triggers this (CRITICAL)
+      '942100', // SQLi via libinjection
+      '941100', // XSS (form authenticity token)
+      '941160', // XSS (Rich text editors)
+      '920420', // Content type (file uploads)
+    ],
+    pathWhitelist: ['/rails/active_storage/', '/assets/'],
+    recommendedAnomalyThreshold: 5,
+    warningMessage: 'This preset includes the critical fix for Rails\' utf8=✓ hidden form field which triggers SQL injection rules.',
+    importantNotes: [
+      'Rule 942110 excluded to fix utf8=✓ false positive',
+      'ActionText/Trix editor may need additional tuning',
+      'Turbo/Stimulus patterns are handled correctly',
+    ],
+  ),
+
+  'laravel': ApplicationPreset(
+    id: 'laravel',
+    name: 'Laravel / PHP',
+    description: 'Optimized for Laravel PHP applications',
+    icon: 'php',
+    color: 'purple',
+    recommendedTier: 'balanced',
+    enabledCategories: ['sqli', 'xss', 'rce', 'lfi', 'php', 'protocol'],
+    disabledCategories: ['java'],
+    ruleExclusions: [
+      '941100', // XSS (Blade templates)
+      '942100', // SQLi (Eloquent queries)
+      '920420', // Content type
+      '941160', // XSS (component data)
+      '949110', // Anomaly (Livewire payloads)
+    ],
+    pathWhitelist: ['/livewire/', '/telescope/', '/horizon/'],
+    recommendedAnomalyThreshold: 8,
+    warningMessage: 'Laravel has no official CRS exclusion package. Monitor logs closely and add exclusions as needed.',
+    importantNotes: [
+      'Livewire/Inertia may trigger XSS rules',
+      'Laravel Nova admin requires additional tuning',
+      'Queued job payloads are not inspected',
+    ],
+  ),
+
+  'nextjs': ApplicationPreset(
+    id: 'nextjs',
+    name: 'Next.js / React',
+    description: 'Optimized for Next.js with App Router and API routes',
+    icon: 'javascript',
+    color: 'cyan',
+    recommendedTier: 'balanced',
+    enabledCategories: ['sqli', 'xss', 'rce', 'lfi', 'protocol'],
+    disabledCategories: ['php', 'java'],
+    ruleExclusions: [
+      '920420', // Content type (JSON)
+      '941130', // XSS (React component props)
+      '941160', // XSS (SSR hydration data)
+      '942100', // SQLi (Prisma/Drizzle queries)
+      '920300', // Missing Accept header
+    ],
+    pathWhitelist: ['/_next/', '/api/health'],
+    recommendedAnomalyThreshold: 8,
+    warningMessage: 'CRITICAL: Ensure you are running the latest Next.js version for security patches.',
+    importantNotes: [
+      'Server Actions may trigger request inspection',
+      'ISR/SSG pages are static - low risk',
+      'API routes need JSON body parsing enabled',
+    ],
+  ),
+
+  'api': ApplicationPreset(
+    id: 'api',
+    name: 'REST / GraphQL API',
+    description: 'Optimized for JSON-based API backends',
+    icon: 'api',
+    color: 'indigo',
+    recommendedTier: 'balanced',
+    enabledCategories: ['sqli', 'xss', 'rce', 'lfi', 'protocol'],
+    disabledCategories: ['php', 'java'],
+    ruleExclusions: [
+      '920300', // Missing Accept header
+      '920420', // Content type validation
+      '941130', // XSS in JSON field names
+      '942100', // SQLi via libinjection
+      '942200', // SQL comment (JSON values)
+      '942430', // Character anomaly
+      '942431', // Character anomaly
+    ],
+    pathWhitelist: ['/health', '/ready', '/metrics', '/openapi.json', '/swagger'],
+    recommendedAnomalyThreshold: 10,
+    warningMessage: 'API mode uses a higher anomaly threshold to reduce false positives on complex payloads.',
+    importantNotes: [
+      'JSON payloads are parsed and inspected',
+      'GraphQL queries may trigger SQL rules',
+      'Field names like "select" or "drop" may match',
+      'Consider path-based exclusions for sensitive endpoints',
+    ],
+  ),
+
+  'ecommerce': ApplicationPreset(
+    id: 'ecommerce',
+    name: 'E-commerce',
+    description: 'Maximum protection for payment and customer data',
+    icon: 'shopping_cart',
+    color: 'orange',
+    recommendedTier: 'comprehensive',
+    enabledCategories: ['sqli', 'xss', 'rce', 'lfi', 'rfi', 'php', 'java', 'protocol'],
+    disabledCategories: [],
+    ruleExclusions: [
+      '942430', // Character anomaly (checkout forms)
+    ],
+    pathWhitelist: ['/payment/webhook/', '/stripe/webhook/', '/paypal/ipn/'],
+    recommendedAnomalyThreshold: 5,
+    warningMessage: 'Comprehensive protection is recommended for e-commerce. This may impact performance but protects customer data and payments.',
+    importantNotes: [
+      'PCI DSS recommends WAF protection',
+      'Monitor checkout flow for false positives',
+      'Whitelist payment provider webhooks',
+      'Consider IP whitelisting for admin access',
+    ],
+  ),
+
+  'static': ApplicationPreset(
+    id: 'static',
+    name: 'Static Site / CDN',
+    description: 'Minimal rules for static content delivery',
+    icon: 'web_asset',
+    color: 'grey',
+    recommendedTier: 'essential',
+    enabledCategories: ['protocol'],
+    disabledCategories: ['sqli', 'xss', 'rce', 'lfi', 'rfi', 'php', 'java'],
+    ruleExclusions: [],
+    pathWhitelist: [],
+    recommendedAnomalyThreshold: 10,
+    warningMessage: 'Static sites have minimal attack surface. Most attack categories are disabled for maximum performance.',
+    importantNotes: [
+      'Only HTTP protocol validation is enabled',
+      'If you have forms, use API preset for the backend',
+      'Contact forms should POST to a protected endpoint',
+      'Consider Balanced if you serve user-uploaded content',
+    ],
+  ),
+
+  'dbadmin': ApplicationPreset(
+    id: 'dbadmin',
+    name: 'Database Admin',
+    description: 'For phpMyAdmin, Adminer, and similar tools',
+    icon: 'storage',
+    color: 'brown',
+    recommendedTier: 'essential',
+    enabledCategories: ['xss', 'rce', 'lfi', 'protocol'],
+    disabledCategories: ['sqli'],
+    ruleExclusions: [
+      '942100', // All SQLi rules - SQL execution is the feature
+      '942110',
+      '942120',
+      '942130',
+      '942140',
+      '942150',
+      '942160',
+      '942170',
+      '942180',
+      '942190',
+      '942200',
+      '941100',
+      '941160',
+    ],
+    pathWhitelist: [],
+    recommendedAnomalyThreshold: 20,
+    warningMessage: 'SECURITY WARNING: Database admin tools bypass SQL injection protection by design. Restrict access by IP whitelist and use strong authentication.',
+    importantNotes: [
+      'SQL injection rules are DISABLED',
+      'Restrict access by IP whitelist',
+      'Use non-default URL paths',
+      'Enable two-factor authentication',
+      'Consider using a VPN for admin access',
+      'Never expose to public internet if possible',
+    ],
+  ),
+};

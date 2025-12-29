@@ -48,6 +48,9 @@ pub use engine::WafEngine;
 pub use loader::load_waf_config;
 pub use prefilter::{CategoryPrefilter, PREFILTER};
 
+// Performance tier is also commonly used
+// (PerformanceTier is defined in this file, so no need for pub use)
+
 use ipnetwork::IpNetwork;
 use regex::Regex;
 use std::collections::HashSet;
@@ -68,6 +71,83 @@ impl Default for WafMode {
     }
 }
 
+/// Performance tier for WAF rule classification
+///
+/// Rules are classified into tiers based on their computational cost:
+/// - Essential: High performance (~50k+ RPS), basic protection (~100 rules)
+/// - Balanced: Medium performance (~25k+ RPS), standard protection (~300 rules)
+/// - Comprehensive: Low performance (~10k+ RPS), maximum protection (~500 rules)
+///
+/// Tier selection criteria:
+/// - Operator cost (regex > Aho-Corasick > string ops)
+/// - Variable count (more variables = more evaluations)
+/// - Chaining (chained rules require multiple matches)
+/// - Paranoia level (PL3+ = Comprehensive)
+/// - Character anomaly rules (942420, 942430 = Comprehensive)
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum PerformanceTier {
+    /// High performance, basic protection
+    /// - ~100 rules, 50k+ RPS
+    /// - Only PL1 rules with cost < 50
+    /// - No regex, no libinjection
+    /// - Best for: static sites, CDN, high-RPS APIs
+    Essential,
+
+    /// Medium performance, standard protection
+    /// - ~300 rules, 25k+ RPS
+    /// - PL1 + select PL2 rules with cost < 150
+    /// - Includes regex (< 500 chars), excludes libinjection
+    /// - Best for: most web apps, e-commerce (non-payment)
+    #[default]
+    Balanced,
+
+    /// Low performance, maximum protection
+    /// - ~500 rules, 10k+ RPS
+    /// - All PL1 + PL2 rules including libinjection
+    /// - Includes character anomaly rules
+    /// - Best for: banking, healthcare, PCI compliance
+    Comprehensive,
+}
+
+impl PerformanceTier {
+    /// Get the human-readable name
+    pub fn name(&self) -> &'static str {
+        match self {
+            PerformanceTier::Essential => "Essential",
+            PerformanceTier::Balanced => "Balanced",
+            PerformanceTier::Comprehensive => "Comprehensive",
+        }
+    }
+
+    /// Parse from string (case-insensitive)
+    pub fn from_str(s: &str) -> Option<Self> {
+        match s.to_lowercase().as_str() {
+            "essential" => Some(PerformanceTier::Essential),
+            "balanced" => Some(PerformanceTier::Balanced),
+            "comprehensive" => Some(PerformanceTier::Comprehensive),
+            _ => None,
+        }
+    }
+
+    /// Get approximate RPS for this tier
+    pub fn expected_rps(&self) -> &'static str {
+        match self {
+            PerformanceTier::Essential => "50,000+",
+            PerformanceTier::Balanced => "25,000+",
+            PerformanceTier::Comprehensive => "10,000+",
+        }
+    }
+
+    /// Get approximate rule count for this tier
+    pub fn expected_rules(&self) -> &'static str {
+        match self {
+            PerformanceTier::Essential => "~100",
+            PerformanceTier::Balanced => "~300",
+            PerformanceTier::Comprehensive => "~500",
+        }
+    }
+}
+
 /// Rule severity levels (matching CRS severity)
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Severity {
@@ -85,6 +165,14 @@ impl Severity {
             "WARNING" => Severity::Warning,
             _ => Severity::Notice,
         }
+    }
+
+    /// Check if this is a high-severity rule (Critical or Error)
+    ///
+    /// Used for Essential tier filtering - only high-severity rules
+    /// are included in the lightweight ruleset.
+    pub fn is_critical_or_error(&self) -> bool {
+        matches!(self, Severity::Critical | Severity::Error)
     }
 }
 
@@ -212,16 +300,80 @@ impl WafOperator {
             // Expensive - regex evaluation
             // Cost scales with pattern complexity
             WafOperator::Regex(re) => {
-                let pattern_len = re.as_str().len();
-                // Base cost 100, plus pattern length / 10
-                // Longer patterns = more backtracking potential
-                100 + (pattern_len / 10) as u32
+                let pattern = re.as_str();
+                let base = 100;
+                let len_cost = (pattern.len() / 10) as u32;
+                let complexity = Self::regex_complexity_score(pattern);
+                base + len_cost + complexity
             }
 
             // Very expensive - heuristic detection (multiple checks)
             WafOperator::DetectSqli => 200,
             WafOperator::DetectXss => 200,
         }
+    }
+
+    /// Estimate regex complexity based on pattern characteristics
+    ///
+    /// Analyzes the pattern for features that typically increase
+    /// evaluation time due to backtracking, alternation, or lookaround.
+    ///
+    /// # Scoring factors
+    /// - Backtracking patterns (`.*, .+`) add cost
+    /// - Alternation (`|`) adds cost per alternative
+    /// - Nested groups increase cost with depth
+    /// - Lookahead/lookbehind are expensive
+    fn regex_complexity_score(pattern: &str) -> u32 {
+        let mut score = 0u32;
+
+        // Backtracking indicators - patterns that can cause exponential matching
+        // .* is the worst offender as it can match everything then backtrack
+        if pattern.contains(".*") {
+            score += 20;
+        }
+        // .+ is slightly better as it requires at least one char
+        if pattern.contains(".+") {
+            score += 15;
+        }
+        // Non-greedy variants are generally better but still have cost
+        if pattern.contains(".*?") || pattern.contains(".+?") {
+            score += 10;
+        }
+
+        // Alternation count - each | means multiple paths to try
+        let alternations = pattern.matches('|').count() as u32;
+        score += alternations * 5;
+
+        // Nested group depth - deeper nesting = more complex state machine
+        let group_depth = pattern
+            .chars()
+            .fold((0u32, 0u32), |(max, cur), c| match c {
+                '(' => (max.max(cur + 1), cur + 1),
+                ')' => (max, cur.saturating_sub(1)),
+                _ => (max, cur),
+            })
+            .0;
+        score += group_depth * 10;
+
+        // Lookahead/lookbehind are expensive as they require additional matching
+        // without consuming input
+        if pattern.contains("(?=") || pattern.contains("(?!") {
+            score += 30;
+        }
+        if pattern.contains("(?<=") || pattern.contains("(?<!") {
+            score += 40; // Lookbehind is typically more expensive
+        }
+
+        // Character class complexity
+        let bracket_count = pattern.matches('[').count() as u32;
+        score += bracket_count * 2;
+
+        // Repetition operators with ranges {n,m} can be expensive
+        if pattern.contains('{') {
+            score += 10;
+        }
+
+        score
     }
 }
 
@@ -469,6 +621,99 @@ pub struct CompiledRule {
     pub chain_next: Option<Box<CompiledRule>>,
 }
 
+impl CompiledRule {
+    /// Calculate the performance tier for this rule based on its characteristics
+    ///
+    /// Rules are classified into tiers using multiple factors:
+    /// 1. Operator cost (most significant factor)
+    /// 2. Variable count (multiplies evaluation cost)
+    /// 3. Chaining (requires multiple matches)
+    /// 4. Paranoia level (higher = more expensive/comprehensive)
+    /// 5. Special rules (character anomaly detection)
+    pub fn calculate_performance_tier(&self) -> PerformanceTier {
+        let operator_cost = self.operator.cost();
+        let var_count = self.variables.len();
+        let has_chain = self.chain_next.is_some();
+        let paranoia = self.paranoia_level;
+
+        // Comprehensive tier indicators (low performance, high protection)
+        // - libinjection operators (cost >= 150)
+        // - Character anomaly rules
+        // - High paranoia levels (PL3+)
+        if operator_cost >= 150 {
+            return PerformanceTier::Comprehensive;
+        }
+        if self.is_character_anomaly_rule() {
+            return PerformanceTier::Comprehensive;
+        }
+        if paranoia >= 3 {
+            return PerformanceTier::Comprehensive;
+        }
+
+        // Essential tier requirements (high performance, basic protection)
+        // - Low operator cost (< 50 = no regex, only string/Aho-Corasick ops)
+        // - Few variables (max 3)
+        // - No chaining
+        // - PL1 only
+        // - High severity (CRITICAL or ERROR)
+        if operator_cost < 50
+            && var_count <= 3
+            && !has_chain
+            && paranoia == 1
+            && self.severity.is_critical_or_error()
+        {
+            return PerformanceTier::Essential;
+        }
+
+        // Everything else is Balanced (medium performance, standard protection)
+        PerformanceTier::Balanced
+    }
+
+    /// Check if this is a character anomaly rule
+    ///
+    /// Character anomaly rules (942420, 942430, 942431, 942432) analyze
+    /// character distributions and are computationally expensive.
+    /// They should only be in the Comprehensive tier.
+    fn is_character_anomaly_rule(&self) -> bool {
+        matches!(
+            self.id.as_str(),
+            "942420" | "942430" | "942431" | "942432"
+        )
+    }
+
+    /// Calculate effective cost including variable multiplier
+    ///
+    /// The total cost of evaluating a rule is approximately:
+    /// base_operator_cost × variable_multiplier
+    ///
+    /// Rules with many variables are much more expensive because
+    /// the operator must be applied to each variable value.
+    pub fn effective_cost(&self) -> u32 {
+        let base_cost = self.operator.cost();
+        let var_multiplier = match self.variables.len() {
+            0..=1 => 1,
+            2..=3 => 2,
+            4..=5 => 3,
+            6..=8 => 5,
+            _ => 8,
+        };
+        base_cost * var_multiplier
+    }
+
+    /// Check if this rule should be included for the given performance tier
+    pub fn matches_tier(&self, tier: PerformanceTier) -> bool {
+        let rule_tier = self.calculate_performance_tier();
+
+        match tier {
+            PerformanceTier::Essential => rule_tier == PerformanceTier::Essential,
+            PerformanceTier::Balanced => {
+                rule_tier == PerformanceTier::Essential || rule_tier == PerformanceTier::Balanced
+            }
+            PerformanceTier::Comprehensive => true, // Include all rules
+        }
+    }
+}
+
 /// Per-tenant compiled WAF configuration
 #[derive(Debug, Clone)]
 pub struct CompiledWafConfig {
@@ -487,6 +732,9 @@ pub struct CompiledWafConfig {
     /// Mode: warn (log) or block
     pub mode: WafMode,
 
+    /// Performance tier (filters which rules are loaded)
+    pub performance_tier: PerformanceTier,
+
     /// Excluded rule IDs
     pub exclusions: HashSet<String>,
 
@@ -495,6 +743,9 @@ pub struct CompiledWafConfig {
 
     /// Enabled categories
     pub enabled_categories: HashSet<String>,
+
+    /// Applied application preset (if any)
+    pub applied_preset: Option<String>,
 }
 
 impl Default for CompiledWafConfig {
@@ -505,9 +756,11 @@ impl Default for CompiledWafConfig {
             paranoia_level: 1,
             anomaly_threshold: 5,
             mode: WafMode::Warn,
+            performance_tier: PerformanceTier::default(),
             exclusions: HashSet::new(),
             path_whitelist: Vec::new(),
             enabled_categories: HashSet::new(),
+            applied_preset: None,
         }
     }
 }
