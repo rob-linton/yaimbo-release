@@ -889,7 +889,7 @@ class _OwaspRulesScreenState extends ConsumerState<OwaspRulesScreen>
             if (isControlledByPreset) ...[
               const SizedBox(height: 12),
               Text(
-                'Click the selected preset tile above to remove it and enable manual tier selection.',
+                'Click the selected preset tile below to remove it and enable manual tier selection.',
                 style: TextStyle(
                   fontSize: 12,
                   fontStyle: FontStyle.italic,
