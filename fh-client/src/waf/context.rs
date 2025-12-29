@@ -312,6 +312,12 @@ impl WafRequestContext {
                 vec![(Cow::Borrowed("REQUEST_PROTOCOL"), Cow::Borrowed(&self.protocol))]
             }
 
+            WafVariable::RequestLine => {
+                // Build the full HTTP request line: "METHOD /path HTTP/version"
+                let line = format!("{} {} {}", self.method, self.uri_raw, self.protocol);
+                vec![(Cow::Borrowed("REQUEST_LINE"), Cow::Owned(line))]
+            }
+
             WafVariable::RequestHeaders => self
                 .headers
                 .iter()
@@ -330,6 +336,15 @@ impl WafRequestContext {
                     .filter(|(k, _)| k.eq_ignore_ascii_case(name))
                     .map(|(k, v)| (Cow::Owned(format!("REQUEST_HEADERS:{}", k)), Cow::Borrowed(v.as_str())))
                     .collect()
+            }
+
+            WafVariable::RequestHeaderCount(name) => {
+                // Count how many headers match this name (case-insensitive)
+                let count = self.headers
+                    .iter()
+                    .filter(|(k, _)| k.eq_ignore_ascii_case(name))
+                    .count();
+                vec![(Cow::Owned(format!("&REQUEST_HEADERS:{}", name)), Cow::Owned(count.to_string()))]
             }
 
             WafVariable::RequestCookies => self

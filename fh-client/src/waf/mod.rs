@@ -302,11 +302,15 @@ pub enum WafVariable {
     RequestFilename,
     RequestBasename,
     RequestProtocol,
+    /// Full HTTP request line (e.g., "GET /path HTTP/1.1")
+    RequestLine,
 
     // Headers
     RequestHeaders,
     RequestHeadersNames,
     RequestHeaderByName(String),
+    /// Count of a specific header (for &REQUEST_HEADERS:X - returns "0" or "1"+)
+    RequestHeaderCount(String),
     RequestCookies,
     RequestCookiesNames,
     RequestCookieByName(String),
@@ -364,6 +368,7 @@ impl WafVariable {
             "REQUEST_FILENAME" => Some(WafVariable::RequestFilename),
             "REQUEST_BASENAME" => Some(WafVariable::RequestBasename),
             "REQUEST_PROTOCOL" => Some(WafVariable::RequestProtocol),
+            "REQUEST_LINE" => Some(WafVariable::RequestLine),
             "REQUEST_HEADERS" => Some(WafVariable::RequestHeaders),
             "REQUEST_COOKIES" => Some(WafVariable::RequestCookies),
             "ARGS" => Some(WafVariable::Args),
@@ -385,18 +390,35 @@ impl WafVariable {
     }
 
     /// Create WafVariable from name and optional selector (for JSON format)
+    ///
+    /// Handles:
+    /// - Normal variables: "REQUEST_HEADERS" with selector "Host" -> RequestHeaderByName("Host")
+    /// - Count prefix: "&REQUEST_HEADERS" with selector "Host" -> RequestHeaderCount("Host")
     pub fn from_name_selector(name: &str, selector: Option<&str>) -> Option<Self> {
-        match (name.to_uppercase().as_str(), selector) {
-            // With selector - specific variable by name
-            ("REQUEST_HEADERS", Some(sel)) => Some(WafVariable::RequestHeaderByName(sel.to_string())),
-            ("REQUEST_COOKIES", Some(sel)) => Some(WafVariable::RequestCookieByName(sel.to_string())),
-            ("ARGS", Some(sel)) => Some(WafVariable::ArgsByName(sel.to_string())),
-            ("TX", Some(sel)) => Some(WafVariable::Tx(sel.to_string())),
-            ("XML", Some(sel)) => Some(WafVariable::Xml(sel.to_string())),
-            // Without selector - use from_str
-            (_, None) => Self::from_str(name),
+        // Handle & count prefix
+        let (is_count, var_name) = if name.starts_with('&') {
+            (true, &name[1..])
+        } else {
+            (false, name)
+        };
+
+        let var_upper = var_name.to_uppercase();
+
+        match (var_upper.as_str(), selector, is_count) {
+            // Count variables (& prefix)
+            ("REQUEST_HEADERS", Some(sel), true) => Some(WafVariable::RequestHeaderCount(sel.to_string())),
+            // Regular variables with selector
+            ("REQUEST_HEADERS", Some(sel), false) => Some(WafVariable::RequestHeaderByName(sel.to_string())),
+            ("REQUEST_COOKIES", Some(sel), false) => Some(WafVariable::RequestCookieByName(sel.to_string())),
+            ("ARGS", Some(sel), false) => Some(WafVariable::ArgsByName(sel.to_string())),
+            ("TX", Some(sel), false) => Some(WafVariable::Tx(sel.to_string())),
+            ("XML", Some(sel), false) => Some(WafVariable::Xml(sel.to_string())),
+            // Without selector - use from_str (but not for count variables)
+            (_, None, false) => Self::from_str(var_name),
+            // Count variables without selector or unsupported count types
+            (_, _, true) => None, // &TX, &ARGS etc. not supported
             // Selector with unknown var name - try without selector
-            _ => Self::from_str(name),
+            _ => Self::from_str(var_name),
         }
     }
 }

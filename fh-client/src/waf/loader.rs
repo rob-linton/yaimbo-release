@@ -13,7 +13,7 @@ use regex::Regex;
 use serde::{Deserialize, Serialize};
 use std::collections::HashSet;
 use std::sync::Arc;
-use tracing::{debug, error, trace, warn};
+use tracing::{debug, error, trace};
 
 /// Redis key prefixes for CRS rules
 const CRS_STATUS_KEY: &str = "fh:crs:status";
@@ -184,7 +184,7 @@ pub async fn load_waf_config(
                             }
                         }
                         Err(e) => {
-                            warn!(rule_id = %rule_id, error = %e, "Failed to compile rule");
+                            debug!(rule_id = %rule_id, error = %e, "Failed to compile rule");
                         }
                     }
                 }
@@ -286,9 +286,10 @@ fn compile_rule(def: &RuleDefinition) -> Result<CompiledRule, String> {
 /// 1. Literal `{` and `}` that aren't valid quantifiers need escaping
 /// 2. Unnecessary escapes in character classes (e.g., `\&` -> `&`)
 /// 3. PCRE Unicode escapes `\x{XX}` -> Rust `\u{XXXX}`
+/// 4. PCRE hex escapes `\xNN` -> Rust `\x{NN}` (for non-ASCII bytes)
 fn fix_pcre_regex(pattern: &str) -> String {
-    // First pass: fix PCRE Unicode escapes \x{XX} -> \u{XXXX}
-    let pattern = fix_pcre_unicode_escapes(pattern);
+    // First pass: fix PCRE hex escapes \xNN and \x{XX} -> consistent format
+    let pattern = fix_pcre_hex_escapes(pattern);
 
     // Second pass: fix unnecessary escapes in character classes
     let pattern = fix_character_class_escapes(&pattern);
@@ -297,37 +298,62 @@ fn fix_pcre_regex(pattern: &str) -> String {
     fix_literal_braces(&pattern)
 }
 
-/// Convert PCRE Unicode escapes \x{XX} to Rust format \u{XXXX}
-fn fix_pcre_unicode_escapes(pattern: &str) -> String {
-    let mut result = String::with_capacity(pattern.len());
-    let chars: Vec<char> = pattern.chars().collect();
+/// Convert PCRE hex escapes to Rust format
+///
+/// Handles both:
+/// - `\x{XX}` -> `\u{00XX}` (PCRE braced format)
+/// - `\xNN` -> `\x{NN}` (PCRE two-digit format, for bytes > 0x7F)
+fn fix_pcre_hex_escapes(pattern: &str) -> String {
+    let mut result = String::with_capacity(pattern.len() + 32);
+    let bytes = pattern.as_bytes();
     let mut i = 0;
 
-    while i < chars.len() {
-        // Look for \x{ pattern (PCRE Unicode escape)
-        if i + 3 < chars.len()
-            && chars[i] == '\\'
-            && chars[i + 1] == 'x'
-            && chars[i + 2] == '{'
-        {
-            // Find the closing brace
-            let mut j = i + 3;
-            while j < chars.len() && chars[j] != '}' {
-                j += 1;
-            }
+    while i < bytes.len() {
+        // Look for \x pattern
+        if i + 1 < bytes.len() && bytes[i] == b'\\' && bytes[i + 1] == b'x' {
+            // Check if it's \x{...} format
+            if i + 2 < bytes.len() && bytes[i + 2] == b'{' {
+                // Find the closing brace
+                let mut j = i + 3;
+                while j < bytes.len() && bytes[j] != b'}' {
+                    j += 1;
+                }
 
-            if j < chars.len() {
-                // Extract the hex digits
-                let hex: String = chars[i + 3..j].iter().collect();
-                // Convert \x{XX} to \u{XXXX} (pad to 4 digits)
-                let padded_hex = format!("{:0>4}", hex);
-                result.push_str(&format!("\\u{{{}}}", padded_hex));
-                i = j + 1;
-                continue;
+                if j < bytes.len() {
+                    // Extract the hex digits
+                    let hex = std::str::from_utf8(&bytes[i + 3..j]).unwrap_or("");
+                    // Convert \x{XX} to \u{XXXX} (pad to 4 digits)
+                    let padded_hex = format!("{:0>4}", hex);
+                    result.push_str(&format!("\\u{{{}}}", padded_hex));
+                    i = j + 1;
+                    continue;
+                }
+            }
+            // Check if it's \xNN format (two hex digits)
+            else if i + 3 <= bytes.len() {
+                let hex_chars = &bytes[i + 2..i + 4.min(bytes.len())];
+                if hex_chars.len() >= 2
+                    && hex_chars[0].is_ascii_hexdigit()
+                    && hex_chars[1].is_ascii_hexdigit()
+                {
+                    let hex_str = std::str::from_utf8(hex_chars).unwrap_or("00");
+                    // Parse the hex value to check if it's > 0x7F
+                    if let Ok(val) = u8::from_str_radix(&hex_str[..2], 16) {
+                        if val > 0x7F {
+                            // Convert \xNN to \x{NN} for non-ASCII bytes
+                            result.push_str(&format!("\\x{{{}}}", &hex_str[..2]));
+                        } else {
+                            // Keep \xNN as-is for ASCII range
+                            result.push_str(&format!("\\x{}", &hex_str[..2]));
+                        }
+                        i += 4;
+                        continue;
+                    }
+                }
             }
         }
 
-        result.push(chars[i]);
+        result.push(bytes[i] as char);
         i += 1;
     }
 
@@ -400,8 +426,28 @@ fn fix_literal_braces(pattern: &str) -> String {
 
         // Handle escape sequences - pass through as-is
         if c == b'\\' && i + 1 < bytes.len() {
+            let next = bytes[i + 1];
+
+            // Handle \x{...} or \u{...} (hex/unicode escapes with braces)
+            if (next == b'x' || next == b'u') && i + 2 < bytes.len() && bytes[i + 2] == b'{' {
+                // Find the closing brace
+                let mut j = i + 3;
+                while j < bytes.len() && bytes[j] != b'}' && bytes[j].is_ascii_hexdigit() {
+                    j += 1;
+                }
+                if j < bytes.len() && bytes[j] == b'}' {
+                    // Copy the entire escape sequence including braces
+                    for k in i..=j {
+                        result.push(bytes[k] as char);
+                    }
+                    i = j + 1;
+                    continue;
+                }
+            }
+
+            // Normal escape sequence
             result.push('\\');
-            result.push(bytes[i + 1] as char);
+            result.push(next as char);
             i += 2;
             continue;
         }
@@ -804,20 +850,34 @@ mod tests {
     }
 
     #[test]
-    fn test_fix_pcre_unicode_escapes() {
-        // PCRE uses \x{XX}, Rust uses \u{XXXX}
-        let fixed = fix_pcre_unicode_escapes(r"\x{e2}");
+    fn test_fix_pcre_hex_escapes() {
+        // PCRE braced format: \x{XX} -> \u{XXXX}
+        let fixed = fix_pcre_hex_escapes(r"\x{e2}");
         assert_eq!(fixed, r"\u{00e2}");
 
-        // Multi-digit hex
-        let fixed = fix_pcre_unicode_escapes(r"\x{bf}");
+        // Multi-digit hex in braced format
+        let fixed = fix_pcre_hex_escapes(r"\x{bf}");
         assert_eq!(fixed, r"\u{00bf}");
 
-        // Longer patterns with multiple escapes
-        let fixed = fix_pcre_unicode_escapes(r"test\x{e2}\x{80}\x{82}end");
+        // Longer patterns with multiple braced escapes
+        let fixed = fix_pcre_hex_escapes(r"test\x{e2}\x{80}\x{82}end");
         assert!(fixed.contains(r"\u{00e2}"));
         assert!(fixed.contains(r"\u{0080}"));
         assert!(fixed.contains(r"\u{0082}"));
+
+        // PCRE two-digit format: \xNN -> \x{NN} for high bytes
+        let fixed = fix_pcre_hex_escapes(r"\xa0");
+        assert_eq!(fixed, r"\x{a0}");
+
+        // Low byte stays as \xNN
+        let fixed = fix_pcre_hex_escapes(r"\x20");
+        assert_eq!(fixed, r"\x20");
+
+        // Mixed pattern with ranges in character class
+        let fixed = fix_pcre_hex_escapes(r"[\x91[\xa0-\xbf]]");
+        assert!(fixed.contains(r"\x{91}"), "Should contain \\x{{91}}: {}", fixed);
+        assert!(fixed.contains(r"\x{a0}"), "Should contain \\x{{a0}}: {}", fixed);
+        assert!(fixed.contains(r"\x{bf}"), "Should contain \\x{{bf}}: {}", fixed);
     }
 
     #[test]
