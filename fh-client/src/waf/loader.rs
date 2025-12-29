@@ -42,6 +42,10 @@ fn tenant_crs_exclusions(tenant_id: &str) -> String {
     format!("fh:tenant:{}:crs:exclusions", tenant_id)
 }
 
+fn tenant_crs_inclusions(tenant_id: &str) -> String {
+    format!("fh:tenant:{}:crs:inclusions", tenant_id)
+}
+
 fn tenant_crs_whitelist(tenant_id: &str) -> String {
     format!("fh:tenant:{}:crs:whitelist", tenant_id)
 }
@@ -149,9 +153,15 @@ pub async fn load_waf_config(
         .await
         .unwrap_or_default();
 
-    // Load exclusions
+    // Load exclusions (rules explicitly turned OFF)
     let exclusions: HashSet<String> = redis
         .smembers(tenant_crs_exclusions(tenant_id))
+        .await
+        .unwrap_or_default();
+
+    // Load inclusions (rules explicitly turned ON, override tier filtering)
+    let inclusions: HashSet<String> = redis
+        .smembers(tenant_crs_inclusions(tenant_id))
         .await
         .unwrap_or_default();
 
@@ -193,10 +203,19 @@ pub async fn load_waf_config(
         for (rule_id, rule_json) in rule_data {
             match serde_json::from_str::<RuleDefinition>(&rule_json) {
                 Ok(def) => {
+                    // Check exclusions first (explicit OFF)
+                    if exclusions.contains(&rule_id) {
+                        trace!(rule_id = %rule_id, "Rule excluded by explicit exclusion");
+                        continue;
+                    }
+
+                    // Check inclusions (explicit ON, overrides tier filtering)
+                    let is_included = inclusions.contains(&rule_id);
+
                     match compile_rule(&def) {
                         Ok(rule) => {
-                            // Filter by performance tier
-                            if !rule.matches_tier(performance_tier) {
+                            // If not in inclusions, check performance tier
+                            if !is_included && !rule.matches_tier(performance_tier) {
                                 trace!(
                                     rule_id = %rule_id,
                                     rule_tier = ?rule.calculate_performance_tier(),
@@ -204,6 +223,10 @@ pub async fn load_waf_config(
                                     "Rule excluded by performance tier"
                                 );
                                 continue;
+                            }
+
+                            if is_included {
+                                trace!(rule_id = %rule_id, "Rule included by explicit inclusion (overrides tier)");
                             }
 
                             let rule = Arc::new(rule);
@@ -249,6 +272,7 @@ pub async fn load_waf_config(
         mode,
         performance_tier,
         exclusions,
+        inclusions,
         path_whitelist,
         enabled_categories,
         applied_preset,

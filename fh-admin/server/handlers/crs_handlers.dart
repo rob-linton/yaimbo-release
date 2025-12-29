@@ -26,6 +26,8 @@ import '../crs_parser.dart';
 /// - PUT /api/tenants/{id}/crs/categories/{cat} - Toggle category
 /// - POST /api/tenants/{id}/crs/exclusions - Add rule exclusion
 /// - DELETE /api/tenants/{id}/crs/exclusions/{ruleId} - Remove exclusion
+/// - POST /api/tenants/{id}/crs/inclusions - Add rule inclusion (overrides tier filtering)
+/// - DELETE /api/tenants/{id}/crs/inclusions/{ruleId} - Remove inclusion
 /// - POST /api/tenants/{id}/crs/whitelist - Add path whitelist
 /// - DELETE /api/tenants/{id}/crs/whitelist/{path} - Remove whitelist
 /// - GET /api/tenants/{id}/crs/recent-blocks - Get recent blocks
@@ -547,8 +549,11 @@ class CrsHandlers {
       enabledCategories = await redisService.smembers(_categoriesKey);
     }
 
-    // Get exclusions
+    // Get exclusions (rules turned OFF manually)
     final exclusions = await redisService.smembers('fh:tenant:$id:crs:exclusions');
+
+    // Get inclusions (rules turned ON, overrides tier filtering)
+    final inclusions = await redisService.smembers('fh:tenant:$id:crs:inclusions');
 
     // Get path whitelist
     final whitelist = await redisService.smembers('fh:tenant:$id:crs:whitelist');
@@ -593,6 +598,7 @@ class CrsHandlers {
         'applied_preset': appliedPreset,
         'enabled_categories': enabledCategories.toList(),
         'exclusions': exclusions.toList(),
+        'inclusions': inclusions.toList(),
         'whitelist': whitelist.toList(),
         'total_blocked': int.tryParse(totalBlocked ?? '0') ?? 0,
         'total_warned': int.tryParse(totalWarned ?? '0') ?? 0,
@@ -772,6 +778,150 @@ class CrsHandlers {
     );
   }
 
+  /// POST /api/tenants/{id}/crs/inclusions - Add rule inclusion
+  ///
+  /// Inclusions override tier filtering - a rule in the inclusions set
+  /// will be evaluated even if it's outside the current performance tier.
+  Future<Response> addInclusion(Request request, String id) async {
+    final accessCheck = checkTenantAccess(request, id);
+    if (accessCheck != null) return accessCheck;
+    final writeCheck = checkWriteAccess(request);
+    if (writeCheck != null) return writeCheck;
+
+    try {
+      final body = await request.readAsString();
+      final json = jsonDecode(body) as Map<String, dynamic>;
+      final ruleId = json['rule_id'] as String?;
+
+      if (ruleId == null || ruleId.isEmpty) {
+        return Response(400,
+            body: jsonEncode({'error': 'rule_id is required'}),
+            headers: {'content-type': 'application/json'});
+      }
+
+      await redisService.sadd('fh:tenant:$id:crs:inclusions', ruleId);
+      // Also remove from exclusions if present (can't be both)
+      await redisService.srem('fh:tenant:$id:crs:exclusions', ruleId);
+
+      // Notify fh-client
+      await redisService.publish('fh:routes:updates', jsonEncode({
+        'action': 'crs_config_updated',
+        'tenant_id': id,
+      }));
+
+      return Response.ok(
+        jsonEncode({'added': true, 'rule_id': ruleId}),
+        headers: {'content-type': 'application/json'},
+      );
+    } catch (e) {
+      return Response(400,
+          body: jsonEncode({'error': 'Invalid request: $e'}),
+          headers: {'content-type': 'application/json'});
+    }
+  }
+
+  /// DELETE /api/tenants/{id}/crs/inclusions/{ruleId} - Remove inclusion
+  Future<Response> removeInclusion(Request request, String id, String ruleId) async {
+    final accessCheck = checkTenantAccess(request, id);
+    if (accessCheck != null) return accessCheck;
+    final writeCheck = checkWriteAccess(request);
+    if (writeCheck != null) return writeCheck;
+
+    await redisService.srem('fh:tenant:$id:crs:inclusions', ruleId);
+
+    // Notify fh-client
+    await redisService.publish('fh:routes:updates', jsonEncode({
+      'action': 'crs_config_updated',
+      'tenant_id': id,
+    }));
+
+    return Response.ok(
+      jsonEncode({'removed': true, 'rule_id': ruleId}),
+      headers: {'content-type': 'application/json'},
+    );
+  }
+
+  /// PUT /api/tenants/{id}/crs/categories/{cat}/rules - Bulk update rules in category
+  ///
+  /// When a category is set to fully ON or fully OFF, this updates all rules
+  /// in that category at once. This overrides individual rule settings.
+  Future<Response> bulkUpdateCategoryRules(Request request, String id, String cat) async {
+    final accessCheck = checkTenantAccess(request, id);
+    if (accessCheck != null) return accessCheck;
+    final writeCheck = checkWriteAccess(request);
+    if (writeCheck != null) return writeCheck;
+
+    try {
+      final body = await request.readAsString();
+      final json = jsonDecode(body) as Map<String, dynamic>;
+      final allEnabled = json['all_enabled'] as bool?;
+
+      if (allEnabled == null) {
+        return Response(400,
+            body: jsonEncode({'error': 'all_enabled is required (true = all ON, false = all OFF)'}),
+            headers: {'content-type': 'application/json'});
+      }
+
+      // Verify category exists
+      final catExists = await redisService.sismember(_categoriesKey, cat);
+      if (!catExists) {
+        return Response(404,
+            body: jsonEncode({'error': 'Category not found: $cat'}),
+            headers: {'content-type': 'application/json'});
+      }
+
+      // Get all rule IDs in this category
+      final rulesHash = await redisService.hgetall('$_rulesPrefix$cat');
+      final ruleIds = rulesHash.keys.toList();
+
+      if (allEnabled) {
+        // Turn all rules ON:
+        // 1. Enable the category
+        await redisService.sadd('fh:tenant:$id:crs:categories', cat);
+        // 2. Add all rules to inclusions (so even tier-filtered ones are ON)
+        for (final ruleId in ruleIds) {
+          await redisService.sadd('fh:tenant:$id:crs:inclusions', ruleId);
+        }
+        // 3. Remove all rules from exclusions
+        for (final ruleId in ruleIds) {
+          await redisService.srem('fh:tenant:$id:crs:exclusions', ruleId);
+        }
+      } else {
+        // Turn all rules OFF:
+        // 1. Disable the category
+        await redisService.srem('fh:tenant:$id:crs:categories', cat);
+        // 2. Remove all rules from inclusions
+        for (final ruleId in ruleIds) {
+          await redisService.srem('fh:tenant:$id:crs:inclusions', ruleId);
+        }
+        // 3. Add all rules to exclusions (explicitly OFF)
+        for (final ruleId in ruleIds) {
+          await redisService.sadd('fh:tenant:$id:crs:exclusions', ruleId);
+        }
+      }
+
+      // Notify fh-client
+      await redisService.publish('fh:routes:updates', jsonEncode({
+        'action': 'crs_config_updated',
+        'tenant_id': id,
+      }));
+
+      return Response.ok(
+        jsonEncode({
+          'updated': true,
+          'category': cat,
+          'all_enabled': allEnabled,
+          'rules_affected': ruleIds.length,
+        }),
+        headers: {'content-type': 'application/json'},
+      );
+    } catch (e) {
+      return Response(400,
+          body: jsonEncode({'error': 'Invalid request: $e'}),
+          headers: {'content-type': 'application/json'});
+    }
+  }
+
   /// POST /api/tenants/{id}/crs/whitelist - Add path whitelist
   Future<Response> addWhitelist(Request request, String id) async {
     final accessCheck = checkTenantAccess(request, id);
@@ -871,10 +1021,13 @@ class CrsHandlers {
     // Get all rules in this category
     final rulesHash = await redisService.hgetall('$_rulesPrefix$category');
 
-    // Get tenant's exclusions
+    // Get tenant's exclusions (rules turned OFF)
     final exclusions = await redisService.smembers('fh:tenant:$id:crs:exclusions');
 
-    // Build response with exclusion status and full rule details
+    // Get tenant's inclusions (rules turned ON, overrides tier filtering)
+    final inclusions = await redisService.smembers('fh:tenant:$id:crs:inclusions');
+
+    // Build response with exclusion/inclusion status and full rule details
     final rules = <Map<String, dynamic>>[];
     for (final entry in rulesHash.entries) {
       final ruleId = entry.key;
@@ -887,6 +1040,7 @@ class CrsHandlers {
           'paranoia_level': ruleJson['paranoia_level'] ?? 1,
           'phase': ruleJson['phase'] ?? 1,
           'excluded': exclusions.contains(ruleId),
+          'included': inclusions.contains(ruleId), // Force-enabled (overrides tier)
           // Performance tier (computed during CRS load)
           'performance_tier': ruleJson['performance_tier'] ?? 'balanced',
           // Include full rule details for display

@@ -735,8 +735,11 @@ pub struct CompiledWafConfig {
     /// Performance tier (filters which rules are loaded)
     pub performance_tier: PerformanceTier,
 
-    /// Excluded rule IDs
+    /// Excluded rule IDs (explicitly OFF)
     pub exclusions: HashSet<String>,
+
+    /// Included rule IDs (explicitly ON, override tier filtering)
+    pub inclusions: HashSet<String>,
 
     /// Path whitelist (prefix match)
     pub path_whitelist: Vec<String>,
@@ -758,6 +761,7 @@ impl Default for CompiledWafConfig {
             mode: WafMode::Warn,
             performance_tier: PerformanceTier::default(),
             exclusions: HashSet::new(),
+            inclusions: HashSet::new(),
             path_whitelist: Vec::new(),
             enabled_categories: HashSet::new(),
             applied_preset: None,

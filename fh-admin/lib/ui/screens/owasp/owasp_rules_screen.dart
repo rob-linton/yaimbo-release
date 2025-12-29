@@ -8,6 +8,13 @@ import '../../../providers/tenant_provider.dart';
 import '../../theme/app_theme.dart';
 import 'crs_rule_details.dart';
 
+/// Three-state category toggle state
+enum _CategoryState {
+  off,      // Category is disabled
+  partial,  // Some rules enabled, some disabled
+  on,       // All rules enabled
+}
+
 class OwaspRulesScreen extends ConsumerStatefulWidget {
   const OwaspRulesScreen({super.key});
 
@@ -1563,12 +1570,6 @@ class _OwaspRulesScreenState extends ConsumerState<OwaspRulesScreen>
 
   Widget _buildTenantCategoriesCard(
       String tenantId, bool isDark, CrsConfigState state) {
-    // Count exclusions per category
-    final exclusionsByCategory = <String, int>{};
-    for (final category in state.categories) {
-      exclusionsByCategory[category.id] = 0;
-    }
-
     return Card(
       child: Padding(
         padding: const EdgeInsets.all(20),
@@ -1602,57 +1603,13 @@ class _OwaspRulesScreenState extends ConsumerState<OwaspRulesScreen>
                 margin: const EdgeInsets.only(bottom: 8),
                 child: Column(
                   children: [
-                    // Category header with toggle and expand button
-                    ListTile(
-                      leading: Container(
-                        padding: const EdgeInsets.all(8),
-                        decoration: BoxDecoration(
-                          color: _getCategoryColor(category.id).withAlpha(25),
-                          borderRadius: BorderRadius.circular(8),
-                        ),
-                        child: Icon(
-                          _getCategoryIcon(category.id),
-                          color: _getCategoryColor(category.id),
-                          size: 20,
-                        ),
-                      ),
-                      title: Text(category.name),
-                      subtitle: _buildCategorySubtitle(
-                        category,
-                        state.performanceTier,
-                        state.paranoiaLevel,
-                        state.exclusions,
-                      ),
-                      trailing: Row(
-                        mainAxisSize: MainAxisSize.min,
-                        children: [
-                          Switch(
-                            value: category.enabled,
-                            onChanged: (value) {
-                              ref
-                                  .read(crsConfigProvider(tenantId).notifier)
-                                  .toggleCategory(category.id, value);
-                            },
-                          ),
-                          IconButton(
-                            icon: Icon(
-                              isExpanded
-                                  ? Icons.expand_less
-                                  : Icons.expand_more,
-                            ),
-                            onPressed: () {
-                              setState(() {
-                                if (isExpanded) {
-                                  _expandedCategories.remove(category.id);
-                                } else {
-                                  _expandedCategories.add(category.id);
-                                }
-                              });
-                            },
-                            tooltip: isExpanded ? 'Collapse' : 'Expand to see individual rules',
-                          ),
-                        ],
-                      ),
+                    // Category header with three-state toggle and expand button
+                    _buildCategoryHeader(
+                      tenantId,
+                      category,
+                      isExpanded,
+                      isDark,
+                      state,
                     ),
 
                     // Expandable rule list
@@ -1678,6 +1635,202 @@ class _OwaspRulesScreenState extends ConsumerState<OwaspRulesScreen>
         ),
       ),
     );
+  }
+
+  /// Build category header with three-state toggle
+  Widget _buildCategoryHeader(
+    String tenantId,
+    CrsCategory category,
+    bool isExpanded,
+    bool isDark,
+    CrsConfigState state,
+  ) {
+    // Determine three-state: off, partial, on
+    final categoryState = _getCategoryState(category, state);
+
+    return ListTile(
+      leading: Container(
+        padding: const EdgeInsets.all(8),
+        decoration: BoxDecoration(
+          color: _getCategoryColor(category.id).withAlpha(25),
+          borderRadius: BorderRadius.circular(8),
+        ),
+        child: Icon(
+          _getCategoryIcon(category.id),
+          color: _getCategoryColor(category.id),
+          size: 20,
+        ),
+      ),
+      title: Text(category.name),
+      subtitle: _buildCategorySubtitle(
+        category,
+        state.performanceTier,
+        state.paranoiaLevel,
+        state.exclusions,
+      ),
+      trailing: Row(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          // Three-state toggle button
+          _buildThreeStateToggle(
+            tenantId,
+            category.id,
+            categoryState,
+            isDark,
+          ),
+          const SizedBox(width: 8),
+          IconButton(
+            icon: Icon(
+              isExpanded ? Icons.expand_less : Icons.expand_more,
+            ),
+            onPressed: () {
+              setState(() {
+                if (isExpanded) {
+                  _expandedCategories.remove(category.id);
+                } else {
+                  _expandedCategories.add(category.id);
+                }
+              });
+            },
+            tooltip: isExpanded ? 'Collapse' : 'Expand to see individual rules',
+          ),
+        ],
+      ),
+    );
+  }
+
+  /// Determine category state: off (0), partial (1), on (2)
+  _CategoryState _getCategoryState(CrsCategory category, CrsConfigState state) {
+    if (!category.enabled) {
+      return _CategoryState.off;
+    }
+
+    // Category is enabled - check if all rules are enabled or some are excluded/outside tier
+    final activeCount = category.activeRuleCount(state.performanceTier, state.paranoiaLevel);
+    final totalCount = category.ruleCount;
+
+    // Count exclusions for this category
+    // We can't easily count category-specific exclusions without loading rules,
+    // so we approximate based on whether there are any exclusions at all
+    if (state.exclusions.isEmpty && state.inclusions.isEmpty) {
+      // No manual overrides - if active equals total, it's fully on
+      if (activeCount == totalCount) {
+        return _CategoryState.on;
+      } else {
+        // Some rules filtered by tier = partial
+        return _CategoryState.partial;
+      }
+    }
+
+    // There are some exclusions/inclusions - show as partial unless we know it's all on/off
+    // This is an approximation - fully accurate would require loading all rules
+    return _CategoryState.partial;
+  }
+
+  /// Build three-state toggle widget
+  Widget _buildThreeStateToggle(
+    String tenantId,
+    String categoryId,
+    _CategoryState currentState,
+    bool isDark,
+  ) {
+    IconData icon;
+    Color color;
+    String tooltip;
+
+    switch (currentState) {
+      case _CategoryState.off:
+        icon = Icons.close;
+        color = Colors.grey;
+        tooltip = 'Category OFF - Click to turn ALL rules ON';
+        break;
+      case _CategoryState.partial:
+        icon = Icons.remove;
+        color = Colors.orange;
+        tooltip = 'Some rules enabled - Click to turn ALL rules ON (or hold to turn OFF)';
+        break;
+      case _CategoryState.on:
+        icon = Icons.check;
+        color = AppTheme.success;
+        tooltip = 'All rules ON - Click to turn ALL rules OFF';
+        break;
+    }
+
+    return GestureDetector(
+      onTap: () => _onCategoryToggleTapped(tenantId, categoryId, currentState),
+      onLongPress: () => _onCategoryToggleLongPress(tenantId, categoryId, currentState),
+      child: Tooltip(
+        message: tooltip,
+        child: Container(
+          width: 48,
+          height: 32,
+          decoration: BoxDecoration(
+            color: color.withAlpha(25),
+            borderRadius: BorderRadius.circular(16),
+            border: Border.all(color: color, width: 2),
+          ),
+          child: Center(
+            child: Icon(icon, color: color, size: 20),
+          ),
+        ),
+      ),
+    );
+  }
+
+  /// Handle tap on category toggle
+  void _onCategoryToggleTapped(String tenantId, String categoryId, _CategoryState currentState) async {
+    switch (currentState) {
+      case _CategoryState.off:
+        // OFF -> Turn all ON
+        await ref.read(crsConfigProvider(tenantId).notifier).bulkUpdateCategoryRules(categoryId, true);
+        if (mounted) {
+          ScaffoldMessenger.of(context).showSnackBar(
+            SnackBar(content: Text('All rules in $categoryId category enabled')),
+          );
+        }
+        break;
+      case _CategoryState.partial:
+        // Partial -> Turn all ON
+        await ref.read(crsConfigProvider(tenantId).notifier).bulkUpdateCategoryRules(categoryId, true);
+        if (mounted) {
+          ScaffoldMessenger.of(context).showSnackBar(
+            SnackBar(content: Text('All rules in $categoryId category enabled')),
+          );
+        }
+        break;
+      case _CategoryState.on:
+        // ON -> Turn all OFF
+        await ref.read(crsConfigProvider(tenantId).notifier).bulkUpdateCategoryRules(categoryId, false);
+        if (mounted) {
+          ScaffoldMessenger.of(context).showSnackBar(
+            SnackBar(content: Text('All rules in $categoryId category disabled')),
+          );
+        }
+        break;
+    }
+
+    // Invalidate rules cache for this category
+    ref.invalidate(crsCategoryRulesProvider(
+      CrsCategoryRulesParams(tenantId: tenantId, category: categoryId),
+    ));
+  }
+
+  /// Handle long press on category toggle (turn OFF from partial state)
+  void _onCategoryToggleLongPress(String tenantId, String categoryId, _CategoryState currentState) async {
+    if (currentState == _CategoryState.partial) {
+      // Long press on partial -> Turn all OFF
+      await ref.read(crsConfigProvider(tenantId).notifier).bulkUpdateCategoryRules(categoryId, false);
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(content: Text('All rules in $categoryId category disabled')),
+        );
+      }
+
+      // Invalidate rules cache for this category
+      ref.invalidate(crsCategoryRulesProvider(
+        CrsCategoryRulesParams(tenantId: tenantId, category: categoryId),
+      ));
+    }
   }
 
   /// Build subtitle for category showing active rule count based on tier and paranoia
@@ -1764,6 +1917,7 @@ class _OwaspRulesScreenState extends ConsumerState<OwaspRulesScreen>
     final rulesAsync = ref.watch(crsCategoryRulesProvider(
       CrsCategoryRulesParams(tenantId: tenantId, category: categoryId),
     ));
+    final configState = ref.watch(crsConfigProvider(tenantId));
 
     return rulesAsync.when(
       loading: () => const Padding(
@@ -1807,133 +1961,144 @@ class _OwaspRulesScreenState extends ConsumerState<OwaspRulesScreen>
               final details = crsRuleDetails[rule.id];
               final isActiveForTier = rule.isActiveForTier(currentTier);
               final isExcluded = rule.excluded;
-              final isActive = !isExcluded && categoryEnabled && isActiveForTier;
-              final isFilteredByTier = !isActiveForTier;
+              final isIncluded = rule.included || configState.inclusions.contains(rule.id);
 
-              return Opacity(
-                opacity: isFilteredByTier ? 0.5 : 1.0,
-                child: ListTile(
-                  leading: _buildSeverityIcon(rule.severity),
-                  title: Row(
-                    children: [
-                      // Always show rule ID prominently
-                      Container(
-                        padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
-                        margin: const EdgeInsets.only(right: 8),
-                        decoration: BoxDecoration(
-                          color: isFilteredByTier
-                              ? Colors.grey.withAlpha(20)
-                              : (isDark ? Colors.white : Colors.black).withAlpha(15),
-                          borderRadius: BorderRadius.circular(4),
-                          border: Border.all(
-                            color: isFilteredByTier
-                                ? Colors.grey.withAlpha(40)
-                                : (isDark ? Colors.white : Colors.black).withAlpha(30),
-                          ),
-                        ),
-                        child: Text(
-                          rule.id,
-                          style: TextStyle(
-                            fontSize: 12,
-                            fontWeight: FontWeight.w600,
-                            fontFamily: 'monospace',
-                            color: (isExcluded || isFilteredByTier)
-                                ? (isDark
-                                    ? AppTheme.darkTextSecondary
-                                    : AppTheme.lightTextSecondary)
-                                : null,
-                          ),
+              // A rule is enabled if:
+              // 1. It's in inclusions (force enabled), OR
+              // 2. It's active for current tier AND not excluded
+              final isEnabled = (isIncluded || (isActiveForTier && !isExcluded)) && !isExcluded;
+              final isOutsideTier = !isActiveForTier && !isIncluded;
+
+              return ListTile(
+                leading: _buildSeverityIcon(rule.severity),
+                title: Row(
+                  children: [
+                    // Always show rule ID prominently
+                    Container(
+                      padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
+                      margin: const EdgeInsets.only(right: 8),
+                      decoration: BoxDecoration(
+                        color: (isDark ? Colors.white : Colors.black).withAlpha(15),
+                        borderRadius: BorderRadius.circular(4),
+                        border: Border.all(
+                          color: (isDark ? Colors.white : Colors.black).withAlpha(30),
                         ),
                       ),
-                      // Show tier badge for filtered rules
-                      if (isFilteredByTier) ...[
-                        Tooltip(
-                          message: 'This rule requires ${rule.performanceTier.toUpperCase()} tier or higher',
-                          child: Container(
-                            padding: const EdgeInsets.symmetric(horizontal: 4, vertical: 1),
-                            margin: const EdgeInsets.only(right: 6),
-                            decoration: BoxDecoration(
-                              color: Colors.grey.withAlpha(30),
-                              borderRadius: BorderRadius.circular(3),
-                            ),
-                            child: Text(
-                              rule.performanceTier.toUpperCase().substring(0, 3),
-                              style: TextStyle(
-                                fontSize: 9,
-                                fontWeight: FontWeight.bold,
-                                color: isDark
-                                    ? AppTheme.darkTextSecondary
-                                    : AppTheme.lightTextSecondary,
-                              ),
-                            ),
-                          ),
+                      child: Text(
+                        rule.id,
+                        style: TextStyle(
+                          fontSize: 12,
+                          fontWeight: FontWeight.w600,
+                          fontFamily: 'monospace',
+                          color: !isEnabled
+                              ? (isDark
+                                  ? AppTheme.darkTextSecondary
+                                  : AppTheme.lightTextSecondary)
+                              : null,
                         ),
-                      ],
-                      Expanded(
-                        child: Text(
-                          details?.title ?? rule.msg,
-                          maxLines: 1,
-                          overflow: TextOverflow.ellipsis,
-                          style: TextStyle(
-                            color: (isExcluded || isFilteredByTier)
-                                ? (isDark
-                                    ? AppTheme.darkTextSecondary
-                                    : AppTheme.lightTextSecondary)
-                                : null,
+                      ),
+                    ),
+                    // Show tier badge for rules outside current tier
+                    if (isOutsideTier) ...[
+                      Tooltip(
+                        message: 'This rule is outside ${currentTier.displayName} tier (toggle ON to force-enable)',
+                        child: Container(
+                          padding: const EdgeInsets.symmetric(horizontal: 4, vertical: 1),
+                          margin: const EdgeInsets.only(right: 6),
+                          decoration: BoxDecoration(
+                            color: Colors.orange.withAlpha(30),
+                            borderRadius: BorderRadius.circular(3),
+                          ),
+                          child: Text(
+                            rule.performanceTier.toUpperCase().substring(0, 3),
+                            style: TextStyle(
+                              fontSize: 9,
+                              fontWeight: FontWeight.bold,
+                              color: Colors.orange,
+                            ),
                           ),
                         ),
                       ),
                     ],
-                  ),
-                  subtitle: Text(
-                    isFilteredByTier
-                        ? 'Requires ${rule.performanceTier} tier • PL${rule.paranoiaLevel}'
-                        : (details?.description ?? 'PL${rule.paranoiaLevel} • Phase ${rule.phase}'),
-                    maxLines: 1,
-                    overflow: TextOverflow.ellipsis,
-                    style: TextStyle(
-                      color: isDark
-                          ? AppTheme.darkTextSecondary
-                          : AppTheme.lightTextSecondary,
-                      fontStyle: isFilteredByTier ? FontStyle.italic : FontStyle.normal,
-                    ),
-                  ),
-                  trailing: isFilteredByTier
-                      ? Tooltip(
-                          message: 'Switch to ${rule.performanceTier} tier to enable this rule',
-                          child: Icon(
-                            Icons.block,
-                            color: Colors.grey,
-                            size: 20,
+                    // Show "included" badge if force-enabled outside tier
+                    if (isIncluded && !isActiveForTier) ...[
+                      Tooltip(
+                        message: 'Force-enabled (overrides tier setting)',
+                        child: Container(
+                          padding: const EdgeInsets.symmetric(horizontal: 4, vertical: 1),
+                          margin: const EdgeInsets.only(right: 6),
+                          decoration: BoxDecoration(
+                            color: Colors.green.withAlpha(30),
+                            borderRadius: BorderRadius.circular(3),
                           ),
-                        )
-                      : Switch(
-                          value: isActive,
-                          onChanged: categoryEnabled
-                              ? (value) {
-                          if (value) {
-                            // Enable = remove exclusion
-                            ref
-                                .read(crsConfigProvider(tenantId).notifier)
-                                .removeExclusion(rule.id);
-                          } else {
-                            // Disable = add exclusion
-                            ref
-                                .read(crsConfigProvider(tenantId).notifier)
-                                .addExclusion(rule.id);
-                          }
-                          // Invalidate the rules provider to refresh
-                          ref.invalidate(crsCategoryRulesProvider(
-                            CrsCategoryRulesParams(
-                              tenantId: tenantId,
-                              category: categoryId,
+                          child: const Text(
+                            'FORCED',
+                            style: TextStyle(
+                              fontSize: 9,
+                              fontWeight: FontWeight.bold,
+                              color: Colors.green,
                             ),
-                          ));
-                        }
+                          ),
+                        ),
+                      ),
+                    ],
+                    Expanded(
+                      child: Text(
+                        details?.title ?? rule.msg,
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: TextStyle(
+                          color: !isEnabled
+                              ? (isDark
+                                  ? AppTheme.darkTextSecondary
+                                  : AppTheme.lightTextSecondary)
                               : null,
                         ),
-                  onTap: () => _showRuleDetails(context, tenantId, rule, isDark),
+                      ),
+                    ),
+                  ],
                 ),
+                subtitle: Text(
+                  details?.description ?? 'PL${rule.paranoiaLevel} • Phase ${rule.phase}',
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: TextStyle(
+                    color: isDark
+                        ? AppTheme.darkTextSecondary
+                        : AppTheme.lightTextSecondary,
+                  ),
+                ),
+                trailing: Switch(
+                  value: isEnabled,
+                  onChanged: (value) {
+                    if (value) {
+                      // Enabling a rule
+                      if (!isActiveForTier) {
+                        // Rule is outside tier - add to inclusions
+                        ref.read(crsConfigProvider(tenantId).notifier).addInclusion(rule.id);
+                      } else {
+                        // Rule is within tier - just remove exclusion
+                        ref.read(crsConfigProvider(tenantId).notifier).removeExclusion(rule.id);
+                      }
+                    } else {
+                      // Disabling a rule
+                      if (isIncluded) {
+                        // Remove from inclusions first
+                        ref.read(crsConfigProvider(tenantId).notifier).removeInclusion(rule.id);
+                      }
+                      // Add to exclusions
+                      ref.read(crsConfigProvider(tenantId).notifier).addExclusion(rule.id);
+                    }
+                    // Invalidate the rules provider to refresh
+                    ref.invalidate(crsCategoryRulesProvider(
+                      CrsCategoryRulesParams(
+                        tenantId: tenantId,
+                        category: categoryId,
+                      ),
+                    ));
+                  },
+                ),
+                onTap: () => _showRuleDetails(context, tenantId, rule, isDark),
               );
             },
           ),

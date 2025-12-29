@@ -223,14 +223,15 @@ class CrsBlockEntry {
   }
 }
 
-/// Individual CRS rule with exclusion status
+/// Individual CRS rule with exclusion/inclusion status
 class CrsRule {
   final String id;
   final String msg;
   final String severity;
   final int paranoiaLevel;
   final int phase;
-  final bool excluded;
+  final bool excluded;  // Rule explicitly turned OFF
+  final bool included;  // Rule explicitly turned ON (overrides tier filtering)
   final String performanceTier; // 'essential', 'balanced', or 'comprehensive'
   // Rule definition details
   final List<Map<String, dynamic>> variables;
@@ -246,6 +247,7 @@ class CrsRule {
     required this.paranoiaLevel,
     required this.phase,
     required this.excluded,
+    this.included = false,
     this.performanceTier = 'balanced',
     this.variables = const [],
     this.operatorType = '',
@@ -262,6 +264,7 @@ class CrsRule {
       paranoiaLevel: json['paranoia_level'] as int? ?? 1,
       phase: json['phase'] as int? ?? 1,
       excluded: json['excluded'] as bool? ?? false,
+      included: json['included'] as bool? ?? false,
       performanceTier: json['performance_tier'] as String? ?? 'balanced',
       variables: (json['variables'] as List<dynamic>?)
               ?.map((v) => v as Map<String, dynamic>)
@@ -277,7 +280,7 @@ class CrsRule {
     );
   }
 
-  CrsRule copyWith({bool? excluded}) {
+  CrsRule copyWith({bool? excluded, bool? included}) {
     return CrsRule(
       id: id,
       msg: msg,
@@ -285,6 +288,7 @@ class CrsRule {
       paranoiaLevel: paranoiaLevel,
       phase: phase,
       excluded: excluded ?? this.excluded,
+      included: included ?? this.included,
       performanceTier: performanceTier,
       variables: variables,
       operatorType: operatorType,
@@ -292,6 +296,16 @@ class CrsRule {
       operatorNegated: operatorNegated,
       transformations: transformations,
     );
+  }
+
+  /// Check if this rule is effectively enabled for the given tier
+  /// A rule is enabled if:
+  /// 1. It's in the inclusions list (force enabled), OR
+  /// 2. It's in the current tier AND not in exclusions
+  bool isEffectivelyEnabled(PerformanceTier tier) {
+    if (excluded) return false;
+    if (included) return true;
+    return isActiveForTier(tier);
   }
 
   /// Check if this rule is active for the given performance tier
@@ -373,6 +387,7 @@ class CrsConfigState {
   final String? appliedPreset;
   final List<CrsCategory> categories;
   final List<String> exclusions;
+  final List<String> inclusions; // Rules forced ON (override tier filtering)
   final List<String> whitelist;
   final List<CrsBlockEntry> recentBlocks;
   final int totalBlocked;
@@ -390,6 +405,7 @@ class CrsConfigState {
     this.appliedPreset,
     this.categories = const [],
     this.exclusions = const [],
+    this.inclusions = const [],
     this.whitelist = const [],
     this.recentBlocks = const [],
     this.totalBlocked = 0,
@@ -409,6 +425,7 @@ class CrsConfigState {
     bool clearPreset = false,
     List<CrsCategory>? categories,
     List<String>? exclusions,
+    List<String>? inclusions,
     List<String>? whitelist,
     List<CrsBlockEntry>? recentBlocks,
     int? totalBlocked,
@@ -426,6 +443,7 @@ class CrsConfigState {
       appliedPreset: clearPreset ? null : (appliedPreset ?? this.appliedPreset),
       categories: categories ?? this.categories,
       exclusions: exclusions ?? this.exclusions,
+      inclusions: inclusions ?? this.inclusions,
       whitelist: whitelist ?? this.whitelist,
       recentBlocks: recentBlocks ?? this.recentBlocks,
       totalBlocked: totalBlocked ?? this.totalBlocked,
@@ -497,6 +515,7 @@ class CrsConfigNotifier extends StateNotifier<CrsConfigState> {
       final appliedPreset = configData['applied_preset'] as String?;
 
       final exclusions = (configData['exclusions'] as List<dynamic>?)?.cast<String>() ?? [];
+      final inclusions = (configData['inclusions'] as List<dynamic>?)?.cast<String>() ?? [];
       final whitelist = (configData['whitelist'] as List<dynamic>?)?.cast<String>() ?? [];
       final totalBlocked = configData['total_blocked'] as int? ?? 0;
       final totalWarned = configData['total_warned'] as int? ?? 0;
@@ -524,6 +543,7 @@ class CrsConfigNotifier extends StateNotifier<CrsConfigState> {
         appliedPreset: appliedPreset,
         categories: categories,
         exclusions: exclusions,
+        inclusions: inclusions,
         whitelist: whitelist,
         recentBlocks: recentBlocks,
         totalBlocked: totalBlocked,
@@ -650,6 +670,68 @@ class CrsConfigNotifier extends StateNotifier<CrsConfigState> {
       state = state.copyWith(
         exclusions: state.exclusions.where((id) => id != ruleId).toList(),
       );
+    } catch (e) {
+      state = state.copyWith(error: e.toString());
+    }
+  }
+
+  /// Add a rule to inclusions (force enable, overrides tier filtering)
+  Future<void> addInclusion(String ruleId) async {
+    try {
+      await _apiClient.post(
+        '/api/tenants/$_tenantId/crs/inclusions',
+        {'rule_id': ruleId},
+      );
+
+      state = state.copyWith(
+        inclusions: [...state.inclusions, ruleId],
+        // Also remove from exclusions if present
+        exclusions: state.exclusions.where((id) => id != ruleId).toList(),
+      );
+    } catch (e) {
+      state = state.copyWith(error: e.toString());
+    }
+  }
+
+  /// Remove a rule from inclusions
+  Future<void> removeInclusion(String ruleId) async {
+    try {
+      await _apiClient.delete(
+        '/api/tenants/$_tenantId/crs/inclusions/$ruleId',
+      );
+
+      state = state.copyWith(
+        inclusions: state.inclusions.where((id) => id != ruleId).toList(),
+      );
+    } catch (e) {
+      state = state.copyWith(error: e.toString());
+    }
+  }
+
+  /// Toggle a rule's enabled state
+  /// If rule is currently enabled, it will be excluded
+  /// If rule is currently disabled (excluded or tier-filtered), it will be included
+  Future<void> toggleRule(String ruleId, bool enable) async {
+    if (enable) {
+      // Enable the rule - add to inclusions
+      await addInclusion(ruleId);
+    } else {
+      // Disable the rule - add to exclusions
+      await removeInclusion(ruleId);
+      await addExclusion(ruleId);
+    }
+  }
+
+  /// Bulk update all rules in a category (turn all ON or all OFF)
+  Future<void> bulkUpdateCategoryRules(String categoryId, bool allEnabled) async {
+    try {
+      await _apiClient.put(
+        '/api/tenants/$_tenantId/crs/categories/$categoryId/rules',
+        {'all_enabled': allEnabled},
+      );
+
+      // Reload to get updated state
+      await load();
     } catch (e) {
       state = state.copyWith(error: e.toString());
     }

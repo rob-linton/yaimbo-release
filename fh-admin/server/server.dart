@@ -283,6 +283,9 @@ Future<void> startServer(ServerConfig config) async {
   protectedRouter.get('/api/tenants/<id>/crs/categories/<cat>/rules', crsHandlers.getCategoryRules);
   protectedRouter.post('/api/tenants/<id>/crs/exclusions', crsHandlers.addExclusion);
   protectedRouter.delete('/api/tenants/<id>/crs/exclusions/<ruleId>', crsHandlers.removeExclusion);
+  protectedRouter.post('/api/tenants/<id>/crs/inclusions', crsHandlers.addInclusion);
+  protectedRouter.delete('/api/tenants/<id>/crs/inclusions/<ruleId>', crsHandlers.removeInclusion);
+  protectedRouter.put('/api/tenants/<id>/crs/categories/<cat>/rules', crsHandlers.bulkUpdateCategoryRules);
   protectedRouter.post('/api/tenants/<id>/crs/whitelist', crsHandlers.addWhitelist);
   protectedRouter.delete('/api/tenants/<id>/crs/whitelist/<path|.*>', crsHandlers.removeWhitelist);
   protectedRouter.get('/api/tenants/<id>/crs/recent-blocks', crsHandlers.getRecentBlocks);
