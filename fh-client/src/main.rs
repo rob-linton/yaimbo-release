@@ -26,7 +26,7 @@ use std::path::Path;
 use std::sync::Arc;
 use std::time::Instant;
 use tokio::net::TcpListener;
-use tracing::{debug, error, info, warn, Level};
+use tracing::{debug, error, info, trace, warn, Level};
 use tracing_subscriber::FmtSubscriber;
 
 use config::{new_shared_config, watch_config, Config, SharedConfig};
@@ -185,7 +185,9 @@ async fn main() -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
                 .with_upgrades()
                 .await
             {
-                error!("Error serving connection from {}: {}", remote_addr, e);
+                // Connection errors are common during load tests or client aborts
+                // Log at trace level to avoid spamming logs
+                trace!("Connection error from {}: {}", remote_addr, e);
             }
         });
     }

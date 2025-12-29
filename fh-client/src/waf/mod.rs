@@ -162,7 +162,8 @@ pub enum WafOperator {
     ValidateUrlEncoding,
 
     /// Validate byte range (@validateByteRange)
-    ValidateByteRange(u8, u8),
+    /// Stores a list of allowed byte ranges (inclusive)
+    ValidateByteRange(Vec<(u8, u8)>),
 
     /// Always matches (@unconditionalMatch)
     UnconditionalMatch,
@@ -199,7 +200,7 @@ impl WafOperator {
 
             // Moderate - byte validation
             WafOperator::ValidateUtf8 => 20,
-            WafOperator::ValidateByteRange(_, _) => 20,
+            WafOperator::ValidateByteRange(ranges) => 20 + ranges.len() as u32,
             WafOperator::ValidateUrlEncoding => 25,
 
             // Moderate-expensive - Aho-Corasick (linear but multiple patterns)

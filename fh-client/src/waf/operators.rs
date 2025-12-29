@@ -247,13 +247,15 @@ impl WafOperator {
                 !is_valid_url_encoding(value)
             }
 
-            WafOperator::ValidateByteRange(min, max) => {
+            WafOperator::ValidateByteRange(ranges) => {
                 // Fast path: empty string is valid
                 if value.is_empty() {
                     return false;
                 }
-                // Return true if any byte is outside range (triggers rule)
-                value.as_bytes().iter().any(|&b| b < *min || b > *max)
+                // Return true if any byte is NOT in any of the allowed ranges (triggers rule)
+                value.as_bytes().iter().any(|&b| {
+                    !ranges.iter().any(|(min, max)| b >= *min && b <= *max)
+                })
             }
 
             WafOperator::UnconditionalMatch => true,

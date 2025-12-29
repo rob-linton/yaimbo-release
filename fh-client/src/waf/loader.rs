@@ -280,14 +280,305 @@ fn compile_rule(def: &RuleDefinition) -> Result<CompiledRule, String> {
     })
 }
 
+/// Fix PCRE regex patterns for Rust's regex crate
+///
+/// Handles several PCRE-to-Rust incompatibilities:
+/// 1. Literal `{` and `}` that aren't valid quantifiers need escaping
+/// 2. Unnecessary escapes in character classes (e.g., `\&` -> `&`)
+/// 3. PCRE Unicode escapes `\x{XX}` -> Rust `\u{XXXX}`
+fn fix_pcre_regex(pattern: &str) -> String {
+    // First pass: fix PCRE Unicode escapes \x{XX} -> \u{XXXX}
+    let pattern = fix_pcre_unicode_escapes(pattern);
+
+    // Second pass: fix unnecessary escapes in character classes
+    let pattern = fix_character_class_escapes(&pattern);
+
+    // Third pass: fix literal braces
+    fix_literal_braces(&pattern)
+}
+
+/// Convert PCRE Unicode escapes \x{XX} to Rust format \u{XXXX}
+fn fix_pcre_unicode_escapes(pattern: &str) -> String {
+    let mut result = String::with_capacity(pattern.len());
+    let chars: Vec<char> = pattern.chars().collect();
+    let mut i = 0;
+
+    while i < chars.len() {
+        // Look for \x{ pattern (PCRE Unicode escape)
+        if i + 3 < chars.len()
+            && chars[i] == '\\'
+            && chars[i + 1] == 'x'
+            && chars[i + 2] == '{'
+        {
+            // Find the closing brace
+            let mut j = i + 3;
+            while j < chars.len() && chars[j] != '}' {
+                j += 1;
+            }
+
+            if j < chars.len() {
+                // Extract the hex digits
+                let hex: String = chars[i + 3..j].iter().collect();
+                // Convert \x{XX} to \u{XXXX} (pad to 4 digits)
+                let padded_hex = format!("{:0>4}", hex);
+                result.push_str(&format!("\\u{{{}}}", padded_hex));
+                i = j + 1;
+                continue;
+            }
+        }
+
+        result.push(chars[i]);
+        i += 1;
+    }
+
+    result
+}
+
+/// Remove unnecessary escape sequences in character classes
+///
+/// In PCRE, many characters can be escaped inside character classes, but
+/// Rust's regex crate only allows specific escapes. Common problematic ones:
+/// - \& (ampersand) -> &
+/// - \! (exclamation) -> !
+/// - \~ (tilde) -> ~
+/// - \< \> (angle brackets) -> < >
+fn fix_character_class_escapes(pattern: &str) -> String {
+    let mut result = String::with_capacity(pattern.len());
+    let bytes = pattern.as_bytes();
+    let mut i = 0;
+    let mut in_char_class = false;
+    let mut prev_was_backslash = false;
+
+    while i < bytes.len() {
+        let c = bytes[i];
+
+        // Track backslash state
+        if c == b'\\' && !prev_was_backslash {
+            // Check if next char is something we need to un-escape in char class
+            if in_char_class && i + 1 < bytes.len() {
+                let next = bytes[i + 1];
+                // These chars don't need escaping in Rust regex character classes
+                // In char classes, most special chars are literal except: ] ^ - \
+                if matches!(next, b'&' | b'!' | b'<' | b'>' | b'~' | b'=' | b':' | b',' | b'@' | b'#' | b'(' | b')' | b'|' | b'*' | b'+' | b'?' | b'{' | b'}' | b'/' | b'`' | b'"' | b'\'') {
+                    // Skip the backslash, just add the literal char
+                    i += 1;
+                    result.push(bytes[i] as char);
+                    i += 1;
+                    prev_was_backslash = false;
+                    continue;
+                }
+            }
+            prev_was_backslash = true;
+            result.push(c as char);
+            i += 1;
+            continue;
+        }
+
+        // Track character class state
+        if c == b'[' && !prev_was_backslash {
+            in_char_class = true;
+        } else if c == b']' && !prev_was_backslash && in_char_class {
+            in_char_class = false;
+        }
+
+        prev_was_backslash = false;
+        result.push(c as char);
+        i += 1;
+    }
+
+    result
+}
+
+/// Fix literal braces that aren't valid quantifiers
+fn fix_literal_braces(pattern: &str) -> String {
+    let mut result = String::with_capacity(pattern.len() + 10);
+    let bytes = pattern.as_bytes();
+    let mut i = 0;
+
+    while i < bytes.len() {
+        let c = bytes[i];
+
+        // Handle escape sequences - pass through as-is
+        if c == b'\\' && i + 1 < bytes.len() {
+            result.push('\\');
+            result.push(bytes[i + 1] as char);
+            i += 2;
+            continue;
+        }
+
+        // Handle opening brace
+        if c == b'{' {
+            // Look ahead to see if this is a valid quantifier: {n}, {n,}, {n,m}
+            let mut j = i + 1;
+            let mut is_quantifier = false;
+
+            // Skip leading digits
+            while j < bytes.len() && bytes[j].is_ascii_digit() {
+                j += 1;
+            }
+
+            // Check if we consumed at least one digit
+            if j > i + 1 {
+                if j < bytes.len() && bytes[j] == b'}' {
+                    // {n} format
+                    is_quantifier = true;
+                } else if j < bytes.len() && bytes[j] == b',' {
+                    j += 1;
+                    // Skip more digits after comma
+                    while j < bytes.len() && bytes[j].is_ascii_digit() {
+                        j += 1;
+                    }
+                    if j < bytes.len() && bytes[j] == b'}' {
+                        // {n,} or {n,m} format
+                        is_quantifier = true;
+                    }
+                }
+            }
+
+            if is_quantifier {
+                result.push('{');
+            } else {
+                // Escape the literal brace
+                result.push_str("\\{");
+            }
+            i += 1;
+            continue;
+        }
+
+        // Handle closing brace - only escape if not part of quantifier
+        // (A lone } is technically invalid in regex but we'll escape it)
+        if c == b'}' {
+            // Check if the result ends with a quantifier pattern
+            let is_quantifier_close = {
+                let last_brace_pos = result.rfind('{');
+                if let Some(pos) = last_brace_pos {
+                    // Check if what's between { and } looks like n, n,, or n,m
+                    let between = &result[pos + 1..];
+                    let looks_like_quantifier = between.chars().all(|c| c.is_ascii_digit() || c == ',')
+                        && between.chars().any(|c| c.is_ascii_digit());
+                    looks_like_quantifier && !result[..pos].ends_with('\\')
+                } else {
+                    false
+                }
+            };
+
+            if is_quantifier_close {
+                result.push('}');
+            } else {
+                result.push_str("\\}");
+            }
+            i += 1;
+            continue;
+        }
+
+        result.push(c as char);
+        i += 1;
+    }
+
+    result
+}
+
+/// Parse byte range specification
+///
+/// Supports formats:
+/// - Single value: "32"
+/// - Range: "32-126"
+/// - Comma-separated: "9,10,13,32-126,128-255"
+/// - With spaces: "20, 45-47, 48-57"
+fn parse_byte_ranges(arg: &str) -> Result<Vec<(u8, u8)>, String> {
+    let mut ranges = Vec::new();
+
+    // Split by comma, handle spaces
+    for part in arg.split(',') {
+        let part = part.trim();
+        if part.is_empty() {
+            continue;
+        }
+
+        if let Some(dash_pos) = part.find('-') {
+            // Range format: min-max
+            let min_str = part[..dash_pos].trim();
+            let max_str = part[dash_pos + 1..].trim();
+
+            let min: u8 = min_str.parse()
+                .map_err(|_| format!("Invalid byte range min: {}", min_str))?;
+            let max: u8 = max_str.parse()
+                .map_err(|_| format!("Invalid byte range max: {}", max_str))?;
+
+            ranges.push((min, max));
+        } else {
+            // Single value
+            let val: u8 = part.parse()
+                .map_err(|_| format!("Invalid byte value: {}", part))?;
+            ranges.push((val, val));
+        }
+    }
+
+    if ranges.is_empty() {
+        return Err(format!("Empty byte range: {}", arg));
+    }
+
+    Ok(ranges)
+}
+
+/// Parse IP/CIDR list
+///
+/// Supports formats:
+/// - Whitespace-separated: "192.168.1.0/24 10.0.0.0/8"
+/// - Comma-separated: "127.0.0.1,::1"
+/// - Mixed: "192.168.1.1, 10.0.0.0/8 172.16.0.0/12"
+fn parse_ip_list(arg: &str) -> Result<Vec<IpNetwork>, String> {
+    let mut networks = Vec::new();
+
+    // Replace commas with spaces for uniform splitting
+    let normalized = arg.replace(',', " ");
+
+    for part in normalized.split_whitespace() {
+        let part = part.trim();
+        if part.is_empty() {
+            continue;
+        }
+
+        // If no CIDR prefix, add /32 for IPv4 or /128 for IPv6
+        let network_str = if !part.contains('/') {
+            if part.contains(':') {
+                format!("{}/128", part)
+            } else {
+                format!("{}/32", part)
+            }
+        } else {
+            part.to_string()
+        };
+
+        let network: IpNetwork = network_str.parse()
+            .map_err(|e| format!("Invalid IP/CIDR '{}': {}", part, e))?;
+        networks.push(network);
+    }
+
+    if networks.is_empty() {
+        return Err(format!("No valid IPs in: {}", arg));
+    }
+
+    Ok(networks)
+}
+
+/// Check if an operator argument contains TX macro references
+///
+/// TX macros like %{tx.inbound_anomaly_score_threshold} are runtime variables
+/// that we can't evaluate at compile time, so we skip these rules.
+fn contains_tx_macro(arg: &str) -> bool {
+    arg.contains("%{tx.") || arg.contains("%{TX.")
+}
+
 /// Parse operator string and argument into WafOperator
 fn parse_operator(op: &str, arg: &str) -> Result<WafOperator, String> {
     let op_lower = op.to_lowercase();
 
     match op_lower.as_str() {
         "@rx" | "rx" | "" => {
-            // Default operator is regex
-            let regex = Regex::new(arg)
+            // Default operator is regex - fix PCRE patterns for Rust
+            let fixed_pattern = fix_pcre_regex(arg);
+            let regex = Regex::new(&fixed_pattern)
                 .map_err(|e| format!("Invalid regex '{}': {}", arg, e))?;
             Ok(WafOperator::Regex(regex))
         }
@@ -336,35 +627,51 @@ fn parse_operator(op: &str, arg: &str) -> Result<WafOperator, String> {
         }
 
         "@ipmatch" | "ipmatch" => {
-            let networks: Result<Vec<IpNetwork>, _> = arg
-                .split_whitespace()
-                .map(|s| s.parse())
-                .collect();
-            let networks = networks.map_err(|e| format!("Invalid IP/CIDR: {}", e))?;
+            let networks = parse_ip_list(arg)?;
             Ok(WafOperator::IpMatch(networks))
         }
 
         "@eq" | "eq" => {
+            // Skip TX macro references (runtime variables)
+            if contains_tx_macro(arg) {
+                return Err(format!("TX macro not supported: {}", arg));
+            }
             let n = arg.parse().map_err(|_| format!("Invalid number: {}", arg))?;
             Ok(WafOperator::Eq(n))
         }
 
         "@ge" | "ge" => {
+            // Skip TX macro references (runtime variables)
+            if contains_tx_macro(arg) {
+                return Err(format!("TX macro not supported: {}", arg));
+            }
             let n = arg.parse().map_err(|_| format!("Invalid number: {}", arg))?;
             Ok(WafOperator::Ge(n))
         }
 
         "@gt" | "gt" => {
+            // Skip TX macro references (runtime variables)
+            if contains_tx_macro(arg) {
+                return Err(format!("TX macro not supported: {}", arg));
+            }
             let n = arg.parse().map_err(|_| format!("Invalid number: {}", arg))?;
             Ok(WafOperator::Gt(n))
         }
 
         "@le" | "le" => {
+            // Skip TX macro references (runtime variables)
+            if contains_tx_macro(arg) {
+                return Err(format!("TX macro not supported: {}", arg));
+            }
             let n = arg.parse().map_err(|_| format!("Invalid number: {}", arg))?;
             Ok(WafOperator::Le(n))
         }
 
         "@lt" | "lt" => {
+            // Skip TX macro references (runtime variables)
+            if contains_tx_macro(arg) {
+                return Err(format!("TX macro not supported: {}", arg));
+            }
             let n = arg.parse().map_err(|_| format!("Invalid number: {}", arg))?;
             Ok(WafOperator::Lt(n))
         }
@@ -374,13 +681,8 @@ fn parse_operator(op: &str, arg: &str) -> Result<WafOperator, String> {
         "@validateurlencoding" | "validateurlencoding" => Ok(WafOperator::ValidateUrlEncoding),
 
         "@validatebyterange" | "validatebyterange" => {
-            let parts: Vec<&str> = arg.split('-').collect();
-            if parts.len() != 2 {
-                return Err(format!("Invalid byte range: {}", arg));
-            }
-            let min: u8 = parts[0].parse().map_err(|_| "Invalid min byte")?;
-            let max: u8 = parts[1].parse().map_err(|_| "Invalid max byte")?;
-            Ok(WafOperator::ValidateByteRange(min, max))
+            let ranges = parse_byte_ranges(arg)?;
+            Ok(WafOperator::ValidateByteRange(ranges))
         }
 
         "@unconditionalmatch" | "unconditionalmatch" => Ok(WafOperator::UnconditionalMatch),
@@ -464,5 +766,137 @@ mod tests {
         assert_eq!(rule.transformations.len(), 2);
         assert!(matches!(rule.action, RuleAction::Block));
         assert!(matches!(rule.severity, Severity::Critical));
+    }
+
+    #[test]
+    fn test_fix_pcre_regex_literal_braces() {
+        // Mustache-style templates: {{.*?}}
+        let fixed = fix_pcre_regex("{{.*?}}");
+        assert_eq!(fixed, r"\{\{.*?\}\}");
+        assert!(Regex::new(&fixed).is_ok());
+
+        // Template literals: {%[^%}]*%}
+        let fixed = fix_pcre_regex("{%[^%}]*%}");
+        assert!(Regex::new(&fixed).is_ok());
+
+        // Valid quantifiers should be preserved
+        let fixed = fix_pcre_regex(r"a{2,3}b{1}c{4,}");
+        assert_eq!(fixed, r"a{2,3}b{1}c{4,}");
+        assert!(Regex::new(&fixed).is_ok());
+
+        // PHP serialization: [oOcC]:\d+:".+?":\d+:{.*}
+        let fixed = fix_pcre_regex(r#"[oOcC]:\d+:".+?":\d+:{.*}"#);
+        assert!(Regex::new(&fixed).is_ok());
+    }
+
+    #[test]
+    fn test_fix_pcre_regex_character_class_escapes() {
+        // PCRE allows \& in character classes, Rust regex doesn't
+        let fixed = fix_pcre_regex(r"[^:\(\)\&\|\!\<\>\~]");
+        assert!(Regex::new(&fixed).is_ok(), "Fixed regex: {}", fixed);
+
+        // The escaped chars should become unescaped inside char class
+        // Result should be: [^:()|&!<>~]
+        assert!(fixed.contains("&"), "Should contain unescaped &: {}", fixed);
+        assert!(fixed.contains("!"), "Should contain unescaped !: {}", fixed);
+        assert!(fixed.contains("~"), "Should contain unescaped ~: {}", fixed);
+        assert!(!fixed.contains(r"\&"), "Should NOT contain \\&: {}", fixed);
+    }
+
+    #[test]
+    fn test_fix_pcre_unicode_escapes() {
+        // PCRE uses \x{XX}, Rust uses \u{XXXX}
+        let fixed = fix_pcre_unicode_escapes(r"\x{e2}");
+        assert_eq!(fixed, r"\u{00e2}");
+
+        // Multi-digit hex
+        let fixed = fix_pcre_unicode_escapes(r"\x{bf}");
+        assert_eq!(fixed, r"\u{00bf}");
+
+        // Longer patterns with multiple escapes
+        let fixed = fix_pcre_unicode_escapes(r"test\x{e2}\x{80}\x{82}end");
+        assert!(fixed.contains(r"\u{00e2}"));
+        assert!(fixed.contains(r"\u{0080}"));
+        assert!(fixed.contains(r"\u{0082}"));
+    }
+
+    #[test]
+    fn test_parse_byte_ranges() {
+        // Single range
+        let ranges = parse_byte_ranges("32-126").unwrap();
+        assert_eq!(ranges, vec![(32, 126)]);
+
+        // Comma-separated ranges with spaces
+        let ranges = parse_byte_ranges("20, 45-47, 48-57, 65-90, 95, 97-122").unwrap();
+        assert_eq!(ranges.len(), 6);
+        assert_eq!(ranges[0], (20, 20));  // Single value
+        assert_eq!(ranges[1], (45, 47));
+        assert_eq!(ranges[4], (95, 95));  // Single value
+
+        // No spaces
+        let ranges = parse_byte_ranges("9,10,13,32-126,128-255").unwrap();
+        assert_eq!(ranges.len(), 5);
+        assert_eq!(ranges[0], (9, 9));
+        assert_eq!(ranges[1], (10, 10));
+        assert_eq!(ranges[3], (32, 126));
+    }
+
+    #[test]
+    fn test_parse_ip_list() {
+        // Whitespace-separated
+        let networks = parse_ip_list("192.168.1.0/24 10.0.0.0/8").unwrap();
+        assert_eq!(networks.len(), 2);
+
+        // Comma-separated without CIDR prefix
+        let networks = parse_ip_list("127.0.0.1,::1").unwrap();
+        assert_eq!(networks.len(), 2);
+        // Should have auto-added /32 and /128
+        assert_eq!(networks[0].prefix(), 32);
+        assert_eq!(networks[1].prefix(), 128);
+
+        // Mixed
+        let networks = parse_ip_list("192.168.1.1, 10.0.0.0/8, 172.16.0.0/12").unwrap();
+        assert_eq!(networks.len(), 3);
+    }
+
+    #[test]
+    fn test_contains_tx_macro() {
+        assert!(contains_tx_macro("%{tx.inbound_anomaly_score_threshold}"));
+        assert!(contains_tx_macro("%{TX.blocking_paranoia_level}"));
+        assert!(!contains_tx_macro("100"));
+        assert!(!contains_tx_macro("50"));
+    }
+
+    #[test]
+    fn test_numeric_operator_tx_macro_rejected() {
+        // TX macros should be rejected
+        let result = parse_operator("@ge", "%{tx.inbound_anomaly_score_threshold}");
+        assert!(result.is_err());
+
+        // Normal numbers should work
+        let result = parse_operator("@ge", "100");
+        assert!(result.is_ok());
+    }
+
+    #[test]
+    fn test_byte_range_operator() {
+        let op = parse_operator("@validateByteRange", "9,10,13,32-126,128-255").unwrap();
+        match op {
+            WafOperator::ValidateByteRange(ranges) => {
+                assert_eq!(ranges.len(), 5);
+            }
+            _ => panic!("Expected ValidateByteRange"),
+        }
+    }
+
+    #[test]
+    fn test_ip_match_comma_separated() {
+        let op = parse_operator("@ipMatch", "127.0.0.1,::1").unwrap();
+        match op {
+            WafOperator::IpMatch(networks) => {
+                assert_eq!(networks.len(), 2);
+            }
+            _ => panic!("Expected IpMatch"),
+        }
     }
 }
