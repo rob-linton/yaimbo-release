@@ -307,8 +307,8 @@ class CrsParser {
       return null;
     }
 
-    // Parse actions
-    final actions = _parseActions(actionsStr);
+    // Parse actions - returns (map, tags) tuple since tags can have multiple values
+    final (actions, tags) = _parseActions(actionsStr);
 
     // Extract key action values
     final id = actions['id'] ?? '';
@@ -320,7 +320,6 @@ class CrsParser {
     final severity = actions['severity'] ?? 'NOTICE';
     final scoreDelta = _parseScoreDelta(actions);
     final msg = actions['msg'] ?? '';
-    final tags = _parseTags(actions);
     final category = _determineCategory(id, tags);
     final paranoiaLevel = _determineParanoiaLevel(tags);
 
@@ -493,9 +492,11 @@ class CrsParser {
     return unsupported.contains(op.toLowerCase());
   }
 
-  /// Parse actions string into map
-  Map<String, String?> _parseActions(String actionsStr) {
+  /// Parse actions string into map and tags list
+  /// Returns (actions map, tags list) - tags are separated because there can be multiple
+  (Map<String, String?>, List<String>) _parseActions(String actionsStr) {
     final actions = <String, String?>{};
+    final tags = <String>[];
 
     // Parse action:value pairs, handling quoted values
     var i = 0;
@@ -547,14 +548,19 @@ class CrsParser {
           }
           value = actionsStr.substring(valueStart, i);
         }
-        actions[name] = value;
+        // Collect tags separately since there can be multiple
+        if (name == 'tag') {
+          tags.add(value);
+        } else {
+          actions[name] = value;
+        }
       } else {
         // Flag action without value
         actions[name] = null;
       }
     }
 
-    return actions;
+    return (actions, tags);
   }
 
   /// Parse transformation list from actions
@@ -626,19 +632,6 @@ class CrsParser {
       default:
         return 0;
     }
-  }
-
-  /// Parse tags from actions
-  List<String> _parseTags(Map<String, String?> actions) {
-    final tags = <String>[];
-
-    for (final entry in actions.entries) {
-      if (entry.key == 'tag' && entry.value != null) {
-        tags.add(entry.value!);
-      }
-    }
-
-    return tags;
   }
 
   /// Determine category from rule ID and tags
