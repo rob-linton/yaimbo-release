@@ -2420,6 +2420,25 @@ class _OwaspRulesScreenState extends ConsumerState<OwaspRulesScreen>
 
         return Column(
           children: [
+            // Legend button row
+            Padding(
+              padding: const EdgeInsets.fromLTRB(16, 8, 16, 0),
+              child: Row(
+                mainAxisAlignment: MainAxisAlignment.end,
+                children: [
+                  TextButton.icon(
+                    icon: const Icon(Icons.info_outline, size: 14),
+                    label: const Text('Legend', style: TextStyle(fontSize: 12)),
+                    style: TextButton.styleFrom(
+                      padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
+                      minimumSize: Size.zero,
+                      tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                    ),
+                    onPressed: () => _showLegendDialog(context),
+                  ),
+                ],
+              ),
+            ),
             // Search field
             Padding(
               padding: const EdgeInsets.fromLTRB(16, 8, 16, 8),
@@ -3176,6 +3195,125 @@ class _OwaspRulesScreenState extends ConsumerState<OwaspRulesScreen>
               }),
           ],
         ),
+      ),
+    );
+  }
+
+  /// Show legend dialog explaining rule badges and icons
+  void _showLegendDialog(BuildContext context) {
+    showDialog(
+      context: context,
+      builder: (context) => AlertDialog(
+        title: Row(
+          children: [
+            Icon(Icons.info_outline, color: AppTheme.primary),
+            const SizedBox(width: 12),
+            const Text('Rule Badge Legend'),
+          ],
+        ),
+        content: SingleChildScrollView(
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              _buildLegendSection('Severity (left icon)', [
+                _buildLegendIconItem(Icons.error, Colors.red, 'Critical'),
+                _buildLegendIconItem(Icons.warning, Colors.orange, 'Error / High'),
+                _buildLegendIconItem(Icons.info, Colors.amber, 'Warning / Medium'),
+                _buildLegendIconItem(Icons.info_outline, Colors.blue, 'Notice / Low'),
+              ]),
+              const Divider(height: 24),
+              _buildLegendSection('Performance Tier', [
+                _buildLegendBadgeItem('HP', Colors.green, 'High Performance (~100 rules)'),
+                _buildLegendBadgeItem('ST', Colors.blue, 'Standard (~300 rules)'),
+                _buildLegendBadgeItem('MS', Colors.orange, 'Maximum Security (~500+ rules)'),
+              ]),
+              const Divider(height: 24),
+              _buildLegendSection('Paranoia Level', [
+                _buildLegendBadgeItem('PL1', Colors.green, 'Level 1 - Lowest false positives'),
+                _buildLegendBadgeItem('PL2', Colors.blue, 'Level 2 - Moderate'),
+                _buildLegendBadgeItem('PL3', Colors.orange, 'Level 3 - Aggressive'),
+                _buildLegendBadgeItem('PL4', Colors.red, 'Level 4 - Maximum paranoia'),
+              ]),
+              const Divider(height: 24),
+              _buildLegendSection('Manual Overrides', [
+                _buildLegendBadgeItem('FORCED', Colors.green, 'Manually enabled'),
+                _buildLegendBadgeItem('EXCLUDED', AppTheme.warning, 'Manually disabled'),
+              ]),
+            ],
+          ),
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(context),
+            child: const Text('Close'),
+          ),
+        ],
+      ),
+    );
+  }
+
+  Widget _buildLegendSection(String title, List<Widget> items) {
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        Text(
+          title,
+          style: const TextStyle(
+            fontWeight: FontWeight.bold,
+            fontSize: 13,
+          ),
+        ),
+        const SizedBox(height: 8),
+        ...items,
+      ],
+    );
+  }
+
+  Widget _buildLegendIconItem(IconData icon, Color color, String label) {
+    return Padding(
+      padding: const EdgeInsets.symmetric(vertical: 4),
+      child: Row(
+        children: [
+          Container(
+            padding: const EdgeInsets.all(4),
+            decoration: BoxDecoration(
+              color: color.withAlpha(25),
+              borderRadius: BorderRadius.circular(4),
+            ),
+            child: Icon(icon, color: color, size: 16),
+          ),
+          const SizedBox(width: 12),
+          Text(label),
+        ],
+      ),
+    );
+  }
+
+  Widget _buildLegendBadgeItem(String abbrev, Color color, String label) {
+    return Padding(
+      padding: const EdgeInsets.symmetric(vertical: 4),
+      child: Row(
+        children: [
+          Container(
+            padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
+            decoration: BoxDecoration(
+              color: color.withAlpha(30),
+              borderRadius: BorderRadius.circular(3),
+              border: Border.all(color: color.withAlpha(100)),
+            ),
+            child: Text(
+              abbrev,
+              style: TextStyle(
+                fontSize: 10,
+                fontWeight: FontWeight.bold,
+                color: color,
+              ),
+            ),
+          ),
+          const SizedBox(width: 12),
+          Expanded(child: Text(label)),
+        ],
       ),
     );
   }
