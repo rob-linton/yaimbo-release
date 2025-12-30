@@ -855,13 +855,15 @@ class _OwaspRulesScreenState extends ConsumerState<OwaspRulesScreen>
               final isActive = pl <= state.paranoiaLevel;
 
               return Expanded(
-                child: GestureDetector(
-                  onTap: () {
-                    ref
-                        .read(crsConfigProvider(tenantId).notifier)
-                        .updateConfig(paranoiaLevel: pl);
-                  },
-                  child: Container(
+                child: MouseRegion(
+                  cursor: SystemMouseCursors.click,
+                  child: GestureDetector(
+                    onTap: () {
+                      ref
+                          .read(crsConfigProvider(tenantId).notifier)
+                          .updateConfig(paranoiaLevel: pl);
+                    },
+                    child: Container(
                     margin: EdgeInsets.only(right: pl < 4 ? 4 : 0),
                     padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 10),
                     decoration: BoxDecoration(
@@ -901,6 +903,7 @@ class _OwaspRulesScreenState extends ConsumerState<OwaspRulesScreen>
                       ],
                     ),
                   ),
+                ),
                 ),
               );
             }).toList(),
