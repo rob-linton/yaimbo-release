@@ -74,12 +74,12 @@ impl Default for WafMode {
 /// Performance tier for WAF rule classification
 ///
 /// Rules are classified into tiers based on their computational cost:
-/// - Essential: High performance (~50k+ RPS), basic protection (~100 rules)
-/// - Balanced: Medium performance (~25k+ RPS), standard protection (~300 rules)
-/// - Comprehensive: Low performance (~10k+ RPS), maximum protection (~500 rules)
+/// - Essential (High Performance): ~50k+ RPS, basic protection (~100 rules)
+/// - Balanced (Standard): ~25k+ RPS, standard protection (~300 rules)
+/// - Comprehensive (Maximum Security): ~10k+ RPS, full protection (~200+ rules)
 ///
 /// Tier selection criteria:
-/// - Operator cost (regex > Aho-Corasick > string ops)
+/// - Operator cost (libinjection > regex > Aho-Corasick > string ops)
 /// - Variable count (more variables = more evaluations)
 /// - Chaining (chained rules require multiple matches)
 /// - Paranoia level (PL3+ = Comprehensive)
@@ -88,23 +88,25 @@ impl Default for WafMode {
 pub enum PerformanceTier {
     /// High performance, basic protection
     /// - ~100 rules, 50k+ RPS
-    /// - Only PL1 rules with cost < 50
-    /// - No regex, no libinjection
+    /// - PL1 rules with cost <= 70 (includes @pm, @ipMatch)
+    /// - Up to 5 variables, no chaining
+    /// - CRITICAL/ERROR severity only
     /// - Best for: static sites, CDN, high-RPS APIs
     Essential,
 
     /// Medium performance, standard protection
     /// - ~300 rules, 25k+ RPS
-    /// - PL1 + select PL2 rules with cost < 150
-    /// - Includes regex (< 500 chars), excludes libinjection
-    /// - Best for: most web apps, e-commerce (non-payment)
+    /// - PL1-2 rules with cost < 180
+    /// - Includes most regex patterns
+    /// - Excludes libinjection (@detectSqli, @detectXss)
+    /// - Best for: most web apps, e-commerce
     #[default]
     Balanced,
 
     /// Low performance, maximum protection
-    /// - ~500 rules, 10k+ RPS
-    /// - All PL1 + PL2 rules including libinjection
-    /// - Includes character anomaly rules
+    /// - ~200+ additional rules, 10k+ RPS
+    /// - All PL1-4 rules including libinjection
+    /// - Includes character anomaly rules (942420, 942430)
     /// - Best for: banking, healthcare, PCI compliance
     Comprehensive,
 }
@@ -630,17 +632,22 @@ impl CompiledRule {
     /// 3. Chaining (requires multiple matches)
     /// 4. Paranoia level (higher = more expensive/comprehensive)
     /// 5. Special rules (character anomaly detection)
+    ///
+    /// Tier thresholds:
+    /// - Essential (High Performance): cost <= 70, ≤5 vars, no chain, PL1 only
+    /// - Balanced (Standard): cost < 180, ≤8 vars, chain ≤2, PL1-2
+    /// - Comprehensive (Maximum Security): everything else
     pub fn calculate_performance_tier(&self) -> PerformanceTier {
         let operator_cost = self.operator.cost();
         let var_count = self.variables.len();
         let has_chain = self.chain_next.is_some();
         let paranoia = self.paranoia_level;
 
-        // Comprehensive tier indicators (low performance, high protection)
-        // - libinjection operators (cost >= 150)
-        // - Character anomaly rules
+        // Comprehensive tier indicators (low performance, maximum protection)
+        // - libinjection operators (cost >= 180)
+        // - Character anomaly rules (always expensive)
         // - High paranoia levels (PL3+)
-        if operator_cost >= 150 {
+        if operator_cost >= 180 {
             return PerformanceTier::Comprehensive;
         }
         if self.is_character_anomaly_rule() {
@@ -651,13 +658,13 @@ impl CompiledRule {
         }
 
         // Essential tier requirements (high performance, basic protection)
-        // - Low operator cost (< 50 = no regex, only string/Aho-Corasick ops)
-        // - Few variables (max 3)
+        // - Moderate operator cost (<= 70 includes @pm at cost 50, @ipMatch at ~60)
+        // - Up to 5 variables
         // - No chaining
         // - PL1 only
         // - High severity (CRITICAL or ERROR)
-        if operator_cost < 50
-            && var_count <= 3
+        if operator_cost <= 70
+            && var_count <= 5
             && !has_chain
             && paranoia == 1
             && self.severity.is_critical_or_error()

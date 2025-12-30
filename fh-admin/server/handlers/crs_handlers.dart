@@ -565,22 +565,49 @@ class CrsHandlers {
     // Get available categories with rule counts and tier/paranoia breakdowns
     final allCategories = await redisService.smembers(_categoriesKey);
     final categoryInfo = <String, Map<String, dynamic>>{};
+
+    // Aggregate tier counts
+    var totalEssential = 0;
+    var totalBalanced = 0;
+    var totalComprehensive = 0;
+    var totalPl1 = 0;
+    var totalPl2 = 0;
+    var totalPl3 = 0;
+    var totalPl4 = 0;
+
     for (final cat in allCategories) {
       final info = await redisService.hgetall('$_categoryPrefix$cat');
+      final essentialCount = int.tryParse(info['essential_count'] ?? '0') ?? 0;
+      final balancedCount = int.tryParse(info['balanced_count'] ?? '0') ?? 0;
+      final comprehensiveCount = int.tryParse(info['comprehensive_count'] ?? '0') ?? 0;
+      final pl1Count = int.tryParse(info['pl1_count'] ?? '0') ?? 0;
+      final pl2Count = int.tryParse(info['pl2_count'] ?? '0') ?? 0;
+      final pl3Count = int.tryParse(info['pl3_count'] ?? '0') ?? 0;
+      final pl4Count = int.tryParse(info['pl4_count'] ?? '0') ?? 0;
+
+      // Accumulate totals
+      totalEssential += essentialCount;
+      totalBalanced += balancedCount;
+      totalComprehensive += comprehensiveCount;
+      totalPl1 += pl1Count;
+      totalPl2 += pl2Count;
+      totalPl3 += pl3Count;
+      totalPl4 += pl4Count;
+
       categoryInfo[cat] = {
         'name': info['name'] ?? cat,
         'description': info['description'] ?? '',
         'rule_count': int.tryParse(info['rule_count'] ?? '0') ?? 0,
         'enabled': enabledCategories.contains(cat),
         // Tier counts
-        'essential_count': int.tryParse(info['essential_count'] ?? '0') ?? 0,
-        'balanced_count': int.tryParse(info['balanced_count'] ?? '0') ?? 0,
-        'comprehensive_count': int.tryParse(info['comprehensive_count'] ?? '0') ?? 0,
+        'essential_count': essentialCount,
+        'balanced_count': balancedCount,
+        'comprehensive_count': comprehensiveCount,
         // Paranoia level counts
-        'pl1_count': int.tryParse(info['pl1_count'] ?? '0') ?? 0,
-        'pl2_count': int.tryParse(info['pl2_count'] ?? '0') ?? 0,
-        'pl3_count': int.tryParse(info['pl3_count'] ?? '0') ?? 0,
-        'pl4_count': int.tryParse(info['pl4_count'] ?? '0') ?? 0,
+        'pl1_count': pl1Count,
+        'pl2_count': pl2Count,
+        'pl3_count': pl3Count,
+        'pl4_count': pl4Count,
       };
     }
 
@@ -605,6 +632,19 @@ class CrsHandlers {
         'categories': categoryInfo,
         'crs_version': crsVersion,
         'crs_loaded_at': crsLoadedAt,
+        // Aggregate tier counts (for visualization)
+        'tier_rule_counts': {
+          'essential': totalEssential,
+          'balanced': totalBalanced,
+          'comprehensive': totalComprehensive,
+        },
+        // Aggregate paranoia level counts (for visualization)
+        'paranoia_rule_counts': {
+          'pl1': totalPl1,
+          'pl2': totalPl2,
+          'pl3': totalPl3,
+          'pl4': totalPl4,
+        },
       }),
       headers: {'content-type': 'application/json'},
     );
@@ -920,6 +960,66 @@ class CrsHandlers {
           body: jsonEncode({'error': 'Invalid request: $e'}),
           headers: {'content-type': 'application/json'});
     }
+  }
+
+  /// POST /api/tenants/{id}/crs/categories/{cat}/reset - Reset category to tier defaults
+  ///
+  /// Resets a category to AUTO state by removing all rules in this category
+  /// from both exclusions AND inclusions sets. This makes the category follow
+  /// tier defaults without any manual overrides.
+  Future<Response> resetCategoryToDefaults(Request request, String id, String cat) async {
+    final accessCheck = checkTenantAccess(request, id);
+    if (accessCheck != null) return accessCheck;
+    final writeCheck = checkWriteAccess(request);
+    if (writeCheck != null) return writeCheck;
+
+    // Verify category exists
+    final catExists = await redisService.sismember(_categoriesKey, cat);
+    if (!catExists) {
+      return Response(404,
+          body: jsonEncode({'error': 'Category not found: $cat'}),
+          headers: {'content-type': 'application/json'});
+    }
+
+    // Get all rule IDs in this category
+    final rulesHash = await redisService.hgetall('$_rulesPrefix$cat');
+    final ruleIds = rulesHash.keys.toSet();
+
+    // Count how many rules from this category are in exclusions/inclusions
+    final exclusions = await redisService.smembers('fh:tenant:$id:crs:exclusions');
+    final inclusions = await redisService.smembers('fh:tenant:$id:crs:inclusions');
+    final exclusionsInCategory = exclusions.where((r) => ruleIds.contains(r)).length;
+    final inclusionsInCategory = inclusions.where((r) => ruleIds.contains(r)).length;
+
+    // Remove all rules from exclusions (manual OFF overrides)
+    for (final ruleId in ruleIds) {
+      await redisService.srem('fh:tenant:$id:crs:exclusions', ruleId);
+    }
+
+    // Remove all rules from inclusions (manual ON overrides)
+    for (final ruleId in ruleIds) {
+      await redisService.srem('fh:tenant:$id:crs:inclusions', ruleId);
+    }
+
+    // Ensure category is enabled (tier defaults apply to enabled categories)
+    await redisService.sadd('fh:tenant:$id:crs:categories', cat);
+
+    // Notify fh-client
+    await redisService.publish('fh:routes:updates', jsonEncode({
+      'action': 'crs_config_updated',
+      'tenant_id': id,
+    }));
+
+    return Response.ok(
+      jsonEncode({
+        'reset': true,
+        'category': cat,
+        'rules_in_category': ruleIds.length,
+        'exclusions_removed': exclusionsInCategory,
+        'inclusions_removed': inclusionsInCategory,
+      }),
+      headers: {'content-type': 'application/json'},
+    );
   }
 
   /// POST /api/tenants/{id}/crs/whitelist - Add path whitelist

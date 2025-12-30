@@ -8,11 +8,12 @@ import '../../../providers/tenant_provider.dart';
 import '../../theme/app_theme.dart';
 import 'crs_rule_details.dart';
 
-/// Three-state category toggle state
+/// Four-state category toggle state
 enum _CategoryState {
-  off,      // Category is disabled
-  partial,  // Some rules enabled, some disabled
-  on,       // All rules enabled
+  off,     // All rules forced OFF (add all to exclusions)
+  auto,    // Tier defaults (remove from BOTH inclusions AND exclusions)
+  on,      // All rules forced ON (add outside-tier rules to inclusions)
+  manual,  // Individual rule settings preserved (has custom inclusions/exclusions)
 }
 
 class OwaspRulesScreen extends ConsumerStatefulWidget {
@@ -28,6 +29,8 @@ class _OwaspRulesScreenState extends ConsumerState<OwaspRulesScreen>
   String? _selectedTenantId;
   String? _selectedVersion;
   final Set<String> _expandedCategories = {};
+  // Scroll controller to preserve scroll position across rebuilds
+  final ScrollController _scrollController = ScrollController();
 
   @override
   void initState() {
@@ -52,6 +55,7 @@ class _OwaspRulesScreenState extends ConsumerState<OwaspRulesScreen>
   @override
   void dispose() {
     _tabController.dispose();
+    _scrollController.dispose();
     super.dispose();
   }
 
@@ -560,6 +564,7 @@ class _OwaspRulesScreenState extends ConsumerState<OwaspRulesScreen>
     }
 
     return SingleChildScrollView(
+      controller: _scrollController,
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
@@ -702,26 +707,8 @@ class _OwaspRulesScreenState extends ConsumerState<OwaspRulesScreen>
 
             const Divider(),
 
-            // Paranoia level slider
-            ListTile(
-              title: const Text('Paranoia Level'),
-              subtitle: Text(state.paranoiaDescription),
-              trailing: SizedBox(
-                width: 200,
-                child: Slider(
-                  value: state.paranoiaLevel.toDouble(),
-                  min: 1,
-                  max: 4,
-                  divisions: 3,
-                  label: 'PL${state.paranoiaLevel}',
-                  onChanged: (value) {
-                    ref
-                        .read(crsConfigProvider(tenantId).notifier)
-                        .updateConfig(paranoiaLevel: value.round());
-                  },
-                ),
-              ),
-            ),
+            // Enhanced paranoia level selector with stacked bar
+            _buildParanoiaSelector(tenantId, isDark, state),
 
             // Stats row
             const Divider(),
@@ -780,6 +767,258 @@ class _OwaspRulesScreenState extends ConsumerState<OwaspRulesScreen>
         ],
       ),
     );
+  }
+
+  // ==================== Paranoia Level Selector ====================
+
+  /// Build enhanced paranoia level selector with descriptions and stacked bar
+  Widget _buildParanoiaSelector(String tenantId, bool isDark, CrsConfigState state) {
+    final levels = [
+      (1, 'Low', 'Core rules only. Minimal false positives.', Colors.green),
+      (2, 'Moderate', 'Additional evasion detection. May need tuning.', Colors.blue),
+      (3, 'High', 'Aggressive detection. Expect false positives.', Colors.orange),
+      (4, 'Paranoid', 'Maximum detection. Extensive tuning required.', Colors.red),
+    ];
+
+    // Clamp paranoia level to valid range (1-4)
+    final safeParanoiaLevel = state.paranoiaLevel.clamp(1, 4);
+
+    // Get cumulative rule counts for stacked bar
+    final pl1 = state.paranoiaPl1Count;
+    final pl2 = state.paranoiaPl2Count;
+    final pl3 = state.paranoiaPl3Count;
+    final pl4 = state.paranoiaPl4Count;
+    final total = pl1 + pl2 + pl3 + pl4;
+
+    return Padding(
+      padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Row(
+            children: [
+              const Text(
+                'Paranoia Level',
+                style: TextStyle(fontWeight: FontWeight.bold),
+              ),
+              const SizedBox(width: 8),
+              Container(
+                padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 2),
+                decoration: BoxDecoration(
+                  color: levels[safeParanoiaLevel - 1].$4.withAlpha(25),
+                  borderRadius: BorderRadius.circular(12),
+                  border: Border.all(
+                    color: levels[safeParanoiaLevel - 1].$4.withAlpha(100),
+                  ),
+                ),
+                child: Text(
+                  'PL$safeParanoiaLevel',
+                  style: TextStyle(
+                    fontSize: 12,
+                    fontWeight: FontWeight.bold,
+                    color: levels[safeParanoiaLevel - 1].$4,
+                  ),
+                ),
+              ),
+            ],
+          ),
+          const SizedBox(height: 12),
+
+          // Four-segment selector
+          Row(
+            children: levels.map((level) {
+              final (pl, name, desc, color) = level;
+              final isSelected = state.paranoiaLevel == pl;
+              final isActive = pl <= state.paranoiaLevel;
+
+              return Expanded(
+                child: GestureDetector(
+                  onTap: () {
+                    ref
+                        .read(crsConfigProvider(tenantId).notifier)
+                        .updateConfig(paranoiaLevel: pl);
+                  },
+                  child: Container(
+                    margin: EdgeInsets.only(right: pl < 4 ? 4 : 0),
+                    padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 10),
+                    decoration: BoxDecoration(
+                      color: isSelected
+                          ? color.withAlpha(30)
+                          : (isActive ? color.withAlpha(10) : null),
+                      borderRadius: BorderRadius.circular(8),
+                      border: Border.all(
+                        color: isSelected
+                            ? color
+                            : (isActive
+                                ? color.withAlpha(50)
+                                : (isDark ? Colors.white12 : Colors.black12)),
+                        width: isSelected ? 2 : 1,
+                      ),
+                    ),
+                    child: Column(
+                      children: [
+                        Text(
+                          'PL$pl',
+                          style: TextStyle(
+                            fontWeight: FontWeight.bold,
+                            fontSize: 14,
+                            color: isActive ? color : (isDark ? Colors.white38 : Colors.black26),
+                          ),
+                        ),
+                        const SizedBox(height: 2),
+                        Text(
+                          name,
+                          style: TextStyle(
+                            fontSize: 10,
+                            color: isActive
+                                ? (isDark ? AppTheme.darkText : AppTheme.lightText)
+                                : (isDark ? Colors.white38 : Colors.black26),
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
+                ),
+              );
+            }).toList(),
+          ),
+          const SizedBox(height: 8),
+
+          // Description
+          Text(
+            levels[safeParanoiaLevel - 1].$3,
+            style: TextStyle(
+              fontSize: 12,
+              color: isDark ? AppTheme.darkTextSecondary : AppTheme.lightTextSecondary,
+            ),
+          ),
+          const SizedBox(height: 12),
+
+          // Stacked bar visualization (only show if we have data)
+          if (total > 0) ...[
+            Row(
+              children: [
+                Text(
+                  'Rules by Level:',
+                  style: TextStyle(
+                    fontSize: 11,
+                    color: isDark ? AppTheme.darkTextSecondary : AppTheme.lightTextSecondary,
+                  ),
+                ),
+                const Spacer(),
+                Text(
+                  _getCumulativeRuleCount(state),
+                  style: TextStyle(
+                    fontSize: 11,
+                    fontWeight: FontWeight.w600,
+                    color: isDark ? AppTheme.darkText : AppTheme.lightText,
+                  ),
+                ),
+              ],
+            ),
+            const SizedBox(height: 6),
+            ClipRRect(
+              borderRadius: BorderRadius.circular(4),
+              child: SizedBox(
+                height: 8,
+                child: Row(
+                  children: [
+                    // PL1 segment
+                    Expanded(
+                      flex: pl1 > 0 ? pl1 : 1,
+                      child: Container(
+                        color: state.paranoiaLevel >= 1 ? Colors.green : Colors.green.withAlpha(50),
+                      ),
+                    ),
+                    // PL2 segment
+                    if (pl2 > 0)
+                      Expanded(
+                        flex: pl2,
+                        child: Container(
+                          color: state.paranoiaLevel >= 2 ? Colors.blue : Colors.blue.withAlpha(50),
+                        ),
+                      ),
+                    // PL3 segment
+                    if (pl3 > 0)
+                      Expanded(
+                        flex: pl3,
+                        child: Container(
+                          color: state.paranoiaLevel >= 3 ? Colors.orange : Colors.orange.withAlpha(50),
+                        ),
+                      ),
+                    // PL4 segment
+                    if (pl4 > 0)
+                      Expanded(
+                        flex: pl4,
+                        child: Container(
+                          color: state.paranoiaLevel >= 4 ? Colors.red : Colors.red.withAlpha(50),
+                        ),
+                      ),
+                  ],
+                ),
+              ),
+            ),
+            const SizedBox(height: 4),
+            // Legend
+            Row(
+              mainAxisAlignment: MainAxisAlignment.spaceBetween,
+              children: [
+                _buildParanoiaLegendItem('PL1', pl1, Colors.green, state.paranoiaLevel >= 1),
+                _buildParanoiaLegendItem('PL2', pl2, Colors.blue, state.paranoiaLevel >= 2),
+                _buildParanoiaLegendItem('PL3', pl3, Colors.orange, state.paranoiaLevel >= 3),
+                _buildParanoiaLegendItem('PL4', pl4, Colors.red, state.paranoiaLevel >= 4),
+              ],
+            ),
+          ],
+        ],
+      ),
+    );
+  }
+
+  Widget _buildParanoiaLegendItem(String label, int count, Color color, bool isActive) {
+    return Row(
+      mainAxisSize: MainAxisSize.min,
+      children: [
+        Container(
+          width: 8,
+          height: 8,
+          decoration: BoxDecoration(
+            color: isActive ? color : color.withAlpha(50),
+            borderRadius: BorderRadius.circular(2),
+          ),
+        ),
+        const SizedBox(width: 4),
+        Text(
+          '$label: $count',
+          style: TextStyle(
+            fontSize: 10,
+            color: isActive ? color : color.withAlpha(128),
+            fontWeight: isActive ? FontWeight.w500 : FontWeight.normal,
+          ),
+        ),
+      ],
+    );
+  }
+
+  /// Get cumulative rule count description based on current paranoia level
+  String _getCumulativeRuleCount(CrsConfigState state) {
+    final pl1 = state.paranoiaPl1Count;
+    final pl2 = state.paranoiaPl2Count;
+    final pl3 = state.paranoiaPl3Count;
+    final pl4 = state.paranoiaPl4Count;
+
+    switch (state.paranoiaLevel) {
+      case 1:
+        return '$pl1 rules active';
+      case 2:
+        return '${pl1 + pl2} rules active';
+      case 3:
+        return '${pl1 + pl2 + pl3} rules active';
+      case 4:
+        return '${pl1 + pl2 + pl3 + pl4} rules active';
+      default:
+        return '';
+    }
   }
 
   // ==================== Performance Tier Card ====================
@@ -858,8 +1097,8 @@ class _OwaspRulesScreenState extends ConsumerState<OwaspRulesScreen>
                       child: _buildTierOption(
                         tenantId,
                         isDark,
-                        tier: PerformanceTier.essential,
-                        selected: state.performanceTier == PerformanceTier.essential,
+                        tier: PerformanceTier.highPerformance,
+                        selected: state.performanceTier == PerformanceTier.highPerformance,
                         icon: Icons.bolt,
                         iconColor: Colors.green,
                         disabled: isControlledByPreset,
@@ -870,8 +1109,8 @@ class _OwaspRulesScreenState extends ConsumerState<OwaspRulesScreen>
                       child: _buildTierOption(
                         tenantId,
                         isDark,
-                        tier: PerformanceTier.balanced,
-                        selected: state.performanceTier == PerformanceTier.balanced,
+                        tier: PerformanceTier.standard,
+                        selected: state.performanceTier == PerformanceTier.standard,
                         icon: Icons.balance,
                         iconColor: Colors.blue,
                         recommended: true,
@@ -883,8 +1122,8 @@ class _OwaspRulesScreenState extends ConsumerState<OwaspRulesScreen>
                       child: _buildTierOption(
                         tenantId,
                         isDark,
-                        tier: PerformanceTier.comprehensive,
-                        selected: state.performanceTier == PerformanceTier.comprehensive,
+                        tier: PerformanceTier.maximumSecurity,
+                        selected: state.performanceTier == PerformanceTier.maximumSecurity,
                         icon: Icons.shield,
                         iconColor: Colors.orange,
                         disabled: isControlledByPreset,
@@ -1016,15 +1255,15 @@ class _OwaspRulesScreenState extends ConsumerState<OwaspRulesScreen>
   }
 
   Future<void> _onTierSelected(String tenantId, PerformanceTier tier) async {
-    // Show warning for Essential tier
-    if (tier == PerformanceTier.essential) {
-      final confirmed = await _showEssentialTierWarning();
+    // Show warning for High Performance tier (reduced security)
+    if (tier == PerformanceTier.highPerformance) {
+      final confirmed = await _showHighPerformanceTierWarning();
       if (!confirmed) return;
     }
 
-    // Show performance notice for Comprehensive tier
-    if (tier == PerformanceTier.comprehensive) {
-      final confirmed = await _showComprehensiveTierNotice();
+    // Show performance notice for Maximum Security tier
+    if (tier == PerformanceTier.maximumSecurity) {
+      final confirmed = await _showMaximumSecurityTierNotice();
       if (!confirmed) return;
     }
 
@@ -1041,7 +1280,7 @@ class _OwaspRulesScreenState extends ConsumerState<OwaspRulesScreen>
     }
   }
 
-  Future<bool> _showEssentialTierWarning() async {
+  Future<bool> _showHighPerformanceTierWarning() async {
     return await showDialog<bool>(
           context: context,
           builder: (context) => AlertDialog(
@@ -1058,7 +1297,7 @@ class _OwaspRulesScreenState extends ConsumerState<OwaspRulesScreen>
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
                   const Text(
-                    'Essential mode provides basic protection only.',
+                    'High Performance mode provides basic protection only.',
                     style: TextStyle(fontWeight: FontWeight.bold),
                   ),
                   const SizedBox(height: 12),
@@ -1091,7 +1330,7 @@ class _OwaspRulesScreenState extends ConsumerState<OwaspRulesScreen>
                         const SizedBox(width: 8),
                         Expanded(
                           child: Text(
-                            'Consider using Balanced mode for applications that process user input.',
+                            'Consider using Standard mode for applications that process user input.',
                             style: TextStyle(color: Colors.red[700]),
                           ),
                         ),
@@ -1117,7 +1356,7 @@ class _OwaspRulesScreenState extends ConsumerState<OwaspRulesScreen>
         false;
   }
 
-  Future<bool> _showComprehensiveTierNotice() async {
+  Future<bool> _showMaximumSecurityTierNotice() async {
     return await showDialog<bool>(
           context: context,
           builder: (context) => AlertDialog(
@@ -1134,13 +1373,13 @@ class _OwaspRulesScreenState extends ConsumerState<OwaspRulesScreen>
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
                   const Text(
-                    'Comprehensive mode provides maximum protection but reduces throughput by approximately 75%.',
+                    'Maximum Security mode provides full protection but reduces throughput by approximately 75%.',
                     style: TextStyle(fontWeight: FontWeight.bold),
                   ),
                   const SizedBox(height: 12),
                   _buildInfoRow('Expected Throughput:', '10,000-15,000 RPS'),
                   _buildInfoRow('Latency Impact:', '+5-20ms per request'),
-                  _buildInfoRow('Rules Evaluated:', '~500'),
+                  _buildInfoRow('Rules Evaluated:', '~500+'),
                   const SizedBox(height: 16),
                   const Text('Recommended for:', style: TextStyle(fontWeight: FontWeight.bold)),
                   _buildBulletPoint('Banking and financial applications'),
@@ -1176,7 +1415,7 @@ class _OwaspRulesScreenState extends ConsumerState<OwaspRulesScreen>
               ),
               ElevatedButton(
                 onPressed: () => Navigator.pop(context, true),
-                child: const Text('Enable Maximum Protection'),
+                child: const Text('Enable Maximum Security'),
               ),
             ],
           ),
@@ -1671,8 +1910,8 @@ class _OwaspRulesScreenState extends ConsumerState<OwaspRulesScreen>
       trailing: Row(
         mainAxisSize: MainAxisSize.min,
         children: [
-          // Three-state toggle button
-          _buildThreeStateToggle(
+          // Four-state toggle button
+          _buildFourStateToggle(
             tenantId,
             category.id,
             categoryState,
@@ -1699,107 +1938,182 @@ class _OwaspRulesScreenState extends ConsumerState<OwaspRulesScreen>
     );
   }
 
-  /// Determine category state: off (0), partial (1), on (2)
+  /// Determine category state: off, auto, on, manual
+  ///
+  /// - OFF: Category disabled (all rules excluded)
+  /// - AUTO: Category enabled, no manual overrides (tier defaults apply)
+  /// - ON: All rules forced on (all in inclusions)
+  /// - MANUAL: Has some individual rule customizations
   _CategoryState _getCategoryState(CrsCategory category, CrsConfigState state) {
     if (!category.enabled) {
       return _CategoryState.off;
     }
 
-    // Category is enabled - check if all rules are enabled or some are excluded/outside tier
+    // Category is enabled - check for manual customizations
+    // We approximate since we don't have per-category exclusion/inclusion data here
+    // A more accurate check would require loading rules for this category
+
+    final hasAnyExclusions = state.exclusions.isNotEmpty;
+    final hasAnyInclusions = state.inclusions.isNotEmpty;
+
+    if (!hasAnyExclusions && !hasAnyInclusions) {
+      // No manual overrides at all - this is AUTO state (tier defaults)
+      return _CategoryState.auto;
+    }
+
+    // Check if we might be in "all ON" state
+    // This is approximate - we'd need to load rules to be sure
     final activeCount = category.activeRuleCount(state.performanceTier, state.paranoiaLevel);
     final totalCount = category.ruleCount;
 
-    // Count exclusions for this category
-    // We can't easily count category-specific exclusions without loading rules,
-    // so we approximate based on whether there are any exclusions at all
-    if (state.exclusions.isEmpty && state.inclusions.isEmpty) {
-      // No manual overrides - if active equals total, it's fully on
-      if (activeCount == totalCount) {
-        return _CategoryState.on;
-      } else {
-        // Some rules filtered by tier = partial
-        return _CategoryState.partial;
-      }
+    if (hasAnyInclusions && activeCount == totalCount && !hasAnyExclusions) {
+      // All rules enabled (possibly through inclusions)
+      return _CategoryState.on;
     }
 
-    // There are some exclusions/inclusions - show as partial unless we know it's all on/off
-    // This is an approximation - fully accurate would require loading all rules
-    return _CategoryState.partial;
+    // Has some manual customizations - MANUAL state
+    return _CategoryState.manual;
   }
 
-  /// Build three-state toggle widget
-  Widget _buildThreeStateToggle(
+  /// Build four-state segmented toggle widget
+  /// Shows all four options: OFF / AUTO / ON / MANUAL
+  Widget _buildFourStateToggle(
     String tenantId,
     String categoryId,
     _CategoryState currentState,
     bool isDark,
   ) {
-    IconData icon;
-    Color color;
-    String tooltip;
+    return Container(
+      decoration: BoxDecoration(
+        borderRadius: BorderRadius.circular(8),
+        border: Border.all(
+          color: isDark ? Colors.white24 : Colors.black12,
+        ),
+      ),
+      child: Row(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          // OFF segment - disable all rules
+          _buildSegment(
+            tenantId: tenantId,
+            categoryId: categoryId,
+            targetState: _CategoryState.off,
+            currentState: currentState,
+            label: 'OFF',
+            activeColor: Colors.grey,
+            tooltip: 'Disable all rules in category',
+            isFirst: true,
+            isLast: false,
+            isDark: isDark,
+          ),
+          // AUTO segment - reset to tier defaults
+          _buildSegment(
+            tenantId: tenantId,
+            categoryId: categoryId,
+            targetState: _CategoryState.auto,
+            currentState: currentState,
+            label: 'AUTO',
+            activeColor: AppTheme.primary,
+            tooltip: 'Reset to tier defaults',
+            isFirst: false,
+            isLast: false,
+            isDark: isDark,
+          ),
+          // ON segment - enable all rules
+          _buildSegment(
+            tenantId: tenantId,
+            categoryId: categoryId,
+            targetState: _CategoryState.on,
+            currentState: currentState,
+            label: 'ON',
+            activeColor: AppTheme.success,
+            tooltip: 'Enable all rules in category',
+            isFirst: false,
+            isLast: false,
+            isDark: isDark,
+          ),
+          // MANUAL segment - custom settings (indicator only)
+          _buildSegment(
+            tenantId: tenantId,
+            categoryId: categoryId,
+            targetState: _CategoryState.manual,
+            currentState: currentState,
+            label: 'EDIT',
+            activeColor: Colors.orange,
+            tooltip: 'Custom rules (expand to edit)',
+            isFirst: false,
+            isLast: true,
+            isDark: isDark,
+            isIndicatorOnly: true, // Can't click directly to MANUAL - expand to customize
+          ),
+        ],
+      ),
+    );
+  }
 
-    switch (currentState) {
-      case _CategoryState.off:
-        icon = Icons.close;
-        color = Colors.grey;
-        tooltip = 'Category OFF - Click to turn ALL rules ON';
-        break;
-      case _CategoryState.partial:
-        icon = Icons.remove;
-        color = Colors.orange;
-        tooltip = 'Some rules enabled - Click to turn ALL rules ON (or hold to turn OFF)';
-        break;
-      case _CategoryState.on:
-        icon = Icons.check;
-        color = AppTheme.success;
-        tooltip = 'All rules ON - Click to turn ALL rules OFF';
-        break;
-    }
+  /// Build a single segment of the four-state toggle
+  Widget _buildSegment({
+    required String tenantId,
+    required String categoryId,
+    required _CategoryState targetState,
+    required _CategoryState currentState,
+    required String label,
+    required Color activeColor,
+    required String tooltip,
+    required bool isFirst,
+    required bool isLast,
+    required bool isDark,
+    bool isIndicatorOnly = false,
+  }) {
+    final isSelected = currentState == targetState;
 
-    return GestureDetector(
-      onTap: () => _onCategoryToggleTapped(tenantId, categoryId, currentState),
-      onLongPress: () => _onCategoryToggleLongPress(tenantId, categoryId, currentState),
-      child: Tooltip(
-        message: tooltip,
+    return Tooltip(
+      message: tooltip,
+      child: InkWell(
+        onTap: isIndicatorOnly
+            ? null
+            : () => _onSegmentTapped(tenantId, categoryId, targetState),
+        borderRadius: BorderRadius.horizontal(
+          left: isFirst ? const Radius.circular(7) : Radius.zero,
+          right: isLast ? const Radius.circular(7) : Radius.zero,
+        ),
         child: Container(
-          width: 48,
-          height: 32,
+          padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
           decoration: BoxDecoration(
-            color: color.withAlpha(25),
-            borderRadius: BorderRadius.circular(16),
-            border: Border.all(color: color, width: 2),
+            color: isSelected
+                ? activeColor.withAlpha(40)
+                : (isIndicatorOnly ? Colors.transparent : null),
+            borderRadius: BorderRadius.horizontal(
+              left: isFirst ? const Radius.circular(7) : Radius.zero,
+              right: isLast ? const Radius.circular(7) : Radius.zero,
+            ),
+            border: isSelected
+                ? Border.all(color: activeColor, width: 2)
+                : null,
           ),
           child: Center(
-            child: Icon(icon, color: color, size: 20),
+            child: Text(
+              label,
+              style: TextStyle(
+                fontSize: 10,
+                fontWeight: isSelected ? FontWeight.bold : FontWeight.w500,
+                color: isSelected
+                    ? activeColor
+                    : (isIndicatorOnly
+                        ? (isDark ? Colors.white24 : Colors.black12)
+                        : (isDark ? Colors.white54 : Colors.black38)),
+              ),
+            ),
           ),
         ),
       ),
     );
   }
 
-  /// Handle tap on category toggle
-  void _onCategoryToggleTapped(String tenantId, String categoryId, _CategoryState currentState) async {
-    switch (currentState) {
+  /// Handle segment tap - directly set the desired state
+  void _onSegmentTapped(String tenantId, String categoryId, _CategoryState targetState) async {
+    switch (targetState) {
       case _CategoryState.off:
-        // OFF -> Turn all ON
-        await ref.read(crsConfigProvider(tenantId).notifier).bulkUpdateCategoryRules(categoryId, true);
-        if (mounted) {
-          ScaffoldMessenger.of(context).showSnackBar(
-            SnackBar(content: Text('All rules in $categoryId category enabled')),
-          );
-        }
-        break;
-      case _CategoryState.partial:
-        // Partial -> Turn all ON
-        await ref.read(crsConfigProvider(tenantId).notifier).bulkUpdateCategoryRules(categoryId, true);
-        if (mounted) {
-          ScaffoldMessenger.of(context).showSnackBar(
-            SnackBar(content: Text('All rules in $categoryId category enabled')),
-          );
-        }
-        break;
-      case _CategoryState.on:
-        // ON -> Turn all OFF
         await ref.read(crsConfigProvider(tenantId).notifier).bulkUpdateCategoryRules(categoryId, false);
         if (mounted) {
           ScaffoldMessenger.of(context).showSnackBar(
@@ -1807,30 +2121,32 @@ class _OwaspRulesScreenState extends ConsumerState<OwaspRulesScreen>
           );
         }
         break;
+      case _CategoryState.auto:
+        // Reset to tier defaults - remove from both exclusions and inclusions
+        await ref.read(crsConfigProvider(tenantId).notifier).resetCategoryToDefaults(categoryId);
+        if (mounted) {
+          ScaffoldMessenger.of(context).showSnackBar(
+            SnackBar(content: Text('$categoryId category reset to tier defaults')),
+          );
+        }
+        break;
+      case _CategoryState.on:
+        await ref.read(crsConfigProvider(tenantId).notifier).bulkUpdateCategoryRules(categoryId, true);
+        if (mounted) {
+          ScaffoldMessenger.of(context).showSnackBar(
+            SnackBar(content: Text('All rules in $categoryId category enabled')),
+          );
+        }
+        break;
+      case _CategoryState.manual:
+        // Manual is indicator only - expand to customize individual rules
+        break;
     }
 
     // Invalidate rules cache for this category
     ref.invalidate(crsCategoryRulesProvider(
       CrsCategoryRulesParams(tenantId: tenantId, category: categoryId),
     ));
-  }
-
-  /// Handle long press on category toggle (turn OFF from partial state)
-  void _onCategoryToggleLongPress(String tenantId, String categoryId, _CategoryState currentState) async {
-    if (currentState == _CategoryState.partial) {
-      // Long press on partial -> Turn all OFF
-      await ref.read(crsConfigProvider(tenantId).notifier).bulkUpdateCategoryRules(categoryId, false);
-      if (mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(content: Text('All rules in $categoryId category disabled')),
-        );
-      }
-
-      // Invalidate rules cache for this category
-      ref.invalidate(crsCategoryRulesProvider(
-        CrsCategoryRulesParams(tenantId: tenantId, category: categoryId),
-      ));
-    }
   }
 
   /// Build subtitle for category showing active rule count based on tier and paranoia
@@ -1963,11 +2279,15 @@ class _OwaspRulesScreenState extends ConsumerState<OwaspRulesScreen>
               final isExcluded = rule.excluded;
               final isIncluded = rule.included || configState.inclusions.contains(rule.id);
 
+              // Check if rule is active for current paranoia level (cumulative)
+              final isActiveForParanoia = rule.paranoiaLevel <= configState.paranoiaLevel;
+              final requiresHigherPl = !isActiveForParanoia;
+
               // A rule is enabled if:
               // 1. It's in inclusions (force enabled), OR
-              // 2. It's active for current tier AND not excluded
-              final isEnabled = (isIncluded || (isActiveForTier && !isExcluded)) && !isExcluded;
-              final isOutsideTier = !isActiveForTier && !isIncluded;
+              // 2. It's active for current tier AND paranoia AND not excluded
+              final isEnabled = (isIncluded || (isActiveForTier && isActiveForParanoia && !isExcluded)) && !isExcluded;
+              final isInactive = !isEnabled || requiresHigherPl;
 
               return ListTile(
                 leading: _buildSeverityIcon(rule.severity),
@@ -1998,28 +2318,12 @@ class _OwaspRulesScreenState extends ConsumerState<OwaspRulesScreen>
                         ),
                       ),
                     ),
-                    // Show tier badge for rules outside current tier
-                    if (isOutsideTier) ...[
-                      Tooltip(
-                        message: 'This rule is outside ${currentTier.displayName} tier (toggle ON to force-enable)',
-                        child: Container(
-                          padding: const EdgeInsets.symmetric(horizontal: 4, vertical: 1),
-                          margin: const EdgeInsets.only(right: 6),
-                          decoration: BoxDecoration(
-                            color: Colors.orange.withAlpha(30),
-                            borderRadius: BorderRadius.circular(3),
-                          ),
-                          child: Text(
-                            rule.performanceTier.toUpperCase().substring(0, 3),
-                            style: TextStyle(
-                              fontSize: 9,
-                              fontWeight: FontWeight.bold,
-                              color: Colors.orange,
-                            ),
-                          ),
-                        ),
-                      ),
-                    ],
+                    // PL badge with color (gray if inactive at current PL)
+                    _buildPlBadge(rule.paranoiaLevel, isActiveForParanoia),
+                    const SizedBox(width: 4),
+                    // Tier badge (E/B/C)
+                    _buildTierBadge(rule.performanceTier, isActiveForTier),
+                    const SizedBox(width: 4),
                     // Show "included" badge if force-enabled outside tier
                     if (isIncluded && !isActiveForTier) ...[
                       Tooltip(
@@ -2058,46 +2362,68 @@ class _OwaspRulesScreenState extends ConsumerState<OwaspRulesScreen>
                     ),
                   ],
                 ),
-                subtitle: Text(
-                  details?.description ?? 'PL${rule.paranoiaLevel} • Phase ${rule.phase}',
-                  maxLines: 1,
-                  overflow: TextOverflow.ellipsis,
-                  style: TextStyle(
-                    color: isDark
-                        ? AppTheme.darkTextSecondary
-                        : AppTheme.lightTextSecondary,
-                  ),
-                ),
-                trailing: Switch(
-                  value: isEnabled,
-                  onChanged: (value) {
-                    if (value) {
-                      // Enabling a rule
-                      if (!isActiveForTier) {
-                        // Rule is outside tier - add to inclusions
-                        ref.read(crsConfigProvider(tenantId).notifier).addInclusion(rule.id);
-                      } else {
-                        // Rule is within tier - just remove exclusion
-                        ref.read(crsConfigProvider(tenantId).notifier).removeExclusion(rule.id);
-                      }
-                    } else {
-                      // Disabling a rule
-                      if (isIncluded) {
-                        // Remove from inclusions first
-                        ref.read(crsConfigProvider(tenantId).notifier).removeInclusion(rule.id);
-                      }
-                      // Add to exclusions
-                      ref.read(crsConfigProvider(tenantId).notifier).addExclusion(rule.id);
-                    }
-                    // Invalidate the rules provider to refresh
-                    ref.invalidate(crsCategoryRulesProvider(
-                      CrsCategoryRulesParams(
-                        tenantId: tenantId,
-                        category: categoryId,
+                subtitle: requiresHigherPl
+                    ? Text(
+                        'Requires PL${rule.paranoiaLevel} (currently PL${configState.paranoiaLevel})',
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: TextStyle(
+                          fontStyle: FontStyle.italic,
+                          color: Colors.grey,
+                        ),
+                      )
+                    : Text(
+                        details?.description ?? 'Phase ${rule.phase}',
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: TextStyle(
+                          color: isInactive
+                              ? Colors.grey
+                              : (isDark
+                                  ? AppTheme.darkTextSecondary
+                                  : AppTheme.lightTextSecondary),
+                        ),
                       ),
-                    ));
-                  },
-                ),
+                // Show lock icon for rules requiring higher PL, switch for others
+                trailing: requiresHigherPl
+                    ? Tooltip(
+                        message: 'Increase Paranoia Level to PL${rule.paranoiaLevel} to enable',
+                        child: Icon(
+                          Icons.lock_outline,
+                          color: Colors.grey,
+                          size: 20,
+                        ),
+                      )
+                    : Switch(
+                        value: isEnabled,
+                        onChanged: (value) {
+                          if (value) {
+                            // Enabling a rule
+                            if (!isActiveForTier) {
+                              // Rule is outside tier - add to inclusions
+                              ref.read(crsConfigProvider(tenantId).notifier).addInclusion(rule.id);
+                            } else {
+                              // Rule is within tier - just remove exclusion
+                              ref.read(crsConfigProvider(tenantId).notifier).removeExclusion(rule.id);
+                            }
+                          } else {
+                            // Disabling a rule
+                            if (isIncluded) {
+                              // Remove from inclusions first
+                              ref.read(crsConfigProvider(tenantId).notifier).removeInclusion(rule.id);
+                            }
+                            // Add to exclusions
+                            ref.read(crsConfigProvider(tenantId).notifier).addExclusion(rule.id);
+                          }
+                          // Invalidate the rules provider to refresh
+                          ref.invalidate(crsCategoryRulesProvider(
+                            CrsCategoryRulesParams(
+                              tenantId: tenantId,
+                              category: categoryId,
+                            ),
+                          ));
+                        },
+                      ),
                 onTap: () => _showRuleDetails(context, tenantId, rule, isDark),
               );
             },
@@ -2144,6 +2470,99 @@ class _OwaspRulesScreenState extends ConsumerState<OwaspRulesScreen>
       ),
       child: Icon(icon, color: color, size: 18),
     );
+  }
+
+  /// Build PL (paranoia level) badge with color coding
+  Widget _buildPlBadge(int paranoiaLevel, bool isActive) {
+    final colors = [Colors.green, Colors.blue, Colors.orange, Colors.red];
+    // Clamp paranoia level to valid range (1-4)
+    final safeLevel = paranoiaLevel.clamp(1, 4);
+    final color = colors[safeLevel - 1];
+
+    return Tooltip(
+      message: isActive
+          ? 'Paranoia Level $paranoiaLevel (active)'
+          : 'Requires PL$paranoiaLevel or higher',
+      child: Container(
+        padding: const EdgeInsets.symmetric(horizontal: 4, vertical: 1),
+        decoration: BoxDecoration(
+          color: isActive ? color.withAlpha(30) : Colors.grey.withAlpha(20),
+          borderRadius: BorderRadius.circular(3),
+          border: Border.all(
+            color: isActive ? color.withAlpha(100) : Colors.grey.withAlpha(50),
+          ),
+        ),
+        child: Text(
+          'PL$paranoiaLevel',
+          style: TextStyle(
+            fontSize: 9,
+            fontWeight: FontWeight.bold,
+            color: isActive ? color : Colors.grey,
+          ),
+        ),
+      ),
+    );
+  }
+
+  /// Build tier badge (E/S/M for Essential/Standard/Maximum)
+  Widget _buildTierBadge(String tierName, bool isActive) {
+    String abbrev;
+    Color color;
+
+    switch (tierName.toLowerCase()) {
+      case 'essential':
+        abbrev = 'HP';  // High Performance
+        color = Colors.green;
+        break;
+      case 'balanced':
+        abbrev = 'ST';  // Standard
+        color = Colors.blue;
+        break;
+      case 'comprehensive':
+        abbrev = 'MS';  // Maximum Security
+        color = Colors.orange;
+        break;
+      default:
+        abbrev = tierName.substring(0, 2).toUpperCase();
+        color = Colors.grey;
+    }
+
+    return Tooltip(
+      message: isActive
+          ? 'Performance tier: ${_getTierDisplayName(tierName)}'
+          : 'Outside current tier (${_getTierDisplayName(tierName)})',
+      child: Container(
+        padding: const EdgeInsets.symmetric(horizontal: 4, vertical: 1),
+        decoration: BoxDecoration(
+          color: isActive ? color.withAlpha(30) : Colors.grey.withAlpha(20),
+          borderRadius: BorderRadius.circular(3),
+          border: Border.all(
+            color: isActive ? color.withAlpha(100) : Colors.grey.withAlpha(50),
+          ),
+        ),
+        child: Text(
+          abbrev,
+          style: TextStyle(
+            fontSize: 9,
+            fontWeight: FontWeight.bold,
+            color: isActive ? color : Colors.grey,
+          ),
+        ),
+      ),
+    );
+  }
+
+  String _getTierDisplayName(String tierName) {
+    switch (tierName.toLowerCase()) {
+      case 'essential':
+        return 'High Performance';
+      case 'balanced':
+        return 'Standard';
+      case 'comprehensive':
+        return 'Maximum Security';
+      default:
+        return tierName;
+    }
   }
 
   void _showRuleDetails(

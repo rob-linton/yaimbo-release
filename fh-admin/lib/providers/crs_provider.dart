@@ -11,79 +11,73 @@ enum CrsMode {
 }
 
 /// Performance tier for CRS rules
+///
+/// Tiers balance performance vs protection:
+/// - highPerformance: Fast pattern matching, ~100 rules, 50k+ RPS
+/// - standard: Regex patterns, ~300 rules, 25k+ RPS
+/// - maximumSecurity: Full protection, ~500+ rules, 10k+ RPS
 enum PerformanceTier {
-  essential,     // High performance, basic protection (~100 rules)
-  balanced,      // Medium performance, standard protection (~300 rules)
-  comprehensive, // Low performance, maximum protection (~500 rules)
+  highPerformance,   // Was: essential
+  standard,          // Was: balanced
+  maximumSecurity,   // Was: comprehensive
 }
 
 /// Extension for PerformanceTier
 extension PerformanceTierExtension on PerformanceTier {
-  String get displayName {
-    switch (this) {
-      case PerformanceTier.essential:
-        return 'Essential';
-      case PerformanceTier.balanced:
-        return 'Balanced';
-      case PerformanceTier.comprehensive:
-        return 'Comprehensive';
-    }
-  }
+  /// Display name for UI
+  String get displayName => switch (this) {
+    PerformanceTier.highPerformance => 'High Performance',
+    PerformanceTier.standard => 'Standard',
+    PerformanceTier.maximumSecurity => 'Maximum Security',
+  };
 
-  String get subtitle {
-    switch (this) {
-      case PerformanceTier.essential:
-        return 'High Performance (~100 rules)';
-      case PerformanceTier.balanced:
-        return 'Medium Performance (~300 rules)';
-      case PerformanceTier.comprehensive:
-        return 'Maximum Protection (~500 rules)';
-    }
-  }
+  /// Redis value for API communication (backwards compatible)
+  String get redisValue => switch (this) {
+    PerformanceTier.highPerformance => 'essential',
+    PerformanceTier.standard => 'balanced',
+    PerformanceTier.maximumSecurity => 'comprehensive',
+  };
 
-  String get description {
-    switch (this) {
-      case PerformanceTier.essential:
-        return 'Basic protection using fast pattern matching. Best for static sites and high-RPS APIs.';
-      case PerformanceTier.balanced:
-        return 'Standard protection with regex patterns. Suitable for most web applications.';
-      case PerformanceTier.comprehensive:
-        return 'Full protection including libinjection and character anomaly detection. For high-value targets.';
-    }
-  }
+  /// Parse from Redis value string
+  static PerformanceTier fromRedisValue(String value) => switch (value) {
+    'essential' => PerformanceTier.highPerformance,
+    'balanced' => PerformanceTier.standard,
+    'comprehensive' => PerformanceTier.maximumSecurity,
+    _ => PerformanceTier.standard,
+  };
 
-  String get ruleCountDescription {
-    switch (this) {
-      case PerformanceTier.essential:
-        return '~100 rules';
-      case PerformanceTier.balanced:
-        return '~300 rules';
-      case PerformanceTier.comprehensive:
-        return '~500 rules';
-    }
-  }
+  String get subtitle => switch (this) {
+    PerformanceTier.highPerformance => '50,000+ RPS • Basic Protection',
+    PerformanceTier.standard => '25,000+ RPS • Recommended',
+    PerformanceTier.maximumSecurity => '10,000+ RPS • Full Protection',
+  };
 
-  String get performanceEstimate {
-    switch (this) {
-      case PerformanceTier.essential:
-        return '50,000+ RPS';
-      case PerformanceTier.balanced:
-        return '25,000+ RPS';
-      case PerformanceTier.comprehensive:
-        return '10,000+ RPS';
-    }
-  }
+  String get description => switch (this) {
+    PerformanceTier.highPerformance =>
+        'Basic protection using fast pattern matching. Best for static sites and high-RPS APIs.',
+    PerformanceTier.standard =>
+        'Standard protection with regex patterns. Suitable for most web applications.',
+    PerformanceTier.maximumSecurity =>
+        'Full protection including libinjection and character anomaly detection. For high-value targets.',
+  };
 
-  String get protectionLevel {
-    switch (this) {
-      case PerformanceTier.essential:
-        return 'Basic';
-      case PerformanceTier.balanced:
-        return 'Standard';
-      case PerformanceTier.comprehensive:
-        return 'Maximum';
-    }
-  }
+  String get ruleCountDescription => switch (this) {
+    PerformanceTier.highPerformance => '~100 rules',
+    PerformanceTier.standard => '~300 rules',
+    PerformanceTier.maximumSecurity => '~500+ rules',
+  };
+
+  String get performanceEstimate => switch (this) {
+    PerformanceTier.highPerformance => '50,000+ RPS',
+    PerformanceTier.standard => '25,000+ RPS',
+    PerformanceTier.maximumSecurity => '10,000+ RPS',
+  };
+
+  String get protectionLevel => switch (this) {
+    PerformanceTier.highPerformance => 'Basic',
+    PerformanceTier.standard => 'Standard',
+    PerformanceTier.maximumSecurity => 'Maximum',
+  };
 }
 
 /// CRS category model
@@ -161,13 +155,13 @@ class CrsCategory {
     // First filter by tier
     int tierFiltered;
     switch (tier) {
-      case PerformanceTier.essential:
+      case PerformanceTier.highPerformance:
         tierFiltered = essentialCount;
         break;
-      case PerformanceTier.balanced:
+      case PerformanceTier.standard:
         tierFiltered = essentialCount + balancedCount;
         break;
-      case PerformanceTier.comprehensive:
+      case PerformanceTier.maximumSecurity:
         tierFiltered = ruleCount; // All rules
         break;
     }
@@ -311,11 +305,11 @@ class CrsRule {
   /// Check if this rule is active for the given performance tier
   bool isActiveForTier(PerformanceTier tier) {
     switch (tier) {
-      case PerformanceTier.essential:
+      case PerformanceTier.highPerformance:
         return performanceTier == 'essential';
-      case PerformanceTier.balanced:
+      case PerformanceTier.standard:
         return performanceTier == 'essential' || performanceTier == 'balanced';
-      case PerformanceTier.comprehensive:
+      case PerformanceTier.maximumSecurity:
         return true; // All rules included
     }
   }
@@ -394,6 +388,15 @@ class CrsConfigState {
   final int totalWarned;
   final String? crsVersion;
   final String? crsLoadedAt;
+  // Aggregate rule counts by tier
+  final int tierEssentialCount;
+  final int tierBalancedCount;
+  final int tierComprehensiveCount;
+  // Aggregate rule counts by paranoia level
+  final int paranoiaPl1Count;
+  final int paranoiaPl2Count;
+  final int paranoiaPl3Count;
+  final int paranoiaPl4Count;
   final bool isLoading;
   final String? error;
 
@@ -401,7 +404,7 @@ class CrsConfigState {
     this.enabled = false,
     this.mode = CrsMode.warn,
     this.paranoiaLevel = 1,
-    this.performanceTier = PerformanceTier.balanced,
+    this.performanceTier = PerformanceTier.standard,
     this.appliedPreset,
     this.categories = const [],
     this.exclusions = const [],
@@ -412,6 +415,13 @@ class CrsConfigState {
     this.totalWarned = 0,
     this.crsVersion,
     this.crsLoadedAt,
+    this.tierEssentialCount = 0,
+    this.tierBalancedCount = 0,
+    this.tierComprehensiveCount = 0,
+    this.paranoiaPl1Count = 0,
+    this.paranoiaPl2Count = 0,
+    this.paranoiaPl3Count = 0,
+    this.paranoiaPl4Count = 0,
     this.isLoading = false,
     this.error,
   });
@@ -432,6 +442,13 @@ class CrsConfigState {
     int? totalWarned,
     String? crsVersion,
     String? crsLoadedAt,
+    int? tierEssentialCount,
+    int? tierBalancedCount,
+    int? tierComprehensiveCount,
+    int? paranoiaPl1Count,
+    int? paranoiaPl2Count,
+    int? paranoiaPl3Count,
+    int? paranoiaPl4Count,
     bool? isLoading,
     String? error,
   }) {
@@ -450,6 +467,13 @@ class CrsConfigState {
       totalWarned: totalWarned ?? this.totalWarned,
       crsVersion: crsVersion ?? this.crsVersion,
       crsLoadedAt: crsLoadedAt ?? this.crsLoadedAt,
+      tierEssentialCount: tierEssentialCount ?? this.tierEssentialCount,
+      tierBalancedCount: tierBalancedCount ?? this.tierBalancedCount,
+      tierComprehensiveCount: tierComprehensiveCount ?? this.tierComprehensiveCount,
+      paranoiaPl1Count: paranoiaPl1Count ?? this.paranoiaPl1Count,
+      paranoiaPl2Count: paranoiaPl2Count ?? this.paranoiaPl2Count,
+      paranoiaPl3Count: paranoiaPl3Count ?? this.paranoiaPl3Count,
+      paranoiaPl4Count: paranoiaPl4Count ?? this.paranoiaPl4Count,
       isLoading: isLoading ?? this.isLoading,
       error: error,
     );
@@ -506,12 +530,9 @@ class CrsConfigNotifier extends StateNotifier<CrsConfigState> {
       );
       final paranoiaLevel = configData['paranoia_level'] as int? ?? 1;
 
-      // Parse performance tier
+      // Parse performance tier (using Redis value for backwards compatibility)
       final tierStr = configData['performance_tier'] as String? ?? 'balanced';
-      final performanceTier = PerformanceTier.values.firstWhere(
-        (t) => t.name == tierStr,
-        orElse: () => PerformanceTier.balanced,
-      );
+      final performanceTier = PerformanceTierExtension.fromRedisValue(tierStr);
       final appliedPreset = configData['applied_preset'] as String?;
 
       final exclusions = (configData['exclusions'] as List<dynamic>?)?.cast<String>() ?? [];
@@ -521,6 +542,19 @@ class CrsConfigNotifier extends StateNotifier<CrsConfigState> {
       final totalWarned = configData['total_warned'] as int? ?? 0;
       final crsVersion = configData['crs_version'] as String?;
       final crsLoadedAt = configData['crs_loaded_at'] as String?;
+
+      // Parse tier rule counts
+      final tierCounts = configData['tier_rule_counts'] as Map<String, dynamic>? ?? {};
+      final tierEssentialCount = tierCounts['essential'] as int? ?? 0;
+      final tierBalancedCount = tierCounts['balanced'] as int? ?? 0;
+      final tierComprehensiveCount = tierCounts['comprehensive'] as int? ?? 0;
+
+      // Parse paranoia level rule counts
+      final paranoiaCounts = configData['paranoia_rule_counts'] as Map<String, dynamic>? ?? {};
+      final paranoiaPl1Count = paranoiaCounts['pl1'] as int? ?? 0;
+      final paranoiaPl2Count = paranoiaCounts['pl2'] as int? ?? 0;
+      final paranoiaPl3Count = paranoiaCounts['pl3'] as int? ?? 0;
+      final paranoiaPl4Count = paranoiaCounts['pl4'] as int? ?? 0;
 
       // Parse categories
       final categoriesData = (configData['categories'] as Map<String, dynamic>?) ?? {};
@@ -550,6 +584,13 @@ class CrsConfigNotifier extends StateNotifier<CrsConfigState> {
         totalWarned: totalWarned,
         crsVersion: crsVersion,
         crsLoadedAt: crsLoadedAt,
+        tierEssentialCount: tierEssentialCount,
+        tierBalancedCount: tierBalancedCount,
+        tierComprehensiveCount: tierComprehensiveCount,
+        paranoiaPl1Count: paranoiaPl1Count,
+        paranoiaPl2Count: paranoiaPl2Count,
+        paranoiaPl3Count: paranoiaPl3Count,
+        paranoiaPl4Count: paranoiaPl4Count,
         isLoading: false,
       );
     } catch (e) {
@@ -568,7 +609,7 @@ class CrsConfigNotifier extends StateNotifier<CrsConfigState> {
       if (enabled != null) body['enabled'] = enabled;
       if (mode != null) body['mode'] = mode.name;
       if (paranoiaLevel != null) body['paranoia_level'] = paranoiaLevel;
-      if (performanceTier != null) body['performance_tier'] = performanceTier.name;
+      if (performanceTier != null) body['performance_tier'] = performanceTier.redisValue;
 
       await _apiClient.put('/api/tenants/$_tenantId/crs', body);
 
@@ -587,7 +628,7 @@ class CrsConfigNotifier extends StateNotifier<CrsConfigState> {
   Future<void> updatePerformanceTier(PerformanceTier tier) async {
     try {
       await _apiClient.put('/api/tenants/$_tenantId/crs', {
-        'performance_tier': tier.name,
+        'performance_tier': tier.redisValue,
       });
 
       // Clear applied preset when manually changing tier
@@ -732,6 +773,40 @@ class CrsConfigNotifier extends StateNotifier<CrsConfigState> {
 
       // Reload to get updated state
       await load();
+    } catch (e) {
+      state = state.copyWith(error: e.toString());
+    }
+  }
+
+  /// Reset a category to tier defaults (AUTO state)
+  ///
+  /// Removes all rules in this category from both exclusions AND inclusions,
+  /// making the category follow tier defaults. Updates local state without
+  /// full reload to preserve scroll position.
+  Future<void> resetCategoryToDefaults(String categoryId) async {
+    try {
+      await _apiClient.post(
+        '/api/tenants/$_tenantId/crs/categories/$categoryId/reset',
+        {},
+      );
+
+      // Get the list of rule IDs that were reset
+      // Update local state by removing these rules from exclusions/inclusions
+      // We don't have the exact rule list here, so we'll do a filtered update
+
+      // For now, we need to reload the category rules to get fresh state
+      // But we update category enabled state immediately
+      final updatedCategories = state.categories.map((cat) {
+        if (cat.id == categoryId) {
+          // Category is enabled after reset (tier defaults apply)
+          return cat.copyWith(enabled: true);
+        }
+        return cat;
+      }).toList();
+
+      // Filter exclusions/inclusions to remove any that might be from this category
+      // Since we don't have the rule list locally, just update categories for now
+      state = state.copyWith(categories: updatedCategories);
     } catch (e) {
       state = state.copyWith(error: e.toString());
     }
