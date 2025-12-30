@@ -2623,7 +2623,7 @@ class _OwaspRulesScreenState extends ConsumerState<OwaspRulesScreen>
                 ),
                 subtitle: requiresHigherPl
                     ? Text(
-                        'Requires PL${rule.paranoiaLevel} (currently PL${configState.paranoiaLevel})',
+                        'Phase ${rule.phase} · Requires PL${rule.paranoiaLevel} (currently PL${configState.paranoiaLevel})',
                         maxLines: 1,
                         overflow: TextOverflow.ellipsis,
                         style: TextStyle(
@@ -2632,7 +2632,7 @@ class _OwaspRulesScreenState extends ConsumerState<OwaspRulesScreen>
                         ),
                       )
                     : Text(
-                        details?.description ?? 'Phase ${rule.phase}',
+                        'Phase ${rule.phase}${details?.description != null ? ' · ${details!.description}' : ''}',
                         maxLines: 1,
                         overflow: TextOverflow.ellipsis,
                         style: TextStyle(
