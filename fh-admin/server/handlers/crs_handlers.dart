@@ -1023,12 +1023,18 @@ class CrsHandlers {
         'tenant_id': id,
       }));
 
+      // Get updated exclusions/inclusions for client-side state update
+      final newExclusions = await redisService.smembers('fh:tenant:$id:crs:exclusions');
+      final newInclusions = await redisService.smembers('fh:tenant:$id:crs:inclusions');
+
       return Response.ok(
         jsonEncode({
           'updated': true,
           'category': cat,
           'all_enabled': allEnabled,
           'rules_affected': ruleIds.length,
+          'exclusions': newExclusions.toList(),
+          'inclusions': newInclusions.toList(),
         }),
         headers: {'content-type': 'application/json'},
       );

@@ -784,13 +784,37 @@ class CrsConfigNotifier extends StateNotifier<CrsConfigState> {
   /// Bulk update all rules in a category (turn all ON or all OFF)
   Future<void> bulkUpdateCategoryRules(String categoryId, bool allEnabled) async {
     try {
-      await _apiClient.put(
+      final response = await _apiClient.put(
         '/api/tenants/$_tenantId/crs/categories/$categoryId/rules',
         {'all_enabled': allEnabled},
       );
 
-      // Reload to get updated state
-      await load();
+      // Parse the response to get updated exclusions/inclusions
+      final data = response;
+      final newExclusions = List<String>.from(data['exclusions'] as List? ?? []);
+      final newInclusions = List<String>.from(data['inclusions'] as List? ?? []);
+      final rulesAffected = data['rules_affected'] as int? ?? 0;
+
+      // Update categories: set enabled state and update exclusion/inclusion counts
+      final updatedCategories = state.categories.map((cat) {
+        if (cat.id == categoryId) {
+          if (allEnabled) {
+            // All ON: enabled, all rules in inclusions, none in exclusions
+            return cat.copyWith(enabled: true, exclusionsCount: 0, inclusionsCount: rulesAffected);
+          } else {
+            // All OFF: disabled, all rules in exclusions, none in inclusions
+            return cat.copyWith(enabled: false, exclusionsCount: rulesAffected, inclusionsCount: 0);
+          }
+        }
+        return cat;
+      }).toList();
+
+      // Update state with new exclusions/inclusions from the authoritative backend response
+      state = state.copyWith(
+        categories: updatedCategories,
+        exclusions: newExclusions,
+        inclusions: newInclusions,
+      );
     } catch (e) {
       state = state.copyWith(error: e.toString());
     }
