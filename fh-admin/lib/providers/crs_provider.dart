@@ -705,29 +705,47 @@ class CrsConfigNotifier extends StateNotifier<CrsConfigState> {
     }
   }
 
-  Future<void> addExclusion(String ruleId) async {
+  Future<void> addExclusion(String ruleId, String categoryId) async {
     try {
       await _apiClient.post(
         '/api/tenants/$_tenantId/crs/exclusions',
         {'rule_id': ruleId},
       );
 
+      // Update category's exclusionsCount
+      final updatedCategories = state.categories.map((cat) {
+        if (cat.id == categoryId) {
+          return cat.copyWith(exclusionsCount: cat.exclusionsCount + 1);
+        }
+        return cat;
+      }).toList();
+
       state = state.copyWith(
         exclusions: [...state.exclusions, ruleId],
+        categories: updatedCategories,
       );
     } catch (e) {
       state = state.copyWith(error: e.toString());
     }
   }
 
-  Future<void> removeExclusion(String ruleId) async {
+  Future<void> removeExclusion(String ruleId, String categoryId) async {
     try {
       await _apiClient.delete(
         '/api/tenants/$_tenantId/crs/exclusions/$ruleId',
       );
 
+      // Update category's exclusionsCount
+      final updatedCategories = state.categories.map((cat) {
+        if (cat.id == categoryId) {
+          return cat.copyWith(exclusionsCount: (cat.exclusionsCount - 1).clamp(0, cat.ruleCount));
+        }
+        return cat;
+      }).toList();
+
       state = state.copyWith(
         exclusions: state.exclusions.where((id) => id != ruleId).toList(),
+        categories: updatedCategories,
       );
     } catch (e) {
       state = state.copyWith(error: e.toString());
@@ -735,17 +753,32 @@ class CrsConfigNotifier extends StateNotifier<CrsConfigState> {
   }
 
   /// Add a rule to inclusions (force enable, overrides tier filtering)
-  Future<void> addInclusion(String ruleId) async {
+  Future<void> addInclusion(String ruleId, String categoryId) async {
     try {
       await _apiClient.post(
         '/api/tenants/$_tenantId/crs/inclusions',
         {'rule_id': ruleId},
       );
 
+      final wasExcluded = state.exclusions.contains(ruleId);
+
+      // Update category counts
+      final updatedCategories = state.categories.map((cat) {
+        if (cat.id == categoryId) {
+          return cat.copyWith(
+            inclusionsCount: cat.inclusionsCount + 1,
+            // Decrement exclusionsCount if rule was excluded
+            exclusionsCount: wasExcluded ? (cat.exclusionsCount - 1).clamp(0, cat.ruleCount) : cat.exclusionsCount,
+          );
+        }
+        return cat;
+      }).toList();
+
       state = state.copyWith(
         inclusions: [...state.inclusions, ruleId],
         // Also remove from exclusions if present
         exclusions: state.exclusions.where((id) => id != ruleId).toList(),
+        categories: updatedCategories,
       );
     } catch (e) {
       state = state.copyWith(error: e.toString());
@@ -753,14 +786,23 @@ class CrsConfigNotifier extends StateNotifier<CrsConfigState> {
   }
 
   /// Remove a rule from inclusions
-  Future<void> removeInclusion(String ruleId) async {
+  Future<void> removeInclusion(String ruleId, String categoryId) async {
     try {
       await _apiClient.delete(
         '/api/tenants/$_tenantId/crs/inclusions/$ruleId',
       );
 
+      // Update category's inclusionsCount
+      final updatedCategories = state.categories.map((cat) {
+        if (cat.id == categoryId) {
+          return cat.copyWith(inclusionsCount: (cat.inclusionsCount - 1).clamp(0, cat.ruleCount));
+        }
+        return cat;
+      }).toList();
+
       state = state.copyWith(
         inclusions: state.inclusions.where((id) => id != ruleId).toList(),
+        categories: updatedCategories,
       );
     } catch (e) {
       state = state.copyWith(error: e.toString());
@@ -770,14 +812,14 @@ class CrsConfigNotifier extends StateNotifier<CrsConfigState> {
   /// Toggle a rule's enabled state
   /// If rule is currently enabled, it will be excluded
   /// If rule is currently disabled (excluded or tier-filtered), it will be included
-  Future<void> toggleRule(String ruleId, bool enable) async {
+  Future<void> toggleRule(String ruleId, String categoryId, bool enable) async {
     if (enable) {
       // Enable the rule - add to inclusions
-      await addInclusion(ruleId);
+      await addInclusion(ruleId, categoryId);
     } else {
       // Disable the rule - add to exclusions
-      await removeInclusion(ruleId);
-      await addExclusion(ruleId);
+      await removeInclusion(ruleId, categoryId);
+      await addExclusion(ruleId, categoryId);
     }
   }
 

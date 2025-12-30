@@ -2171,19 +2171,19 @@ class _OwaspRulesScreenState extends ConsumerState<OwaspRulesScreen>
             isLast: false,
             isDark: isDark,
           ),
-          // MANUAL segment - custom settings (indicator only)
+          // CUSTOM segment - custom settings (indicator only)
           _buildSegment(
             tenantId: tenantId,
             categoryId: categoryId,
             targetState: _CategoryState.manual,
             currentState: currentState,
-            label: 'EDIT',
+            label: 'CUSTOM',
             activeColor: Colors.orange,
-            tooltip: 'Custom rules (expand to edit)',
+            tooltip: 'Has custom rule settings',
             isFirst: false,
             isLast: true,
             isDark: isDark,
-            isIndicatorOnly: true, // Can't click directly to MANUAL - expand to customize
+            isIndicatorOnly: true, // Can't click directly to CUSTOM - expand to customize
           ),
         ],
       ),
@@ -2619,19 +2619,19 @@ class _OwaspRulesScreenState extends ConsumerState<OwaspRulesScreen>
                             // Enabling a rule
                             if (!isActiveForTier) {
                               // Rule is outside tier - add to inclusions
-                              ref.read(crsConfigProvider(tenantId).notifier).addInclusion(rule.id);
+                              ref.read(crsConfigProvider(tenantId).notifier).addInclusion(rule.id, categoryId);
                             } else {
                               // Rule is within tier - just remove exclusion
-                              ref.read(crsConfigProvider(tenantId).notifier).removeExclusion(rule.id);
+                              ref.read(crsConfigProvider(tenantId).notifier).removeExclusion(rule.id, categoryId);
                             }
                           } else {
                             // Disabling a rule
                             if (isIncluded) {
                               // Remove from inclusions first
-                              ref.read(crsConfigProvider(tenantId).notifier).removeInclusion(rule.id);
+                              ref.read(crsConfigProvider(tenantId).notifier).removeInclusion(rule.id, categoryId);
                             }
                             // Add to exclusions
-                            ref.read(crsConfigProvider(tenantId).notifier).addExclusion(rule.id);
+                            ref.read(crsConfigProvider(tenantId).notifier).addExclusion(rule.id, categoryId);
                           }
                           // Invalidate the rules provider to refresh
                           ref.invalidate(crsCategoryRulesProvider(
@@ -2642,7 +2642,7 @@ class _OwaspRulesScreenState extends ConsumerState<OwaspRulesScreen>
                           ));
                         },
                       ),
-                onTap: () => _showRuleDetails(context, tenantId, rule, isDark),
+                onTap: () => _showRuleDetails(context, tenantId, categoryId, rule, isDark),
               );
             },
                 ),
@@ -2788,6 +2788,7 @@ class _OwaspRulesScreenState extends ConsumerState<OwaspRulesScreen>
   void _showRuleDetails(
     BuildContext context,
     String tenantId,
+    String categoryId,
     CrsRule rule,
     bool isDark,
   ) {
@@ -2926,7 +2927,7 @@ class _OwaspRulesScreenState extends ConsumerState<OwaspRulesScreen>
               onPressed: () {
                 ref
                     .read(crsConfigProvider(tenantId).notifier)
-                    .addExclusion(rule.id);
+                    .addExclusion(rule.id, categoryId);
                 Navigator.pop(context);
                 ScaffoldMessenger.of(context).showSnackBar(
                   SnackBar(
@@ -2936,7 +2937,7 @@ class _OwaspRulesScreenState extends ConsumerState<OwaspRulesScreen>
                       onPressed: () {
                         ref
                             .read(crsConfigProvider(tenantId).notifier)
-                            .removeExclusion(rule.id);
+                            .removeExclusion(rule.id, categoryId);
                       },
                     ),
                   ),
@@ -2953,7 +2954,7 @@ class _OwaspRulesScreenState extends ConsumerState<OwaspRulesScreen>
               onPressed: () {
                 ref
                     .read(crsConfigProvider(tenantId).notifier)
-                    .removeExclusion(rule.id);
+                    .removeExclusion(rule.id, categoryId);
                 Navigator.pop(context);
                 ScaffoldMessenger.of(context).showSnackBar(
                   SnackBar(content: Text('Rule ${rule.id} enabled')),
@@ -3089,7 +3090,7 @@ class _OwaspRulesScreenState extends ConsumerState<OwaspRulesScreen>
                           } else if (action == 'disable_rule') {
                             ref
                                 .read(crsConfigProvider(tenantId).notifier)
-                                .addExclusion(block.ruleId);
+                                .addExclusion(block.ruleId, block.category);
                             ScaffoldMessenger.of(context).showSnackBar(
                               SnackBar(
                                 content: Text('Rule ${block.ruleId} disabled'),
@@ -3098,7 +3099,7 @@ class _OwaspRulesScreenState extends ConsumerState<OwaspRulesScreen>
                                   onPressed: () {
                                     ref
                                         .read(crsConfigProvider(tenantId).notifier)
-                                        .removeExclusion(block.ruleId);
+                                        .removeExclusion(block.ruleId, block.category);
                                   },
                                 ),
                               ),
@@ -3106,7 +3107,7 @@ class _OwaspRulesScreenState extends ConsumerState<OwaspRulesScreen>
                           } else if (action == 'enable_rule') {
                             ref
                                 .read(crsConfigProvider(tenantId).notifier)
-                                .removeExclusion(block.ruleId);
+                                .removeExclusion(block.ruleId, block.category);
                             ScaffoldMessenger.of(context).showSnackBar(
                               SnackBar(content: Text('Rule ${block.ruleId} enabled')),
                             );
@@ -3757,7 +3758,7 @@ class _OwaspRulesScreenState extends ConsumerState<OwaspRulesScreen>
               onPressed: () {
                 ref
                     .read(crsConfigProvider(tenantId).notifier)
-                    .addExclusion(block.ruleId);
+                    .addExclusion(block.ruleId, block.category);
                 Navigator.pop(context);
                 ScaffoldMessenger.of(context).showSnackBar(
                   SnackBar(
@@ -3767,7 +3768,7 @@ class _OwaspRulesScreenState extends ConsumerState<OwaspRulesScreen>
                       onPressed: () {
                         ref
                             .read(crsConfigProvider(tenantId).notifier)
-                            .removeExclusion(block.ruleId);
+                            .removeExclusion(block.ruleId, block.category);
                       },
                     ),
                   ),
@@ -3784,7 +3785,7 @@ class _OwaspRulesScreenState extends ConsumerState<OwaspRulesScreen>
               onPressed: () {
                 ref
                     .read(crsConfigProvider(tenantId).notifier)
-                    .removeExclusion(block.ruleId);
+                    .removeExclusion(block.ruleId, block.category);
                 Navigator.pop(context);
                 ScaffoldMessenger.of(context).showSnackBar(
                   SnackBar(content: Text('Rule ${block.ruleId} enabled')),
