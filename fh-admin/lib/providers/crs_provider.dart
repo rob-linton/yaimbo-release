@@ -849,6 +849,103 @@ class CrsConfigNotifier extends StateNotifier<CrsConfigState> {
       state = state.copyWith(error: e.toString());
     }
   }
+
+  /// Test WAF rules against a sample request
+  /// Returns a WafTestResult with matched rules and anomaly score
+  Future<WafTestResult> testRules({
+    required String method,
+    required String path,
+    String? queryString,
+    Map<String, String>? headers,
+    String? body,
+  }) async {
+    try {
+      final response = await _apiClient.post(
+        '/api/tenants/$_tenantId/crs/test',
+        {
+          'method': method,
+          'path': path,
+          if (queryString != null) 'query_string': queryString,
+          if (headers != null) 'headers': headers,
+          if (body != null) 'body': body,
+        },
+      );
+
+      return WafTestResult.fromJson(response);
+    } catch (e) {
+      return WafTestResult(
+        success: false,
+        error: e.toString(),
+        matchedRules: [],
+        anomalyScore: 0,
+        wouldBlock: false,
+      );
+    }
+  }
+}
+
+/// WAF test result model
+class WafTestResult {
+  final bool success;
+  final String? error;
+  final List<WafTestMatch> matchedRules;
+  final int anomalyScore;
+  final bool wouldBlock;
+
+  WafTestResult({
+    required this.success,
+    this.error,
+    required this.matchedRules,
+    required this.anomalyScore,
+    required this.wouldBlock,
+  });
+
+  factory WafTestResult.fromJson(Map<String, dynamic> json) {
+    final matches = (json['matched_rules'] as List<dynamic>?)
+        ?.map((e) => WafTestMatch.fromJson(e as Map<String, dynamic>))
+        .toList() ?? [];
+
+    return WafTestResult(
+      success: json['success'] as bool? ?? true,
+      error: json['error'] as String?,
+      matchedRules: matches,
+      anomalyScore: json['anomaly_score'] as int? ?? 0,
+      wouldBlock: json['would_block'] as bool? ?? false,
+    );
+  }
+}
+
+/// Individual rule match from WAF test
+class WafTestMatch {
+  final String ruleId;
+  final String message;
+  final String category;
+  final String severity;
+  final int scoreDelta;
+  final String matchedVariable;
+  final String matchedData;
+
+  WafTestMatch({
+    required this.ruleId,
+    required this.message,
+    required this.category,
+    required this.severity,
+    required this.scoreDelta,
+    required this.matchedVariable,
+    required this.matchedData,
+  });
+
+  factory WafTestMatch.fromJson(Map<String, dynamic> json) {
+    return WafTestMatch(
+      ruleId: json['rule_id'] as String? ?? '',
+      message: json['message'] as String? ?? '',
+      category: json['category'] as String? ?? '',
+      severity: json['severity'] as String? ?? '',
+      scoreDelta: json['score_delta'] as int? ?? 0,
+      matchedVariable: json['matched_variable'] as String? ?? '',
+      matchedData: json['matched_data'] as String? ?? '',
+    );
+  }
 }
 
 /// Provider for per-tenant CRS configuration

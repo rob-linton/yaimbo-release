@@ -31,6 +31,8 @@ class _OwaspRulesScreenState extends ConsumerState<OwaspRulesScreen>
   final Set<String> _expandedCategories = {};
   // Scroll controller to preserve scroll position across rebuilds
   final ScrollController _scrollController = ScrollController();
+  // Search queries per category
+  final Map<String, String> _categorySearchQueries = {};
 
   @override
   void initState() {
@@ -584,6 +586,10 @@ class _OwaspRulesScreenState extends ConsumerState<OwaspRulesScreen>
           _buildTenantCategoriesCard(tenantId, isDark, state),
           const SizedBox(height: 16),
 
+          // Path whitelist card
+          _buildPathWhitelistCard(tenantId, isDark, state),
+          const SizedBox(height: 16),
+
           // Recent blocks card
           _buildRecentBlocksCard(tenantId, isDark, state),
         ],
@@ -664,6 +670,18 @@ class _OwaspRulesScreenState extends ConsumerState<OwaspRulesScreen>
                       ],
                     ),
                   ),
+                const SizedBox(width: 12),
+                // Test WAF button
+                OutlinedButton.icon(
+                  onPressed: state.enabled && state.crsVersion != null
+                      ? () => _showWafTestDialog(context, tenantId, isDark)
+                      : null,
+                  icon: const Icon(Icons.science_outlined, size: 16),
+                  label: const Text('Test WAF'),
+                  style: OutlinedButton.styleFrom(
+                    padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+                  ),
+                ),
               ],
             ),
             const SizedBox(height: 20),
@@ -2363,6 +2381,7 @@ class _OwaspRulesScreenState extends ConsumerState<OwaspRulesScreen>
       CrsCategoryRulesParams(tenantId: tenantId, category: categoryId),
     ));
     final configState = ref.watch(crsConfigProvider(tenantId));
+    final searchQuery = _categorySearchQueries[categoryId] ?? '';
 
     return rulesAsync.when(
       loading: () => const Padding(
@@ -2378,8 +2397,8 @@ class _OwaspRulesScreenState extends ConsumerState<OwaspRulesScreen>
           ),
         ),
       ),
-      data: (rules) {
-        if (rules.isEmpty) {
+      data: (allRules) {
+        if (allRules.isEmpty) {
           return Padding(
             padding: const EdgeInsets.all(24),
             child: Center(
@@ -2395,12 +2414,90 @@ class _OwaspRulesScreenState extends ConsumerState<OwaspRulesScreen>
           );
         }
 
-        return ConstrainedBox(
-          constraints: const BoxConstraints(maxHeight: 400),
-          child: ListView.builder(
-            shrinkWrap: true,
-            padding: const EdgeInsets.only(left: 16, right: 16, bottom: 16),
-            itemCount: rules.length,
+        // Filter rules based on search query
+        final rules = searchQuery.isEmpty
+            ? allRules
+            : allRules.where((rule) {
+                final query = searchQuery.toLowerCase();
+                final details = crsRuleDetails[rule.id];
+                return rule.id.toLowerCase().contains(query) ||
+                    rule.msg.toLowerCase().contains(query) ||
+                    (details?.title.toLowerCase().contains(query) ?? false) ||
+                    (details?.description.toLowerCase().contains(query) ?? false);
+              }).toList();
+
+        return Column(
+          children: [
+            // Search field
+            Padding(
+              padding: const EdgeInsets.fromLTRB(16, 8, 16, 8),
+              child: TextField(
+                decoration: InputDecoration(
+                  hintText: 'Search rules by ID, message, or description...',
+                  prefixIcon: const Icon(Icons.search, size: 20),
+                  suffixIcon: searchQuery.isNotEmpty
+                      ? IconButton(
+                          icon: const Icon(Icons.clear, size: 18),
+                          onPressed: () {
+                            setState(() {
+                              _categorySearchQueries.remove(categoryId);
+                            });
+                          },
+                        )
+                      : null,
+                  border: OutlineInputBorder(
+                    borderRadius: BorderRadius.circular(8),
+                  ),
+                  contentPadding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+                  isDense: true,
+                ),
+                onChanged: (value) {
+                  setState(() {
+                    if (value.isEmpty) {
+                      _categorySearchQueries.remove(categoryId);
+                    } else {
+                      _categorySearchQueries[categoryId] = value;
+                    }
+                  });
+                },
+              ),
+            ),
+            // Results count
+            if (searchQuery.isNotEmpty)
+              Padding(
+                padding: const EdgeInsets.only(left: 16, right: 16, bottom: 8),
+                child: Row(
+                  children: [
+                    Text(
+                      '${rules.length} of ${allRules.length} rules match',
+                      style: TextStyle(
+                        fontSize: 12,
+                        color: isDark ? AppTheme.darkTextSecondary : AppTheme.lightTextSecondary,
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+            // Rule list
+            if (rules.isEmpty && searchQuery.isNotEmpty)
+              Padding(
+                padding: const EdgeInsets.all(24),
+                child: Center(
+                  child: Text(
+                    'No rules match "$searchQuery"',
+                    style: TextStyle(
+                      color: isDark ? AppTheme.darkTextSecondary : AppTheme.lightTextSecondary,
+                    ),
+                  ),
+                ),
+              )
+            else
+              ConstrainedBox(
+                constraints: const BoxConstraints(maxHeight: 350),
+                child: ListView.builder(
+                  shrinkWrap: true,
+                  padding: const EdgeInsets.only(left: 16, right: 16, bottom: 16),
+                  itemCount: rules.length,
             itemBuilder: (context, index) {
               final rule = rules[index];
               final details = crsRuleDetails[rule.id];
@@ -2556,7 +2653,9 @@ class _OwaspRulesScreenState extends ConsumerState<OwaspRulesScreen>
                 onTap: () => _showRuleDetails(context, tenantId, rule, isDark),
               );
             },
-          ),
+                ),
+              ),
+          ],
         );
       },
     );
@@ -3060,6 +3159,495 @@ class _OwaspRulesScreenState extends ConsumerState<OwaspRulesScreen>
                   ),
                 );
               }),
+          ],
+        ),
+      ),
+    );
+  }
+
+  /// Show WAF test dialog to test rules against sample requests
+  void _showWafTestDialog(BuildContext context, String tenantId, bool isDark) {
+    final methodController = TextEditingController(text: 'GET');
+    final pathController = TextEditingController(text: '/');
+    final queryController = TextEditingController();
+    final bodyController = TextEditingController();
+    WafTestResult? testResult;
+    bool isLoading = false;
+
+    showDialog(
+      context: context,
+      builder: (context) => StatefulBuilder(
+        builder: (context, setDialogState) {
+          return AlertDialog(
+            title: Row(
+              children: [
+                Icon(Icons.science_outlined, color: AppTheme.primary),
+                const SizedBox(width: 12),
+                const Text('Test WAF Rules'),
+              ],
+            ),
+            content: SizedBox(
+              width: 600,
+              child: SingleChildScrollView(
+                child: Column(
+                  mainAxisSize: MainAxisSize.min,
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text(
+                      'Test how the WAF would evaluate a request with your current configuration.',
+                      style: TextStyle(
+                        color: isDark ? AppTheme.darkTextSecondary : AppTheme.lightTextSecondary,
+                      ),
+                    ),
+                    const SizedBox(height: 20),
+
+                    // Method and Path row
+                    Row(
+                      children: [
+                        SizedBox(
+                          width: 120,
+                          child: DropdownButtonFormField<String>(
+                            initialValue: methodController.text,
+                            decoration: InputDecoration(
+                              labelText: 'Method',
+                              border: OutlineInputBorder(
+                                borderRadius: BorderRadius.circular(8),
+                              ),
+                            ),
+                            items: ['GET', 'POST', 'PUT', 'DELETE', 'PATCH']
+                                .map((m) => DropdownMenuItem(value: m, child: Text(m)))
+                                .toList(),
+                            onChanged: (v) {
+                              methodController.text = v ?? 'GET';
+                            },
+                          ),
+                        ),
+                        const SizedBox(width: 12),
+                        Expanded(
+                          child: TextField(
+                            controller: pathController,
+                            decoration: InputDecoration(
+                              labelText: 'Path',
+                              hintText: '/api/users',
+                              border: OutlineInputBorder(
+                                borderRadius: BorderRadius.circular(8),
+                              ),
+                            ),
+                          ),
+                        ),
+                      ],
+                    ),
+                    const SizedBox(height: 16),
+
+                    // Query string
+                    TextField(
+                      controller: queryController,
+                      decoration: InputDecoration(
+                        labelText: 'Query String (optional)',
+                        hintText: "id=1' OR '1'='1",
+                        helperText: 'Enter attack payloads to test detection',
+                        border: OutlineInputBorder(
+                          borderRadius: BorderRadius.circular(8),
+                        ),
+                      ),
+                    ),
+                    const SizedBox(height: 16),
+
+                    // Request body
+                    TextField(
+                      controller: bodyController,
+                      maxLines: 3,
+                      decoration: InputDecoration(
+                        labelText: 'Request Body (optional)',
+                        hintText: '{"username": "<script>alert(1)</script>"}',
+                        border: OutlineInputBorder(
+                          borderRadius: BorderRadius.circular(8),
+                        ),
+                      ),
+                    ),
+                    const SizedBox(height: 20),
+
+                    // Test button
+                    SizedBox(
+                      width: double.infinity,
+                      child: ElevatedButton.icon(
+                        onPressed: isLoading
+                            ? null
+                            : () async {
+                                setDialogState(() => isLoading = true);
+                                final result = await ref
+                                    .read(crsConfigProvider(tenantId).notifier)
+                                    .testRules(
+                                      method: methodController.text,
+                                      path: pathController.text,
+                                      queryString: queryController.text.isNotEmpty
+                                          ? queryController.text
+                                          : null,
+                                      body: bodyController.text.isNotEmpty
+                                          ? bodyController.text
+                                          : null,
+                                    );
+                                setDialogState(() {
+                                  testResult = result;
+                                  isLoading = false;
+                                });
+                              },
+                        icon: isLoading
+                            ? const SizedBox(
+                                width: 16,
+                                height: 16,
+                                child: CircularProgressIndicator(strokeWidth: 2),
+                              )
+                            : const Icon(Icons.play_arrow),
+                        label: const Text('Run Test'),
+                      ),
+                    ),
+
+                    // Results section
+                    if (testResult != null) ...[
+                      const SizedBox(height: 24),
+                      const Divider(),
+                      const SizedBox(height: 16),
+
+                      // Result header
+                      Row(
+                        children: [
+                          Icon(
+                            testResult!.wouldBlock
+                                ? Icons.block
+                                : testResult!.matchedRules.isNotEmpty
+                                    ? Icons.warning
+                                    : Icons.check_circle,
+                            color: testResult!.wouldBlock
+                                ? AppTheme.error
+                                : testResult!.matchedRules.isNotEmpty
+                                    ? AppTheme.warning
+                                    : AppTheme.success,
+                          ),
+                          const SizedBox(width: 12),
+                          Text(
+                            testResult!.wouldBlock
+                                ? 'Request would be BLOCKED'
+                                : testResult!.matchedRules.isNotEmpty
+                                    ? 'Request would trigger warnings'
+                                    : 'Request would PASS',
+                            style: TextStyle(
+                              fontWeight: FontWeight.bold,
+                              fontSize: 16,
+                              color: testResult!.wouldBlock
+                                  ? AppTheme.error
+                                  : testResult!.matchedRules.isNotEmpty
+                                      ? AppTheme.warning
+                                      : AppTheme.success,
+                            ),
+                          ),
+                        ],
+                      ),
+                      const SizedBox(height: 12),
+
+                      // Anomaly score
+                      Container(
+                        padding: const EdgeInsets.all(12),
+                        decoration: BoxDecoration(
+                          color: (testResult!.wouldBlock ? AppTheme.error : AppTheme.primary)
+                              .withAlpha(20),
+                          borderRadius: BorderRadius.circular(8),
+                        ),
+                        child: Row(
+                          children: [
+                            Text(
+                              'Anomaly Score: ',
+                              style: TextStyle(
+                                color: isDark
+                                    ? AppTheme.darkTextSecondary
+                                    : AppTheme.lightTextSecondary,
+                              ),
+                            ),
+                            Text(
+                              '${testResult!.anomalyScore}',
+                              style: const TextStyle(
+                                fontWeight: FontWeight.bold,
+                                fontSize: 18,
+                              ),
+                            ),
+                            Text(
+                              ' / ${ref.read(crsConfigProvider(tenantId)).anomalyThreshold} threshold',
+                              style: TextStyle(
+                                color: isDark
+                                    ? AppTheme.darkTextSecondary
+                                    : AppTheme.lightTextSecondary,
+                              ),
+                            ),
+                          ],
+                        ),
+                      ),
+
+                      // Matched rules
+                      if (testResult!.matchedRules.isNotEmpty) ...[
+                        const SizedBox(height: 16),
+                        Text(
+                          'Matched Rules (${testResult!.matchedRules.length})',
+                          style: const TextStyle(fontWeight: FontWeight.bold),
+                        ),
+                        const SizedBox(height: 8),
+                        ...testResult!.matchedRules.map((match) {
+                          return Card(
+                            margin: const EdgeInsets.only(bottom: 8),
+                            child: ListTile(
+                              dense: true,
+                              leading: _buildSeverityIcon(match.severity),
+                              title: Text('Rule ${match.ruleId}'),
+                              subtitle: Column(
+                                crossAxisAlignment: CrossAxisAlignment.start,
+                                children: [
+                                  Text(match.message, maxLines: 2, overflow: TextOverflow.ellipsis),
+                                  const SizedBox(height: 4),
+                                  Wrap(
+                                    spacing: 8,
+                                    children: [
+                                      Container(
+                                        padding: const EdgeInsets.symmetric(
+                                            horizontal: 6, vertical: 2),
+                                        decoration: BoxDecoration(
+                                          color: AppTheme.primary.withAlpha(25),
+                                          borderRadius: BorderRadius.circular(4),
+                                        ),
+                                        child: Text(
+                                          '+${match.scoreDelta}',
+                                          style: const TextStyle(fontSize: 11),
+                                        ),
+                                      ),
+                                      Container(
+                                        padding: const EdgeInsets.symmetric(
+                                            horizontal: 6, vertical: 2),
+                                        decoration: BoxDecoration(
+                                          color: Colors.grey.withAlpha(25),
+                                          borderRadius: BorderRadius.circular(4),
+                                        ),
+                                        child: Text(
+                                          match.category,
+                                          style: const TextStyle(fontSize: 11),
+                                        ),
+                                      ),
+                                    ],
+                                  ),
+                                  if (match.matchedData.isNotEmpty) ...[
+                                    const SizedBox(height: 4),
+                                    Text(
+                                      'Matched: ${match.matchedVariable} = "${match.matchedData.length > 50 ? '${match.matchedData.substring(0, 50)}...' : match.matchedData}"',
+                                      style: TextStyle(
+                                        fontSize: 11,
+                                        fontFamily: 'monospace',
+                                        color: isDark
+                                            ? AppTheme.darkTextSecondary
+                                            : AppTheme.lightTextSecondary,
+                                      ),
+                                    ),
+                                  ],
+                                ],
+                              ),
+                              isThreeLine: true,
+                            ),
+                          );
+                        }),
+                      ] else if (testResult!.success) ...[
+                        const SizedBox(height: 16),
+                        Center(
+                          child: Column(
+                            children: [
+                              Icon(Icons.check_circle_outline,
+                                  size: 48, color: AppTheme.success),
+                              const SizedBox(height: 8),
+                              Text(
+                                'No rules matched',
+                                style: TextStyle(color: AppTheme.success),
+                              ),
+                            ],
+                          ),
+                        ),
+                      ],
+
+                      // Error display
+                      if (testResult!.error != null) ...[
+                        const SizedBox(height: 16),
+                        Container(
+                          padding: const EdgeInsets.all(12),
+                          decoration: BoxDecoration(
+                            color: AppTheme.error.withAlpha(20),
+                            borderRadius: BorderRadius.circular(8),
+                          ),
+                          child: Row(
+                            children: [
+                              Icon(Icons.error_outline, color: AppTheme.error),
+                              const SizedBox(width: 12),
+                              Expanded(child: Text(testResult!.error!)),
+                            ],
+                          ),
+                        ),
+                      ],
+                    ],
+                  ],
+                ),
+              ),
+            ),
+            actions: [
+              TextButton(
+                onPressed: () => Navigator.pop(context),
+                child: const Text('Close'),
+              ),
+            ],
+          );
+        },
+      ),
+    );
+  }
+
+  Widget _buildPathWhitelistCard(String tenantId, bool isDark, CrsConfigState state) {
+    final whitelistController = TextEditingController();
+
+    return Card(
+      child: Padding(
+        padding: const EdgeInsets.all(20),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Row(
+              children: [
+                Icon(
+                  Icons.verified_user_outlined,
+                  color: isDark ? AppTheme.darkTextSecondary : AppTheme.lightTextSecondary,
+                ),
+                const SizedBox(width: 12),
+                Text(
+                  'Path Whitelist',
+                  style: Theme.of(context).textTheme.titleMedium?.copyWith(
+                        fontWeight: FontWeight.bold,
+                      ),
+                ),
+                const Spacer(),
+                if (state.whitelist.isNotEmpty)
+                  Container(
+                    padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
+                    decoration: BoxDecoration(
+                      color: AppTheme.success.withAlpha(25),
+                      borderRadius: BorderRadius.circular(12),
+                    ),
+                    child: Text(
+                      '${state.whitelist.length} path${state.whitelist.length == 1 ? '' : 's'}',
+                      style: TextStyle(
+                        fontSize: 12,
+                        color: AppTheme.success,
+                        fontWeight: FontWeight.w600,
+                      ),
+                    ),
+                  ),
+              ],
+            ),
+            const SizedBox(height: 8),
+            Text(
+              'Requests matching these paths bypass WAF evaluation entirely.',
+              style: TextStyle(
+                color: isDark ? AppTheme.darkTextSecondary : AppTheme.lightTextSecondary,
+                fontSize: 13,
+              ),
+            ),
+            const SizedBox(height: 16),
+
+            // Add path input
+            Row(
+              children: [
+                Expanded(
+                  child: TextField(
+                    controller: whitelistController,
+                    decoration: InputDecoration(
+                      hintText: '/api/webhooks/*',
+                      labelText: 'Path pattern',
+                      helperText: 'Use * for wildcards (e.g., /api/internal/*)',
+                      border: OutlineInputBorder(
+                        borderRadius: BorderRadius.circular(8),
+                      ),
+                      prefixIcon: const Icon(Icons.link, size: 20),
+                    ),
+                    onSubmitted: (value) {
+                      if (value.isNotEmpty) {
+                        ref.read(crsConfigProvider(tenantId).notifier).addWhitelist(value);
+                        whitelistController.clear();
+                      }
+                    },
+                  ),
+                ),
+                const SizedBox(width: 12),
+                ElevatedButton.icon(
+                  onPressed: () {
+                    final path = whitelistController.text.trim();
+                    if (path.isNotEmpty) {
+                      ref.read(crsConfigProvider(tenantId).notifier).addWhitelist(path);
+                      whitelistController.clear();
+                      ScaffoldMessenger.of(context).showSnackBar(
+                        SnackBar(content: Text('Path "$path" added to whitelist')),
+                      );
+                    }
+                  },
+                  icon: const Icon(Icons.add, size: 18),
+                  label: const Text('Add'),
+                ),
+              ],
+            ),
+
+            // Current whitelist entries
+            if (state.whitelist.isNotEmpty) ...[
+              const SizedBox(height: 16),
+              const Divider(),
+              const SizedBox(height: 8),
+              ...state.whitelist.map((path) {
+                return ListTile(
+                  dense: true,
+                  contentPadding: EdgeInsets.zero,
+                  leading: Container(
+                    padding: const EdgeInsets.all(8),
+                    decoration: BoxDecoration(
+                      color: AppTheme.success.withAlpha(25),
+                      borderRadius: BorderRadius.circular(8),
+                    ),
+                    child: const Icon(Icons.check_circle_outline,
+                      color: AppTheme.success, size: 18),
+                  ),
+                  title: Text(
+                    path,
+                    style: const TextStyle(
+                      fontFamily: 'monospace',
+                      fontSize: 13,
+                    ),
+                  ),
+                  subtitle: Text(
+                    'WAF bypassed for this path',
+                    style: TextStyle(
+                      fontSize: 11,
+                      color: isDark ? AppTheme.darkTextSecondary : AppTheme.lightTextSecondary,
+                    ),
+                  ),
+                  trailing: IconButton(
+                    icon: const Icon(Icons.delete_outline, size: 18),
+                    color: AppTheme.error,
+                    tooltip: 'Remove from whitelist',
+                    onPressed: () {
+                      ref.read(crsConfigProvider(tenantId).notifier).removeWhitelist(path);
+                      ScaffoldMessenger.of(context).showSnackBar(
+                        SnackBar(
+                          content: Text('Path "$path" removed from whitelist'),
+                          action: SnackBarAction(
+                            label: 'Undo',
+                            onPressed: () {
+                              ref.read(crsConfigProvider(tenantId).notifier).addWhitelist(path);
+                            },
+                          ),
+                        ),
+                      );
+                    },
+                  ),
+                );
+              }),
+            ],
           ],
         ),
       ),
