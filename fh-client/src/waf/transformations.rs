@@ -78,7 +78,7 @@ fn apply_single_transformation(value: &str, transform: Transformation) -> String
 
         Transformation::CssDecode => css_decode(value),
 
-        Transformation::Utf8ToUnicode => value.to_string(), // TODO: Implement if needed
+        Transformation::Utf8ToUnicode => utf8_to_unicode(value),
 
         Transformation::RemoveNulls => {
             // Fast path: no nulls
@@ -380,6 +380,33 @@ fn css_decode(value: &str) -> String {
             result.push('\\');
         } else {
             result.push(c);
+        }
+    }
+
+    result
+}
+
+/// Convert UTF-8 encoded characters to Unicode escape sequences.
+/// ASCII characters (0x00-0x7F) are preserved, non-ASCII characters
+/// are converted to \uXXXX format.
+fn utf8_to_unicode(value: &str) -> String {
+    let mut result = String::with_capacity(value.len() * 2);
+
+    for c in value.chars() {
+        if c.is_ascii() {
+            result.push(c);
+        } else {
+            // Convert to \uXXXX format
+            let code = c as u32;
+            if code <= 0xFFFF {
+                // Basic Multilingual Plane - single \uXXXX
+                result.push_str(&format!("\\u{:04x}", code));
+            } else {
+                // Supplementary planes - use surrogate pairs
+                let high = ((code - 0x10000) >> 10) + 0xD800;
+                let low = ((code - 0x10000) & 0x3FF) + 0xDC00;
+                result.push_str(&format!("\\u{:04x}\\u{:04x}", high, low));
+            }
         }
     }
 

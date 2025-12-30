@@ -115,7 +115,10 @@ impl WafEngine {
                                 matched_var = %rule_match.matched_var,
                                 "WAF rule matched (warn mode)"
                             );
-                            matches.push(rule_match);
+                            // Mark as would_block for warn mode metrics
+                            let mut warn_match = rule_match;
+                            warn_match.would_block = true;
+                            matches.push(warn_match);
                             continue;
                         }
 
@@ -151,6 +154,20 @@ impl WafEngine {
                                     threshold = config.anomaly_threshold,
                                     "Anomaly threshold exceeded (warn mode)"
                                 );
+                                // Add a special entry to track threshold violation
+                                matches.push(RuleMatch {
+                                    rule_id: "anomaly_threshold".to_string(),
+                                    category: "anomaly".to_string(),
+                                    severity: Severity::Critical,
+                                    score_delta: 0,
+                                    matched_var: String::new(),
+                                    matched_data: String::new(),
+                                    message: format!(
+                                        "Anomaly score {} exceeds threshold {}",
+                                        current_score, config.anomaly_threshold
+                                    ),
+                                    would_block: true,
+                                });
                                 continue;
                             }
 
@@ -240,10 +257,12 @@ impl WafEngine {
                     return Some(RuleMatch {
                         rule_id: rule.id.clone(),
                         category: rule.category.clone(),
+                        severity: rule.severity,
                         score_delta: rule.score_delta,
                         matched_var: var_name,
                         matched_data: truncate_matched_data(&transformed),
                         message: rule.msg.clone(),
+                        would_block: false, // Set by caller based on action + mode
                     });
                 }
             }
@@ -282,7 +301,7 @@ fn truncate_matched_data(data: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::waf::{RuleAction, Severity, Transformation, WafMode, WafOperator, WafVariable};
+    use crate::waf::{PerformanceTier, RuleAction, Severity, Transformation, WafMode, WafOperator, WafVariable};
     use regex::Regex;
     use std::collections::HashSet;
 
@@ -298,9 +317,12 @@ mod tests {
             paranoia_level: 4,
             anomaly_threshold: 5,
             mode,
+            performance_tier: PerformanceTier::Comprehensive,
             exclusions: HashSet::new(),
+            inclusions: HashSet::new(),
             path_whitelist: Vec::new(),
             enabled_categories: categories,
+            applied_preset: None,
         }
     }
 

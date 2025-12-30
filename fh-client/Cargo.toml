@@ -36,9 +36,8 @@ percent-encoding = "2"           # URL decode transformations
 html-escape = "0.2"              # htmlEntityDecode transformation
 moka = { version = "0.12", features = ["sync"] }  # High-performance concurrent cache for request signature caching
 xxhash-rust = { version = "0.8", features = ["xxh3"] }  # Fast non-cryptographic hashing for request signatures
-# NOTE: libinjection requires Rust 2024 edition (not yet stable in Cargo 1.84)
-# Using placeholder implementation until Rust 2024 is released
-# libinjection = "0.3.4"         # SQLi/XSS detection (crates.io)
+libinjectionrs = "0.1"             # Pure Rust port of libinjection (no C deps)
+quick-xml = "0.36"                   # Fast XML parsing for SOAP/XML body inspection
 
 [dev-dependencies]
 criterion = { version = "0.5", features = ["html_reports"] }

@@ -48,6 +48,9 @@ pub use engine::WafEngine;
 pub use loader::load_waf_config;
 pub use prefilter::{CategoryPrefilter, PREFILTER};
 
+// Re-export types needed for WAF test mode
+// (RuleMatch and Severity are defined in this file)
+
 // Performance tier is also commonly used
 // (PerformanceTier is defined in this file, so no need for pub use)
 
@@ -495,6 +498,11 @@ pub enum WafVariable {
     // Combined sizes
     ArgsCombinedSize,
     FilesCombinedSize,
+
+    // File upload variables
+    FilesNames,
+    FilesSizes,
+    FilesContentTypes,
 }
 
 impl WafVariable {
@@ -537,6 +545,9 @@ impl WafVariable {
             "REMOTE_PORT" => Some(WafVariable::RemotePort),
             "ARGS_COMBINED_SIZE" => Some(WafVariable::ArgsCombinedSize),
             "FILES_COMBINED_SIZE" => Some(WafVariable::FilesCombinedSize),
+            "FILES_NAMES" => Some(WafVariable::FilesNames),
+            "FILES_SIZES" => Some(WafVariable::FilesSizes),
+            "FILES_TMPNAMES" | "FILES_CONTENT_TYPES" => Some(WafVariable::FilesContentTypes),
             "REQUEST_COOKIES_NAMES" => Some(WafVariable::RequestCookiesNames),
             "REQUEST_HEADERS_NAMES" => Some(WafVariable::RequestHeadersNames),
             _ => None,
@@ -804,8 +815,11 @@ pub enum WafResult {
 pub struct RuleMatch {
     pub rule_id: String,
     pub category: String,
+    pub severity: Severity,
     pub score_delta: i32,
     pub matched_var: String,
     pub matched_data: String,
     pub message: String,
+    /// True if this rule had Block action and would have blocked in block mode
+    pub would_block: bool,
 }

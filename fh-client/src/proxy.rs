@@ -35,6 +35,7 @@ pub struct ProxyResult {
     pub bytes_in: u64,
     pub bytes_out: Option<u64>, // None if Content-Length not present (chunked/streaming)
     pub waf_block: Option<WafBlockInfo>, // Set if WAF Phase 2 blocked the request
+    pub waf_warn: Option<WafBlockInfo>, // Set if WAF Phase 2 would block in warn mode
 }
 
 /// Type alias for HTTPS connector
@@ -169,6 +170,7 @@ impl ProxyClient {
                 bytes_in: 0,
                 bytes_out: Some(0), // Error responses have small known size
                 waf_block: None,
+                waf_warn: None,
             }),
         };
 
@@ -180,6 +182,9 @@ impl ProxyClient {
                 parts.uri
             );
         }
+
+        // Track WAF warn info for metrics (warn mode only)
+        let mut waf_warn_info: Option<WafBlockInfo> = None;
 
         // WAF Phase 2 evaluation (after body is available)
         if let Some((waf_config, waf_ctx_opt)) = waf_params {
@@ -238,13 +243,22 @@ impl ProxyClient {
                                 matched_var,
                                 matched_data,
                             }),
+                            waf_warn: None,
                         });
                     } else {
-                        // Warn mode - log but continue
+                        // Warn mode - log but continue, and capture warn info for metrics
                         warn!(
                             "WAF Phase 2 would block (warn mode): rule={}, category={}, severity={:?}, var={}, msg={}",
                             rule_id, category, severity, matched_var, message
                         );
+                        waf_warn_info = Some(WafBlockInfo {
+                            rule_id,
+                            category,
+                            severity,
+                            message,
+                            matched_var,
+                            matched_data,
+                        });
                     }
                 }
                 WafResult::Score { anomaly_score, matches } => {
@@ -253,6 +267,18 @@ impl ProxyClient {
                             "WAF Phase 2 scored: {} matches, total score={}",
                             matches.len(), anomaly_score
                         );
+
+                        // Check for would_block matches (warn mode blocks)
+                        if let Some(blocked) = matches.iter().find(|m| m.would_block) {
+                            waf_warn_info = Some(WafBlockInfo {
+                                rule_id: blocked.rule_id.clone(),
+                                category: blocked.category.clone(),
+                                severity: blocked.severity,
+                                message: blocked.message.clone(),
+                                matched_var: blocked.matched_var.clone(),
+                                matched_data: blocked.matched_data.clone(),
+                            });
+                        }
                     }
                 }
                 WafResult::Allow => {}
@@ -269,6 +295,7 @@ impl ProxyClient {
                     bytes_in,
                     bytes_out: Some(0),
                     waf_block: None,
+                    waf_warn: waf_warn_info,
                 });
             }
         };
@@ -285,7 +312,7 @@ impl ProxyClient {
             Ok((response, bytes_out)) => {
                 // Success - mark upstream healthy and return
                 upstream.mark_success();
-                Ok(ProxyResult { response, bytes_in, bytes_out, waf_block: None })
+                Ok(ProxyResult { response, bytes_in, bytes_out, waf_block: None, waf_warn: waf_warn_info })
             }
             Err(e) => {
                 warn!(
@@ -327,6 +354,7 @@ impl ProxyClient {
                             bytes_in,
                             bytes_out: Some(0),
                             waf_block: None,
+                            waf_warn: waf_warn_info,
                         });
                     }
                 };
@@ -340,7 +368,7 @@ impl ProxyClient {
                 match self.do_proxy_request(&parts, &body_bytes, &next_upstream, client_addr).await {
                     Ok((response, bytes_out)) => {
                         next_upstream.mark_success();
-                        Ok(ProxyResult { response, bytes_in, bytes_out, waf_block: None })
+                        Ok(ProxyResult { response, bytes_in, bytes_out, waf_block: None, waf_warn: waf_warn_info })
                     }
                     Err(retry_err) => {
                         warn!(
@@ -354,6 +382,7 @@ impl ProxyClient {
                             bytes_in,
                             bytes_out: Some(0),
                             waf_block: None,
+                            waf_warn: waf_warn_info,
                         })
                     }
                 }

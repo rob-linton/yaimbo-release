@@ -10,7 +10,9 @@
 //! - Health check probes
 
 use super::WafResult;
+use dashmap::DashMap;
 use moka::sync::Cache;
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::Duration;
 use xxhash_rust::xxh3::xxh3_64;
 
@@ -36,6 +38,10 @@ pub struct CachedWafResult {
 /// WAF result cache using moka for high-performance concurrent caching
 pub struct WafResultCache {
     cache: Cache<u64, CachedWafResult>,
+    /// Per-tenant generation counters for instant invalidation
+    /// When a tenant's config changes, we bump their generation counter,
+    /// which changes the signature hash for all their requests
+    generations: DashMap<String, AtomicU64>,
 }
 
 impl WafResultCache {
@@ -51,6 +57,7 @@ impl WafResultCache {
                 .max_capacity(capacity)
                 .time_to_live(Duration::from_secs(DEFAULT_TTL_SECS))
                 .build(),
+            generations: DashMap::new(),
         }
     }
 
@@ -61,7 +68,20 @@ impl WafResultCache {
                 .max_capacity(capacity)
                 .time_to_live(Duration::from_secs(ttl_secs))
                 .build(),
+            generations: DashMap::new(),
         }
+    }
+
+    /// Get the current generation counter for a tenant
+    ///
+    /// Used to include in signature computation for cache invalidation.
+    /// Returns 0 for tenants without a counter (never invalidated).
+    #[inline]
+    pub fn get_tenant_generation(&self, tenant_id: &str) -> u64 {
+        self.generations
+            .get(tenant_id)
+            .map(|g| g.load(Ordering::Relaxed))
+            .unwrap_or(0)
     }
 
     /// Compute a request signature for cache lookup
@@ -72,6 +92,7 @@ impl WafResultCache {
     /// - Query string
     /// - First 1KB of body (if present)
     /// - Tenant ID (to prevent cross-tenant cache hits)
+    /// - Generation counter (for instant invalidation on config changes)
     #[inline]
     pub fn compute_signature(
         tenant_id: &str,
@@ -79,6 +100,7 @@ impl WafResultCache {
         path: &str,
         query_string: Option<&str>,
         body: Option<&[u8]>,
+        generation: u64,
     ) -> u64 {
         // Use XxHash3 for fast, high-quality hashing
         let mut data = Vec::with_capacity(256);
@@ -86,6 +108,10 @@ impl WafResultCache {
         // Include tenant ID to prevent cross-tenant cache pollution
         data.extend_from_slice(tenant_id.as_bytes());
         data.push(0); // Separator
+
+        // Include generation counter for instant invalidation
+        data.extend_from_slice(&generation.to_le_bytes());
+        data.push(0);
 
         data.extend_from_slice(method.as_bytes());
         data.push(0);
@@ -127,16 +153,21 @@ impl WafResultCache {
 
     /// Invalidate all cached entries for a tenant
     ///
-    /// Called when tenant WAF config changes
-    pub fn invalidate_tenant(&self, _tenant_id: &str) {
-        // Note: moka doesn't support prefix-based invalidation
-        // For now, we rely on TTL to expire stale entries
-        // A more sophisticated approach would use a separate cache per tenant
+    /// Called when tenant WAF config changes. This works by incrementing
+    /// a generation counter which is included in the signature hash.
+    /// Old entries remain in cache but will never be matched due to
+    /// generation mismatch, and will naturally expire via TTL.
+    pub fn invalidate_tenant(&self, tenant_id: &str) {
+        self.generations
+            .entry(tenant_id.to_string())
+            .or_insert_with(|| AtomicU64::new(0))
+            .fetch_add(1, Ordering::Relaxed);
     }
 
-    /// Clear all cached entries
+    /// Clear all cached entries and reset generation counters
     pub fn invalidate_all(&self) {
         self.cache.invalidate_all();
+        self.generations.clear();
     }
 
     /// Get cache statistics for monitoring
@@ -177,6 +208,7 @@ mod tests {
             "/api/users",
             Some("id=1"),
             None,
+            0,
         );
         let sig2 = WafResultCache::compute_signature(
             "tenant1",
@@ -184,6 +216,7 @@ mod tests {
             "/api/users",
             Some("id=1"),
             None,
+            0,
         );
         assert_eq!(sig1, sig2);
 
@@ -194,6 +227,7 @@ mod tests {
             "/api/users",
             Some("id=1"),
             None,
+            0,
         );
         assert_ne!(sig1, sig3);
 
@@ -204,6 +238,7 @@ mod tests {
             "/api/products",
             Some("id=1"),
             None,
+            0,
         );
         assert_ne!(sig1, sig4);
 
@@ -214,6 +249,7 @@ mod tests {
             "/api/users",
             Some("id=2"),
             None,
+            0,
         );
         assert_ne!(sig1, sig5);
 
@@ -224,8 +260,20 @@ mod tests {
             "/api/users",
             Some("id=1"),
             None,
+            0,
         );
         assert_ne!(sig1, sig6);
+
+        // Different generation should produce different signature
+        let sig7 = WafResultCache::compute_signature(
+            "tenant1",
+            "GET",
+            "/api/users",
+            Some("id=1"),
+            None,
+            1,
+        );
+        assert_ne!(sig1, sig7);
     }
 
     #[test]
@@ -236,6 +284,7 @@ mod tests {
             "/api/users",
             None,
             Some(b"name=test"),
+            0,
         );
         let sig2 = WafResultCache::compute_signature(
             "tenant1",
@@ -243,6 +292,7 @@ mod tests {
             "/api/users",
             None,
             Some(b"name=test"),
+            0,
         );
         assert_eq!(sig1, sig2);
 
@@ -253,6 +303,7 @@ mod tests {
             "/api/users",
             None,
             Some(b"name=other"),
+            0,
         );
         assert_ne!(sig1, sig3);
     }
@@ -267,6 +318,7 @@ mod tests {
             "/api/test",
             None,
             None,
+            0,
         );
 
         let result = WafResult::Score {
@@ -278,6 +330,8 @@ mod tests {
                 matched_var: "ARGS:foo".to_string(),
                 matched_data: "bar".to_string(),
                 message: "Test match".to_string(),
+                severity: Severity::Warning,
+                would_block: false,
             }],
         };
 
@@ -309,6 +363,7 @@ mod tests {
             "/api/nonexistent",
             None,
             None,
+            0,
         );
 
         assert!(cache.get(sig).is_none());
@@ -324,6 +379,7 @@ mod tests {
             "/api/malicious",
             Some("q=SELECT"),
             None,
+            0,
         );
 
         let result = WafResult::Block {
@@ -357,6 +413,7 @@ mod tests {
             "/health",
             None,
             None,
+            0,
         );
 
         cache.put(sig, WafResult::Allow, 0);
@@ -378,6 +435,7 @@ mod tests {
                 &format!("/api/{}", i),
                 None,
                 None,
+                0,
             );
             cache.put(sig, WafResult::Allow, 0);
             sigs.push(sig);
@@ -392,5 +450,69 @@ mod tests {
         // Note: moka invalidation is async, but after invalidate_all
         // gets should return None for invalidated entries
         // We just verify that put/get cycle works correctly
+    }
+
+    #[test]
+    fn test_tenant_invalidation() {
+        let cache = WafResultCache::new();
+
+        // Get initial generation (should be 0)
+        assert_eq!(cache.get_tenant_generation("tenant1"), 0);
+
+        // Compute signature with generation 0 and store
+        let gen0 = cache.get_tenant_generation("tenant1");
+        let sig = WafResultCache::compute_signature(
+            "tenant1",
+            "GET",
+            "/api/test",
+            None,
+            None,
+            gen0,
+        );
+        cache.put(sig, WafResult::Allow, 0);
+        assert!(cache.get(sig).is_some());
+
+        // Invalidate tenant - generation should increase
+        cache.invalidate_tenant("tenant1");
+        assert_eq!(cache.get_tenant_generation("tenant1"), 1);
+
+        // Old signature still technically exists, but...
+        // New requests will use generation 1, producing different signature
+        let gen1 = cache.get_tenant_generation("tenant1");
+        let new_sig = WafResultCache::compute_signature(
+            "tenant1",
+            "GET",
+            "/api/test",
+            None,
+            None,
+            gen1,
+        );
+
+        // New signature is different, so cache miss
+        assert_ne!(sig, new_sig);
+        assert!(cache.get(new_sig).is_none());
+
+        // Other tenants unaffected
+        assert_eq!(cache.get_tenant_generation("tenant2"), 0);
+    }
+
+    #[test]
+    fn test_multiple_tenant_invalidations() {
+        let cache = WafResultCache::new();
+
+        // Multiple invalidations increment counter
+        cache.invalidate_tenant("tenant1");
+        assert_eq!(cache.get_tenant_generation("tenant1"), 1);
+
+        cache.invalidate_tenant("tenant1");
+        assert_eq!(cache.get_tenant_generation("tenant1"), 2);
+
+        cache.invalidate_tenant("tenant1");
+        assert_eq!(cache.get_tenant_generation("tenant1"), 3);
+
+        // Different tenant has separate counter
+        cache.invalidate_tenant("tenant2");
+        assert_eq!(cache.get_tenant_generation("tenant2"), 1);
+        assert_eq!(cache.get_tenant_generation("tenant1"), 3);
     }
 }

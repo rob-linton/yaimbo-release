@@ -736,6 +736,10 @@ pub struct TenantMetrics {
     latency_sum: AtomicU64,
     latency_count: AtomicU64,
 
+    // WAF anomaly score tracking (for distribution visualization)
+    score_sum: AtomicU64,
+    score_count: AtomicU64,
+
     // Previous values for delta calculation (swap pattern)
     prev_requests: AtomicU64,
     prev_errors: AtomicU64,
@@ -748,6 +752,8 @@ pub struct TenantMetrics {
     prev_bytes_out: AtomicU64,
     prev_latency_sum: AtomicU64,
     prev_latency_count: AtomicU64,
+    prev_score_sum: AtomicU64,
+    prev_score_count: AtomicU64,
 }
 
 impl TenantMetrics {
@@ -764,6 +770,8 @@ impl TenantMetrics {
             bytes_out: AtomicU64::new(0),
             latency_sum: AtomicU64::new(0),
             latency_count: AtomicU64::new(0),
+            score_sum: AtomicU64::new(0),
+            score_count: AtomicU64::new(0),
             prev_requests: AtomicU64::new(0),
             prev_errors: AtomicU64::new(0),
             prev_status_1xx: AtomicU64::new(0),
@@ -775,6 +783,8 @@ impl TenantMetrics {
             prev_bytes_out: AtomicU64::new(0),
             prev_latency_sum: AtomicU64::new(0),
             prev_latency_count: AtomicU64::new(0),
+            prev_score_sum: AtomicU64::new(0),
+            prev_score_count: AtomicU64::new(0),
         }
     }
 
@@ -813,6 +823,18 @@ impl TenantMetrics {
         }
     }
 
+    /// Record WAF anomaly score for a request (HOT PATH - ~10ns)
+    ///
+    /// Only call for requests that have a non-zero anomaly score.
+    /// This enables score distribution tracking for threshold tuning.
+    #[inline(always)]
+    pub fn record_score(&self, score: i32) {
+        if score > 0 {
+            self.score_sum.fetch_add(score as u64, Ordering::Relaxed);
+            self.score_count.fetch_add(1, Ordering::Relaxed);
+        }
+    }
+
     /// Peek at deltas since last commit (for INCRBY to Redis)
     ///
     /// Does NOT modify prev_ values. Call commit_snapshot() after successful flush.
@@ -830,6 +852,8 @@ impl TenantMetrics {
             bytes_out: self.bytes_out.load(Ordering::Relaxed),
             latency_sum: self.latency_sum.load(Ordering::Relaxed),
             latency_count: self.latency_count.load(Ordering::Relaxed),
+            score_sum: self.score_sum.load(Ordering::Relaxed),
+            score_count: self.score_count.load(Ordering::Relaxed),
         };
 
         let delta = MetricsDelta {
@@ -844,6 +868,8 @@ impl TenantMetrics {
             bytes_out: snapshot.bytes_out.saturating_sub(self.prev_bytes_out.load(Ordering::Relaxed)),
             latency_sum: snapshot.latency_sum.saturating_sub(self.prev_latency_sum.load(Ordering::Relaxed)),
             latency_count: snapshot.latency_count.saturating_sub(self.prev_latency_count.load(Ordering::Relaxed)),
+            score_sum: snapshot.score_sum.saturating_sub(self.prev_score_sum.load(Ordering::Relaxed)),
+            score_count: snapshot.score_count.saturating_sub(self.prev_score_count.load(Ordering::Relaxed)),
         };
 
         (delta, snapshot)
@@ -864,6 +890,8 @@ impl TenantMetrics {
         self.prev_bytes_out.store(snapshot.bytes_out, Ordering::Relaxed);
         self.prev_latency_sum.store(snapshot.latency_sum, Ordering::Relaxed);
         self.prev_latency_count.store(snapshot.latency_count, Ordering::Relaxed);
+        self.prev_score_sum.store(snapshot.score_sum, Ordering::Relaxed);
+        self.prev_score_count.store(snapshot.score_count, Ordering::Relaxed);
     }
 }
 
@@ -887,6 +915,8 @@ pub struct MetricsDelta {
     pub bytes_out: u64,
     pub latency_sum: u64,
     pub latency_count: u64,
+    pub score_sum: u64,
+    pub score_count: u64,
 }
 
 impl MetricsDelta {
@@ -903,6 +933,8 @@ impl MetricsDelta {
             && self.bytes_out == 0
             && self.latency_sum == 0
             && self.latency_count == 0
+            && self.score_sum == 0
+            && self.score_count == 0
     }
 }
 
@@ -920,6 +952,8 @@ pub struct MetricsSnapshot {
     pub bytes_out: u64,
     pub latency_sum: u64,
     pub latency_count: u64,
+    pub score_sum: u64,
+    pub score_count: u64,
 }
 
 /// Per-instance connection gauges (SET with TTL)
@@ -1008,6 +1042,9 @@ pub struct MetricsAccumulator {
     /// WAF block entries channel (bounded, for recent blocks list)
     waf_block_tx: mpsc::Sender<(String, WafBlockEntry)>,
 
+    /// WAF warn entries channel (bounded, for warn mode tracking)
+    waf_warn_tx: mpsc::Sender<(String, WafBlockEntry)>,
+
     /// Redis client reference
     client: RedisClient,
 
@@ -1034,6 +1071,9 @@ impl MetricsAccumulator {
         // Bounded channel for WAF block entries
         let (waf_block_tx, waf_block_rx) = mpsc::channel(100);
 
+        // Bounded channel for WAF warn entries (warn mode - would-block tracking)
+        let (waf_warn_tx, waf_warn_rx) = mpsc::channel(100);
+
         let connection_profiles = Arc::new(DashMap::new());
 
         let accumulator = Self {
@@ -1046,12 +1086,13 @@ impl MetricsAccumulator {
             error_tx,
             bot_block_tx,
             waf_block_tx,
+            waf_warn_tx,
             client: client.clone(),
             shutdown: Arc::new(std::sync::atomic::AtomicBool::new(false)),
         };
 
         // Start single background flusher
-        accumulator.start_flusher(error_rx, bot_block_rx, waf_block_rx);
+        accumulator.start_flusher(error_rx, bot_block_rx, waf_block_rx, waf_warn_rx);
 
         // Start connection profile eviction task
         Self::start_profile_evictor(
@@ -1124,6 +1165,27 @@ impl MetricsAccumulator {
         }
     }
 
+    /// Record WAF anomaly score for a request (HOT PATH - ~50ns)
+    ///
+    /// Call this for requests that have a non-zero anomaly score.
+    /// This enables score distribution tracking for threshold tuning.
+    #[inline(always)]
+    pub fn record_anomaly_score(&self, tenant_id: &str, score: i32) {
+        if score > 0 {
+            // Record to tenant metrics
+            let tenant = self
+                .tenants
+                .entry(tenant_id.to_string())
+                .or_insert_with(|| Arc::new(TenantMetrics::new()))
+                .clone();
+
+            tenant.record_score(score);
+
+            // Also record to global metrics
+            self.global.record_score(score);
+        }
+    }
+
     /// Record a bot protection block (HOT PATH - ~50ns)
     ///
     /// Sends block entry to channel for background flushing to Redis.
@@ -1170,6 +1232,37 @@ impl MetricsAccumulator {
             path: path.to_string(),
         };
         let _ = self.waf_block_tx.try_send((tenant_id.to_string(), entry));
+    }
+
+    /// Record a WAF warn (warn mode would-block) (HOT PATH - ~50ns)
+    ///
+    /// Sends warn entry to channel for background flushing to Redis.
+    /// Non-blocking - drops entry if channel is full.
+    /// Used when WAF is in warn mode to track what would have been blocked.
+    #[inline(always)]
+    pub fn record_waf_warn(
+        &self,
+        tenant_id: &str,
+        rule_id: &str,
+        category: &str,
+        severity: &str,
+        message: &str,
+        client_ip: &str,
+        path: &str,
+    ) {
+        let entry = WafBlockEntry {
+            ts: SystemTime::now()
+                .duration_since(UNIX_EPOCH)
+                .map(|d| d.as_secs() as i64)
+                .unwrap_or(0),
+            ip: client_ip.to_string(),
+            rule_id: rule_id.to_string(),
+            category: category.to_string(),
+            severity: severity.to_string(),
+            message: message.to_string(),
+            path: path.to_string(),
+        };
+        let _ = self.waf_warn_tx.try_send((tenant_id.to_string(), entry));
     }
 
     /// Increment connection gauge for tenant (and global)
@@ -1392,6 +1485,7 @@ impl MetricsAccumulator {
         mut error_rx: mpsc::Receiver<(String, ErrorLogEntry)>,
         mut bot_block_rx: mpsc::Receiver<(String, BotBlockEntry)>,
         mut waf_block_rx: mpsc::Receiver<(String, WafBlockEntry)>,
+        mut waf_warn_rx: mpsc::Receiver<(String, WafBlockEntry)>,
     ) {
         let instance_id = self.instance_id.clone();
         let tenants = self.tenants.clone();
@@ -1407,6 +1501,7 @@ impl MetricsAccumulator {
             let mut errors_buffer: Vec<(String, ErrorLogEntry)> = Vec::with_capacity(100);
             let mut bot_blocks_buffer: Vec<(String, BotBlockEntry)> = Vec::with_capacity(100);
             let mut waf_blocks_buffer: Vec<(String, WafBlockEntry)> = Vec::with_capacity(100);
+            let mut waf_warns_buffer: Vec<(String, WafBlockEntry)> = Vec::with_capacity(100);
 
             loop {
                 interval.tick().await;
@@ -1425,6 +1520,7 @@ impl MetricsAccumulator {
                         &mut errors_buffer,
                         &mut bot_blocks_buffer,
                         &mut waf_blocks_buffer,
+                        &mut waf_warns_buffer,
                     )
                     .await;
                     break;
@@ -1445,6 +1541,11 @@ impl MetricsAccumulator {
                     waf_blocks_buffer.push(entry);
                 }
 
+                // Drain WAF warn channel into buffer
+                while let Ok(entry) = waf_warn_rx.try_recv() {
+                    waf_warns_buffer.push(entry);
+                }
+
                 // Single flush (INCRBY + SET pattern)
                 let result = Self::flush(
                     &client,
@@ -1457,6 +1558,7 @@ impl MetricsAccumulator {
                     &mut errors_buffer,
                     &mut bot_blocks_buffer,
                     &mut waf_blocks_buffer,
+                    &mut waf_warns_buffer,
                 )
                 .await;
 
@@ -1485,6 +1587,7 @@ impl MetricsAccumulator {
         errors_buffer: &mut Vec<(String, ErrorLogEntry)>,
         bot_blocks_buffer: &mut Vec<(String, BotBlockEntry)>,
         waf_blocks_buffer: &mut Vec<(String, WafBlockEntry)>,
+        waf_warns_buffer: &mut Vec<(String, WafBlockEntry)>,
     ) -> Result<(), RedisError> {
         let now = SystemTime::now()
             .duration_since(UNIX_EPOCH)
@@ -1526,6 +1629,9 @@ impl MetricsAccumulator {
 
         // Drain WAF blocks
         let waf_blocks_to_flush: Vec<_> = waf_blocks_buffer.drain(..).collect();
+
+        // Drain WAF warns (warn mode would-block entries)
+        let waf_warns_to_flush: Vec<_> = waf_warns_buffer.drain(..).collect();
 
         // Collect connection profiles that need flushing (limit to 1000 per cycle)
         // Store (tenant_id, ip, profile, deltas, snapshot) for proper commit pattern
@@ -1581,6 +1687,13 @@ impl MetricsAccumulator {
             }
             if global_delta.latency_count > 0 {
                 pipeline.incr_by::<(), _>("fh:metrics:total:latency:count", global_delta.latency_count as i64).await?;
+            }
+            // WAF anomaly score tracking (for distribution analysis)
+            if global_delta.score_sum > 0 {
+                pipeline.incr_by::<(), _>("fh:metrics:total:crs:score:sum", global_delta.score_sum as i64).await?;
+            }
+            if global_delta.score_count > 0 {
+                pipeline.incr_by::<(), _>("fh:metrics:total:crs:score:count", global_delta.score_count as i64).await?;
             }
         }
 
@@ -1657,6 +1770,13 @@ impl MetricsAccumulator {
             }
             if delta.latency_count > 0 {
                 pipeline.incr_by::<(), _>(format!("{}:latency:count", prefix), delta.latency_count as i64).await?;
+            }
+            // WAF anomaly score tracking (for distribution analysis)
+            if delta.score_sum > 0 {
+                pipeline.incr_by::<(), _>(format!("{}:crs:score:sum", prefix), delta.score_sum as i64).await?;
+            }
+            if delta.score_count > 0 {
+                pipeline.incr_by::<(), _>(format!("{}:crs:score:count", prefix), delta.score_count as i64).await?;
             }
         }
 
@@ -1786,7 +1906,7 @@ impl MetricsAccumulator {
                 ).await?;
             }
 
-            // Update top IPs, rules, and paths ZSETs
+            // Update top IPs, rules, and paths ZSETs + per-rule counters
             for entry in entries {
                 pipeline.zincrby::<(), _, _>(
                     format!("fh:tenant:{}:metrics:crs:top_ips", tenant_id),
@@ -1802,6 +1922,11 @@ impl MetricsAccumulator {
                     format!("fh:tenant:{}:metrics:crs:top_paths", tenant_id),
                     1.0,
                     &entry.path,
+                ).await?;
+                // Per-rule counter (exact counts for all rules, not just top)
+                pipeline.incr_by::<(), _>(
+                    format!("fh:tenant:{}:metrics:crs:rule:{}", tenant_id, entry.rule_id),
+                    1,
                 ).await?;
             }
 
@@ -1820,6 +1945,47 @@ impl MetricsAccumulator {
                 0,
                 99,
             ).await?;
+        }
+
+        // --- WAF warn entries (INCRBY for total_warned counter only) ---
+        // Warn mode entries are counted but not added to recent_blocks (which is for actual blocks)
+        // Group WAF warns by tenant
+        let mut waf_warns_by_tenant: StdHashMap<String, Vec<&WafBlockEntry>> = StdHashMap::new();
+        for (tenant_id, entry) in &waf_warns_to_flush {
+            waf_warns_by_tenant
+                .entry(tenant_id.clone())
+                .or_default()
+                .push(entry);
+        }
+
+        for (tenant_id, entries) in &waf_warns_by_tenant {
+            // Increment total WAF warns
+            let total_warns = entries.len() as i64;
+            pipeline.incr_by::<(), _>(
+                format!("fh:tenant:{}:metrics:crs:total_warned", tenant_id),
+                total_warns,
+            ).await?;
+
+            // Also track per-category warns for visibility
+            let mut category_counts: StdHashMap<&str, i64> = StdHashMap::new();
+            for entry in entries {
+                *category_counts.entry(&entry.category).or_default() += 1;
+            }
+            for (category, count) in &category_counts {
+                pipeline.incr_by::<(), _>(
+                    format!("fh:tenant:{}:metrics:crs:warned:category:{}", tenant_id, category),
+                    *count,
+                ).await?;
+            }
+
+            // Track warned rules in a separate ZSET for analysis
+            for entry in entries {
+                pipeline.zincrby::<(), _, _>(
+                    format!("fh:tenant:{}:metrics:crs:warned:top_rules", tenant_id),
+                    1.0,
+                    &entry.rule_id,
+                ).await?;
+            }
         }
 
         // --- Connection profiles (ZINCRBY for rankings, SET for profile data) ---
@@ -1889,7 +2055,7 @@ impl MetricsAccumulator {
             }
         } else if let Err(ref e) = result {
             debug!("Pipeline execution failed: {}, restoring buffers", e);
-            // Restore errors, bot blocks, and WAF blocks to buffer for retry
+            // Restore errors, bot blocks, WAF blocks, and WAF warns to buffer for retry
             // Note: Counter deltas are NOT committed, so they'll be included in next flush
             for entry in errors_to_flush {
                 errors_buffer.push(entry);
@@ -1899,6 +2065,9 @@ impl MetricsAccumulator {
             }
             for entry in waf_blocks_to_flush {
                 waf_blocks_buffer.push(entry);
+            }
+            for entry in waf_warns_to_flush {
+                waf_warns_buffer.push(entry);
             }
         }
 

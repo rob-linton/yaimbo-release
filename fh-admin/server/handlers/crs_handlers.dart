@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 
@@ -55,6 +56,34 @@ class CrsHandlers {
 
   // GitHub CRS repo
   static const _githubApiBase = 'https://api.github.com/repos/coreruleset/coreruleset';
+
+  /// Add an entry to the tenant's audit log for CRS changes
+  Future<void> _auditLog(
+    Request request,
+    String tenantId,
+    String action,
+    Map<String, dynamic> details,
+  ) async {
+    // Get actor info from session
+    final session = request.context['session'] as AuthSession?;
+    String? actor;
+    if (session != null) {
+      if (session.isApiKeySession && session.apiKeyId != null) {
+        actor = session.apiKeyId;
+      } else {
+        actor = session.isSuperAdmin ? 'super_admin' : session.tenantId;
+      }
+    }
+
+    final entry = {
+      'action': 'crs_$action',
+      'timestamp': DateTime.now().millisecondsSinceEpoch ~/ 1000,
+      'actor': actor,
+      ...details,
+    };
+    await redisService.lpush('fh:tenant:$tenantId:audit', jsonEncode(entry));
+    await redisService.ltrim('fh:tenant:$tenantId:audit', 0, 99);
+  }
 
   /// Initialize CRS state on server startup
   Future<void> initialize() async {
@@ -540,6 +569,8 @@ class CrsHandlers {
     final paranoiaLevel = int.tryParse(
         await redisService.get('fh:tenant:$id:crs:paranoia_level') ?? '1') ?? 1;
     final performanceTier = await redisService.get('fh:tenant:$id:crs:performance_tier') ?? 'balanced';
+    final anomalyThreshold = int.tryParse(
+        await redisService.get('fh:tenant:$id:crs:anomaly_threshold') ?? '5') ?? 5;
     final appliedPreset = await redisService.get('fh:tenant:$id:crs:preset');
 
     // Get enabled categories (default: all)
@@ -621,6 +652,7 @@ class CrsHandlers {
         'enabled': enabled,
         'mode': mode,
         'paranoia_level': paranoiaLevel,
+        'anomaly_threshold': anomalyThreshold,
         'performance_tier': performanceTier,
         'applied_preset': appliedPreset,
         'enabled_categories': enabledCategories.toList(),
@@ -700,11 +732,32 @@ class CrsHandlers {
         await redisService.del('fh:tenant:$id:crs:preset');
       }
 
+      if (json.containsKey('anomaly_threshold')) {
+        final threshold = json['anomaly_threshold'] as int;
+        if (threshold < 1 || threshold > 100) {
+          return Response(400,
+              body: jsonEncode({'error': 'anomaly_threshold must be 1-100'}),
+              headers: {'content-type': 'application/json'});
+        }
+        await redisService.set('fh:tenant:$id:crs:anomaly_threshold', threshold.toString());
+      }
+
       // Notify fh-client
       await redisService.publish('fh:routes:updates', jsonEncode({
         'action': 'crs_config_updated',
         'tenant_id': id,
       }));
+
+      // Audit log the changes
+      final changes = <String, dynamic>{};
+      if (json.containsKey('enabled')) changes['enabled'] = json['enabled'];
+      if (json.containsKey('mode')) changes['mode'] = json['mode'];
+      if (json.containsKey('paranoia_level')) changes['paranoia_level'] = json['paranoia_level'];
+      if (json.containsKey('performance_tier')) changes['performance_tier'] = json['performance_tier'];
+      if (json.containsKey('anomaly_threshold')) changes['anomaly_threshold'] = json['anomaly_threshold'];
+      if (changes.isNotEmpty) {
+        await _auditLog(request, id, 'config_updated', changes);
+      }
 
       return Response.ok(
         jsonEncode({'updated': true}),
@@ -749,6 +802,9 @@ class CrsHandlers {
         'tenant_id': id,
       }));
 
+      // Audit log
+      await _auditLog(request, id, 'category_toggled', {'category': cat, 'enabled': enabled});
+
       return Response.ok(
         jsonEncode({'updated': true, 'category': cat, 'enabled': enabled}),
         headers: {'content-type': 'application/json'},
@@ -786,6 +842,9 @@ class CrsHandlers {
         'tenant_id': id,
       }));
 
+      // Audit log
+      await _auditLog(request, id, 'rule_excluded', {'rule_id': ruleId});
+
       return Response.ok(
         jsonEncode({'added': true, 'rule_id': ruleId}),
         headers: {'content-type': 'application/json'},
@@ -811,6 +870,9 @@ class CrsHandlers {
       'action': 'crs_config_updated',
       'tenant_id': id,
     }));
+
+    // Audit log
+    await _auditLog(request, id, 'rule_exclusion_removed', {'rule_id': ruleId});
 
     return Response.ok(
       jsonEncode({'removed': true, 'rule_id': ruleId}),
@@ -849,6 +911,9 @@ class CrsHandlers {
         'tenant_id': id,
       }));
 
+      // Audit log
+      await _auditLog(request, id, 'rule_included', {'rule_id': ruleId});
+
       return Response.ok(
         jsonEncode({'added': true, 'rule_id': ruleId}),
         headers: {'content-type': 'application/json'},
@@ -874,6 +939,9 @@ class CrsHandlers {
       'action': 'crs_config_updated',
       'tenant_id': id,
     }));
+
+    // Audit log
+    await _auditLog(request, id, 'rule_inclusion_removed', {'rule_id': ruleId});
 
     return Response.ok(
       jsonEncode({'removed': true, 'rule_id': ruleId}),
@@ -1048,6 +1116,9 @@ class CrsHandlers {
         'tenant_id': id,
       }));
 
+      // Audit log
+      await _auditLog(request, id, 'whitelist_added', {'path': path});
+
       return Response.ok(
         jsonEncode({'added': true, 'path': path}),
         headers: {'content-type': 'application/json'},
@@ -1075,6 +1146,9 @@ class CrsHandlers {
       'action': 'crs_config_updated',
       'tenant_id': id,
     }));
+
+    // Audit log
+    await _auditLog(request, id, 'whitelist_removed', {'path': decodedPath});
 
     return Response.ok(
       jsonEncode({'removed': true, 'path': decodedPath}),
@@ -1320,6 +1394,13 @@ class CrsHandlers {
         'tenant_id': id,
       }));
 
+      // Audit log
+      await _auditLog(request, id, 'preset_applied', {
+        'preset_id': presetId,
+        'preset_name': preset.name,
+        'performance_tier': preset.recommendedTier,
+      });
+
       return Response.ok(
         jsonEncode({
           'applied': true,
@@ -1346,8 +1427,14 @@ class CrsHandlers {
     final writeCheck = checkWriteAccess(request);
     if (writeCheck != null) return writeCheck;
 
+    // Get current preset for audit before clearing
+    final previousPreset = await redisService.get('fh:tenant:$id:crs:preset');
+
     await redisService.del('fh:tenant:$id:crs:preset');
     await redisService.del('fh:tenant:$id:crs:preset_applied_at');
+
+    // Audit log
+    await _auditLog(request, id, 'preset_cleared', {'previous_preset': previousPreset});
 
     // Notify fh-client
     await redisService.publish('fh:routes:updates', jsonEncode({
@@ -1359,6 +1446,312 @@ class CrsHandlers {
       jsonEncode({'cleared': true}),
       headers: {'content-type': 'application/json'},
     );
+  }
+
+  // ==================== Rule Testing Endpoint (Per-Tenant) ====================
+
+  /// POST /api/tenants/{id}/crs/test - Test WAF rules against a sample request
+  ///
+  /// Request body:
+  /// {
+  ///   "method": "GET",
+  ///   "path": "/api/users?id=1' OR '1'='1",
+  ///   "headers": {"User-Agent": "..."},
+  ///   "body": "optional request body"
+  /// }
+  ///
+  /// Returns WAF evaluation results without actually proxying
+  Future<Response> testRules(Request request, String id) async {
+    final accessCheck = checkTenantAccess(request, id);
+    if (accessCheck != null) return accessCheck;
+
+    try {
+      final body = await request.readAsString();
+      final params = jsonDecode(body) as Map<String, dynamic>;
+
+      final method = params['method'] as String? ?? 'GET';
+      final testPath = params['path'] as String? ?? '/';
+      final headers = params['headers'] as Map<String, dynamic>? ?? {};
+      final testBody = params['body'] as String?;
+
+      // Get tenant's configured domains to use as Host header
+      final domains = await redisService.smembers('fh:tenant:$id:domains');
+      if (domains.isEmpty) {
+        return Response(400,
+            body: jsonEncode({
+              'error': 'Tenant has no domains configured',
+              'hint': 'Add a domain to the tenant before testing WAF rules'
+            }),
+            headers: {'content-type': 'application/json'});
+      }
+      final testHost = domains.first;
+
+      // Get fh-client URL from environment or use default
+      final fhClientUrl = Platform.environment['FH_CLIENT_URL'] ?? 'http://localhost:8080';
+
+      // Build the test request to fh-client
+      final uri = Uri.parse('$fhClientUrl$testPath');
+
+      // Build headers including the test mode header
+      final requestHeaders = <String, String>{
+        'Host': testHost,
+        'X-FH-WAF-Test': 'true',
+        ...headers.map((k, v) => MapEntry(k, v.toString())),
+      };
+
+      // Make request to fh-client
+      final testRequest = http.Request(method, uri);
+      testRequest.headers.addAll(requestHeaders);
+      if (testBody != null && testBody.isNotEmpty) {
+        testRequest.body = testBody;
+      }
+
+      final client = http.Client();
+      try {
+        final streamedResponse = await client.send(testRequest).timeout(
+          const Duration(seconds: 10),
+        );
+
+        final responseBody = await streamedResponse.stream.bytesToString();
+
+        // Check if we got a valid WAF test result
+        if (streamedResponse.headers['x-waf-test-result'] == 'true') {
+          // Parse and return the WAF test result
+          final result = jsonDecode(responseBody);
+          return Response.ok(
+            jsonEncode(result),
+            headers: {'content-type': 'application/json'},
+          );
+        } else {
+          // Unexpected response - might mean WAF is not enabled or fh-client issue
+          return Response(502,
+              body: jsonEncode({
+                'error': 'Unexpected response from fh-client',
+                'status': streamedResponse.statusCode,
+                'hint': 'Ensure fh-client is running and WAF is enabled for this tenant'
+              }),
+              headers: {'content-type': 'application/json'});
+        }
+      } on TimeoutException {
+        return Response(504,
+            body: jsonEncode({'error': 'Test request timed out after 10 seconds'}),
+            headers: {'content-type': 'application/json'});
+      } on SocketException catch (e) {
+        return Response(503,
+            body: jsonEncode({
+              'error': 'Cannot connect to fh-client',
+              'details': e.message,
+              'hint': 'Ensure fh-client is running on the configured URL'
+            }),
+            headers: {'content-type': 'application/json'});
+      } finally {
+        client.close();
+      }
+    } catch (e) {
+      return Response(500,
+          body: jsonEncode({'error': 'Test failed: $e'}),
+          headers: {'content-type': 'application/json'});
+    }
+  }
+
+  // ==================== Backup/Restore Endpoints (Super-Admin Only) ====================
+
+  /// GET /api/crs/backup - Export CRS rules as JSON backup
+  Future<Response> exportBackup(Request request) async {
+    final superCheck = checkSuperAdmin(request);
+    if (superCheck != null) return superCheck;
+
+    try {
+      // Get CRS status and settings
+      final status = await redisService.get(_statusKey);
+      if (status != 'ready') {
+        return Response(400,
+            body: jsonEncode({'error': 'CRS rules not loaded (status: $status)'}),
+            headers: {'content-type': 'application/json'});
+      }
+
+      final settings = await redisService.hgetall(_settingsKey);
+      final categories = await redisService.smembers(_categoriesKey);
+
+      // Export all rules by category
+      final rulesData = <String, Map<String, dynamic>>{};
+      final categoryData = <String, Map<String, String>>{};
+
+      for (final cat in categories) {
+        // Get category metadata
+        final catMeta = await redisService.hgetall('$_categoryPrefix$cat');
+        if (catMeta.isNotEmpty) {
+          categoryData[cat] = catMeta;
+        }
+
+        // Get all rules in category
+        final rules = await redisService.hgetall('$_rulesPrefix$cat');
+        if (rules.isNotEmpty) {
+          rulesData[cat] = {};
+          for (final entry in rules.entries) {
+            try {
+              rulesData[cat]![entry.key] = jsonDecode(entry.value);
+            } catch (e) {
+              rulesData[cat]![entry.key] = {'raw': entry.value};
+            }
+          }
+        }
+      }
+
+      // Get tier/cost data for rules
+      final tierData = <String, String>{};
+      final costData = <String, String>{};
+      final tierKeys = await redisService.scan('fh:crs:rule:*:tier');
+      for (final key in tierKeys) {
+        final ruleId = key.replaceAll('fh:crs:rule:', '').replaceAll(':tier', '');
+        final tier = await redisService.get(key);
+        if (tier != null) tierData[ruleId] = tier;
+      }
+      final costKeys = await redisService.scan('fh:crs:rule:*:cost');
+      for (final key in costKeys) {
+        final ruleId = key.replaceAll('fh:crs:rule:', '').replaceAll(':cost', '');
+        final cost = await redisService.get(key);
+        if (cost != null) costData[ruleId] = cost;
+      }
+
+      final backup = {
+        'version': '1.0',
+        'created_at': DateTime.now().toIso8601String(),
+        'settings': settings,
+        'categories': categories.toList(),
+        'category_metadata': categoryData,
+        'rules': rulesData,
+        'rule_tiers': tierData,
+        'rule_costs': costData,
+        'stats': {
+          'total_categories': categories.length,
+          'total_rules': rulesData.values.fold<int>(0, (sum, cat) => sum + cat.length),
+        },
+      };
+
+      return Response.ok(
+        jsonEncode(backup),
+        headers: {
+          'content-type': 'application/json',
+          'content-disposition': 'attachment; filename="crs-backup-${DateTime.now().toIso8601String().split('T')[0]}.json"',
+        },
+      );
+    } catch (e) {
+      return Response(500,
+          body: jsonEncode({'error': 'Backup failed: $e'}),
+          headers: {'content-type': 'application/json'});
+    }
+  }
+
+  /// POST /api/crs/restore - Restore CRS rules from JSON backup
+  Future<Response> restoreBackup(Request request) async {
+    final superCheck = checkSuperAdmin(request);
+    if (superCheck != null) return superCheck;
+
+    try {
+      final body = await request.readAsString();
+      final backup = jsonDecode(body) as Map<String, dynamic>;
+
+      // Validate backup format
+      if (!backup.containsKey('version') || !backup.containsKey('rules')) {
+        return Response(400,
+            body: jsonEncode({'error': 'Invalid backup format: missing version or rules'}),
+            headers: {'content-type': 'application/json'});
+      }
+
+      final version = backup['version'] as String;
+      if (!version.startsWith('1.')) {
+        return Response(400,
+            body: jsonEncode({'error': 'Unsupported backup version: $version'}),
+            headers: {'content-type': 'application/json'});
+      }
+
+      // Set status to loading
+      await redisService.set(_statusKey, 'loading');
+      await redisService.setJson(_progressKey, {'phase': 'restoring', 'progress': 0});
+
+      // Restore settings
+      final settings = backup['settings'] as Map<String, dynamic>?;
+      if (settings != null) {
+        for (final entry in settings.entries) {
+          await redisService.hset(_settingsKey, entry.key, entry.value.toString());
+        }
+      }
+
+      // Restore categories
+      final categories = (backup['categories'] as List?)?.cast<String>() ?? [];
+      await redisService.del(_categoriesKey);
+      for (final cat in categories) {
+        await redisService.sadd(_categoriesKey, cat);
+      }
+
+      // Restore category metadata
+      final categoryMeta = backup['category_metadata'] as Map<String, dynamic>? ?? {};
+      for (final entry in categoryMeta.entries) {
+        final cat = entry.key;
+        final meta = entry.value as Map<String, dynamic>;
+        for (final field in meta.entries) {
+          await redisService.hset('$_categoryPrefix$cat', field.key, field.value.toString());
+        }
+      }
+
+      // Restore rules
+      final rulesData = backup['rules'] as Map<String, dynamic>? ?? {};
+      var restoredCount = 0;
+
+      for (final entry in rulesData.entries) {
+        final cat = entry.key;
+        final rules = entry.value as Map<String, dynamic>;
+
+        // Clear existing rules for this category
+        await redisService.del('$_rulesPrefix$cat');
+
+        // Restore each rule
+        for (final ruleEntry in rules.entries) {
+          final ruleId = ruleEntry.key;
+          final ruleData = ruleEntry.value;
+          await redisService.hset('$_rulesPrefix$cat', ruleId, jsonEncode(ruleData));
+          restoredCount++;
+        }
+      }
+
+      // Restore tier data
+      final tierData = backup['rule_tiers'] as Map<String, dynamic>? ?? {};
+      for (final entry in tierData.entries) {
+        await redisService.set('fh:crs:rule:${entry.key}:tier', entry.value.toString());
+      }
+
+      // Restore cost data
+      final costData = backup['rule_costs'] as Map<String, dynamic>? ?? {};
+      for (final entry in costData.entries) {
+        await redisService.set('fh:crs:rule:${entry.key}:cost', entry.value.toString());
+      }
+
+      // Update status
+      await redisService.set(_statusKey, 'ready');
+      await redisService.del(_progressKey);
+
+      // Notify fh-client
+      await redisService.publish('fh:routes:updates', jsonEncode({
+        'action': 'crs_rules_reloaded',
+      }));
+
+      return Response.ok(
+        jsonEncode({
+          'restored': true,
+          'categories': categories.length,
+          'rules': restoredCount,
+          'backup_created_at': backup['created_at'],
+        }),
+        headers: {'content-type': 'application/json'},
+      );
+    } catch (e) {
+      await redisService.set(_statusKey, 'error');
+      await redisService.set(_errorKey, 'Restore failed: $e');
+      return Response(500,
+          body: jsonEncode({'error': 'Restore failed: $e'}),
+          headers: {'content-type': 'application/json'});
+    }
   }
 }
 

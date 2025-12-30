@@ -34,6 +34,10 @@ fn tenant_crs_paranoia(tenant_id: &str) -> String {
     format!("fh:tenant:{}:crs:paranoia_level", tenant_id)
 }
 
+fn tenant_crs_anomaly_threshold(tenant_id: &str) -> String {
+    format!("fh:tenant:{}:crs:anomaly_threshold", tenant_id)
+}
+
 fn tenant_crs_categories(tenant_id: &str) -> String {
     format!("fh:tenant:{}:crs:categories", tenant_id)
 }
@@ -135,6 +139,12 @@ pub async fn load_waf_config(
     let paranoia_level = paranoia_str
         .and_then(|s| s.parse().ok())
         .unwrap_or(1);
+
+    // Load anomaly threshold (default 5)
+    let threshold_str: Option<String> = redis.get(tenant_crs_anomaly_threshold(tenant_id)).await?;
+    let anomaly_threshold = threshold_str
+        .and_then(|s| s.parse().ok())
+        .unwrap_or(5);
 
     // Load performance tier (defaults to Balanced)
     let tier_str: Option<String> = redis.get(tenant_crs_performance_tier(tenant_id)).await?;
@@ -268,7 +278,7 @@ pub async fn load_waf_config(
         phase1_rules,
         phase2_rules,
         paranoia_level,
-        anomaly_threshold: 5, // Default threshold
+        anomaly_threshold,
         mode,
         performance_tier,
         exclusions,

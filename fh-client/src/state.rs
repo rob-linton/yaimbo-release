@@ -187,6 +187,33 @@ impl RedisState {
     ) {
         self.metrics.record_waf_block(tenant_id, rule_id, category, severity, message, client_ip, path);
     }
+
+    /// Record a WAF/CRS warn event (would-block in warn mode)
+    ///
+    /// Tracks WAF warns for metrics dashboard visibility.
+    /// Updates in-memory counters that get flushed to Redis every 100ms.
+    #[inline(always)]
+    pub fn record_waf_warn(
+        &self,
+        tenant_id: &str,
+        rule_id: &str,
+        category: &str,
+        severity: &str,
+        message: &str,
+        client_ip: &str,
+        path: &str,
+    ) {
+        self.metrics.record_waf_warn(tenant_id, rule_id, category, severity, message, client_ip, path);
+    }
+
+    /// Record WAF anomaly score for a request (HOT PATH)
+    ///
+    /// Call for requests with non-zero anomaly scores.
+    /// Enables score distribution tracking for threshold tuning.
+    #[inline(always)]
+    pub fn record_anomaly_score(&self, tenant_id: &str, score: i32) {
+        self.metrics.record_anomaly_score(tenant_id, score);
+    }
 }
 
 /// Shared Redis state

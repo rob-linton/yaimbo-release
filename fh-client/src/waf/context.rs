@@ -4,12 +4,27 @@
 //! all request data needed for WAF rule evaluation.
 
 use super::{Transformation, WafVariable};
+use quick_xml::events::Event;
+use quick_xml::Reader;
 use std::borrow::Cow;
 use std::collections::HashMap;
 use xxhash_rust::xxh3::xxh3_64;
 
 /// A variable value with its name - using Cow for zero-copy where possible
 pub type VarValue<'a> = (Cow<'a, str>, Cow<'a, str>);
+
+/// Metadata for an uploaded file from multipart/form-data
+#[derive(Debug, Clone)]
+pub struct FileUpload {
+    /// Field name in the form
+    pub field_name: String,
+    /// Original filename from Content-Disposition
+    pub filename: String,
+    /// Content-Type of the file
+    pub content_type: Option<String>,
+    /// Size of the file content in bytes
+    pub size: usize,
+}
 
 /// Cache for transformation results
 ///
@@ -89,6 +104,10 @@ pub struct WafRequestContext {
     pub body: Option<Vec<u8>>,
     pub body_length: usize,
 
+    // File upload metadata (extracted from multipart/form-data)
+    pub files: Vec<FileUpload>,
+    pub files_combined_size: usize,
+
     // Connection
     pub remote_addr: String,
     pub remote_port: u16,
@@ -140,6 +159,8 @@ impl WafRequestContext {
             args_post: HashMap::new(),
             body: None,
             body_length: 0,
+            files: Vec::new(),
+            files_combined_size: 0,
             remote_addr: remote_addr.to_string(),
             remote_port: 0,
             tx: HashMap::new(),
@@ -214,14 +235,153 @@ impl WafRequestContext {
 
     /// Parse POST arguments from form body
     pub fn parse_post_args(&mut self, body: &[u8], content_type: Option<&str>) {
-        // Only parse application/x-www-form-urlencoded
         if let Some(ct) = content_type {
             if ct.contains("application/x-www-form-urlencoded") {
                 if let Ok(body_str) = std::str::from_utf8(body) {
                     self.args_post = Self::parse_query_string(body_str);
                 }
+            } else if ct.contains("multipart/form-data") {
+                self.parse_multipart(body, ct);
             }
         }
+    }
+
+    /// Parse multipart/form-data content
+    fn parse_multipart(&mut self, body: &[u8], content_type: &str) {
+        // Extract boundary from Content-Type: multipart/form-data; boundary=----WebKitFormBoundary...
+        let boundary = content_type
+            .split(';')
+            .find_map(|part| {
+                let part = part.trim();
+                if part.starts_with("boundary=") {
+                    Some(part[9..].trim_matches('"'))
+                } else {
+                    None
+                }
+            });
+
+        let boundary = match boundary {
+            Some(b) => b,
+            None => return,
+        };
+
+        // Create boundary markers
+        let boundary_marker = format!("--{}", boundary);
+        let boundary_bytes = boundary_marker.as_bytes();
+
+        // Split body into parts by boundary
+        let mut pos = 0;
+        let mut files_combined_size: usize = 0;
+
+        while pos < body.len() {
+            // Find start of part (after boundary)
+            if let Some(start) = Self::find_subsequence(&body[pos..], boundary_bytes) {
+                pos += start + boundary_bytes.len();
+
+                // Check for end marker (--)
+                if pos + 2 <= body.len() && &body[pos..pos + 2] == b"--" {
+                    break;
+                }
+
+                // Skip CRLF after boundary
+                if pos + 2 <= body.len() && &body[pos..pos + 2] == b"\r\n" {
+                    pos += 2;
+                }
+
+                // Find the end of headers (double CRLF)
+                if let Some(header_end) = Self::find_subsequence(&body[pos..], b"\r\n\r\n") {
+                    let headers_section = &body[pos..pos + header_end];
+                    let content_start = pos + header_end + 4;
+
+                    // Find end of content (next boundary)
+                    let content_end = if let Some(next_boundary) =
+                        Self::find_subsequence(&body[content_start..], boundary_bytes)
+                    {
+                        // Subtract 2 for preceding \r\n
+                        content_start + next_boundary.saturating_sub(2)
+                    } else {
+                        body.len()
+                    };
+
+                    let content_len = content_end.saturating_sub(content_start);
+
+                    // Parse headers
+                    if let Ok(headers_str) = std::str::from_utf8(headers_section) {
+                        let (field_name, filename, part_content_type) =
+                            Self::parse_multipart_headers(headers_str);
+
+                        if let Some(field_name) = field_name {
+                            if let Some(filename) = filename {
+                                // This is a file upload
+                                self.files.push(FileUpload {
+                                    field_name: field_name.clone(),
+                                    filename,
+                                    content_type: part_content_type,
+                                    size: content_len,
+                                });
+                                files_combined_size += content_len;
+                            } else {
+                                // Regular form field - add to args_post
+                                if content_end > content_start {
+                                    if let Ok(value) =
+                                        std::str::from_utf8(&body[content_start..content_end])
+                                    {
+                                        self.args_post
+                                            .entry(field_name)
+                                            .or_default()
+                                            .push(value.to_string());
+                                    }
+                                }
+                            }
+                        }
+                    }
+
+                    pos = content_end;
+                } else {
+                    break;
+                }
+            } else {
+                break;
+            }
+        }
+
+        self.files_combined_size = files_combined_size;
+    }
+
+    /// Parse headers from a multipart part
+    fn parse_multipart_headers(headers: &str) -> (Option<String>, Option<String>, Option<String>) {
+        let mut field_name = None;
+        let mut filename = None;
+        let mut content_type = None;
+
+        for line in headers.lines() {
+            let line_lower = line.to_lowercase();
+
+            if line_lower.starts_with("content-disposition:") {
+                // Parse: Content-Disposition: form-data; name="file"; filename="test.txt"
+                for part in line.split(';') {
+                    let part = part.trim();
+                    if part.starts_with("name=") || part.starts_with("name =") {
+                        let value = part.splitn(2, '=').nth(1).unwrap_or("");
+                        field_name = Some(value.trim_matches('"').to_string());
+                    } else if part.starts_with("filename=") || part.starts_with("filename =") {
+                        let value = part.splitn(2, '=').nth(1).unwrap_or("");
+                        filename = Some(value.trim_matches('"').to_string());
+                    }
+                }
+            } else if line_lower.starts_with("content-type:") {
+                content_type = Some(line[13..].trim().to_string());
+            }
+        }
+
+        (field_name, filename, content_type)
+    }
+
+    /// Find subsequence in a byte slice
+    fn find_subsequence(haystack: &[u8], needle: &[u8]) -> Option<usize> {
+        haystack
+            .windows(needle.len())
+            .position(|window| window == needle)
     }
 
     /// Parse query string into key-value pairs
@@ -467,9 +627,13 @@ impl WafRequestContext {
                 }
             }
 
-            WafVariable::Xml(_xpath) => {
-                // XML parsing not implemented yet
-                vec![]
+            WafVariable::Xml(selector) => {
+                // Parse XML body and extract element content
+                if let Some(body) = &self.body {
+                    self.extract_xml_values(body, selector)
+                } else {
+                    vec![]
+                }
             }
 
             WafVariable::ArgsCombinedSize => {
@@ -484,10 +648,153 @@ impl WafRequestContext {
             }
 
             WafVariable::FilesCombinedSize => {
-                // File upload handling not implemented yet
-                vec![(Cow::Borrowed("FILES_COMBINED_SIZE"), Cow::Borrowed("0"))]
+                vec![(
+                    Cow::Borrowed("FILES_COMBINED_SIZE"),
+                    Cow::Owned(self.files_combined_size.to_string()),
+                )]
+            }
+
+            WafVariable::FilesNames => {
+                self.files
+                    .iter()
+                    .map(|f| {
+                        (
+                            Cow::Owned(format!("FILES_NAMES:{}", f.field_name)),
+                            Cow::Owned(f.filename.clone()),
+                        )
+                    })
+                    .collect()
+            }
+
+            WafVariable::FilesSizes => {
+                self.files
+                    .iter()
+                    .map(|f| {
+                        (
+                            Cow::Owned(format!("FILES_SIZES:{}", f.field_name)),
+                            Cow::Owned(f.size.to_string()),
+                        )
+                    })
+                    .collect()
+            }
+
+            WafVariable::FilesContentTypes => {
+                self.files
+                    .iter()
+                    .filter_map(|f| {
+                        f.content_type.as_ref().map(|ct| {
+                            (
+                                Cow::Owned(format!("FILES:{}", f.field_name)),
+                                Cow::Owned(ct.clone()),
+                            )
+                        })
+                    })
+                    .collect()
             }
         }
+    }
+
+    /// Extract values from XML body
+    ///
+    /// Supports simple element name matching (e.g., "Body" matches <soap:Body>)
+    /// and path-style selectors (e.g., "/Envelope/Body").
+    /// Returns all text content from matching elements.
+    fn extract_xml_values<'a>(&'a self, body: &'a [u8], selector: &str) -> Vec<VarValue<'a>> {
+        let mut results = Vec::new();
+
+        // Parse the selector - support both element names and simple paths
+        let target_elements: Vec<&str> = if selector.starts_with('/') {
+            // Path-like selector: /Envelope/Body -> ["Envelope", "Body"]
+            selector.split('/').filter(|s| !s.is_empty()).collect()
+        } else {
+            // Simple element name
+            vec![selector]
+        };
+
+        if target_elements.is_empty() {
+            return results;
+        }
+
+        // Parse XML and extract matching element content
+        let mut reader = Reader::from_reader(body);
+        reader.config_mut().trim_text(true);
+
+        let mut buf = Vec::new();
+        let mut current_path: Vec<String> = Vec::new();
+        let mut capture_text = false;
+        let mut match_depth = 0;
+
+        loop {
+            match reader.read_event_into(&mut buf) {
+                Ok(Event::Start(e)) => {
+                    // Extract local name (without namespace prefix)
+                    let name = String::from_utf8_lossy(e.local_name().as_ref()).to_string();
+                    current_path.push(name.clone());
+
+                    // Check if we should capture text from this element
+                    if Self::matches_selector(&current_path, &target_elements) {
+                        capture_text = true;
+                        match_depth = current_path.len();
+                    }
+                }
+                Ok(Event::End(_)) => {
+                    if capture_text && current_path.len() == match_depth {
+                        capture_text = false;
+                    }
+                    current_path.pop();
+                }
+                Ok(Event::Text(e)) => {
+                    if capture_text {
+                        if let Ok(text) = e.unescape() {
+                            let text = text.trim();
+                            if !text.is_empty() {
+                                let var_name = format!("XML:{}", selector);
+                                results.push((Cow::Owned(var_name), Cow::Owned(text.to_string())));
+                            }
+                        }
+                    }
+                }
+                Ok(Event::CData(e)) => {
+                    if capture_text {
+                        if let Ok(text) = std::str::from_utf8(&e) {
+                            let text = text.trim();
+                            if !text.is_empty() {
+                                let var_name = format!("XML:{}", selector);
+                                results.push((Cow::Owned(var_name), Cow::Owned(text.to_string())));
+                            }
+                        }
+                    }
+                }
+                Ok(Event::Eof) => break,
+                Err(_) => break, // Malformed XML - stop parsing
+                _ => {}
+            }
+            buf.clear();
+        }
+
+        results
+    }
+
+    /// Check if current path matches the selector
+    fn matches_selector(current_path: &[String], target_elements: &[&str]) -> bool {
+        if target_elements.len() == 1 {
+            // Simple element name match - check if last element matches
+            if let Some(last) = current_path.last() {
+                return last.eq_ignore_ascii_case(target_elements[0]);
+            }
+        } else {
+            // Path match - check if path ends with target elements
+            if current_path.len() >= target_elements.len() {
+                let start = current_path.len() - target_elements.len();
+                for (i, target) in target_elements.iter().enumerate() {
+                    if !current_path[start + i].eq_ignore_ascii_case(target) {
+                        return false;
+                    }
+                }
+                return true;
+            }
+        }
+        false
     }
 
     /// Set a transaction variable
@@ -587,5 +894,88 @@ mod tests {
             ctx.args_post.get("password"),
             Some(&vec!["secret".to_string()])
         );
+    }
+
+    #[test]
+    fn test_parse_multipart() {
+        let mut ctx = WafRequestContext::from_headers("POST", "/upload", &[], "1.2.3.4");
+
+        // Create a multipart body
+        let body = b"--boundary123\r\n\
+Content-Disposition: form-data; name=\"description\"\r\n\r\n\
+Test file upload\r\n\
+--boundary123\r\n\
+Content-Disposition: form-data; name=\"file\"; filename=\"test.txt\"\r\n\
+Content-Type: text/plain\r\n\r\n\
+Hello World!\r\n\
+--boundary123\r\n\
+Content-Disposition: form-data; name=\"image\"; filename=\"photo.jpg\"\r\n\
+Content-Type: image/jpeg\r\n\r\n\
+JPEG DATA HERE\r\n\
+--boundary123--\r\n";
+
+        ctx.parse_post_args(body, Some("multipart/form-data; boundary=boundary123"));
+
+        // Check regular form field was parsed
+        assert_eq!(
+            ctx.args_post.get("description"),
+            Some(&vec!["Test file upload".to_string()])
+        );
+
+        // Check files were parsed
+        assert_eq!(ctx.files.len(), 2);
+
+        // First file
+        assert_eq!(ctx.files[0].field_name, "file");
+        assert_eq!(ctx.files[0].filename, "test.txt");
+        assert_eq!(ctx.files[0].content_type, Some("text/plain".to_string()));
+        assert_eq!(ctx.files[0].size, 12); // "Hello World!"
+
+        // Second file
+        assert_eq!(ctx.files[1].field_name, "image");
+        assert_eq!(ctx.files[1].filename, "photo.jpg");
+        assert_eq!(ctx.files[1].content_type, Some("image/jpeg".to_string()));
+
+        // Combined size
+        assert_eq!(ctx.files_combined_size, ctx.files[0].size + ctx.files[1].size);
+    }
+
+    #[test]
+    fn test_files_combined_size_variable() {
+        let mut ctx = WafRequestContext::from_headers("POST", "/upload", &[], "1.2.3.4");
+
+        // Add some files manually
+        ctx.files = vec![
+            FileUpload {
+                field_name: "file1".to_string(),
+                filename: "a.txt".to_string(),
+                content_type: Some("text/plain".to_string()),
+                size: 100,
+            },
+            FileUpload {
+                field_name: "file2".to_string(),
+                filename: "b.txt".to_string(),
+                content_type: None,
+                size: 200,
+            },
+        ];
+        ctx.files_combined_size = 300;
+
+        // Test FILES_COMBINED_SIZE variable
+        let values = ctx.get_variable(&WafVariable::FilesCombinedSize);
+        assert_eq!(values.len(), 1);
+        assert_eq!(values[0].1.as_ref(), "300");
+
+        // Test FILES_NAMES variable
+        let values = ctx.get_variable(&WafVariable::FilesNames);
+        assert_eq!(values.len(), 2);
+        assert_eq!(values[0].1.as_ref(), "a.txt");
+        assert_eq!(values[1].1.as_ref(), "b.txt");
+
+        // Test FILES_SIZES variable
+        let values = ctx.get_variable(&WafVariable::FilesSizes);
+        assert_eq!(values.len(), 2);
+        assert_eq!(values[0].1.as_ref(), "100");
+        assert_eq!(values[1].1.as_ref(), "200");
     }
 }

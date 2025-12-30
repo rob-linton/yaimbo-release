@@ -34,7 +34,7 @@ use health::HealthChecker;
 use routes::{new_shared_routes, RouteResult, SharedRoutes};
 use state::{new_shared_state, ErrorLogEntry, RedisState, RequestMetrics, SharedState};
 use metrics::extract_client_ip;
-use waf::{WafEngine, WafRequestContext, WafResult, WafResultCache};
+use waf::{RuleMatch, WafEngine, WafRequestContext, WafResult, WafResultCache};
 
 const CONFIG_FILE: &str = "fh-client.config";
 
@@ -193,6 +193,54 @@ async fn main() -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
     }
 }
 
+/// Create a JSON response for WAF test mode results
+fn waf_test_response(
+    would_block: bool,
+    anomaly_score: i32,
+    anomaly_threshold: i32,
+    phase1_matches: Vec<RuleMatch>,
+    phase2_matches: Vec<RuleMatch>,
+) -> Response<BoxBody<Bytes, hyper::Error>> {
+    // Combine matches from both phases
+    let matches: Vec<_> = phase1_matches.iter().chain(phase2_matches.iter())
+        .map(|m| {
+            serde_json::json!({
+                "rule_id": m.rule_id,
+                "category": m.category,
+                "severity": format!("{:?}", m.severity),
+                "score": m.score_delta,
+                "message": m.message,
+                "matched_var": m.matched_var,
+                "matched_data": m.matched_data,
+                "would_block": m.would_block,
+            })
+        })
+        .collect();
+
+    let result = serde_json::json!({
+        "test_mode": true,
+        "would_block": would_block,
+        "anomaly_score": anomaly_score,
+        "anomaly_threshold": anomaly_threshold,
+        "total_matches": matches.len(),
+        "phase1_matches": phase1_matches.len(),
+        "phase2_matches": phase2_matches.len(),
+        "matches": matches,
+    });
+
+    let body = serde_json::to_string_pretty(&result).unwrap_or_default();
+    Response::builder()
+        .status(StatusCode::OK)
+        .header("content-type", "application/json")
+        .header("x-waf-test-result", "true")
+        .body(
+            http_body_util::Full::new(Bytes::from(body))
+                .map_err(|never| match never {})
+                .boxed()
+        )
+        .unwrap()
+}
+
 async fn handle_request(
     req: Request<Incoming>,
     _shared_config: SharedConfig,
@@ -243,6 +291,142 @@ async fn handle_request(
     let client_ip = extract_client_ip(&headers_for_profile, &remote_addr.ip().to_string());
 
     debug!("{} {} {} {}", remote_addr, method, host, path);
+
+    // WAF Test Mode: Check for X-FH-WAF-Test header
+    // When present, evaluate WAF rules and return JSON results without proxying
+    let is_waf_test = req
+        .headers()
+        .get("x-fh-waf-test")
+        .map(|v| v.to_str().unwrap_or("") == "true")
+        .unwrap_or(false);
+
+    if is_waf_test {
+        debug!("WAF test mode enabled for {} {}", method, path);
+
+        // Look up tenant
+        if let Some(tenant_id) = shared_routes.lookup_tenant(&host) {
+            // Get WAF config
+            if let Some(waf_config) = shared_routes.get_waf_config(&tenant_id) {
+                // Buffer request body for Phase 2 evaluation
+                let (parts, body) = req.into_parts();
+                let body_bytes = match body.collect().await {
+                    Ok(collected) => collected.to_bytes().to_vec(),
+                    Err(_) => Vec::new(),
+                };
+
+                // Get content-type for body parsing
+                let content_type = parts.headers
+                    .get("content-type")
+                    .and_then(|h| h.to_str().ok())
+                    .unwrap_or("");
+
+                // Create WAF context with headers
+                let mut waf_ctx = WafRequestContext::from_headers(
+                    &method,
+                    &path,
+                    &headers_for_profile,
+                    &client_ip,
+                );
+
+                // Evaluate Phase 1 (headers)
+                let phase1_result = WafEngine::evaluate_phase1(&waf_config, &mut waf_ctx);
+
+                // Collect Phase 1 matches
+                let mut phase1_matches = Vec::new();
+                let mut would_block = false;
+
+                match &phase1_result {
+                    WafResult::Block { rule_id, category, severity, message, matched_data, matched_var } => {
+                        would_block = true;
+                        phase1_matches.push(RuleMatch {
+                            rule_id: rule_id.clone(),
+                            category: category.clone(),
+                            severity: severity.clone(),
+                            score_delta: 0, // Block result doesn't have delta
+                            matched_var: matched_var.clone(),
+                            matched_data: matched_data.clone(),
+                            message: message.clone(),
+                            would_block: true,
+                        });
+                    }
+                    WafResult::Score { matches, .. } => {
+                        phase1_matches = matches.clone();
+                        if matches.iter().any(|m| m.would_block) {
+                            would_block = true;
+                        }
+                    }
+                    WafResult::Allow => {}
+                }
+
+                // Add body for Phase 2 evaluation
+                if !body_bytes.is_empty() {
+                    waf_ctx.parse_post_args(&body_bytes, Some(content_type));
+                    waf_ctx.set_body(&body_bytes);
+                }
+
+                // Evaluate Phase 2 (with body)
+                let phase2_result = WafEngine::evaluate_phase2(&waf_config, &mut waf_ctx);
+
+                // Collect Phase 2 matches
+                let mut phase2_matches = Vec::new();
+
+                match &phase2_result {
+                    WafResult::Block { rule_id, category, severity, message, matched_data, matched_var } => {
+                        would_block = true;
+                        phase2_matches.push(RuleMatch {
+                            rule_id: rule_id.clone(),
+                            category: category.clone(),
+                            severity: severity.clone(),
+                            score_delta: 0,
+                            matched_var: matched_var.clone(),
+                            matched_data: matched_data.clone(),
+                            message: message.clone(),
+                            would_block: true,
+                        });
+                    }
+                    WafResult::Score { matches, .. } => {
+                        phase2_matches = matches.clone();
+                        if matches.iter().any(|m| m.would_block) {
+                            would_block = true;
+                        }
+                    }
+                    WafResult::Allow => {}
+                }
+
+                // Get final anomaly score
+                let anomaly_score = waf_ctx.get_anomaly_score();
+                let anomaly_threshold = waf_config.anomaly_threshold;
+
+                // Check if score exceeds threshold
+                if anomaly_score >= anomaly_threshold {
+                    would_block = true;
+                }
+
+                info!(
+                    "WAF test completed: tenant={}, path={}, would_block={}, score={}/{}, matches={}",
+                    tenant_id, path, would_block, anomaly_score, anomaly_threshold,
+                    phase1_matches.len() + phase2_matches.len()
+                );
+
+                return Ok(waf_test_response(
+                    would_block,
+                    anomaly_score,
+                    anomaly_threshold,
+                    phase1_matches,
+                    phase2_matches,
+                ));
+            } else {
+                // No WAF config - return empty result
+                return Ok(waf_test_response(false, 0, 5, Vec::new(), Vec::new()));
+            }
+        } else {
+            // Unknown domain
+            return Ok(proxy::error_response(
+                StatusCode::FORBIDDEN,
+                "Unknown domain for WAF test",
+            ));
+        }
+    }
 
     // Check if request is blocked BEFORE route lookup
     // First check whitelist - whitelisted IPs bypass ALL blocking
@@ -373,6 +557,10 @@ async fn handle_request(
 
         // WAF Phase 1 evaluation (headers only - before body is read)
         if let Some(waf_config) = shared_routes.get_waf_config(&tenant_id) {
+            // Get cache and tenant generation for instant invalidation support
+            let waf_cache = shared_routes.waf_cache();
+            let generation = waf_cache.get_tenant_generation(&tenant_id);
+
             // Compute cache signature for this request (Phase 1 - no body)
             let query_string = req.uri().query();
             let waf_sig = WafResultCache::compute_signature(
@@ -381,10 +569,10 @@ async fn handle_request(
                 &path,
                 query_string,
                 None, // No body in Phase 1
+                generation,
             );
 
             // Check cache first
-            let waf_cache = shared_routes.waf_cache();
             let (waf_result, cache_hit) = if let Some(cached) = waf_cache.get(waf_sig) {
                 (cached.result, true)
             } else {
@@ -466,6 +654,32 @@ async fn handle_request(
                         debug!(
                             "WAF Phase 1 scored {} for tenant {}: {} matches, score={}",
                             client_ip, tenant_id, matches.len(), anomaly_score
+                        );
+                    }
+
+                    // Record anomaly score for distribution tracking
+                    if anomaly_score > 0 {
+                        if let Some(ref rs) = state {
+                            rs.record_anomaly_score(&tenant_id, anomaly_score);
+                        }
+                    }
+
+                    // Check for would_block matches (warn mode) and record metrics
+                    if let Some(blocked) = matches.iter().find(|m| m.would_block) {
+                        if let Some(ref rs) = state {
+                            rs.record_waf_warn(
+                                &tenant_id,
+                                &blocked.rule_id,
+                                &blocked.category,
+                                &format!("{:?}", blocked.severity),
+                                &blocked.message,
+                                &client_ip,
+                                &path,
+                            );
+                        }
+                        info!(
+                            "WAF would block (warn mode): {} for tenant {} - rule={}, category={}, severity={:?}",
+                            client_ip, tenant_id, blocked.rule_id, blocked.category, blocked.severity
                         );
                     }
                     // Score continues - will be checked in Phase 2 after body read
@@ -644,7 +858,7 @@ async fn handle_request(
         };
 
         match result {
-            Ok(proxy::ProxyResult { response, bytes_in, bytes_out, waf_block }) => {
+            Ok(proxy::ProxyResult { response, bytes_in, bytes_out, waf_block, waf_warn }) => {
                 // If WAF Phase 2 blocked, record metrics
                 if let Some(ref block_info) = waf_block {
                     if let Some(ref rs) = state {
@@ -691,6 +905,22 @@ async fn handle_request(
                         client_ip, tenant_id, block_info.rule_id, block_info.category,
                         block_info.severity, block_info.matched_var, block_info.message
                     );
+                }
+
+                // If WAF Phase 2 would have blocked (warn mode), record metrics
+                if let Some(ref warn_info) = waf_warn {
+                    if let Some(ref rs) = state {
+                        // Record WAF warn metrics for dashboard visibility
+                        rs.record_waf_warn(
+                            &tenant_id,
+                            &warn_info.rule_id,
+                            &warn_info.category,
+                            &format!("{:?}", warn_info.severity),
+                            &warn_info.message,
+                            &client_ip,
+                            &path,
+                        );
+                    }
                 }
 
                 (response, false, None, String::new(), bytes_in, bytes_out)

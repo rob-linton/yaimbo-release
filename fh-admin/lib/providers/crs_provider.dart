@@ -377,6 +377,7 @@ class CrsConfigState {
   final bool enabled;
   final CrsMode mode;
   final int paranoiaLevel;
+  final int anomalyThreshold;
   final PerformanceTier performanceTier;
   final String? appliedPreset;
   final List<CrsCategory> categories;
@@ -404,6 +405,7 @@ class CrsConfigState {
     this.enabled = false,
     this.mode = CrsMode.warn,
     this.paranoiaLevel = 1,
+    this.anomalyThreshold = 5,
     this.performanceTier = PerformanceTier.standard,
     this.appliedPreset,
     this.categories = const [],
@@ -430,6 +432,7 @@ class CrsConfigState {
     bool? enabled,
     CrsMode? mode,
     int? paranoiaLevel,
+    int? anomalyThreshold,
     PerformanceTier? performanceTier,
     String? appliedPreset,
     bool clearPreset = false,
@@ -456,6 +459,7 @@ class CrsConfigState {
       enabled: enabled ?? this.enabled,
       mode: mode ?? this.mode,
       paranoiaLevel: paranoiaLevel ?? this.paranoiaLevel,
+      anomalyThreshold: anomalyThreshold ?? this.anomalyThreshold,
       performanceTier: performanceTier ?? this.performanceTier,
       appliedPreset: clearPreset ? null : (appliedPreset ?? this.appliedPreset),
       categories: categories ?? this.categories,
@@ -529,6 +533,7 @@ class CrsConfigNotifier extends StateNotifier<CrsConfigState> {
         orElse: () => CrsMode.warn,
       );
       final paranoiaLevel = configData['paranoia_level'] as int? ?? 1;
+      final anomalyThreshold = configData['anomaly_threshold'] as int? ?? 5;
 
       // Parse performance tier (using Redis value for backwards compatibility)
       final tierStr = configData['performance_tier'] as String? ?? 'balanced';
@@ -573,6 +578,7 @@ class CrsConfigNotifier extends StateNotifier<CrsConfigState> {
         enabled: enabled,
         mode: mode,
         paranoiaLevel: paranoiaLevel,
+        anomalyThreshold: anomalyThreshold,
         performanceTier: performanceTier,
         appliedPreset: appliedPreset,
         categories: categories,
@@ -602,6 +608,7 @@ class CrsConfigNotifier extends StateNotifier<CrsConfigState> {
     bool? enabled,
     CrsMode? mode,
     int? paranoiaLevel,
+    int? anomalyThreshold,
     PerformanceTier? performanceTier,
   }) async {
     try {
@@ -609,6 +616,7 @@ class CrsConfigNotifier extends StateNotifier<CrsConfigState> {
       if (enabled != null) body['enabled'] = enabled;
       if (mode != null) body['mode'] = mode.name;
       if (paranoiaLevel != null) body['paranoia_level'] = paranoiaLevel;
+      if (anomalyThreshold != null) body['anomaly_threshold'] = anomalyThreshold;
       if (performanceTier != null) body['performance_tier'] = performanceTier.redisValue;
 
       await _apiClient.put('/api/tenants/$_tenantId/crs', body);
@@ -617,6 +625,7 @@ class CrsConfigNotifier extends StateNotifier<CrsConfigState> {
         enabled: enabled ?? state.enabled,
         mode: mode ?? state.mode,
         paranoiaLevel: paranoiaLevel ?? state.paranoiaLevel,
+        anomalyThreshold: anomalyThreshold ?? state.anomalyThreshold,
         performanceTier: performanceTier ?? state.performanceTier,
       );
     } catch (e) {

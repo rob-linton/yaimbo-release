@@ -1,55 +1,10 @@
 //! WAF operator implementations
 //!
 //! This module provides the matching logic for each WAF operator type.
+//! Uses libinjection for accurate SQLi and XSS detection.
 
 use super::WafOperator;
-use regex::Regex;
 use std::net::IpAddr;
-use std::sync::LazyLock;
-
-/// Placeholder SQLi detection patterns (basic heuristics)
-/// TODO: Replace with libinjection when Rust 2024 edition is stable
-static SQLI_PATTERNS: LazyLock<Regex> = LazyLock::new(|| {
-    // Basic SQL injection detection patterns
-    Regex::new(concat!(
-        r"(?i)",
-        r"(?:union\s+(?:all\s+)?select",
-        r"|select\s+[\w*,\s]+\s+from",
-        r"|insert\s+into",
-        r"|update\s+\w+\s+set",
-        r"|delete\s+from",
-        r"|drop\s+(?:table|database)",
-        r"|--\s*$",
-        r"|;\s*--",
-        r"|\b(?:and|or)\s+\d+\s*=\s*\d+",
-        r"|order\s+by\s+\d+",
-        r"|group\s+by\s+\d+",
-        r"|\bhaving\s+\d+",
-        r"|(?:benchmark|sleep|waitfor|pg_sleep)\s*\(",
-        r")"
-    )).unwrap()
-});
-
-/// Placeholder XSS detection patterns (basic heuristics)
-/// TODO: Replace with libinjection when Rust 2024 edition is stable
-static XSS_PATTERNS: LazyLock<Regex> = LazyLock::new(|| {
-    // Basic XSS detection patterns
-    Regex::new(concat!(
-        r"(?i)",
-        r"(?:<script[^>]*>",
-        r"|javascript\s*:",
-        r"|on(?:error|load|click|mouseover|focus|blur)\s*=",
-        r"|<img[^>]+onerror",
-        r"|<svg[^>]+onload",
-        r"|<iframe",
-        r"|<object",
-        r"|<embed",
-        r"|<form[^>]+action",
-        r"|expression\s*\(",
-        r"|vbscript\s*:",
-        r")"
-    )).unwrap()
-});
 
 impl WafOperator {
     /// Evaluate the operator against a value
@@ -65,116 +20,27 @@ impl WafOperator {
             WafOperator::PatternMatch(ac) => ac.is_match(value),
 
             WafOperator::DetectSqli => {
-                // Fast path 1: skip very short values
-                if value.len() < 6 {
+                // Fast path: skip very short values (libinjection needs at least a few chars)
+                if value.len() < 3 {
                     return false;
                 }
 
-                // Fast path 2: check for SQL metacharacters first (very fast)
-                // If none present, can't be SQL injection
-                let has_sql_chars = value.bytes().any(|b| {
-                    matches!(b, b'\'' | b'"' | b'-' | b';' | b'=' | b'(' | b')' | b'*' | b'/' | b'\\')
-                });
-                if !has_sql_chars {
-                    return false;
-                }
-
-                // Fast path 3: check for SQL keyword prefixes
-                let lower = value.as_bytes();
-                let has_sql_keyword = lower.windows(4).any(|w| {
-                    // Check for common SQL keyword prefixes (case-insensitive via OR with 0x20)
-                    let w0 = w[0] | 0x20;
-                    let w1 = w[1] | 0x20;
-                    let w2 = w[2] | 0x20;
-                    let w3 = w[3] | 0x20;
-                    matches!(
-                        (w0, w1, w2, w3),
-                        (b's', b'e', b'l', b'e')  // select
-                        | (b'u', b'n', b'i', b'o')  // union
-                        | (b'i', b'n', b's', b'e')  // insert
-                        | (b'u', b'p', b'd', b'a')  // update
-                        | (b'd', b'e', b'l', b'e')  // delete
-                        | (b'd', b'r', b'o', b'p')  // drop
-                        | (b'e', b'x', b'e', b'c')  // exec
-                        | (b'b', b'e', b'n', b'c')  // benchmark
-                        | (b's', b'l', b'e', b'e')  // sleep
-                        | (b'w', b'a', b'i', b't')  // waitfor
-                        | (b'h', b'a', b'v', b'i')  // having
-                        | (b'o', b'r', b'd', b'e')  // order
-                        | (b'g', b'r', b'o', b'u')  // group
-                    )
-                });
-
-                // Also check for comment sequences
-                let has_comment = value.contains("--") || value.contains("/*");
-
-                if !has_sql_keyword && !has_comment {
-                    return false;
-                }
-
-                // Full regex check (expensive)
-                SQLI_PATTERNS.is_match(value)
+                // Use libinjection's SQL injection detection
+                // Returns DetectionResult with fingerprint Option<Fingerprint>
+                let result = libinjectionrs::detect_sqli(value.as_bytes());
+                result.fingerprint.is_some()
             }
 
             WafOperator::DetectXss => {
-                // Fast path 1: skip very short values
-                if value.len() < 4 {
+                // Fast path: skip very short values
+                if value.len() < 3 {
                     return false;
                 }
 
-                // Fast path 2: check for XSS-indicative characters
-                // Most XSS requires < or : for protocol handlers
-                let has_xss_chars = value.bytes().any(|b| {
-                    matches!(b, b'<' | b'>' | b':' | b'"' | b'\'' | b'(' | b')')
-                });
-                if !has_xss_chars {
-                    return false;
-                }
-
-                // Fast path 3: for values with <, check for tag-like patterns
-                if value.contains('<') {
-                    // Check for script/img/svg/iframe/etc tag prefixes
-                    let lower = value.to_ascii_lowercase();
-                    let has_tag = lower.contains("<script")
-                        || lower.contains("<img")
-                        || lower.contains("<svg")
-                        || lower.contains("<iframe")
-                        || lower.contains("<object")
-                        || lower.contains("<embed")
-                        || lower.contains("<body")
-                        || lower.contains("<style")
-                        || lower.contains("<form")
-                        || lower.contains("<input");
-
-                    if has_tag {
-                        return XSS_PATTERNS.is_match(value);
-                    }
-
-                    // Check for event handlers in any tag
-                    let has_event = lower.contains("onerror")
-                        || lower.contains("onload")
-                        || lower.contains("onclick")
-                        || lower.contains("onmouseover")
-                        || lower.contains("onfocus");
-
-                    if has_event {
-                        return XSS_PATTERNS.is_match(value);
-                    }
-                }
-
-                // Fast path 4: check for javascript:/vbscript: protocols
-                let lower = value.to_ascii_lowercase();
-                if lower.contains("javascript:") || lower.contains("vbscript:") {
-                    return XSS_PATTERNS.is_match(value);
-                }
-
-                // Fast path 5: check for expression() (old IE)
-                if lower.contains("expression(") {
-                    return XSS_PATTERNS.is_match(value);
-                }
-
-                // No XSS indicators found
-                false
+                // Use libinjection's XSS detection
+                // Returns XssResult enum (Safe or Xss)
+                let result = libinjectionrs::detect_xss(value.as_bytes());
+                result.is_injection()
             }
 
             WafOperator::BeginsWith(pattern) => {
@@ -264,13 +130,13 @@ impl WafOperator {
         }
     }
 
-    /// Get the SQLi fingerprint if this is a DetectSqli operator and value matches
-    /// TODO: Return proper fingerprint when libinjection is available
+    /// Get the SQLi fingerprint if this is a DetectSqli operator and value matches.
+    /// Uses libinjection to extract the SQL fingerprint for attack attribution.
     pub fn get_sqli_fingerprint(&self, value: &str) -> Option<String> {
         if matches!(self, WafOperator::DetectSqli) {
-            if SQLI_PATTERNS.is_match(value) {
-                // Placeholder fingerprint until libinjection is available
-                return Some("sqli_detected".to_string());
+            let result = libinjectionrs::detect_sqli(value.as_bytes());
+            if let Some(fingerprint) = result.fingerprint {
+                return Some(fingerprint.to_string());
             }
         }
         None

@@ -852,12 +852,16 @@ impl DynamicRoutes {
     /// Invalidate a tenant's cache entry (called on pub/sub update)
     pub fn invalidate_tenant(&self, tenant_id: &str) {
         self.tenant_cache.remove(tenant_id);
+        // Also invalidate WAF cache for this tenant (via generation counter)
+        self.waf_cache.invalidate_tenant(tenant_id);
         info!("Invalidated cache for tenant {}", tenant_id);
     }
 
     /// Clear all tenant caches (called on reload_all)
     pub fn clear_tenant_cache(&self) {
         self.tenant_cache.clear();
+        // Also clear WAF cache completely
+        self.waf_cache.invalidate_all();
         info!("Cleared all tenant caches");
     }
 

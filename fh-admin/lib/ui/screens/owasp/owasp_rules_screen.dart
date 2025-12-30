@@ -710,6 +710,11 @@ class _OwaspRulesScreenState extends ConsumerState<OwaspRulesScreen>
             // Enhanced paranoia level selector with stacked bar
             _buildParanoiaSelector(tenantId, isDark, state),
 
+            const Divider(),
+
+            // Anomaly threshold selector
+            _buildAnomalyThresholdSelector(tenantId, isDark, state),
+
             // Stats row
             const Divider(),
             Padding(
@@ -1019,6 +1024,130 @@ class _OwaspRulesScreenState extends ConsumerState<OwaspRulesScreen>
       default:
         return '';
     }
+  }
+
+  // ==================== Anomaly Threshold Selector ====================
+
+  /// Build anomaly threshold selector with slider
+  Widget _buildAnomalyThresholdSelector(String tenantId, bool isDark, CrsConfigState state) {
+    final threshold = state.anomalyThreshold;
+
+    // Determine sensitivity level and color
+    final (levelName, levelColor, levelDescription) = switch (threshold) {
+      <= 3 => ('Very Sensitive', Colors.red, 'Blocks on minor anomalies. High false positive rate.'),
+      <= 5 => ('Sensitive', Colors.orange, 'Recommended for most applications.'),
+      <= 10 => ('Moderate', Colors.blue, 'Balanced detection. Lower false positives.'),
+      <= 20 => ('Relaxed', Colors.green, 'Only blocks significant anomalies.'),
+      _ => ('Very Relaxed', Colors.grey, 'Only blocks severe attack patterns.'),
+    };
+
+    return Padding(
+      padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Row(
+            children: [
+              const Text(
+                'Anomaly Threshold',
+                style: TextStyle(fontWeight: FontWeight.bold),
+              ),
+              const SizedBox(width: 8),
+              Container(
+                padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 2),
+                decoration: BoxDecoration(
+                  color: levelColor.withAlpha(25),
+                  borderRadius: BorderRadius.circular(12),
+                  border: Border.all(color: levelColor.withAlpha(100)),
+                ),
+                child: Text(
+                  '$threshold',
+                  style: TextStyle(
+                    fontSize: 12,
+                    fontWeight: FontWeight.bold,
+                    color: levelColor,
+                  ),
+                ),
+              ),
+              const Spacer(),
+              Text(
+                levelName,
+                style: TextStyle(
+                  fontSize: 12,
+                  fontWeight: FontWeight.w500,
+                  color: levelColor,
+                ),
+              ),
+            ],
+          ),
+          const SizedBox(height: 8),
+
+          // Slider
+          SliderTheme(
+            data: SliderTheme.of(context).copyWith(
+              activeTrackColor: levelColor,
+              inactiveTrackColor: levelColor.withAlpha(50),
+              thumbColor: levelColor,
+              overlayColor: levelColor.withAlpha(32),
+              trackHeight: 4,
+            ),
+            child: Slider(
+              value: threshold.toDouble(),
+              min: 1,
+              max: 50,
+              divisions: 49,
+              onChanged: (value) {
+                ref
+                    .read(crsConfigProvider(tenantId).notifier)
+                    .updateConfig(anomalyThreshold: value.round());
+              },
+            ),
+          ),
+
+          // Labels
+          Row(
+            mainAxisAlignment: MainAxisAlignment.spaceBetween,
+            children: [
+              Text(
+                '1 (strict)',
+                style: TextStyle(
+                  fontSize: 10,
+                  color: isDark ? Colors.white54 : Colors.black45,
+                ),
+              ),
+              Text(
+                '50 (relaxed)',
+                style: TextStyle(
+                  fontSize: 10,
+                  color: isDark ? Colors.white54 : Colors.black45,
+                ),
+              ),
+            ],
+          ),
+          const SizedBox(height: 8),
+
+          // Description
+          Text(
+            levelDescription,
+            style: TextStyle(
+              fontSize: 12,
+              color: isDark ? AppTheme.darkTextSecondary : AppTheme.lightTextSecondary,
+            ),
+          ),
+
+          // Help text
+          const SizedBox(height: 4),
+          Text(
+            'Requests with cumulative anomaly score ≥ $threshold will be blocked.',
+            style: TextStyle(
+              fontSize: 11,
+              fontStyle: FontStyle.italic,
+              color: isDark ? Colors.white38 : Colors.black38,
+            ),
+          ),
+        ],
+      ),
+    );
   }
 
   // ==================== Performance Tier Card ====================
