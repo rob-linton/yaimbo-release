@@ -2542,10 +2542,10 @@ class _OwaspRulesScreenState extends ConsumerState<OwaspRulesScreen>
                     // Tier badge (E/B/C)
                     _buildTierBadge(rule.performanceTier, isActiveForTier),
                     const SizedBox(width: 4),
-                    // Show "included" badge if force-enabled outside tier
-                    if (isIncluded && !isActiveForTier) ...[
+                    // Show "FORCED" badge for any manually included rule
+                    if (isIncluded) ...[
                       Tooltip(
-                        message: 'Force-enabled (overrides tier setting)',
+                        message: 'Manually enabled',
                         child: Container(
                           padding: const EdgeInsets.symmetric(horizontal: 4, vertical: 1),
                           margin: const EdgeInsets.only(right: 6),
@@ -2559,6 +2559,28 @@ class _OwaspRulesScreenState extends ConsumerState<OwaspRulesScreen>
                               fontSize: 9,
                               fontWeight: FontWeight.bold,
                               color: Colors.green,
+                            ),
+                          ),
+                        ),
+                      ),
+                    ],
+                    // Show "EXCLUDED" badge for any manually excluded rule
+                    if (isExcluded) ...[
+                      Tooltip(
+                        message: 'Manually disabled',
+                        child: Container(
+                          padding: const EdgeInsets.symmetric(horizontal: 4, vertical: 1),
+                          margin: const EdgeInsets.only(right: 6),
+                          decoration: BoxDecoration(
+                            color: AppTheme.warning.withAlpha(30),
+                            borderRadius: BorderRadius.circular(3),
+                          ),
+                          child: Text(
+                            'EXCLUDED',
+                            style: TextStyle(
+                              fontSize: 9,
+                              fontWeight: FontWeight.bold,
+                              color: AppTheme.warning,
                             ),
                           ),
                         ),
