@@ -2099,25 +2099,14 @@ class _OwaspRulesScreenState extends ConsumerState<OwaspRulesScreen>
       return _CategoryState.off;
     }
 
-    // Category is enabled - check for manual customizations
-    // We approximate since we don't have per-category exclusion/inclusion data here
-    // A more accurate check would require loading rules for this category
-
-    final hasAnyExclusions = state.exclusions.isNotEmpty;
-    final hasAnyInclusions = state.inclusions.isNotEmpty;
-
-    if (!hasAnyExclusions && !hasAnyInclusions) {
-      // No manual overrides at all - this is AUTO state (tier defaults)
+    // Use category-specific exclusion/inclusion counts for accurate detection
+    if (category.exclusionsCount == 0 && category.inclusionsCount == 0) {
+      // No manual overrides for this category - tier defaults apply
       return _CategoryState.auto;
     }
 
-    // Check if we might be in "all ON" state
-    // This is approximate - we'd need to load rules to be sure
-    final activeCount = category.activeRuleCount(state.performanceTier, state.paranoiaLevel);
-    final totalCount = category.ruleCount;
-
-    if (hasAnyInclusions && activeCount == totalCount && !hasAnyExclusions) {
-      // All rules enabled (possibly through inclusions)
+    // Check if all rules are forced ON (all in inclusions, none excluded)
+    if (category.inclusionsCount == category.ruleCount && category.exclusionsCount == 0) {
       return _CategoryState.on;
     }
 

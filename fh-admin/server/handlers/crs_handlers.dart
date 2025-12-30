@@ -625,6 +625,12 @@ class CrsHandlers {
       totalPl3 += pl3Count;
       totalPl4 += pl4Count;
 
+      // Get rule IDs for this category to count per-category exclusions/inclusions
+      final rulesHash = await redisService.hgetall('$_rulesPrefix$cat');
+      final ruleIds = rulesHash.keys;
+      final categoryExclusions = ruleIds.where((r) => exclusions.contains(r)).length;
+      final categoryInclusions = ruleIds.where((r) => inclusions.contains(r)).length;
+
       categoryInfo[cat] = {
         'name': info['name'] ?? cat,
         'description': info['description'] ?? '',
@@ -639,6 +645,9 @@ class CrsHandlers {
         'pl2_count': pl2Count,
         'pl3_count': pl3Count,
         'pl4_count': pl4Count,
+        // Per-category exclusion/inclusion counts for state detection
+        'exclusions_count': categoryExclusions,
+        'inclusions_count': categoryInclusions,
       };
     }
 
@@ -1078,6 +1087,10 @@ class CrsHandlers {
       'tenant_id': id,
     }));
 
+    // Get updated exclusions/inclusions for client-side state update
+    final newExclusions = await redisService.smembers('fh:tenant:$id:crs:exclusions');
+    final newInclusions = await redisService.smembers('fh:tenant:$id:crs:inclusions');
+
     return Response.ok(
       jsonEncode({
         'reset': true,
@@ -1085,6 +1098,8 @@ class CrsHandlers {
         'rules_in_category': ruleIds.length,
         'exclusions_removed': exclusionsInCategory,
         'inclusions_removed': inclusionsInCategory,
+        'exclusions': newExclusions.toList(),
+        'inclusions': newInclusions.toList(),
       }),
       headers: {'content-type': 'application/json'},
     );

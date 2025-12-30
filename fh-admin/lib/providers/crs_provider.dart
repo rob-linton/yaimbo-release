@@ -97,6 +97,9 @@ class CrsCategory {
   final int pl2Count;
   final int pl3Count;
   final int pl4Count;
+  // Per-category exclusion/inclusion counts for state detection
+  final int exclusionsCount;
+  final int inclusionsCount;
 
   CrsCategory({
     required this.id,
@@ -112,6 +115,8 @@ class CrsCategory {
     this.pl2Count = 0,
     this.pl3Count = 0,
     this.pl4Count = 0,
+    this.exclusionsCount = 0,
+    this.inclusionsCount = 0,
   });
 
   factory CrsCategory.fromJson(String id, Map<String, dynamic> json, {bool enabled = false}) {
@@ -129,10 +134,12 @@ class CrsCategory {
       pl2Count: json['pl2_count'] as int? ?? 0,
       pl3Count: json['pl3_count'] as int? ?? 0,
       pl4Count: json['pl4_count'] as int? ?? 0,
+      exclusionsCount: json['exclusions_count'] as int? ?? 0,
+      inclusionsCount: json['inclusions_count'] as int? ?? 0,
     );
   }
 
-  CrsCategory copyWith({bool? enabled, int? blockCount}) {
+  CrsCategory copyWith({bool? enabled, int? blockCount, int? exclusionsCount, int? inclusionsCount}) {
     return CrsCategory(
       id: id,
       name: name,
@@ -147,6 +154,8 @@ class CrsCategory {
       pl2Count: pl2Count,
       pl3Count: pl3Count,
       pl4Count: pl4Count,
+      exclusionsCount: exclusionsCount ?? this.exclusionsCount,
+      inclusionsCount: inclusionsCount ?? this.inclusionsCount,
     );
   }
 
@@ -794,28 +803,31 @@ class CrsConfigNotifier extends StateNotifier<CrsConfigState> {
   /// full reload to preserve scroll position.
   Future<void> resetCategoryToDefaults(String categoryId) async {
     try {
-      await _apiClient.post(
+      final response = await _apiClient.post(
         '/api/tenants/$_tenantId/crs/categories/$categoryId/reset',
         {},
       );
 
-      // Get the list of rule IDs that were reset
-      // Update local state by removing these rules from exclusions/inclusions
-      // We don't have the exact rule list here, so we'll do a filtered update
+      // Parse the response to get updated exclusions/inclusions
+      final data = response;
+      final newExclusions = List<String>.from(data['exclusions'] as List? ?? []);
+      final newInclusions = List<String>.from(data['inclusions'] as List? ?? []);
 
-      // For now, we need to reload the category rules to get fresh state
-      // But we update category enabled state immediately
+      // Update categories: enable the reset category and set its counts to 0
       final updatedCategories = state.categories.map((cat) {
         if (cat.id == categoryId) {
-          // Category is enabled after reset (tier defaults apply)
-          return cat.copyWith(enabled: true);
+          // Category is enabled after reset, with zero exclusions/inclusions
+          return cat.copyWith(enabled: true, exclusionsCount: 0, inclusionsCount: 0);
         }
         return cat;
       }).toList();
 
-      // Filter exclusions/inclusions to remove any that might be from this category
-      // Since we don't have the rule list locally, just update categories for now
-      state = state.copyWith(categories: updatedCategories);
+      // Update state with new exclusions/inclusions from the authoritative backend response
+      state = state.copyWith(
+        categories: updatedCategories,
+        exclusions: newExclusions,
+        inclusions: newInclusions,
+      );
     } catch (e) {
       state = state.copyWith(error: e.toString());
     }
