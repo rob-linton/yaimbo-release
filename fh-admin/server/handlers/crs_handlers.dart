@@ -1247,26 +1247,38 @@ class CrsHandlers {
     final totalBlocked = await redisService.get('fh:tenant:$id:metrics:crs:total_blocked');
     final totalWarned = await redisService.get('fh:tenant:$id:metrics:crs:total_warned');
 
-    // Get top rules
-    final topRules = await redisService.zrevrangeWithScores(
+    // Get top rules and convert to JSON-serializable format
+    final topRulesRaw = await redisService.zrevrangeWithScores(
       'fh:tenant:$id:metrics:crs:top_rules',
       0,
       9,
     );
+    final topRules = <Map<String, dynamic>>[];
+    for (final (ruleId, score) in topRulesRaw) {
+      topRules.add({'rule_id': ruleId, 'count': score.toInt()});
+    }
 
-    // Get top IPs
-    final topIps = await redisService.zrevrangeWithScores(
+    // Get top IPs and convert to JSON-serializable format
+    final topIpsRaw = await redisService.zrevrangeWithScores(
       'fh:tenant:$id:metrics:crs:top_ips',
       0,
       9,
     );
+    final topIps = <Map<String, dynamic>>[];
+    for (final (ip, score) in topIpsRaw) {
+      topIps.add({'ip': ip, 'count': score.toInt()});
+    }
 
-    // Get top paths
-    final topPaths = await redisService.zrevrangeWithScores(
+    // Get top paths and convert to JSON-serializable format
+    final topPathsRaw = await redisService.zrevrangeWithScores(
       'fh:tenant:$id:metrics:crs:top_paths',
       0,
       9,
     );
+    final topPaths = <Map<String, dynamic>>[];
+    for (final (path, score) in topPathsRaw) {
+      topPaths.add({'path': path, 'count': score.toInt()});
+    }
 
     // Get per-category counts
     final categories = await redisService.smembers(_categoriesKey);
