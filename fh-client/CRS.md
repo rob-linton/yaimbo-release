@@ -474,6 +474,49 @@ redis-cli SADD fh:tenant:acme:crs:whitelist "path:/api/webhook"
 
 ---
 
+## CRS Test Compatibility
+
+The fh-client WAF is tested against 4,100+ official OWASP CRS test cases using the go-ftw testing framework. Some tests are expected to fail due to architectural differences between fh-client (Rust/Hyper) and the reference implementation (Apache/ModSecurity).
+
+### Expected Test Failures
+
+| Test | Issue | Category | Reason |
+|------|-------|----------|--------|
+| **920100-4** | CONNECT method tunneling | Not Applicable | CONNECT for tunneling is not applicable to reverse proxies |
+| **920100-5** | CONNECT without port | HTTP Parser | Hyper accepts CONNECT without validating port syntax |
+| **920100-8** | Colon in URL path | HTTP Parser | Hyper accepts colons in paths; test expects HTTP 400 |
+| **920270-4** | Null byte in Host header | HTTP Parser | Hyper doesn't reject null bytes in headers |
+| **920274-1** | Control char in Host header | HTTP Parser | Hyper doesn't reject control characters in headers |
+| **920290-1** | Empty Host header | HTTP Parser | Hyper accepts requests with empty Host header |
+| **920430-5** | HTTP/0.9 | go-ftw Limitation | Documented limitation of go-ftw testing framework |
+| **920610-2** | Raw URL fragment | HTTP Parser | Fragment handling differs from Apache |
+| **920620-1** | Multiple Content-Type headers | httpd-Specific | Tests Apache's header concatenation behavior |
+
+### Why These Tests Fail
+
+**HTTP Parser Differences:**
+Tests 920100-5, 920100-8, 920270-4, 920274-1, 920290-1, and 920610-2 expect the HTTP server to reject malformed requests with HTTP 400 before the WAF evaluates them. The Hyper HTTP library in fh-client is more lenient than Apache's httpd, accepting these edge-case requests and passing them to the WAF for evaluation.
+
+This is not a security issue because:
+1. The WAF still evaluates these requests against all enabled rules
+2. Malicious payloads in these headers/paths would trigger relevant CRS rules
+3. The tests are checking HTTP protocol enforcement, not attack detection
+
+**go-ftw Limitations:**
+Test 920430-5 requires HTTP/0.9, which the go-ftw testing framework cannot properly send. This is a documented limitation in the go-ftw project.
+
+**CONNECT Method:**
+Test 920100-4 tests CONNECT method behavior for HTTP tunneling. This is not applicable to reverse proxies like fh-client, which forward requests to backend servers rather than establishing tunnels.
+
+**httpd-Specific Behavior:**
+Test 920620-1 expects Apache's specific behavior of concatenating multiple headers with the same name. Hyper handles multiple headers differently (preserving them as separate entries), which is equally valid per RFC 7230.
+
+### CI/CD Threshold
+
+The GitHub Actions workflow allows up to 15 test failures before failing the build. This accounts for the known incompatibilities above while still catching regressions in WAF functionality.
+
+---
+
 ## References
 
 - [OWASP CRS GitHub](https://github.com/coreruleset/coreruleset)

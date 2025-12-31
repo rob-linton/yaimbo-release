@@ -102,6 +102,14 @@ if echo "$CRS_STATUS" | grep -q '"status":"downloaded"'; then
     done
 fi
 
+# Add localhost domain mapping for crs-test tenant
+# (go-ftw sends Host: localhost header)
+echo "[CRS Loader] Adding localhost domain mapping..."
+curl -s -X POST "http://localhost:$ADMIN_PORT/api/domains" \
+    -H "$AUTH" \
+    -H "Content-Type: application/json" \
+    -d '{"domain": "localhost", "tenant_id": "crs-test"}' || true
+
 # Configure test tenant for blocking mode
 echo "[CRS Loader] Configuring test tenant for WAF testing..."
 curl -s -X PUT "http://localhost:$ADMIN_PORT/api/tenants/crs-test/crs" \
@@ -114,6 +122,15 @@ curl -s -X PUT "http://localhost:$ADMIN_PORT/api/tenants/crs-test/crs" \
         "anomaly_threshold": 5,
         "performance_tier": "comprehensive"
     }'
+
+# Enable all CRS categories including protocol enforcement
+echo "[CRS Loader] Enabling all CRS categories..."
+for category in sqli xss rce lfi rfi php java protocol session fixation multipart; do
+    curl -s -X PUT "http://localhost:$ADMIN_PORT/api/tenants/crs-test/crs/categories/$category" \
+        -H "$AUTH" \
+        -H "Content-Type: application/json" \
+        -d '{"enabled": true}' || true
+done
 
 # Enable all phases for comprehensive testing
 echo "[CRS Loader] Enabling all WAF phases..."
