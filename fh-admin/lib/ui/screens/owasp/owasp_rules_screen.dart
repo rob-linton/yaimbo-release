@@ -1229,6 +1229,17 @@ class _OwaspRulesScreenState extends ConsumerState<OwaspRulesScreen>
           ),
           const SizedBox(height: 12),
 
+          // Request phases (always enabled, shown with lock)
+          _buildLockedPhaseDisplay(
+            isDark: isDark,
+            phases: '1-2',
+            title: 'Request Inspection',
+            subtitle: '${state.phase1Count + state.phase2Count} rules • Always enabled',
+            icon: Icons.input,
+          ),
+
+          const SizedBox(height: 8),
+
           // Phase 3 toggle (response headers)
           _buildPhaseToggle(
             tenantId: tenantId,
@@ -1353,13 +1364,83 @@ class _OwaspRulesScreenState extends ConsumerState<OwaspRulesScreen>
         ),
         value: enabled,
         onChanged: (value) async {
-          if (value && warningLevel == 'warning') {
-            // Show warning dialog for Phase 4
-            final confirmed = await _showPhase4WarningDialog();
-            if (!confirmed) return;
+          if (value) {
+            if (warningLevel == 'warning') {
+              // Show warning dialog for Phase 4
+              final confirmed = await _showPhase4WarningDialog();
+              if (!confirmed) return;
+            } else if (warningLevel == 'info') {
+              // Show info dialog for Phase 3
+              final confirmed = await _showPhase3InfoDialog();
+              if (!confirmed) return;
+            }
           }
           ref.read(crsConfigProvider(tenantId).notifier).togglePhase(phase, value);
         },
+      ),
+    );
+  }
+
+  /// Build a locked phase display (always enabled, cannot toggle)
+  Widget _buildLockedPhaseDisplay({
+    required bool isDark,
+    required String phases,
+    required String title,
+    required String subtitle,
+    required IconData icon,
+  }) {
+    return Container(
+      decoration: BoxDecoration(
+        color: Colors.green.withAlpha(15),
+        borderRadius: BorderRadius.circular(8),
+        border: Border.all(color: Colors.green.withAlpha(60)),
+      ),
+      child: ListTile(
+        dense: true,
+        contentPadding: const EdgeInsets.symmetric(horizontal: 12, vertical: 0),
+        leading: Icon(
+          icon,
+          size: 20,
+          color: Colors.green.shade700,
+        ),
+        title: Text(
+          title,
+          style: TextStyle(
+            fontSize: 13,
+            fontWeight: FontWeight.w500,
+            color: Colors.green.shade700,
+          ),
+        ),
+        subtitle: Text(
+          subtitle,
+          style: TextStyle(
+            fontSize: 11,
+            color: isDark ? AppTheme.darkTextSecondary : AppTheme.lightTextSecondary,
+          ),
+        ),
+        trailing: Container(
+          padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
+          decoration: BoxDecoration(
+            color: Colors.green.withAlpha(25),
+            borderRadius: BorderRadius.circular(12),
+            border: Border.all(color: Colors.green.withAlpha(80)),
+          ),
+          child: Row(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              Icon(Icons.lock_outline, size: 14, color: Colors.green.shade700),
+              const SizedBox(width: 4),
+              Text(
+                'Phase $phases',
+                style: TextStyle(
+                  fontSize: 11,
+                  fontWeight: FontWeight.w600,
+                  color: Colors.green.shade700,
+                ),
+              ),
+            ],
+          ),
+        ),
       ),
     );
   }
@@ -1416,6 +1497,51 @@ class _OwaspRulesScreenState extends ConsumerState<OwaspRulesScreen>
               backgroundColor: Colors.orange,
             ),
             child: const Text('Enable Phase 4'),
+          ),
+        ],
+      ),
+    ) ?? false;
+  }
+
+  /// Show info dialog before enabling Phase 3
+  Future<bool> _showPhase3InfoDialog() async {
+    return await showDialog<bool>(
+      context: context,
+      builder: (context) => AlertDialog(
+        title: Row(
+          children: [
+            Icon(Icons.info_outline, color: Colors.blue.shade700),
+            const SizedBox(width: 8),
+            const Text('Enable Response Header Inspection?'),
+          ],
+        ),
+        content: const Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Text(
+              'Phase 3 enables inspection of response headers to detect '
+              'information disclosure (server versions, internal paths, debug headers).',
+            ),
+            SizedBox(height: 16),
+            Text(
+              'Performance impact:',
+              style: TextStyle(fontWeight: FontWeight.bold),
+            ),
+            SizedBox(height: 8),
+            Text('• Minimal - headers are already available'),
+            Text('• No response buffering required'),
+            Text('• Safe for high-traffic applications'),
+          ],
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.of(context).pop(false),
+            child: const Text('Cancel'),
+          ),
+          FilledButton(
+            onPressed: () => Navigator.of(context).pop(true),
+            child: const Text('Enable Phase 3'),
           ),
         ],
       ),

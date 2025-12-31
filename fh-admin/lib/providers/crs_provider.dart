@@ -97,6 +97,11 @@ class CrsCategory {
   final int pl2Count;
   final int pl3Count;
   final int pl4Count;
+  // Phase counts - rules per WAF phase
+  final int phase1Count;
+  final int phase2Count;
+  final int phase3Count;
+  final int phase4Count;
   // Per-category exclusion/inclusion counts for state detection
   final int exclusionsCount;
   final int inclusionsCount;
@@ -115,6 +120,10 @@ class CrsCategory {
     this.pl2Count = 0,
     this.pl3Count = 0,
     this.pl4Count = 0,
+    this.phase1Count = 0,
+    this.phase2Count = 0,
+    this.phase3Count = 0,
+    this.phase4Count = 0,
     this.exclusionsCount = 0,
     this.inclusionsCount = 0,
   });
@@ -134,6 +143,10 @@ class CrsCategory {
       pl2Count: json['pl2_count'] as int? ?? 0,
       pl3Count: json['pl3_count'] as int? ?? 0,
       pl4Count: json['pl4_count'] as int? ?? 0,
+      phase1Count: json['phase1_count'] as int? ?? 0,
+      phase2Count: json['phase2_count'] as int? ?? 0,
+      phase3Count: json['phase3_count'] as int? ?? 0,
+      phase4Count: json['phase4_count'] as int? ?? 0,
       exclusionsCount: json['exclusions_count'] as int? ?? 0,
       inclusionsCount: json['inclusions_count'] as int? ?? 0,
     );
@@ -154,6 +167,10 @@ class CrsCategory {
       pl2Count: pl2Count,
       pl3Count: pl3Count,
       pl4Count: pl4Count,
+      phase1Count: phase1Count,
+      phase2Count: phase2Count,
+      phase3Count: phase3Count,
+      phase4Count: phase4Count,
       exclusionsCount: exclusionsCount ?? this.exclusionsCount,
       inclusionsCount: inclusionsCount ?? this.inclusionsCount,
     );

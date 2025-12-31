@@ -511,6 +511,11 @@ class CrsHandlers {
           'pl2_count': pl2Count.toString(),
           'pl3_count': pl3Count.toString(),
           'pl4_count': pl4Count.toString(),
+          // Phase counts
+          'phase1_count': phase1Count.toString(),
+          'phase2_count': phase2Count.toString(),
+          'phase3_count': phase3Count.toString(),
+          'phase4_count': phase4Count.toString(),
         });
 
         // Store rules as JSON in hash
@@ -679,6 +684,12 @@ class CrsHandlers {
       final categoryExclusions = ruleIds.where((r) => exclusions.contains(r)).length;
       final categoryInclusions = ruleIds.where((r) => inclusions.contains(r)).length;
 
+      // Phase counts
+      final catPhase1Count = int.tryParse(info['phase1_count'] ?? '0') ?? 0;
+      final catPhase2Count = int.tryParse(info['phase2_count'] ?? '0') ?? 0;
+      final catPhase3Count = int.tryParse(info['phase3_count'] ?? '0') ?? 0;
+      final catPhase4Count = int.tryParse(info['phase4_count'] ?? '0') ?? 0;
+
       categoryInfo[cat] = {
         'name': info['name'] ?? cat,
         'description': info['description'] ?? '',
@@ -693,6 +704,11 @@ class CrsHandlers {
         'pl2_count': pl2Count,
         'pl3_count': pl3Count,
         'pl4_count': pl4Count,
+        // Phase counts
+        'phase1_count': catPhase1Count,
+        'phase2_count': catPhase2Count,
+        'phase3_count': catPhase3Count,
+        'phase4_count': catPhase4Count,
         // Per-category exclusion/inclusion counts for state detection
         'exclusions_count': categoryExclusions,
         'inclusions_count': categoryInclusions,
