@@ -125,6 +125,24 @@ class CrsHandlers {
     return total;
   }
 
+  /// Check if a rule ID is an internal CRS meta-rule (not attack detection)
+  ///
+  /// Meta-rules are internal CRS machinery for initialization, anomaly scoring,
+  /// and correlation. They have confusing descriptions like "Inbound Anomaly
+  /// Score Exceeded" and should not be shown to end users.
+  ///
+  /// Filtered prefixes:
+  /// - 901: Initialization, config validation, defaults
+  /// - 949: Inbound anomaly scoring & blocking evaluation
+  /// - 959: Outbound anomaly scoring & blocking evaluation
+  /// - 980: Correlation, reporting, logging
+  static bool _isMetaRule(String ruleId) {
+    return ruleId.startsWith('901') ||
+        ruleId.startsWith('949') ||
+        ruleId.startsWith('959') ||
+        ruleId.startsWith('980');
+  }
+
   // ==================== Global Endpoints (Super-Admin Only) ====================
 
   /// GET /api/crs/releases - List available CRS versions from GitHub
@@ -404,10 +422,23 @@ class CrsHandlers {
       }
 
       // Group rules by category and store in temp keys
+      // Filter out CRS meta-rules (initialization, scoring, correlation)
       final rulesByCategory = <String, List<ParsedRule>>{};
+      var metaRulesSkipped = 0;
       for (final rule in rules) {
+        // Skip internal meta-rules - they confuse users and aren't attack detection
+        if (_isMetaRule(rule.id)) {
+          metaRulesSkipped++;
+          continue;
+        }
         rulesByCategory.putIfAbsent(rule.category, () => []);
         rulesByCategory[rule.category]!.add(rule);
+      }
+
+      // Log how many meta-rules were filtered
+      if (metaRulesSkipped > 0) {
+        // ignore: avoid_print
+        print('[CRS Loader] Filtered $metaRulesSkipped meta-rules (901/949/959/980 prefixes)');
       }
 
       // Store rules in temp keys
