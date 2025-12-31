@@ -733,6 +733,11 @@ class _OwaspRulesScreenState extends ConsumerState<OwaspRulesScreen>
             // Anomaly threshold selector
             _buildAnomalyThresholdSelector(tenantId, isDark, state),
 
+            const Divider(),
+
+            // Response inspection phases (opt-in)
+            _buildResponseInspectionSection(tenantId, isDark, state),
+
             // Stats row
             const Divider(),
             Padding(
@@ -1169,6 +1174,252 @@ class _OwaspRulesScreenState extends ConsumerState<OwaspRulesScreen>
         ],
       ),
     );
+  }
+
+  // ==================== Response Inspection Section ====================
+
+  /// Build response inspection section for enabling Phase 3/4
+  Widget _buildResponseInspectionSection(String tenantId, bool isDark, CrsConfigState state) {
+    final phase3Enabled = state.enabledPhases.contains(3);
+    final phase4Enabled = state.enabledPhases.contains(4);
+
+    return Padding(
+      padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Row(
+            children: [
+              Icon(
+                Icons.reply,
+                size: 20,
+                color: isDark ? AppTheme.darkTextSecondary : AppTheme.lightTextSecondary,
+              ),
+              const SizedBox(width: 8),
+              const Text(
+                'Response Inspection',
+                style: TextStyle(fontWeight: FontWeight.bold),
+              ),
+              const SizedBox(width: 8),
+              Container(
+                padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
+                decoration: BoxDecoration(
+                  color: Colors.orange.withAlpha(25),
+                  borderRadius: BorderRadius.circular(8),
+                  border: Border.all(color: Colors.orange.withAlpha(100)),
+                ),
+                child: const Text(
+                  'ADVANCED',
+                  style: TextStyle(
+                    fontSize: 9,
+                    fontWeight: FontWeight.bold,
+                    color: Colors.orange,
+                  ),
+                ),
+              ),
+            ],
+          ),
+          const SizedBox(height: 4),
+          Text(
+            'Inspect server responses for data leakage (SQL errors, stack traces, sensitive data)',
+            style: TextStyle(
+              fontSize: 12,
+              color: isDark ? AppTheme.darkTextSecondary : AppTheme.lightTextSecondary,
+            ),
+          ),
+          const SizedBox(height: 12),
+
+          // Phase 3 toggle (response headers)
+          _buildPhaseToggle(
+            tenantId: tenantId,
+            isDark: isDark,
+            phase: 3,
+            enabled: phase3Enabled,
+            title: 'Phase 3: Response Headers',
+            subtitle: '${state.phase3Count} rules • Minimal performance impact',
+            icon: Icons.description_outlined,
+            warningLevel: 'info',
+          ),
+
+          const SizedBox(height: 8),
+
+          // Phase 4 toggle (response body)
+          _buildPhaseToggle(
+            tenantId: tenantId,
+            isDark: isDark,
+            phase: 4,
+            enabled: phase4Enabled,
+            title: 'Phase 4: Response Body',
+            subtitle: '${state.phase4Count} rules • Buffers responses',
+            icon: Icons.article_outlined,
+            warningLevel: 'warning',
+          ),
+
+          // Warning banner when Phase 4 is enabled
+          if (phase4Enabled) ...[
+            const SizedBox(height: 12),
+            Container(
+              padding: const EdgeInsets.all(12),
+              decoration: BoxDecoration(
+                color: Colors.orange.withAlpha(20),
+                borderRadius: BorderRadius.circular(8),
+                border: Border.all(color: Colors.orange.withAlpha(60)),
+              ),
+              child: Row(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Icon(
+                    Icons.warning_amber_rounded,
+                    size: 20,
+                    color: Colors.orange.shade700,
+                  ),
+                  const SizedBox(width: 10),
+                  Expanded(
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Text(
+                          'Performance Impact',
+                          style: TextStyle(
+                            fontWeight: FontWeight.bold,
+                            fontSize: 13,
+                            color: Colors.orange.shade700,
+                          ),
+                        ),
+                        const SizedBox(height: 4),
+                        Text(
+                          'Phase 4 buffers response bodies for inspection. '
+                          'Large responses, streaming content, and binary files are automatically exempted.',
+                          style: TextStyle(
+                            fontSize: 12,
+                            color: isDark ? AppTheme.darkTextSecondary : AppTheme.lightTextSecondary,
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
+                ],
+              ),
+            ),
+          ],
+        ],
+      ),
+    );
+  }
+
+  /// Build individual phase toggle
+  Widget _buildPhaseToggle({
+    required String tenantId,
+    required bool isDark,
+    required int phase,
+    required bool enabled,
+    required String title,
+    required String subtitle,
+    required IconData icon,
+    required String warningLevel, // 'info' or 'warning'
+  }) {
+    final color = warningLevel == 'warning' ? Colors.orange : Colors.blue;
+
+    return Container(
+      decoration: BoxDecoration(
+        color: enabled ? color.withAlpha(15) : Colors.transparent,
+        borderRadius: BorderRadius.circular(8),
+        border: Border.all(
+          color: enabled ? color.withAlpha(60) : (isDark ? Colors.white12 : Colors.black12),
+        ),
+      ),
+      child: SwitchListTile(
+        dense: true,
+        contentPadding: const EdgeInsets.symmetric(horizontal: 12, vertical: 0),
+        secondary: Icon(
+          icon,
+          size: 20,
+          color: enabled ? color : (isDark ? AppTheme.darkTextSecondary : AppTheme.lightTextSecondary),
+        ),
+        title: Text(
+          title,
+          style: TextStyle(
+            fontSize: 13,
+            fontWeight: FontWeight.w500,
+            color: enabled ? color : null,
+          ),
+        ),
+        subtitle: Text(
+          subtitle,
+          style: TextStyle(
+            fontSize: 11,
+            color: isDark ? AppTheme.darkTextSecondary : AppTheme.lightTextSecondary,
+          ),
+        ),
+        value: enabled,
+        onChanged: (value) async {
+          if (value && warningLevel == 'warning') {
+            // Show warning dialog for Phase 4
+            final confirmed = await _showPhase4WarningDialog();
+            if (!confirmed) return;
+          }
+          ref.read(crsConfigProvider(tenantId).notifier).togglePhase(phase, value);
+        },
+      ),
+    );
+  }
+
+  /// Show warning dialog before enabling Phase 4
+  Future<bool> _showPhase4WarningDialog() async {
+    return await showDialog<bool>(
+      context: context,
+      builder: (context) => AlertDialog(
+        title: Row(
+          children: [
+            Icon(Icons.warning_amber_rounded, color: Colors.orange.shade700),
+            const SizedBox(width: 8),
+            const Text('Enable Response Body Inspection?'),
+          ],
+        ),
+        content: const Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Text(
+              'Phase 4 enables inspection of response bodies to detect data leakage '
+              '(SQL errors, stack traces, sensitive information).',
+            ),
+            SizedBox(height: 16),
+            Text(
+              'Performance considerations:',
+              style: TextStyle(fontWeight: FontWeight.bold),
+            ),
+            SizedBox(height: 8),
+            Text('• Responses must be buffered before inspection'),
+            Text('• Adds latency to response delivery'),
+            Text('• Increases memory usage'),
+            SizedBox(height: 16),
+            Text(
+              'Automatic exemptions:',
+              style: TextStyle(fontWeight: FontWeight.bold),
+            ),
+            SizedBox(height: 8),
+            Text('• Large responses (exceed max body size)'),
+            Text('• Binary content (images, video, audio)'),
+            Text('• Streaming/chunked responses'),
+            Text('• WebSocket upgrades'),
+          ],
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.of(context).pop(false),
+            child: const Text('Cancel'),
+          ),
+          FilledButton(
+            onPressed: () => Navigator.of(context).pop(true),
+            style: FilledButton.styleFrom(
+              backgroundColor: Colors.orange,
+            ),
+            child: const Text('Enable Phase 4'),
+          ),
+        ],
+      ),
+    ) ?? false;
   }
 
   // ==================== Performance Tier Card ====================

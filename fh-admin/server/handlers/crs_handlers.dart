@@ -414,6 +414,12 @@ class CrsHandlers {
       final tempCategoriesKey = 'fh:crs:categories:temp';
       await redisService.del(tempCategoriesKey);
 
+      // Global phase counts
+      var globalPhase1Count = 0;
+      var globalPhase2Count = 0;
+      var globalPhase3Count = 0;
+      var globalPhase4Count = 0;
+
       for (final entry in rulesByCategory.entries) {
         final category = entry.key;
         final categoryRules = entry.value;
@@ -421,7 +427,7 @@ class CrsHandlers {
         // Add to temp categories set
         await redisService.sadd(tempCategoriesKey, category);
 
-        // Calculate tier and paranoia level counts for this category
+        // Calculate tier, paranoia level, and phase counts for this category
         var essentialCount = 0;
         var balancedCount = 0;
         var comprehensiveCount = 0;
@@ -429,6 +435,10 @@ class CrsHandlers {
         var pl2Count = 0;
         var pl3Count = 0;
         var pl4Count = 0;
+        var phase1Count = 0;
+        var phase2Count = 0;
+        var phase3Count = 0;
+        var phase4Count = 0;
 
         for (final rule in categoryRules) {
           // Count by tier
@@ -458,7 +468,28 @@ class CrsHandlers {
               pl4Count++;
               break;
           }
+          // Count by phase
+          switch (rule.phase) {
+            case 1:
+              phase1Count++;
+              break;
+            case 2:
+              phase2Count++;
+              break;
+            case 3:
+              phase3Count++;
+              break;
+            case 4:
+              phase4Count++;
+              break;
+          }
         }
+
+        // Accumulate to global phase counts
+        globalPhase1Count += phase1Count;
+        globalPhase2Count += phase2Count;
+        globalPhase3Count += phase3Count;
+        globalPhase4Count += phase4Count;
 
         // Store category metadata with tier and paranoia counts
         final catInfo = crsCategories[category] ?? CrsCategory(
@@ -525,6 +556,12 @@ class CrsHandlers {
         'version': version,
       });
 
+      // Store global phase counts for tenant config display
+      await redisService.set('fh:crs:stats:phase1_count', globalPhase1Count.toString());
+      await redisService.set('fh:crs:stats:phase2_count', globalPhase2Count.toString());
+      await redisService.set('fh:crs:stats:phase3_count', globalPhase3Count.toString());
+      await redisService.set('fh:crs:stats:phase4_count', globalPhase4Count.toString());
+
       await redisService.set(_statusKey, 'ready');
       await redisService.setJson(_progressKey, {
         'phase': 'complete',
@@ -572,6 +609,17 @@ class CrsHandlers {
     final anomalyThreshold = int.tryParse(
         await redisService.get('fh:tenant:$id:crs:anomaly_threshold') ?? '5') ?? 5;
     final appliedPreset = await redisService.get('fh:tenant:$id:crs:preset');
+
+    // Get enabled phases (default: 1 and 2; phases 3 and 4 are opt-in for response inspection)
+    var enabledPhasesStrings = await redisService.smembers('fh:tenant:$id:crs:enabled_phases');
+    final List<int> enabledPhases;
+    if (enabledPhasesStrings.isEmpty) {
+      // Default to phases 1 and 2 (request inspection only)
+      enabledPhases = [1, 2];
+    } else {
+      enabledPhases = enabledPhasesStrings.map((s) => int.tryParse(s) ?? 0).where((i) => i > 0).toList();
+      enabledPhases.sort();
+    }
 
     // Get enabled categories (default: all)
     var enabledCategories = await redisService.smembers('fh:tenant:$id:crs:categories');
@@ -656,6 +704,12 @@ class CrsHandlers {
     final crsVersion = settings['version'];
     final crsLoadedAt = settings['loaded_at'];
 
+    // Get phase rule counts from global stats
+    final phase1Count = int.tryParse(await redisService.get('fh:crs:stats:phase1_count') ?? '0') ?? 0;
+    final phase2Count = int.tryParse(await redisService.get('fh:crs:stats:phase2_count') ?? '0') ?? 0;
+    final phase3Count = int.tryParse(await redisService.get('fh:crs:stats:phase3_count') ?? '0') ?? 0;
+    final phase4Count = int.tryParse(await redisService.get('fh:crs:stats:phase4_count') ?? '0') ?? 0;
+
     return Response.ok(
       jsonEncode({
         'enabled': enabled,
@@ -665,6 +719,7 @@ class CrsHandlers {
         'performance_tier': performanceTier,
         'applied_preset': appliedPreset,
         'enabled_categories': enabledCategories.toList(),
+        'enabled_phases': enabledPhases,
         'exclusions': exclusions.toList(),
         'inclusions': inclusions.toList(),
         'whitelist': whitelist.toList(),
@@ -685,6 +740,18 @@ class CrsHandlers {
           'pl2': totalPl2,
           'pl3': totalPl3,
           'pl4': totalPl4,
+        },
+        // Phase rule counts
+        'phase_rule_counts': {
+          'phase1': phase1Count,
+          'phase2': phase2Count,
+          'phase3': phase3Count,
+          'phase4': phase4Count,
+        },
+        // Phase warnings for UI
+        'phase_warnings': {
+          'phase3': 'Inspects response headers. Minimal performance impact.',
+          'phase4': 'Buffers and inspects response bodies. Significant latency and memory impact. Not recommended for high-traffic applications.',
         },
       }),
       headers: {'content-type': 'application/json'},
@@ -751,6 +818,33 @@ class CrsHandlers {
         await redisService.set('fh:tenant:$id:crs:anomaly_threshold', threshold.toString());
       }
 
+      if (json.containsKey('enabled_phases')) {
+        final phases = (json['enabled_phases'] as List).cast<int>();
+        // Validate phases
+        if (phases.any((p) => p < 1 || p > 4)) {
+          return Response(400,
+              body: jsonEncode({'error': 'enabled_phases must contain values 1-4'}),
+              headers: {'content-type': 'application/json'});
+        }
+        // Phase 1 is required if any phases are enabled
+        if (phases.isNotEmpty && !phases.contains(1)) {
+          return Response(400,
+              body: jsonEncode({'error': 'Phase 1 is required when enabling WAF phases'}),
+              headers: {'content-type': 'application/json'});
+        }
+        // Phase 2 is required for Phase 3/4
+        if ((phases.contains(3) || phases.contains(4)) && !phases.contains(2)) {
+          return Response(400,
+              body: jsonEncode({'error': 'Phase 2 is required for response inspection (Phase 3/4)'}),
+              headers: {'content-type': 'application/json'});
+        }
+        // Clear and set new phases
+        await redisService.del('fh:tenant:$id:crs:enabled_phases');
+        for (final phase in phases) {
+          await redisService.sadd('fh:tenant:$id:crs:enabled_phases', phase.toString());
+        }
+      }
+
       // Notify fh-client
       await redisService.publish('fh:routes:updates', jsonEncode({
         'action': 'crs_config_updated',
@@ -764,6 +858,7 @@ class CrsHandlers {
       if (json.containsKey('paranoia_level')) changes['paranoia_level'] = json['paranoia_level'];
       if (json.containsKey('performance_tier')) changes['performance_tier'] = json['performance_tier'];
       if (json.containsKey('anomaly_threshold')) changes['anomaly_threshold'] = json['anomaly_threshold'];
+      if (json.containsKey('enabled_phases')) changes['enabled_phases'] = json['enabled_phases'];
       if (changes.isNotEmpty) {
         await _auditLog(request, id, 'config_updated', changes);
       }

@@ -13,10 +13,12 @@
 //! - `prefilter`: Category prefiltering using Aho-Corasick for fast token detection
 //! - `cache`: Request signature caching for repeated requests
 //!
-//! ## Request Phases
+//! ## Request/Response Phases
 //!
-//! - Phase 1: Headers only (evaluated before body read)
-//! - Phase 2: Headers + body (evaluated after body buffered)
+//! - Phase 1: Request headers only (evaluated before body read)
+//! - Phase 2: Request headers + body (evaluated after body buffered)
+//! - Phase 3: Response headers only (opt-in, evaluated after upstream response)
+//! - Phase 4: Response headers + body (opt-in, evaluated after response buffered)
 //!
 //! ## Performance Optimizations
 //!
@@ -43,7 +45,7 @@ pub mod transformations;
 
 // Re-export key types for convenient access
 pub use cache::{CachedWafResult, WafResultCache};
-pub use context::{TransformCache, WafRequestContext};
+pub use context::{TransformCache, WafRequestContext, WafResponseContext};
 pub use engine::WafEngine;
 pub use loader::load_waf_config;
 pub use prefilter::{CategoryPrefilter, PREFILTER};
@@ -503,6 +505,30 @@ pub enum WafVariable {
     FilesNames,
     FilesSizes,
     FilesContentTypes,
+
+    // Response status and headers (Phase 3)
+    /// HTTP response status code as string (e.g., "200", "500")
+    ResponseStatus,
+    /// HTTP response protocol (e.g., "HTTP/1.1")
+    ResponseProtocol,
+    /// All response headers (collection)
+    ResponseHeaders,
+    /// All response header names
+    ResponseHeadersNames,
+    /// Specific response header by name
+    ResponseHeaderByName(String),
+    /// Count of a specific response header
+    ResponseHeaderCount(String),
+    /// Response Content-Type header (shorthand)
+    ResponseContentType,
+    /// Response Content-Length as string
+    ResponseContentLength,
+
+    // Response body (Phase 4)
+    /// Full response body (text)
+    ResponseBody,
+    /// Response body length in bytes
+    ResponseBodyLength,
 }
 
 impl WafVariable {
@@ -515,6 +541,7 @@ impl WafVariable {
             return match var_name.to_uppercase().as_str() {
                 "REQUEST_HEADERS" => Some(WafVariable::RequestHeaderByName(var_key.to_string())),
                 "REQUEST_COOKIES" => Some(WafVariable::RequestCookieByName(var_key.to_string())),
+                "RESPONSE_HEADERS" => Some(WafVariable::ResponseHeaderByName(var_key.to_string())),
                 "ARGS" => Some(WafVariable::ArgsByName(var_key.to_string())),
                 "TX" => Some(WafVariable::Tx(var_key.to_string())),
                 "XML" => Some(WafVariable::Xml(var_key.to_string())),
@@ -550,6 +577,15 @@ impl WafVariable {
             "FILES_TMPNAMES" | "FILES_CONTENT_TYPES" => Some(WafVariable::FilesContentTypes),
             "REQUEST_COOKIES_NAMES" => Some(WafVariable::RequestCookiesNames),
             "REQUEST_HEADERS_NAMES" => Some(WafVariable::RequestHeadersNames),
+            // Response variables (Phase 3/4)
+            "RESPONSE_STATUS" => Some(WafVariable::ResponseStatus),
+            "RESPONSE_PROTOCOL" => Some(WafVariable::ResponseProtocol),
+            "RESPONSE_HEADERS" => Some(WafVariable::ResponseHeaders),
+            "RESPONSE_HEADERS_NAMES" => Some(WafVariable::ResponseHeadersNames),
+            "RESPONSE_CONTENT_TYPE" => Some(WafVariable::ResponseContentType),
+            "RESPONSE_CONTENT_LENGTH" => Some(WafVariable::ResponseContentLength),
+            "RESPONSE_BODY" => Some(WafVariable::ResponseBody),
+            "RESPONSE_BODY_LENGTH" => Some(WafVariable::ResponseBodyLength),
             _ => None,
         }
     }
@@ -572,9 +608,11 @@ impl WafVariable {
         match (var_upper.as_str(), selector, is_count) {
             // Count variables (& prefix)
             ("REQUEST_HEADERS", Some(sel), true) => Some(WafVariable::RequestHeaderCount(sel.to_string())),
+            ("RESPONSE_HEADERS", Some(sel), true) => Some(WafVariable::ResponseHeaderCount(sel.to_string())),
             // Regular variables with selector
             ("REQUEST_HEADERS", Some(sel), false) => Some(WafVariable::RequestHeaderByName(sel.to_string())),
             ("REQUEST_COOKIES", Some(sel), false) => Some(WafVariable::RequestCookieByName(sel.to_string())),
+            ("RESPONSE_HEADERS", Some(sel), false) => Some(WafVariable::ResponseHeaderByName(sel.to_string())),
             ("ARGS", Some(sel), false) => Some(WafVariable::ArgsByName(sel.to_string())),
             ("TX", Some(sel), false) => Some(WafVariable::Tx(sel.to_string())),
             ("XML", Some(sel), false) => Some(WafVariable::Xml(sel.to_string())),
@@ -594,7 +632,7 @@ pub struct CompiledRule {
     /// Rule ID (e.g., "942100")
     pub id: String,
 
-    /// Evaluation phase (1 = headers, 2 = body)
+    /// Evaluation phase (1 = request headers, 2 = request body, 3 = response headers, 4 = response body)
     pub phase: u8,
 
     /// Variables to check
@@ -735,11 +773,23 @@ impl CompiledRule {
 /// Per-tenant compiled WAF configuration
 #[derive(Debug, Clone)]
 pub struct CompiledWafConfig {
-    /// Phase 1 rules (headers only)
+    /// Phase 1 rules (request headers only)
     pub phase1_rules: Vec<Arc<CompiledRule>>,
 
-    /// Phase 2 rules (headers + body)
+    /// Phase 2 rules (request headers + body)
     pub phase2_rules: Vec<Arc<CompiledRule>>,
+
+    /// Phase 3 rules (response headers) - opt-in
+    pub phase3_rules: Vec<Arc<CompiledRule>>,
+
+    /// Phase 4 rules (response headers + body) - opt-in
+    pub phase4_rules: Vec<Arc<CompiledRule>>,
+
+    /// Whether Phase 3 (response headers) evaluation is enabled
+    pub phase3_enabled: bool,
+
+    /// Whether Phase 4 (response body) evaluation is enabled
+    pub phase4_enabled: bool,
 
     /// Maximum paranoia level to evaluate
     pub paranoia_level: u8,
@@ -774,6 +824,10 @@ impl Default for CompiledWafConfig {
         Self {
             phase1_rules: Vec::new(),
             phase2_rules: Vec::new(),
+            phase3_rules: Vec::new(),
+            phase4_rules: Vec::new(),
+            phase3_enabled: false, // Opt-in by default
+            phase4_enabled: false, // Opt-in by default
             paranoia_level: 1,
             anomaly_threshold: 5,
             mode: WafMode::Warn,

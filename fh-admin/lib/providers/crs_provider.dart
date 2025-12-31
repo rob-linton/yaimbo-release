@@ -407,6 +407,15 @@ class CrsConfigState {
   final int paranoiaPl2Count;
   final int paranoiaPl3Count;
   final int paranoiaPl4Count;
+  // Enabled phases (1=request headers, 2=request body, 3=response headers, 4=response body)
+  final List<int> enabledPhases;
+  // Rule counts per phase
+  final int phase1Count;
+  final int phase2Count;
+  final int phase3Count;
+  final int phase4Count;
+  // Phase warnings for UI display
+  final Map<String, String> phaseWarnings;
   final bool isLoading;
   final String? error;
 
@@ -433,6 +442,12 @@ class CrsConfigState {
     this.paranoiaPl2Count = 0,
     this.paranoiaPl3Count = 0,
     this.paranoiaPl4Count = 0,
+    this.enabledPhases = const [1, 2], // Default: request phases only
+    this.phase1Count = 0,
+    this.phase2Count = 0,
+    this.phase3Count = 0,
+    this.phase4Count = 0,
+    this.phaseWarnings = const {},
     this.isLoading = false,
     this.error,
   });
@@ -461,6 +476,12 @@ class CrsConfigState {
     int? paranoiaPl2Count,
     int? paranoiaPl3Count,
     int? paranoiaPl4Count,
+    List<int>? enabledPhases,
+    int? phase1Count,
+    int? phase2Count,
+    int? phase3Count,
+    int? phase4Count,
+    Map<String, String>? phaseWarnings,
     bool? isLoading,
     String? error,
   }) {
@@ -487,6 +508,12 @@ class CrsConfigState {
       paranoiaPl2Count: paranoiaPl2Count ?? this.paranoiaPl2Count,
       paranoiaPl3Count: paranoiaPl3Count ?? this.paranoiaPl3Count,
       paranoiaPl4Count: paranoiaPl4Count ?? this.paranoiaPl4Count,
+      enabledPhases: enabledPhases ?? this.enabledPhases,
+      phase1Count: phase1Count ?? this.phase1Count,
+      phase2Count: phase2Count ?? this.phase2Count,
+      phase3Count: phase3Count ?? this.phase3Count,
+      phase4Count: phase4Count ?? this.phase4Count,
+      phaseWarnings: phaseWarnings ?? this.phaseWarnings,
       isLoading: isLoading ?? this.isLoading,
       error: error,
     );
@@ -570,6 +597,23 @@ class CrsConfigNotifier extends StateNotifier<CrsConfigState> {
       final paranoiaPl3Count = paranoiaCounts['pl3'] as int? ?? 0;
       final paranoiaPl4Count = paranoiaCounts['pl4'] as int? ?? 0;
 
+      // Parse enabled phases (default: 1 and 2; phases 3 and 4 are opt-in)
+      final enabledPhases = (configData['enabled_phases'] as List<dynamic>?)
+              ?.map((e) => e as int)
+              .toList() ??
+          [1, 2];
+
+      // Parse phase rule counts
+      final phaseCounts = configData['phase_rule_counts'] as Map<String, dynamic>? ?? {};
+      final phase1Count = phaseCounts['phase1'] as int? ?? 0;
+      final phase2Count = phaseCounts['phase2'] as int? ?? 0;
+      final phase3Count = phaseCounts['phase3'] as int? ?? 0;
+      final phase4Count = phaseCounts['phase4'] as int? ?? 0;
+
+      // Parse phase warnings
+      final phaseWarningsRaw = configData['phase_warnings'] as Map<String, dynamic>? ?? {};
+      final phaseWarnings = phaseWarningsRaw.map((k, v) => MapEntry(k, v.toString()));
+
       // Parse categories
       final categoriesData = (configData['categories'] as Map<String, dynamic>?) ?? {};
       final categories = categoriesData.entries.map((entry) {
@@ -606,6 +650,12 @@ class CrsConfigNotifier extends StateNotifier<CrsConfigState> {
         paranoiaPl2Count: paranoiaPl2Count,
         paranoiaPl3Count: paranoiaPl3Count,
         paranoiaPl4Count: paranoiaPl4Count,
+        enabledPhases: enabledPhases,
+        phase1Count: phase1Count,
+        phase2Count: phase2Count,
+        phase3Count: phase3Count,
+        phase4Count: phase4Count,
+        phaseWarnings: phaseWarnings,
         isLoading: false,
       );
     } catch (e) {
@@ -637,6 +687,36 @@ class CrsConfigNotifier extends StateNotifier<CrsConfigState> {
         anomalyThreshold: anomalyThreshold ?? state.anomalyThreshold,
         performanceTier: performanceTier ?? state.performanceTier,
       );
+    } catch (e) {
+      state = state.copyWith(error: e.toString());
+    }
+  }
+
+  /// Toggle a WAF phase on/off
+  ///
+  /// Phases 1-2 (request inspection) are always enabled by default.
+  /// Phases 3-4 (response inspection) are opt-in and have performance implications.
+  Future<void> togglePhase(int phase, bool enabled) async {
+    try {
+      // Build the new enabled phases list
+      final currentPhases = Set<int>.from(state.enabledPhases);
+      if (enabled) {
+        currentPhases.add(phase);
+      } else {
+        currentPhases.remove(phase);
+      }
+
+      // Ensure phases 1-2 are always enabled (request inspection is mandatory)
+      currentPhases.add(1);
+      currentPhases.add(2);
+
+      final newPhases = currentPhases.toList()..sort();
+
+      await _apiClient.put('/api/tenants/$_tenantId/crs', {
+        'enabled_phases': newPhases,
+      });
+
+      state = state.copyWith(enabledPhases: newPhases);
     } catch (e) {
       state = state.copyWith(error: e.toString());
     }

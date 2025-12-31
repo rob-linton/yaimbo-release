@@ -16,7 +16,7 @@ use tracing::{debug, error, info, warn};
 use crate::health::{check_and_update_upstream, HealthChecker};
 use crate::loadbalancer::Upstream;
 use crate::routes::Route;
-use crate::waf::{CompiledWafConfig, WafEngine, WafMode, WafRequestContext, WafResult};
+use crate::waf::{CompiledWafConfig, WafEngine, WafMode, WafRequestContext, WafResponseContext, WafResult};
 
 /// WAF Phase 2 block result (returned when request is blocked after body inspection)
 #[derive(Debug, Clone)]
@@ -111,6 +111,120 @@ pub async fn buffer_body(
     Ok((bytes, size))
 }
 
+// ============================================================================
+// Response buffering for Phase 3/4 WAF evaluation
+// ============================================================================
+
+/// Content types that should never be buffered for Phase 4 inspection
+/// These are typically large, binary, or streaming content
+const STREAMING_CONTENT_TYPES: &[&str] = &[
+    "video/",
+    "audio/",
+    "image/",
+    "application/octet-stream",
+    "application/zip",
+    "application/gzip",
+    "application/x-tar",
+    "application/pdf",
+    "font/",
+];
+
+/// Determine if a response should be buffered for Phase 4 WAF inspection
+///
+/// Returns false (skip buffering) for:
+/// - WebSocket upgrade responses (101 Switching Protocols)
+/// - Streaming content types (video/*, audio/*, image/*, etc.)
+/// - Responses larger than max_body_size (based on Content-Length)
+/// - Chunked responses without Content-Length (unknown size)
+///
+/// Phase 4 buffering is opt-in and has significant performance impact.
+pub fn should_buffer_response(
+    status: StatusCode,
+    headers: &http::HeaderMap,
+    max_body_size: usize,
+) -> bool {
+    // Skip WebSocket upgrades - these are long-lived connections
+    if status == StatusCode::SWITCHING_PROTOCOLS {
+        debug!("Skipping Phase 4: WebSocket upgrade response");
+        return false;
+    }
+
+    // Skip 204 No Content and 304 Not Modified (no body)
+    if status == StatusCode::NO_CONTENT || status == StatusCode::NOT_MODIFIED {
+        return false;
+    }
+
+    // Skip streaming content types
+    if let Some(content_type) = headers.get(hyper::header::CONTENT_TYPE) {
+        if let Ok(ct_str) = content_type.to_str() {
+            let ct_lower = ct_str.to_lowercase();
+            for prefix in STREAMING_CONTENT_TYPES {
+                if ct_lower.starts_with(prefix) {
+                    debug!(content_type = %ct_str, "Skipping Phase 4: streaming content type");
+                    return false;
+                }
+            }
+        }
+    }
+
+    // Check Content-Length - skip if too large or missing (chunked)
+    if let Some(content_length) = headers.get(hyper::header::CONTENT_LENGTH) {
+        if let Ok(len_str) = content_length.to_str() {
+            if let Ok(len) = len_str.parse::<usize>() {
+                if len > max_body_size {
+                    debug!(
+                        content_length = len,
+                        max_body_size = max_body_size,
+                        "Skipping Phase 4: response too large"
+                    );
+                    return false;
+                }
+                // Size is within limits - buffer it
+                return true;
+            }
+        }
+    }
+
+    // No Content-Length header (likely chunked/streaming) - skip buffering
+    // We can't know the size upfront, and streaming responses shouldn't be buffered
+    debug!("Skipping Phase 4: no Content-Length (chunked/streaming response)");
+    false
+}
+
+/// Buffer a response body for Phase 4 WAF inspection
+///
+/// Returns Ok(bytes) if buffering succeeds within size limit.
+/// Returns Err(()) if buffering fails or exceeds limit.
+///
+/// This function is only called when should_buffer_response() returns true,
+/// so we know Content-Length is present and within limits.
+pub async fn buffer_response_body(
+    body: Incoming,
+    max_size: usize,
+) -> Result<Bytes, ()> {
+    let collected = match body.collect().await {
+        Ok(c) => c,
+        Err(e) => {
+            warn!("Failed to buffer response body for Phase 4: {}", e);
+            return Err(());
+        }
+    };
+
+    let bytes = collected.to_bytes();
+
+    // Double-check size (Content-Length may have been inaccurate)
+    if bytes.len() > max_size {
+        warn!(
+            "Response body {} bytes exceeds max {} bytes for Phase 4",
+            bytes.len(),
+            max_size
+        );
+        return Err(());
+    }
+
+    Ok(bytes)
+}
+
 /// HTTPS-capable client type with Full<Bytes> body (for connection pooling with buffered bodies)
 type HttpsClient = Client<HttpsConnector, Full<Bytes>>;
 
@@ -185,6 +299,9 @@ impl ProxyClient {
 
         // Track WAF warn info for metrics (warn mode only)
         let mut waf_warn_info: Option<WafBlockInfo> = None;
+
+        // Extract WAF config for Phase 3/4 (after Phase 2 consumes waf_params)
+        let waf_config_for_response: Option<Arc<CompiledWafConfig>> = waf_params.as_ref().map(|(c, _)| c.clone());
 
         // WAF Phase 2 evaluation (after body is available)
         if let Some((waf_config, waf_ctx_opt)) = waf_params {
@@ -306,7 +423,14 @@ impl ProxyClient {
         );
 
         // Try the request with the buffered body
-        let result = self.do_proxy_request(&parts, &body_bytes, &upstream, client_addr).await;
+        let result = self.do_proxy_request(
+            &parts,
+            &body_bytes,
+            &upstream,
+            client_addr,
+            waf_config_for_response.as_deref(),
+            max_body_size,
+        ).await;
 
         match result {
             Ok((response, bytes_out)) => {
@@ -365,7 +489,14 @@ impl ProxyClient {
                 );
 
                 // Retry on the next upstream - body_bytes can be reused since it's cloneable
-                match self.do_proxy_request(&parts, &body_bytes, &next_upstream, client_addr).await {
+                match self.do_proxy_request(
+                    &parts,
+                    &body_bytes,
+                    &next_upstream,
+                    client_addr,
+                    waf_config_for_response.as_deref(),
+                    max_body_size,
+                ).await {
                     Ok((response, bytes_out)) => {
                         next_upstream.mark_success();
                         Ok(ProxyResult { response, bytes_in, bytes_out, waf_block: None, waf_warn: waf_warn_info })
@@ -392,12 +523,15 @@ impl ProxyClient {
 
     /// Internal method to send a request to a specific upstream with buffered body
     /// Returns the response and bytes_out (from Content-Length if available)
+    /// If waf_config is provided, runs Phase 3/4 evaluation on the response
     async fn do_proxy_request(
         &self,
         parts: &http::request::Parts,
         body_bytes: &Bytes,
         upstream: &Arc<Upstream>,
         client_addr: SocketAddr,
+        waf_config: Option<&CompiledWafConfig>,
+        max_body_size: usize,
     ) -> Result<(Response<BoxBody<Bytes, hyper::Error>>, Option<u64>), Box<dyn std::error::Error + Send + Sync>>
     {
         // Parse upstream URL
@@ -490,6 +624,115 @@ impl ProxyClient {
             .and_then(|v| v.to_str().ok())
             .and_then(|s| s.parse::<u64>().ok());
 
+        // WAF Phase 3/4 evaluation (response inspection)
+        if let Some(config) = waf_config {
+            // Convert headers for WAF context
+            let headers_vec: Vec<(String, String)> = resp_parts.headers.iter()
+                .filter_map(|(k, v)| v.to_str().ok().map(|v| (k.as_str().to_string(), v.to_string())))
+                .collect();
+
+            // Get protocol version from response (e.g., "HTTP/1.1")
+            let protocol = format!("{:?}", resp_parts.version);
+
+            // Phase 3: Response header inspection
+            if config.phase3_enabled && !config.phase3_rules.is_empty() {
+                let mut response_ctx = WafResponseContext::from_response_parts(
+                    resp_parts.status.as_u16(),
+                    &protocol,
+                    &headers_vec,
+                );
+
+                let phase3_result = WafEngine::evaluate_phase3(config, &mut response_ctx);
+
+                match phase3_result {
+                    WafResult::Block { rule_id, category, severity, message, matched_var, .. } => {
+                        if config.mode == WafMode::Block {
+                            warn!(
+                                "WAF Phase 3 blocked response: rule={}, category={}, severity={:?}, var={}, msg={}",
+                                rule_id, category, severity, matched_var, message
+                            );
+                            // Drop the body and return 502
+                            drop(body);
+                            return Ok((
+                                error_response(StatusCode::BAD_GATEWAY, "Response blocked by security rules"),
+                                Some(0),
+                            ));
+                        } else {
+                            warn!(
+                                "WAF Phase 3 would block response (warn mode): rule={}, category={}, msg={}",
+                                rule_id, category, message
+                            );
+                        }
+                    }
+                    _ => {}
+                }
+            }
+
+            // Phase 4: Response body inspection (if enabled and body should be buffered)
+            if config.phase4_enabled
+                && !config.phase4_rules.is_empty()
+                && should_buffer_response(resp_parts.status, &resp_parts.headers, max_body_size)
+            {
+                // Buffer the response body for inspection
+                match buffer_response_body(body, max_body_size).await {
+                    Ok(body_bytes) => {
+                        let mut response_ctx = WafResponseContext::from_response_parts(
+                            resp_parts.status.as_u16(),
+                            &protocol,
+                            &headers_vec,
+                        );
+                        response_ctx.set_body(&body_bytes);
+
+                        let phase4_result = WafEngine::evaluate_phase4(config, &mut response_ctx);
+
+                        match phase4_result {
+                            WafResult::Block { rule_id, category, severity, message, matched_var, .. } => {
+                                if config.mode == WafMode::Block {
+                                    warn!(
+                                        "WAF Phase 4 blocked response: rule={}, category={}, severity={:?}, var={}, msg={}",
+                                        rule_id, category, severity, matched_var, message
+                                    );
+                                    return Ok((
+                                        error_response(StatusCode::BAD_GATEWAY, "Response blocked by security rules"),
+                                        Some(0),
+                                    ));
+                                } else {
+                                    warn!(
+                                        "WAF Phase 4 would block response (warn mode): rule={}, category={}, msg={}",
+                                        rule_id, category, message
+                                    );
+                                }
+                            }
+                            _ => {}
+                        }
+
+                        // Return the buffered body (Phase 4 didn't block)
+                        let mut response_builder = Response::builder().status(resp_parts.status);
+                        for (key, value) in resp_parts.headers.iter() {
+                            if !is_hop_by_hop(key.as_str()) {
+                                response_builder = response_builder.header(key, value);
+                            }
+                        }
+                        let response = response_builder.body(
+                            Full::new(body_bytes).map_err(|never| match never {}).boxed()
+                        )?;
+                        return Ok((response, bytes_out));
+                    }
+                    Err(()) => {
+                        // Buffering failed - skip Phase 4 and stream the response
+                        // This shouldn't happen since we checked Content-Length, but handle gracefully
+                        warn!("Phase 4 body buffering failed, streaming response without inspection");
+                        // We consumed the body trying to buffer it, so we need to return an error
+                        return Ok((
+                            error_response(StatusCode::BAD_GATEWAY, "Response body buffering failed"),
+                            Some(0),
+                        ));
+                    }
+                }
+            }
+        }
+
+        // Default path: stream response without Phase 4 buffering
         let mut response_builder = Response::builder().status(resp_parts.status);
 
         for (key, value) in resp_parts.headers.iter() {

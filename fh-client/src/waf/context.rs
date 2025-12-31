@@ -691,6 +691,20 @@ impl WafRequestContext {
                     })
                     .collect()
             }
+
+            // Response variables are not available in request context
+            WafVariable::ResponseStatus
+            | WafVariable::ResponseProtocol
+            | WafVariable::ResponseHeaders
+            | WafVariable::ResponseHeadersNames
+            | WafVariable::ResponseHeaderByName(_)
+            | WafVariable::ResponseHeaderCount(_)
+            | WafVariable::ResponseContentType
+            | WafVariable::ResponseContentLength
+            | WafVariable::ResponseBody
+            | WafVariable::ResponseBodyLength => {
+                vec![]
+            }
         }
     }
 
@@ -808,6 +822,205 @@ impl WafRequestContext {
             .get("anomaly_score")
             .and_then(|s| s.parse().ok())
             .unwrap_or(0)
+    }
+
+    /// Add to the anomaly score
+    pub fn add_anomaly_score(&mut self, delta: i32) {
+        let current = self.get_anomaly_score();
+        self.set_tx("anomaly_score", (current + delta).to_string());
+    }
+}
+
+/// Response context for WAF Phase 3/4 evaluation
+///
+/// Contains response data that can be inspected by WAF rules.
+/// - Phase 3: Response headers only (before body inspection)
+/// - Phase 4: Response headers + body (after body buffered)
+#[derive(Debug, Clone)]
+pub struct WafResponseContext {
+    // Response status
+    pub status_code: u16,
+    pub protocol: String,
+
+    // Response headers (pre-parsed)
+    pub headers: Vec<(String, String)>,
+
+    // Response body (Phase 4 only)
+    pub body: Option<Vec<u8>>,
+    pub body_length: usize,
+
+    // Transaction variables (shared with request context for cross-phase scoring)
+    pub tx: HashMap<String, String>,
+
+    // Transformation cache (for memoization)
+    pub transform_cache: TransformCache,
+
+    // Cached prefilter input (lazily computed)
+    prefilter_input: Option<String>,
+}
+
+impl WafResponseContext {
+    /// Create a new context from response parts (Phase 3 - headers only)
+    pub fn from_response_parts(
+        status_code: u16,
+        protocol: &str,
+        headers: &[(String, String)],
+    ) -> Self {
+        Self {
+            status_code,
+            protocol: protocol.to_string(),
+            headers: headers.to_vec(),
+            body: None,
+            body_length: 0,
+            tx: HashMap::new(),
+            transform_cache: TransformCache::new(),
+            prefilter_input: None,
+        }
+    }
+
+    /// Create context with anomaly score carried from request phases
+    pub fn from_response_parts_with_score(
+        status_code: u16,
+        protocol: &str,
+        headers: &[(String, String)],
+        request_anomaly_score: i32,
+    ) -> Self {
+        let mut ctx = Self::from_response_parts(status_code, protocol, headers);
+        if request_anomaly_score > 0 {
+            ctx.set_tx("anomaly_score", request_anomaly_score.to_string());
+        }
+        ctx
+    }
+
+    /// Set response body (Phase 4)
+    pub fn set_body(&mut self, body: &[u8]) {
+        self.body_length = body.len();
+        self.body = Some(body.to_vec());
+        // Invalidate prefilter cache since body changed
+        self.prefilter_input = None;
+    }
+
+    /// Get concatenated input for category prefiltering
+    ///
+    /// Lazily computes and caches a string containing inspectable values:
+    /// - Response body (first 4KB)
+    pub fn get_prefilter_input(&mut self) -> &str {
+        if self.prefilter_input.is_none() {
+            let mut input = String::with_capacity(4096);
+
+            // Add first 4KB of body (if text)
+            if let Some(ref body) = self.body {
+                let max_len = body.len().min(4096);
+                if let Ok(body_str) = std::str::from_utf8(&body[..max_len]) {
+                    input.push_str(body_str);
+                }
+            }
+
+            self.prefilter_input = Some(input);
+        }
+
+        self.prefilter_input.as_ref().unwrap()
+    }
+
+    /// Get values for a response variable specification
+    ///
+    /// Returns a vector of (variable_name, value) pairs using Cow for zero-copy.
+    pub fn get_variable(&self, var: &WafVariable) -> Vec<VarValue<'_>> {
+        match var {
+            WafVariable::ResponseStatus => {
+                vec![(Cow::Borrowed("RESPONSE_STATUS"), Cow::Owned(self.status_code.to_string()))]
+            }
+
+            WafVariable::ResponseProtocol => {
+                vec![(Cow::Borrowed("RESPONSE_PROTOCOL"), Cow::Borrowed(&self.protocol))]
+            }
+
+            WafVariable::ResponseHeaders => self
+                .headers
+                .iter()
+                .map(|(k, v)| (Cow::Owned(format!("RESPONSE_HEADERS:{}", k)), Cow::Borrowed(v.as_str())))
+                .collect(),
+
+            WafVariable::ResponseHeadersNames => self
+                .headers
+                .iter()
+                .map(|(k, _)| (Cow::Borrowed("RESPONSE_HEADERS_NAMES"), Cow::Borrowed(k.as_str())))
+                .collect(),
+
+            WafVariable::ResponseHeaderByName(name) => {
+                self.headers
+                    .iter()
+                    .filter(|(k, _)| k.eq_ignore_ascii_case(name))
+                    .map(|(k, v)| (Cow::Owned(format!("RESPONSE_HEADERS:{}", k)), Cow::Borrowed(v.as_str())))
+                    .collect()
+            }
+
+            WafVariable::ResponseHeaderCount(name) => {
+                let count = self.headers
+                    .iter()
+                    .filter(|(k, _)| k.eq_ignore_ascii_case(name))
+                    .count();
+                vec![(Cow::Owned(format!("&RESPONSE_HEADERS:{}", name)), Cow::Owned(count.to_string()))]
+            }
+
+            WafVariable::ResponseContentType => {
+                self.headers
+                    .iter()
+                    .find(|(k, _)| k.eq_ignore_ascii_case("content-type"))
+                    .map(|(_, v)| vec![(Cow::Borrowed("RESPONSE_CONTENT_TYPE"), Cow::Borrowed(v.as_str()))])
+                    .unwrap_or_default()
+            }
+
+            WafVariable::ResponseContentLength => {
+                self.headers
+                    .iter()
+                    .find(|(k, _)| k.eq_ignore_ascii_case("content-length"))
+                    .map(|(_, v)| vec![(Cow::Borrowed("RESPONSE_CONTENT_LENGTH"), Cow::Borrowed(v.as_str()))])
+                    .unwrap_or_else(|| vec![(Cow::Borrowed("RESPONSE_CONTENT_LENGTH"), Cow::Owned(self.body_length.to_string()))])
+            }
+
+            WafVariable::ResponseBody => {
+                if let Some(ref body) = self.body {
+                    let body_str = String::from_utf8_lossy(body);
+                    vec![(Cow::Borrowed("RESPONSE_BODY"), body_str)]
+                } else {
+                    vec![]
+                }
+            }
+
+            WafVariable::ResponseBodyLength => {
+                vec![(Cow::Borrowed("RESPONSE_BODY_LENGTH"), Cow::Owned(self.body_length.to_string()))]
+            }
+
+            WafVariable::Tx(name) => {
+                if let Some(v) = self.tx.get(name) {
+                    vec![(Cow::Owned(format!("TX:{}", name)), Cow::Borrowed(v.as_str()))]
+                } else {
+                    vec![]
+                }
+            }
+
+            // Request-phase variables are not available in response context
+            _ => vec![],
+        }
+    }
+
+    /// Set a transaction variable
+    pub fn set_tx(&mut self, name: &str, value: String) {
+        self.tx.insert(name.to_string(), value);
+    }
+
+    /// Get the anomaly score from transaction variables
+    pub fn get_anomaly_score(&self) -> i32 {
+        self.tx
+            .get("anomaly_score")
+            .and_then(|s| s.parse().ok())
+            .unwrap_or(0)
+    }
+
+    /// Set the anomaly score (for carrying from request phases)
+    pub fn set_anomaly_score(&mut self, score: i32) {
+        self.set_tx("anomaly_score", score.to_string());
     }
 
     /// Add to the anomaly score

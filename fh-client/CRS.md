@@ -4,31 +4,39 @@ This document describes the OWASP Core Rule Set (CRS) support in fh-client's WAF
 
 ## Overview
 
-The fh-client WAF engine loads **489 CRS rules** at Paranoia Level 1, covering all major attack categories. Rules are loaded from Redis and compiled into efficient Rust data structures for high-performance evaluation.
+The fh-client WAF engine loads **561+ CRS rules** at Paranoia Level 1, covering all major attack categories including response inspection. Rules are loaded from Redis and compiled into efficient Rust data structures for high-performance evaluation.
+
+Request phases (1-2) are always enabled. Response phases (3-4) are opt-in for applications that need data leakage detection.
 
 ### Rule Loading Summary
 
 | Status | Count | Description |
 |--------|-------|-------------|
-| **Loaded** | 489 | Rules successfully compiled (225 phase1, 264 phase2) |
-| **Skipped** | 116 | Rules requiring features not implemented |
+| **Loaded** | 561+ | Rules successfully compiled (Phase 1-4) |
+| **Skipped** | ~44 | Rules requiring features not implemented |
 
 ### Supported Phases
 
-- **Phase 1**: Request headers only (evaluated before body read)
-- **Phase 2**: Request headers + body (evaluated after body buffered)
+- **Phase 1**: Request headers (evaluated before body read) - **Always enabled**
+- **Phase 2**: Request body (evaluated after body buffered) - **Always enabled**
+- **Phase 3**: Response headers (evaluated after upstream response) - **Opt-in**
+- **Phase 4**: Response body (evaluated after response buffered) - **Opt-in**
 
-### Skipped Phases
+### Phase Configuration
 
-- **Phase 3/4**: Response inspection (see [Security Analysis](#response-inspection-rules-72-rules))
+Phases 1-2 are always enabled for request inspection. Phases 3-4 are opt-in due to performance implications:
+
+```
+fh:tenant:{id}:crs:enabled_phases  # SET: {"1", "2"} default, can add "3", "4"
+```
 
 ---
 
 ## Security Analysis of Skipped Rules
 
-The 116 skipped rules fall into four categories. This section explains why each category has minimal security impact for most modern applications, or documents the trade-off where applicable.
+The remaining ~44 skipped rules fall into three categories. This section explains why each category has minimal security impact for most modern applications.
 
-### Response Inspection Rules (72 rules)
+### Response Inspection Rules (72 rules) - Now Opt-In
 
 **Rule IDs**: 950xxx, 951xxx, 952xxx, 953xxx, 954xxx, 955xxx, 956xxx
 
@@ -38,26 +46,55 @@ The 116 skipped rules fall into four categories. This section explains why each 
 - Credit card numbers or SSNs in responses
 - Source code disclosure
 
-**Why skipped**: Response body inspection requires buffering entire responses in memory before sending to clients. For a high-throughput reverse proxy handling thousands of concurrent requests, this would:
-- Significantly increase memory usage (responses can be megabytes)
-- Add latency to every response
-- Create backpressure that affects upstream servers
+**Status: Now Implemented as Opt-In Phases**
 
-**Security impact: Low for modern applications**
+Response inspection is now available via Phase 3 (response headers) and Phase 4 (response body). These phases are disabled by default due to performance implications.
 
-Modern applications should not expose sensitive data in responses regardless of WAF protection:
+#### Enabling Response Inspection
 
-1. **Production error handling**: Well-designed applications return generic error messages to clients. Detailed errors should only appear in server-side logs. This is a core [OWASP API Security](https://owasp.org/www-project-api-security/) recommendation.
+```bash
+# Enable Phase 3 (response headers) - minimal performance impact
+redis-cli SADD fh:tenant:acme:crs:enabled_phases 3
 
-2. **Framework defaults**: Modern frameworks (Next.js, Rails, Django, Spring Boot) disable debug output in production by default. Stack traces and SQL errors are not sent to clients.
+# Enable Phase 4 (response body) - requires response buffering
+redis-cli SADD fh:tenant:acme:crs:enabled_phases 4
+```
 
-3. **Structured APIs**: JSON/GraphQL APIs use error codes and sanitized messages rather than raw database errors. The [OWASP API3:2023 guidance](https://owasp.org/API-Security/editions/2023/en/0x11-t10/) recommends schema-based response validation at the application layer.
+Or via the admin dashboard under OWASP CRS → Response Inspection.
 
-4. **Defense in depth**: Response data leakage detection is a last line of defense. If SQL errors reach users, the primary failure is the application exposing them—the WAF is attempting to mask a deeper problem that should be fixed at the source.
+#### Performance Considerations
 
-5. **PCI/HIPAA compliance**: Regulations require encryption and access controls for sensitive data. Applications handling credit cards or health data implement tokenization and field-level encryption, not WAF-based masking.
+**Phase 3 (Response Headers)**:
+- Minimal performance impact
+- No response buffering required
+- Safe to enable for all applications
 
-**When this matters**: Legacy applications that genuinely leak database errors to users would benefit from response inspection. However, such applications typically require remediation at the code level, not masking at the WAF.
+**Phase 4 (Response Body)**:
+- Requires buffering responses before sending to client
+- Increases memory usage
+- Adds latency to response delivery
+
+**Automatic Exemptions for Phase 4**:
+- Responses exceeding `max_body_size` are streamed without inspection
+- Binary content types (video/*, audio/*, image/*, application/octet-stream, etc.)
+- Chunked responses without Content-Length header
+- WebSocket upgrade responses (101 Switching Protocols)
+
+#### When to Enable Response Inspection
+
+1. **Legacy applications**: Applications that may leak database errors or stack traces
+2. **Compliance requirements**: When WAF-level data leakage detection is mandated
+3. **High-security environments**: Defense-in-depth for sensitive applications
+4. **Development/staging**: Detecting potential data leakage before production
+
+#### Modern Applications Note
+
+Well-designed modern applications should not expose sensitive data regardless of WAF protection:
+
+1. **Production error handling**: Return generic error messages; detailed errors go to server-side logs
+2. **Framework defaults**: Modern frameworks disable debug output in production
+3. **Structured APIs**: Use error codes and sanitized messages, not raw database errors
+4. **Defense in depth**: Response inspection is a safety net, not a replacement for secure coding
 
 ### Transaction Variable Rules (32 rules)
 
@@ -200,6 +237,20 @@ All major attack categories have full or near-full coverage:
 | `ARGS_COMBINED_SIZE` | Total size of all args |
 | `FILES_COMBINED_SIZE` | Total size of uploaded files |
 
+### Response Variables (Phase 3/4)
+
+| Variable | Description |
+|----------|-------------|
+| `RESPONSE_STATUS` | HTTP status code (200, 404, 500, etc.) |
+| `RESPONSE_PROTOCOL` | Response HTTP version |
+| `RESPONSE_HEADERS` | All response headers (collection) |
+| `RESPONSE_HEADERS:name` | Specific response header by name |
+| `RESPONSE_HEADERS_NAMES` | All response header names |
+| `RESPONSE_CONTENT_TYPE` | Response Content-Type header |
+| `RESPONSE_CONTENT_LENGTH` | Response Content-Length (numeric) |
+| `RESPONSE_BODY` | Response body content (Phase 4 only) |
+| `RESPONSE_BODY_LENGTH` | Response body length in bytes |
+
 ---
 
 ## PCRE to Rust Regex Conversion
@@ -243,6 +294,7 @@ Per-tenant WAF configuration is stored in Redis:
 | `fh:tenant:{id}:crs:enabled` | STRING | "true" / "false" |
 | `fh:tenant:{id}:crs:mode` | STRING | "warn" / "block" |
 | `fh:tenant:{id}:crs:paranoia_level` | STRING | "1" / "2" / "3" / "4" |
+| `fh:tenant:{id}:crs:enabled_phases` | SET | "1", "2" (default), opt-in: "3", "4" |
 | `fh:tenant:{id}:crs:categories` | SET | Enabled category IDs |
 | `fh:tenant:{id}:crs:exclusions` | SET | Excluded rule IDs |
 | `fh:tenant:{id}:crs:whitelist` | SET | Path exemptions (path:X) |

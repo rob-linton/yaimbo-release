@@ -1,8 +1,11 @@
 //! WAF rule evaluation engine
 //!
 //! This module provides the main rule evaluation logic for the WAF.
-//! Rules are evaluated in phases (1 = headers, 2 = body) with support
-//! for anomaly scoring and rule chaining.
+//! Rules are evaluated in phases with support for anomaly scoring and rule chaining:
+//! - Phase 1: Request headers (before body read)
+//! - Phase 2: Request headers + body (after body buffered)
+//! - Phase 3: Response headers (after upstream response, opt-in)
+//! - Phase 4: Response headers + body (after response buffered, opt-in)
 //!
 //! ## Performance Optimizations
 //!
@@ -11,7 +14,7 @@
 //! 3. **Cost-Based Ordering**: Rules are sorted by operator cost (done in loader)
 //! 4. **Early Exit**: Cheap rules evaluate first, enabling early detection
 
-use super::context::{TransformCache, WafRequestContext};
+use super::context::{TransformCache, WafRequestContext, WafResponseContext};
 use super::prefilter::PREFILTER;
 use super::transformations::apply_transformations;
 use super::{CompiledRule, CompiledWafConfig, RuleAction, RuleMatch, Severity, WafMode, WafResult};
@@ -46,6 +49,34 @@ impl WafEngine {
         request: &mut WafRequestContext,
     ) -> WafResult {
         Self::evaluate_rules(&config.phase2_rules, config, request)
+    }
+
+    /// Evaluate Phase 3 rules (response headers only)
+    ///
+    /// Called AFTER upstream response received, BEFORE sending to client.
+    /// Only evaluates if phase3_enabled is true and phase3_rules is non-empty.
+    pub fn evaluate_phase3(
+        config: &CompiledWafConfig,
+        response: &mut WafResponseContext,
+    ) -> WafResult {
+        if !config.phase3_enabled || config.phase3_rules.is_empty() {
+            return WafResult::Allow;
+        }
+        Self::evaluate_response_rules(&config.phase3_rules, config, response)
+    }
+
+    /// Evaluate Phase 4 rules (response headers + body)
+    ///
+    /// Called AFTER response body is buffered.
+    /// Only evaluates if phase4_enabled is true and phase4_rules is non-empty.
+    pub fn evaluate_phase4(
+        config: &CompiledWafConfig,
+        response: &mut WafResponseContext,
+    ) -> WafResult {
+        if !config.phase4_enabled || config.phase4_rules.is_empty() {
+            return WafResult::Allow;
+        }
+        Self::evaluate_response_rules(&config.phase4_rules, config, response)
     }
 
     /// Evaluate a set of rules against the request
@@ -210,6 +241,223 @@ impl WafEngine {
         }
     }
 
+    /// Evaluate a set of rules against the response
+    ///
+    /// Similar to evaluate_rules but works with WafResponseContext.
+    /// Used for Phase 3 (response headers) and Phase 4 (response body) evaluation.
+    fn evaluate_response_rules(
+        rules: &[Arc<CompiledRule>],
+        config: &CompiledWafConfig,
+        response: &mut WafResponseContext,
+    ) -> WafResult {
+        let mut matches = Vec::new();
+
+        // Note: Path whitelist already checked in request phase, skip for responses
+
+        // OPTIMIZATION: Category prefiltering
+        // Determine which categories can be skipped based on response content
+        let prefilter_input = response.get_prefilter_input();
+        let mut skipped_categories: HashSet<&str> = HashSet::new();
+
+        // Check each unique category against the prefilter
+        for rule in rules.iter() {
+            let cat = rule.category.as_str();
+            if !skipped_categories.contains(cat) && !PREFILTER.may_contain(cat, prefilter_input) {
+                skipped_categories.insert(cat);
+                trace!(category = %cat, "Response category prefilter: no attack tokens found, skipping");
+            }
+        }
+
+        for rule in rules {
+            // OPTIMIZATION: Skip rules from prefiltered categories
+            if skipped_categories.contains(rule.category.as_str()) {
+                continue;
+            }
+
+            // Skip rules above configured paranoia level
+            if rule.paranoia_level > config.paranoia_level {
+                continue;
+            }
+
+            // Skip excluded rules
+            if config.exclusions.contains(&rule.id) {
+                trace!(rule_id = %rule.id, "Response rule excluded, skipping");
+                continue;
+            }
+
+            // Skip disabled categories
+            if !config.enabled_categories.is_empty()
+                && !config.enabled_categories.contains(&rule.category)
+            {
+                continue;
+            }
+
+            // Evaluate the rule against response context
+            if let Some(rule_match) = Self::evaluate_response_rule(rule, response, config) {
+                match rule.action {
+                    RuleAction::Block => {
+                        // In warn mode, log but don't block
+                        if config.mode == WafMode::Warn {
+                            warn!(
+                                rule_id = %rule.id,
+                                category = %rule.category,
+                                message = %rule.msg,
+                                matched_var = %rule_match.matched_var,
+                                "Response WAF rule matched (warn mode)"
+                            );
+                            let mut warn_match = rule_match;
+                            warn_match.would_block = true;
+                            matches.push(warn_match);
+                            continue;
+                        }
+
+                        return WafResult::Block {
+                            rule_id: rule.id.clone(),
+                            category: rule.category.clone(),
+                            severity: rule.severity,
+                            message: rule.msg.clone(),
+                            matched_data: rule_match.matched_data,
+                            matched_var: rule_match.matched_var,
+                        };
+                    }
+
+                    RuleAction::Score => {
+                        response.add_anomaly_score(rule.score_delta);
+                        matches.push(rule_match);
+
+                        let current_score = response.get_anomaly_score();
+                        trace!(
+                            rule_id = %rule.id,
+                            score_delta = rule.score_delta,
+                            total_score = current_score,
+                            threshold = config.anomaly_threshold,
+                            "Response rule matched, score updated"
+                        );
+
+                        // Check if anomaly threshold exceeded
+                        if current_score >= config.anomaly_threshold {
+                            // In warn mode, log but don't block
+                            if config.mode == WafMode::Warn {
+                                warn!(
+                                    total_score = current_score,
+                                    threshold = config.anomaly_threshold,
+                                    "Response anomaly threshold exceeded (warn mode)"
+                                );
+                                matches.push(RuleMatch {
+                                    rule_id: "response_anomaly_threshold".to_string(),
+                                    category: "anomaly".to_string(),
+                                    severity: Severity::Critical,
+                                    score_delta: 0,
+                                    matched_var: String::new(),
+                                    matched_data: String::new(),
+                                    message: format!(
+                                        "Response anomaly score {} exceeds threshold {}",
+                                        current_score, config.anomaly_threshold
+                                    ),
+                                    would_block: true,
+                                });
+                                continue;
+                            }
+
+                            return WafResult::Block {
+                                rule_id: "response_anomaly_threshold".to_string(),
+                                category: "anomaly".to_string(),
+                                severity: Severity::Critical,
+                                message: format!(
+                                    "Response anomaly score {} exceeds threshold {}",
+                                    current_score, config.anomaly_threshold
+                                ),
+                                matched_data: String::new(),
+                                matched_var: String::new(),
+                            };
+                        }
+                    }
+
+                    RuleAction::Pass => {
+                        trace!(rule_id = %rule.id, "Response rule matched with pass action");
+                    }
+
+                    RuleAction::Allow => {
+                        debug!(rule_id = %rule.id, "Response rule matched with allow action, skipping remaining rules");
+                        return WafResult::Allow;
+                    }
+                }
+            }
+        }
+
+        let anomaly_score = response.get_anomaly_score();
+        if matches.is_empty() && anomaly_score == 0 {
+            WafResult::Allow
+        } else {
+            WafResult::Score {
+                anomaly_score,
+                matches,
+            }
+        }
+    }
+
+    /// Evaluate a single rule against response context
+    fn evaluate_response_rule(
+        rule: &CompiledRule,
+        response: &mut WafResponseContext,
+        config: &CompiledWafConfig,
+    ) -> Option<RuleMatch> {
+        // Get values for each variable
+        for var in &rule.variables {
+            // Collect values into owned vector to avoid borrow conflicts
+            let values: Vec<(String, String)> = response
+                .get_variable(var)
+                .into_iter()
+                .map(|(name, value)| (name.into_owned(), value.into_owned()))
+                .collect();
+
+            for (var_name, value) in values {
+                // OPTIMIZATION: Use transform cache for memoization
+                let transformed: String = if rule.transformations.is_empty() {
+                    value.clone()
+                } else {
+                    // Check cache first
+                    let cache_key = TransformCache::compute_key(&value, &rule.transformations);
+                    if let Some(cached) = response.transform_cache.get(cache_key) {
+                        cached.clone()
+                    } else {
+                        // Compute and cache
+                        let result = apply_transformations(&value, &rule.transformations);
+                        response.transform_cache.put(cache_key, result.clone());
+                        result
+                    }
+                };
+
+                // Execute operator (handle negation)
+                let matched = rule.operator.evaluate(&transformed);
+                let final_match = if rule.operator_negated { !matched } else { matched };
+
+                if final_match {
+                    // Check chained rule (if any)
+                    // Note: Chained rules for responses also need response context
+                    if let Some(ref chain_rule) = rule.chain_next {
+                        if Self::evaluate_response_rule(chain_rule, response, config).is_none() {
+                            continue; // Chain didn't match
+                        }
+                    }
+
+                    return Some(RuleMatch {
+                        rule_id: rule.id.clone(),
+                        category: rule.category.clone(),
+                        severity: rule.severity,
+                        score_delta: rule.score_delta,
+                        matched_var: var_name,
+                        matched_data: truncate_matched_data(&transformed),
+                        message: rule.msg.clone(),
+                        would_block: false, // Set by caller based on action + mode
+                    });
+                }
+            }
+        }
+
+        None
+    }
+
     /// Evaluate a single rule against request context
     fn evaluate_rule(
         rule: &CompiledRule,
@@ -314,6 +562,10 @@ mod tests {
         CompiledWafConfig {
             phase1_rules: rules,
             phase2_rules: Vec::new(),
+            phase3_rules: Vec::new(),
+            phase4_rules: Vec::new(),
+            phase3_enabled: false,
+            phase4_enabled: false,
             paranoia_level: 4,
             anomaly_threshold: 5,
             mode,

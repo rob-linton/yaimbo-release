@@ -62,6 +62,10 @@ fn tenant_crs_preset(tenant_id: &str) -> String {
     format!("fh:tenant:{}:crs:preset", tenant_id)
 }
 
+fn tenant_crs_enabled_phases(tenant_id: &str) -> String {
+    format!("fh:tenant:{}:crs:enabled_phases", tenant_id)
+}
+
 /// Variable definition from Redis JSON
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct VariableDefinition {
@@ -157,6 +161,26 @@ pub async fn load_waf_config(
     let applied_preset: Option<String> = redis.get(tenant_crs_preset(tenant_id)).await?;
     let applied_preset = applied_preset.filter(|s| !s.is_empty());
 
+    // Load enabled phases (default: 1, 2 - Phase 3/4 are opt-in)
+    let enabled_phases_set: HashSet<String> = redis
+        .smembers(tenant_crs_enabled_phases(tenant_id))
+        .await
+        .unwrap_or_default();
+
+    let enabled_phases: HashSet<u8> = if enabled_phases_set.is_empty() {
+        // Default to phases 1 and 2
+        HashSet::from([1, 2])
+    } else {
+        enabled_phases_set
+            .iter()
+            .filter_map(|s| s.parse::<u8>().ok())
+            .filter(|&p| p >= 1 && p <= 4)
+            .collect()
+    };
+
+    let phase3_enabled = enabled_phases.contains(&3);
+    let phase4_enabled = enabled_phases.contains(&4);
+
     // Load enabled categories (empty = all)
     let enabled_categories: HashSet<String> = redis
         .smembers(tenant_crs_categories(tenant_id))
@@ -204,6 +228,8 @@ pub async fn load_waf_config(
     // Load rules from each category
     let mut phase1_rules = Vec::new();
     let mut phase2_rules = Vec::new();
+    let mut phase3_rules = Vec::new();
+    let mut phase4_rules = Vec::new();
 
     for category in &categories_to_load {
         let rules_key = format!("{}{}", CRS_RULES_PREFIX, category);
@@ -241,9 +267,40 @@ pub async fn load_waf_config(
 
                             let rule = Arc::new(rule);
                             match def.phase {
-                                1 => phase1_rules.push(rule),
-                                2 => phase2_rules.push(rule),
-                                _ => phase1_rules.push(rule), // Default to phase 1
+                                1 => {
+                                    if enabled_phases.contains(&1) {
+                                        phase1_rules.push(rule);
+                                    } else {
+                                        trace!(rule_id = %rule_id, phase = 1, "Rule excluded by phase filter");
+                                    }
+                                }
+                                2 => {
+                                    if enabled_phases.contains(&2) {
+                                        phase2_rules.push(rule);
+                                    } else {
+                                        trace!(rule_id = %rule_id, phase = 2, "Rule excluded by phase filter");
+                                    }
+                                }
+                                3 => {
+                                    if enabled_phases.contains(&3) {
+                                        phase3_rules.push(rule);
+                                    } else {
+                                        trace!(rule_id = %rule_id, phase = 3, "Rule excluded by phase filter");
+                                    }
+                                }
+                                4 => {
+                                    if enabled_phases.contains(&4) {
+                                        phase4_rules.push(rule);
+                                    } else {
+                                        trace!(rule_id = %rule_id, phase = 4, "Rule excluded by phase filter");
+                                    }
+                                }
+                                _ => {
+                                    // Default to phase 1 for unknown phases
+                                    if enabled_phases.contains(&1) {
+                                        phase1_rules.push(rule);
+                                    }
+                                }
                             }
                         }
                         Err(e) => {
@@ -262,21 +319,31 @@ pub async fn load_waf_config(
     // This ensures cheap checks (numeric, string eq) run before expensive ones (regex)
     phase1_rules.sort_by_key(|r| r.operator.cost());
     phase2_rules.sort_by_key(|r| r.operator.cost());
+    phase3_rules.sort_by_key(|r| r.operator.cost());
+    phase4_rules.sort_by_key(|r| r.operator.cost());
 
     debug!(
         tenant = %tenant_id,
         phase1_rules = phase1_rules.len(),
         phase2_rules = phase2_rules.len(),
+        phase3_rules = phase3_rules.len(),
+        phase4_rules = phase4_rules.len(),
+        phase3_enabled = phase3_enabled,
+        phase4_enabled = phase4_enabled,
         paranoia = paranoia_level,
         mode = ?mode,
         tier = ?performance_tier,
         preset = ?applied_preset,
-        "WAF config loaded (rules sorted by cost, filtered by tier)"
+        "WAF config loaded (rules sorted by cost, filtered by tier and phase)"
     );
 
     Ok(Some(CompiledWafConfig {
         phase1_rules,
         phase2_rules,
+        phase3_rules,
+        phase4_rules,
+        phase3_enabled,
+        phase4_enabled,
         paranoia_level,
         anomaly_threshold,
         mode,
