@@ -5,8 +5,8 @@ services:
   # fh-client WAF proxy
   fh-client:
     build:
-      context: ../..
-      dockerfile: tests/crs/Dockerfile
+      context: ../../..
+      dockerfile: fh-client/tests/crs/Dockerfile
     ports:
       - "8080:8080"
     environment:
@@ -51,8 +51,8 @@ services:
   # CRS rule loader - Initializes Redis with CRS rules
   crs-loader:
     build:
-      context: ../..
-      dockerfile: tests/crs/Dockerfile.loader
+      context: ../../..
+      dockerfile: fh-client/tests/crs/Dockerfile.loader
     environment:
       - REDIS_URL=redis://redis:6379
     depends_on:

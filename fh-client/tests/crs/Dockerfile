@@ -10,8 +10,8 @@ RUN apt-get update && apt-get install -y \
     && rm -rf /var/lib/apt/lists/*
 
 # Copy source
-COPY Cargo.toml Cargo.lock ./
-COPY src ./src
+COPY fh-client/Cargo.toml fh-client/Cargo.lock ./
+COPY fh-client/src ./src
 
 # Build release binary
 RUN cargo build --release
@@ -31,7 +31,7 @@ RUN apt-get update && apt-get install -y \
 COPY --from=builder /build/target/release/fh-client /app/fh-client
 
 # Default config location
-COPY tests/crs/fh-client.config /app/fh-client.config
+COPY fh-client/tests/crs/fh-client.config /app/fh-client.config
 
 EXPOSE 8080
 
