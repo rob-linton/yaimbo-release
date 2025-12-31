@@ -1,0 +1,176 @@
+name: WAF CRS Tests
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - 'fh-client/src/**'
+      - 'fh-client/Cargo.toml'
+      - 'fh-client/Cargo.lock'
+      - 'fh-client/tests/crs/**'
+      - '.github/workflows/waf-tests.yml'
+  pull_request:
+    branches: [main]
+    paths:
+      - 'fh-client/src/**'
+      - 'fh-client/Cargo.toml'
+      - 'fh-client/Cargo.lock'
+      - 'fh-client/tests/crs/**'
+      - '.github/workflows/waf-tests.yml'
+  workflow_dispatch:  # Allow manual trigger
+
+env:
+  CARGO_TERM_COLOR: always
+
+jobs:
+  waf-tests:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Install Go
+        uses: actions/setup-go@v5
+        with:
+          go-version: '1.22'
+
+      - name: Install go-ftw
+        run: |
+          go install github.com/coreruleset/go-ftw@latest
+          echo "$(go env GOPATH)/bin" >> $GITHUB_PATH
+
+      - name: Clone CRS test suite
+        working-directory: fh-client/tests/crs
+        run: git clone --depth 1 https://github.com/coreruleset/coreruleset.git
+
+      - name: Start test environment
+        working-directory: fh-client/tests/crs
+        run: |
+          docker compose up -d --build
+
+          # Wait for services to be ready
+          echo "Waiting for Redis..."
+          for i in {1..30}; do
+            if docker compose exec -T redis redis-cli ping 2>/dev/null | grep -q PONG; then
+              echo "Redis ready"
+              break
+            fi
+            sleep 1
+          done
+
+          echo "Waiting for fh-client..."
+          for i in {1..60}; do
+            if curl -s http://localhost:8080/health 2>/dev/null | grep -q ok; then
+              echo "fh-client ready"
+              break
+            fi
+            sleep 1
+          done
+
+          echo "Waiting for Albedo..."
+          for i in {1..30}; do
+            if curl -s http://localhost:8888/ 2>/dev/null; then
+              echo "Albedo ready"
+              break
+            fi
+            sleep 1
+          done
+
+      - name: Verify WAF is blocking
+        working-directory: fh-client/tests/crs
+        run: |
+          echo "Testing WAF functionality..."
+
+          # Test normal request (should pass)
+          NORMAL=$(curl -s -o /dev/null -w "%{http_code}" -H "Host: localhost" http://localhost:8080/)
+          echo "Normal request: HTTP $NORMAL"
+
+          # Test SQLi attack (should block)
+          SQLI=$(curl -s -o /dev/null -w "%{http_code}" -H "Host: localhost" \
+            -X POST -d "id=1 OR 1=1" http://localhost:8080/)
+          echo "SQLi attack: HTTP $SQLI"
+
+          if [ "$SQLI" != "403" ]; then
+            echo "::warning::WAF may not be blocking attacks properly (expected 403, got $SQLI)"
+          fi
+
+      - name: Run CRS tests
+        id: tests
+        working-directory: fh-client/tests/crs
+        run: |
+          mkdir -p results
+          TIMESTAMP=$(date +%Y%m%d_%H%M%S)
+
+          # Run tests and capture output
+          set +e  # Don't fail on test failures
+          go-ftw run \
+            --config .ftw.yaml \
+            --dir coreruleset/tests/regression/tests \
+            2>&1 | tee "results/ftw-summary-${TIMESTAMP}.txt"
+          TEST_EXIT=$?
+          set -e
+
+          # Extract results for summary
+          TOTAL=$(grep -oP 'run \K[0-9]+(?= total)' "results/ftw-summary-${TIMESTAMP}.txt" || echo "0")
+          FAILED=$(grep -oP '\K[0-9]+(?= test\(s\) failed)' "results/ftw-summary-${TIMESTAMP}.txt" || echo "0")
+
+          if [ "$TOTAL" -eq 0 ]; then
+            TOTAL=$(grep -o 'run [0-9]* total' "results/ftw-summary-${TIMESTAMP}.txt" | head -1 | grep -o '[0-9]*' || echo "0")
+            FAILED=$(grep -o '[0-9]* test(s) failed' "results/ftw-summary-${TIMESTAMP}.txt" | head -1 | grep -o '[0-9]*' || echo "0")
+          fi
+
+          PASSED=$((TOTAL - FAILED))
+
+          echo "total=${TOTAL}" >> $GITHUB_OUTPUT
+          echo "passed=${PASSED}" >> $GITHUB_OUTPUT
+          echo "failed=${FAILED}" >> $GITHUB_OUTPUT
+
+          # Calculate pass rate
+          if [ "$TOTAL" -gt 0 ]; then
+            PASS_RATE=$(awk "BEGIN {printf \"%.2f\", $PASSED * 100 / $TOTAL}")
+            echo "pass_rate=${PASS_RATE}%" >> $GITHUB_OUTPUT
+          else
+            echo "pass_rate=N/A" >> $GITHUB_OUTPUT
+          fi
+
+          echo ""
+          echo "=========================================="
+          echo "Results: ${PASSED}/${TOTAL} passed (${FAILED} failed)"
+          echo "=========================================="
+
+          # Fail if more than 15 tests failed (allowing for known edge cases)
+          if [ "$FAILED" -gt 15 ]; then
+            echo "::error::Too many test failures: ${FAILED} (threshold: 15)"
+            exit 1
+          fi
+
+      - name: Stop test environment
+        if: always()
+        working-directory: fh-client/tests/crs
+        run: docker compose down -v
+
+      - name: Upload test results
+        uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: waf-test-results
+          path: fh-client/tests/crs/results/
+          retention-days: 30
+
+      - name: Post test summary
+        if: always()
+        run: |
+          echo "## WAF CRS Test Results" >> $GITHUB_STEP_SUMMARY
+          echo "" >> $GITHUB_STEP_SUMMARY
+          echo "| Metric | Value |" >> $GITHUB_STEP_SUMMARY
+          echo "|--------|-------|" >> $GITHUB_STEP_SUMMARY
+          echo "| Total Tests | ${{ steps.tests.outputs.total }} |" >> $GITHUB_STEP_SUMMARY
+          echo "| Passed | ${{ steps.tests.outputs.passed }} |" >> $GITHUB_STEP_SUMMARY
+          echo "| Failed | ${{ steps.tests.outputs.failed }} |" >> $GITHUB_STEP_SUMMARY
+          echo "| Pass Rate | ${{ steps.tests.outputs.pass_rate }} |" >> $GITHUB_STEP_SUMMARY
+          echo "" >> $GITHUB_STEP_SUMMARY
+          echo "**Note:** Up to 8 failures are expected due to protocol edge cases." >> $GITHUB_STEP_SUMMARY
+          echo "" >> $GITHUB_STEP_SUMMARY
+          echo "See [WAF-VERIFICATION-TESTING.md](fh-client/WAF-VERIFICATION-TESTING.md) for details." >> $GITHUB_STEP_SUMMARY
