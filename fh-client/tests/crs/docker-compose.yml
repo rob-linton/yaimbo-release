@@ -1,5 +1,3 @@
-version: '3.8'
-
 # OWASP CRS Testing Infrastructure
 # Uses go-ftw (official CRS test framework) to validate WAF implementation
 
@@ -31,7 +29,7 @@ services:
   # Albedo - Backend for response rule testing (Phase 3/4)
   # Returns configurable responses to trigger data leakage detection
   albedo:
-    image: ghcr.io/coreruleset/albedo:latest
+    image: ghcr.io/coreruleset/albedo:0.0.14
     ports:
       - "8888:8888"
     networks:
