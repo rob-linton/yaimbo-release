@@ -12,6 +12,7 @@ RUN apt-get update && apt-get install -y \
 # Copy source
 COPY fh-client/Cargo.toml fh-client/Cargo.lock ./
 COPY fh-client/src ./src
+COPY fh-client/benches ./benches
 
 # Build release binary
 RUN cargo build --release
