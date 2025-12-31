@@ -1,5 +1,5 @@
 # fh-client WAF proxy for CRS testing
-FROM rust:1.82-slim-bookworm AS builder
+FROM rust:slim-bookworm AS builder
 
 WORKDIR /build
 
