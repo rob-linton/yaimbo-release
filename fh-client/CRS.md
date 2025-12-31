@@ -485,12 +485,15 @@ The fh-client WAF is tested against 4,100+ official OWASP CRS test cases using t
 | **920100-4** | CONNECT method tunneling | Not Applicable | CONNECT for tunneling is not applicable to reverse proxies |
 | **920100-5** | CONNECT without port | HTTP Parser | Hyper accepts CONNECT without validating port syntax |
 | **920100-8** | Colon in URL path | HTTP Parser | Hyper accepts colons in paths; test expects HTTP 400 |
+| **920160-4** | Valid Content-Length test | Apache-Specific | Negative test expects 200; Apache-specific backend behavior |
+| **920181-1** | Content-Length + Transfer-Encoding | Apache-Specific | Apache unsets Content-Length when Transfer-Encoding present; Hyper doesn't |
 | **920270-4** | Null byte in Host header | HTTP Parser | Hyper doesn't reject null bytes in headers |
+| **920272-5** | Invalid UTF-8 in path | Paranoia Level | Requires Paranoia Level 3; tests run at PL1 |
 | **920274-1** | Control char in Host header | HTTP Parser | Hyper doesn't reject control characters in headers |
 | **920290-1** | Empty Host header | HTTP Parser | Hyper accepts requests with empty Host header |
 | **920430-5** | HTTP/0.9 | go-ftw Limitation | Documented limitation of go-ftw testing framework |
 | **920610-2** | Raw URL fragment | HTTP Parser | Fragment handling differs from Apache |
-| **920620-1** | Multiple Content-Type headers | httpd-Specific | Tests Apache's header concatenation behavior |
+| **920620-1** | Multiple Content-Type headers | Apache-Specific | Tests Apache's header concatenation behavior |
 
 ### Why These Tests Fail
 
@@ -502,14 +505,20 @@ This is not a security issue because:
 2. Malicious payloads in these headers/paths would trigger relevant CRS rules
 3. The tests are checking HTTP protocol enforcement, not attack detection
 
+**Apache-Specific Behavior:**
+Tests 920160-4, 920181-1, and 920620-1 rely on Apache httpd behavior:
+- **920160-4**: Negative test expecting valid Content-Length to pass through
+- **920181-1**: Apache removes the Content-Length header when Transfer-Encoding is present (per RFC 7230 Section 3.3.3). Hyper preserves both headers, causing rule 920181 to trigger
+- **920620-1**: Apache concatenates multiple headers with the same name; Hyper preserves them as separate entries
+
+**Paranoia Level:**
+Test 920272-5 requires Paranoia Level 3 to trigger rule 920272 (UTF-8 byte validation). The test suite runs at Paranoia Level 1 by default for production-realistic testing.
+
 **go-ftw Limitations:**
 Test 920430-5 requires HTTP/0.9, which the go-ftw testing framework cannot properly send. This is a documented limitation in the go-ftw project.
 
 **CONNECT Method:**
 Test 920100-4 tests CONNECT method behavior for HTTP tunneling. This is not applicable to reverse proxies like fh-client, which forward requests to backend servers rather than establishing tunnels.
-
-**httpd-Specific Behavior:**
-Test 920620-1 expects Apache's specific behavior of concatenating multiple headers with the same name. Hyper handles multiple headers differently (preserving them as separate entries), which is equally valid per RFC 7230.
 
 ### CI/CD Threshold
 
