@@ -1,0 +1,19 @@
+# go-ftw configuration for fh-client CRS testing
+# Uses cloud mode (HTTP status codes) since fh-client doesn't use ModSecurity log format
+
+# Cloud mode: validate via HTTP status codes instead of log parsing
+mode: cloud
+
+# Test overrides for all tests
+testoverride:
+  input:
+    # Target fh-client WAF proxy
+    dest_addr: "127.0.0.1"
+    port: 8080
+    protocol: "http"
+    # IMPORTANT: Set Host header to a mapped domain
+    headers:
+      Host: "localhost"
+      User-Agent: "go-ftw/1.0"
+
+# Removed output override to see default cloud mode behavior

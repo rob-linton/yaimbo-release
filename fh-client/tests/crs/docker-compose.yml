@@ -1,0 +1,70 @@
+version: '3.8'
+
+# OWASP CRS Testing Infrastructure
+# Uses go-ftw (official CRS test framework) to validate WAF implementation
+
+services:
+  # fh-client WAF proxy
+  fh-client:
+    build:
+      context: ../..
+      dockerfile: tests/crs/Dockerfile
+    ports:
+      - "8080:8080"
+    environment:
+      - RUST_LOG=info
+    volumes:
+      - ./fh-client.config:/app/fh-client.config:ro
+    depends_on:
+      redis:
+        condition: service_healthy
+      albedo:
+        condition: service_started
+    networks:
+      - waf-test
+    healthcheck:
+      test: ["CMD", "curl", "-f", "http://localhost:8080/health"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+
+  # Albedo - Backend for response rule testing (Phase 3/4)
+  # Returns configurable responses to trigger data leakage detection
+  albedo:
+    image: ghcr.io/coreruleset/albedo:latest
+    ports:
+      - "8888:8888"
+    networks:
+      - waf-test
+
+  # Redis - Configuration and CRS rules storage
+  redis:
+    image: redis:7-alpine
+    ports:
+      - "6379:6379"
+    networks:
+      - waf-test
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 2s
+      timeout: 2s
+      retries: 10
+
+  # CRS rule loader - Initializes Redis with CRS rules
+  crs-loader:
+    build:
+      context: ../..
+      dockerfile: tests/crs/Dockerfile.loader
+    environment:
+      - REDIS_URL=redis://redis:6379
+    depends_on:
+      redis:
+        condition: service_healthy
+    networks:
+      - waf-test
+    # Runs once and exits
+    restart: "no"
+
+networks:
+  waf-test:
+    driver: bridge

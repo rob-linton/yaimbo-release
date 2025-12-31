@@ -1,0 +1,33 @@
+# CRS Rule Loader for testing
+# Uses fh-admin to download and load OWASP CRS rules into Redis
+
+FROM dart:stable AS builder
+
+WORKDIR /app
+
+# Copy fh-admin source
+COPY fh-admin/pubspec.yaml fh-admin/pubspec.lock ./
+RUN dart pub get
+
+COPY fh-admin/ ./
+
+# Build server
+RUN dart compile exe bin/server.dart -o /app/server
+
+# Runtime image
+FROM debian:bookworm-slim
+
+WORKDIR /app
+
+# Install runtime dependencies
+RUN apt-get update && apt-get install -y \
+    ca-certificates \
+    curl \
+    && rm -rf /var/lib/apt/lists/*
+
+COPY --from=builder /app/server /app/server
+COPY tests/crs/init-crs.sh /app/init-crs.sh
+
+RUN chmod +x /app/init-crs.sh
+
+CMD ["/app/init-crs.sh"]

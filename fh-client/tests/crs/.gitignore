@@ -1,0 +1,12 @@
+# Test results (generated)
+results/
+
+# Cloned CRS repository
+coreruleset/
+
+# Docker volumes and caches
+.docker/
+
+# Temporary files
+*.tmp
+*.log
