@@ -188,7 +188,7 @@ redis-cli SADD fh:tenant:default:crs:enabled_phases 1 2
 
 ### Known Limitations
 
-8 tests are expected to fail due to protocol edge cases:
+Up to 12 tests may fail due to protocol edge cases:
 
 | Test | Issue |
 |------|-------|
@@ -200,6 +200,8 @@ redis-cli SADD fh:tenant:default:crs:enabled_phases 1 2
 | 920610-2 | Raw URL fragment |
 
 These tests expect HTTP 400 (server rejection) rather than 403 (WAF block).
+
+**CI/CD Threshold:** The workflow fails if more than 15 tests fail, allowing room for edge cases while catching regressions.
 
 ## Test Results
 
@@ -259,7 +261,49 @@ sudo usermod -aG docker $USER
 
 The test suite runs automatically on every push via GitHub Actions. See `.github/workflows/waf-tests.yml`.
 
-To run locally before pushing:
+### Viewing Results in GitHub
+
+**1. Actions Tab:**
+- Go to repository → **Actions** → **WAF CRS Tests**
+- Click on a workflow run to see the summary
+
+**2. Job Summary:**
+Each run produces a summary table with:
+- Total tests run
+- Passed/failed counts
+- Pass rate percentage
+
+**3. Artifacts:**
+Test results are uploaded as artifacts (retained 30 days):
+- Click **waf-test-results** under Artifacts
+- Download contains `ftw-summary-*.txt` and detailed logs
+
+**4. Command Line:**
+```bash
+# List recent runs
+gh run list --workflow=waf-tests.yml
+
+# View specific run details
+gh run view <run-id>
+
+# View full logs
+gh run view <run-id> --log
+
+# Download artifacts
+gh run download <run-id> -n waf-test-results
+```
+
+**5. Annotations:**
+Failed tests appear as annotations in the workflow summary and on the PR if applicable.
+
+### Manual Trigger
+
+To run tests without pushing:
+```bash
+gh workflow run waf-tests.yml
+```
+
+### To run locally before pushing:
 ```bash
 cd fh-client/tests/crs
 ./run-tests.sh all
