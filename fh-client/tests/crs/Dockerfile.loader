@@ -1,17 +1,21 @@
 # CRS Rule Loader for testing
-# Uses fh-admin to download and load OWASP CRS rules into Redis
+# Builds fh-admin server component (without Flutter) to load CRS rules
 
 FROM dart:stable AS builder
 
 WORKDIR /app
 
-# Copy fh-admin source
-COPY fh-admin/pubspec.yaml fh-admin/pubspec.lock ./
+# Copy server-only pubspec (no Flutter dependencies)
+COPY fh-client/tests/crs/pubspec.yaml ./pubspec.yaml
+
+# Get dependencies
 RUN dart pub get
 
-COPY fh-admin/ ./
+# Copy all server source code (server/, handlers/, middleware/, services/)
+COPY fh-admin/server/ ./server/
+COPY fh-admin/bin/server.dart ./bin/server.dart
 
-# Build server
+# Build server executable
 RUN dart compile exe bin/server.dart -o /app/server
 
 # Runtime image
