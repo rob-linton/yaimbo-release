@@ -735,8 +735,8 @@ class _OwaspRulesScreenState extends ConsumerState<OwaspRulesScreen>
 
             const Divider(),
 
-            // Response inspection phases (opt-in)
-            _buildResponseInspectionSection(tenantId, isDark, state),
+            // WAF phases (request locked, response opt-in)
+            _buildWafPhasesSection(tenantId, isDark, state),
 
             // Stats row
             const Divider(),
@@ -1176,10 +1176,10 @@ class _OwaspRulesScreenState extends ConsumerState<OwaspRulesScreen>
     );
   }
 
-  // ==================== Response Inspection Section ====================
+  // ==================== WAF Phases Section ====================
 
-  /// Build response inspection section for enabling Phase 3/4
-  Widget _buildResponseInspectionSection(String tenantId, bool isDark, CrsConfigState state) {
+  /// Build WAF phases section showing request (locked) and response (toggleable) phases
+  Widget _buildWafPhasesSection(String tenantId, bool isDark, CrsConfigState state) {
     final phase3Enabled = state.enabledPhases.contains(3);
     final phase4Enabled = state.enabledPhases.contains(4);
 
@@ -1197,31 +1197,14 @@ class _OwaspRulesScreenState extends ConsumerState<OwaspRulesScreen>
               ),
               const SizedBox(width: 8),
               const Text(
-                'Response Inspection',
+                'WAF Phases',
                 style: TextStyle(fontWeight: FontWeight.bold),
-              ),
-              const SizedBox(width: 8),
-              Container(
-                padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
-                decoration: BoxDecoration(
-                  color: Colors.orange.withAlpha(25),
-                  borderRadius: BorderRadius.circular(8),
-                  border: Border.all(color: Colors.orange.withAlpha(100)),
-                ),
-                child: const Text(
-                  'ADVANCED',
-                  style: TextStyle(
-                    fontSize: 9,
-                    fontWeight: FontWeight.bold,
-                    color: Colors.orange,
-                  ),
-                ),
               ),
             ],
           ),
           const SizedBox(height: 4),
           Text(
-            'Inspect server responses for data leakage (SQL errors, stack traces, sensitive data)',
+            'Request inspection is always enabled. Response inspection (Phase 3-4) is opt-in for data leakage detection.',
             style: TextStyle(
               fontSize: 12,
               color: isDark ? AppTheme.darkTextSecondary : AppTheme.lightTextSecondary,
