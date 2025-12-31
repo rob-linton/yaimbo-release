@@ -15,7 +15,7 @@ ADMIN_PORT=8888
 echo "[CRS Loader] Starting fh-admin server..."
 
 # Start fh-admin in background
-/app/server --redis="$REDIS_URL" --port=$ADMIN_PORT --super-password="$SUPER_PASSWORD" &
+/app/fh-admin-server --redis="$REDIS_URL" --port=$ADMIN_PORT --super-password="$SUPER_PASSWORD" &
 SERVER_PID=$!
 
 # Wait for server to be ready

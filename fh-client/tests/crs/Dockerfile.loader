@@ -16,7 +16,7 @@ COPY fh-admin/server/ ./server/
 COPY fh-admin/bin/server.dart ./bin/server.dart
 
 # Build server executable
-RUN dart compile exe bin/server.dart -o /app/server
+RUN dart compile exe bin/server.dart -o /app/fh-admin-server
 
 # Runtime image
 FROM debian:bookworm-slim
@@ -29,7 +29,7 @@ RUN apt-get update && apt-get install -y \
     curl \
     && rm -rf /var/lib/apt/lists/*
 
-COPY --from=builder /app/server /app/server
+COPY --from=builder /app/fh-admin-server /app/fh-admin-server
 COPY fh-client/tests/crs/init-crs.sh /app/init-crs.sh
 
 RUN chmod +x /app/init-crs.sh
