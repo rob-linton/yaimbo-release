@@ -629,9 +629,9 @@ class InitializationService {
 
     // Set metadata
     await redisService.hmset('fh:tenant:$tenantId:metadata', {
-      'description': 'Default system tenant',
-      'created_by': 'setup',
-      'plan': 'enterprise',
+      'description': 'Default system tenant from fh-client.config',
+      'created_by': 'system',
+      'plan': 'system',
     });
 
     // Set unlimited quotas for default tenant
@@ -674,9 +674,10 @@ class InitializationService {
     await redisService.lpush(
       'fh:tenant:$tenantId:audit',
       jsonEncode({
+        'ts': now,
         'action': 'tenant_created',
-        'timestamp': now,
-        'created_by': 'setup',
+        'actor': 'setup-wizard',
+        'details': {'source': 'fh-client.config'},
       }),
     );
   }
