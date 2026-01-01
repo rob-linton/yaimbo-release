@@ -30,6 +30,10 @@ class _ConnectionsScreenState extends ConsumerState<ConnectionsScreen> {
   bool _filterAutoBlocked = false;
   bool _filterNearThreshold = false;
   bool _filterHighBotActivity = false;
+  bool _filterCrsAutoBlocked = false;
+  bool _filterCrsNearThreshold = false;
+  bool _filterDosBlocked = false;
+  bool _filterDosThrottled = false;
 
   @override
   void initState() {
@@ -54,11 +58,14 @@ class _ConnectionsScreenState extends ConsumerState<ConnectionsScreen> {
   /// Filter and sort connections based on current filter and sort state
   List<ConnectionProfile> _getSortedConnections(ConnectionsState state) {
     final threshold = state.autoBlockThreshold;
+    final crsThreshold = state.crsAutoBlockThreshold;
 
     // Apply filters first
     var filtered = state.connections.where((conn) {
       // If any filter is active, connection must match at least one active filter
-      if (_filterAutoBlocked || _filterNearThreshold || _filterHighBotActivity) {
+      if (_filterAutoBlocked || _filterNearThreshold || _filterHighBotActivity ||
+          _filterCrsAutoBlocked || _filterCrsNearThreshold ||
+          _filterDosBlocked || _filterDosThrottled) {
         bool matchesAnyFilter = false;
 
         if (_filterAutoBlocked && conn.autoBlocked) {
@@ -71,6 +78,21 @@ class _ConnectionsScreenState extends ConsumerState<ConnectionsScreen> {
           matchesAnyFilter = true;
         }
         if (_filterHighBotActivity && conn.botBlockCount > 10) {
+          matchesAnyFilter = true;
+        }
+        if (_filterCrsAutoBlocked && conn.crsAutoBlocked) {
+          matchesAnyFilter = true;
+        }
+        if (_filterCrsNearThreshold &&
+            crsThreshold > 0 &&
+            conn.crsBlockCount >= crsThreshold * 0.75 &&
+            !conn.crsAutoBlocked) {
+          matchesAnyFilter = true;
+        }
+        if (_filterDosBlocked && conn.isDosBlocked) {
+          matchesAnyFilter = true;
+        }
+        if (_filterDosThrottled && conn.dosBlockCount > 0 && !conn.isDosBlocked) {
           matchesAnyFilter = true;
         }
 
@@ -397,12 +419,19 @@ class _ConnectionsScreenState extends ConsumerState<ConnectionsScreen> {
 
   Widget _buildFilterChips(ConnectionsState state, bool isDark) {
     final threshold = state.autoBlockThreshold;
-    final hasActiveFilters = _filterAutoBlocked || _filterNearThreshold || _filterHighBotActivity;
+    final crsThreshold = state.crsAutoBlockThreshold;
+    final hasActiveFilters = _filterAutoBlocked || _filterNearThreshold || _filterHighBotActivity ||
+        _filterCrsAutoBlocked || _filterCrsNearThreshold ||
+        _filterDosBlocked || _filterDosThrottled;
 
     // Count matching IPs for each filter
     int autoBlockedCount = 0;
     int nearThresholdCount = 0;
     int highBotActivityCount = 0;
+    int crsAutoBlockedCount = 0;
+    int crsNearThresholdCount = 0;
+    int dosBlockedCount = 0;
+    int dosThrottledCount = 0;
 
     for (final conn in state.connections) {
       if (conn.autoBlocked) autoBlockedCount++;
@@ -410,11 +439,20 @@ class _ConnectionsScreenState extends ConsumerState<ConnectionsScreen> {
         nearThresholdCount++;
       }
       if (conn.botBlockCount > 10) highBotActivityCount++;
+      if (conn.crsAutoBlocked) crsAutoBlockedCount++;
+      if (crsThreshold > 0 && conn.crsBlockCount >= crsThreshold * 0.75 && !conn.crsAutoBlocked) {
+        crsNearThresholdCount++;
+      }
+      if (conn.isDosBlocked) dosBlockedCount++;
+      if (conn.dosBlockCount > 0 && !conn.isDosBlocked) dosThrottledCount++;
     }
 
     return Padding(
       padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 8),
-      child: Row(
+      child: Wrap(
+        spacing: 8,
+        runSpacing: 8,
+        crossAxisAlignment: WrapCrossAlignment.center,
         children: [
           Text(
             'Filter:',
@@ -423,9 +461,8 @@ class _ConnectionsScreenState extends ConsumerState<ConnectionsScreen> {
               color: isDark ? AppTheme.darkTextSecondary : AppTheme.lightTextSecondary,
             ),
           ),
-          const SizedBox(width: 12),
           FilterChip(
-            label: Text('Auto-Blocked ($autoBlockedCount)'),
+            label: Text('Bot Auto-Blocked ($autoBlockedCount)'),
             selected: _filterAutoBlocked,
             onSelected: (value) => setState(() => _filterAutoBlocked = value),
             selectedColor: Colors.deepOrange.withAlpha(60),
@@ -434,9 +471,8 @@ class _ConnectionsScreenState extends ConsumerState<ConnectionsScreen> {
                 ? null
                 : Icon(Icons.auto_fix_high, size: 16, color: Colors.deepOrange.withAlpha(150)),
           ),
-          const SizedBox(width: 8),
           FilterChip(
-            label: Text('Near Threshold ($nearThresholdCount)'),
+            label: Text('Bot Near Threshold ($nearThresholdCount)'),
             selected: _filterNearThreshold,
             onSelected: (value) => setState(() => _filterNearThreshold = value),
             selectedColor: Colors.orange.withAlpha(60),
@@ -445,7 +481,6 @@ class _ConnectionsScreenState extends ConsumerState<ConnectionsScreen> {
                 ? null
                 : Icon(Icons.warning_amber, size: 16, color: Colors.orange.withAlpha(150)),
           ),
-          const SizedBox(width: 8),
           FilterChip(
             label: Text('High Bot Activity ($highBotActivityCount)'),
             selected: _filterHighBotActivity,
@@ -456,13 +491,56 @@ class _ConnectionsScreenState extends ConsumerState<ConnectionsScreen> {
                 ? null
                 : Icon(Icons.security, size: 16, color: Colors.purple.withAlpha(150)),
           ),
-          const Spacer(),
+          FilterChip(
+            label: Text('CRS Auto-Blocked ($crsAutoBlockedCount)'),
+            selected: _filterCrsAutoBlocked,
+            onSelected: (value) => setState(() => _filterCrsAutoBlocked = value),
+            selectedColor: Colors.red.withAlpha(60),
+            checkmarkColor: Colors.red,
+            avatar: _filterCrsAutoBlocked
+                ? null
+                : Icon(Icons.shield, size: 16, color: Colors.red.withAlpha(150)),
+          ),
+          FilterChip(
+            label: Text('CRS Near Threshold ($crsNearThresholdCount)'),
+            selected: _filterCrsNearThreshold,
+            onSelected: (value) => setState(() => _filterCrsNearThreshold = value),
+            selectedColor: Colors.orange.withAlpha(60),
+            checkmarkColor: Colors.orange,
+            avatar: _filterCrsNearThreshold
+                ? null
+                : Icon(Icons.warning, size: 16, color: Colors.orange.withAlpha(150)),
+          ),
+          FilterChip(
+            label: Text('DoS Blocked ($dosBlockedCount)'),
+            selected: _filterDosBlocked,
+            onSelected: (value) => setState(() => _filterDosBlocked = value),
+            selectedColor: Colors.red.shade900.withAlpha(60),
+            checkmarkColor: Colors.red.shade900,
+            avatar: _filterDosBlocked
+                ? null
+                : Icon(Icons.flash_off, size: 16, color: Colors.red.shade900.withAlpha(150)),
+          ),
+          FilterChip(
+            label: Text('DoS Throttled ($dosThrottledCount)'),
+            selected: _filterDosThrottled,
+            onSelected: (value) => setState(() => _filterDosThrottled = value),
+            selectedColor: Colors.amber.withAlpha(60),
+            checkmarkColor: Colors.amber.shade800,
+            avatar: _filterDosThrottled
+                ? null
+                : Icon(Icons.speed, size: 16, color: Colors.amber.shade800.withAlpha(150)),
+          ),
           if (hasActiveFilters)
             TextButton.icon(
               onPressed: () => setState(() {
                 _filterAutoBlocked = false;
                 _filterNearThreshold = false;
                 _filterHighBotActivity = false;
+                _filterCrsAutoBlocked = false;
+                _filterCrsNearThreshold = false;
+                _filterDosBlocked = false;
+                _filterDosThrottled = false;
               }),
               icon: const Icon(Icons.clear, size: 16),
               label: const Text('Clear filters'),
@@ -1040,6 +1118,50 @@ class _ConnectionsScreenState extends ConsumerState<ConnectionsScreen> {
       );
     }
 
+    // DoS blocked IP - shows prominently
+    if (conn.isDosBlocked) {
+      return Tooltip(
+        message: 'Blocked by DoS protection: ${conn.dosBlockReason ?? "Rate limit exceeded"}',
+        child: Container(
+          padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
+          decoration: BoxDecoration(
+            color: Colors.red.shade900,
+            borderRadius: BorderRadius.circular(4),
+          ),
+          child: const Text(
+            'DoS',
+            style: TextStyle(
+              color: Colors.white,
+              fontWeight: FontWeight.bold,
+              fontSize: 10,
+            ),
+          ),
+        ),
+      );
+    }
+
+    // DoS throttled IP (has DoS blocks but not currently blocked)
+    if (conn.dosBlockCount > 0) {
+      return Tooltip(
+        message: 'Rate limited (${conn.dosBlockCount} blocks, penalty level ${conn.dosPenaltyLevel})',
+        child: Container(
+          padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
+          decoration: BoxDecoration(
+            color: Colors.amber.shade800,
+            borderRadius: BorderRadius.circular(4),
+          ),
+          child: const Text(
+            'RATE',
+            style: TextStyle(
+              color: Colors.white,
+              fontWeight: FontWeight.bold,
+              fontSize: 10,
+            ),
+          ),
+        ),
+      );
+    }
+
     // Bot-blocked-only IP (no regular requests, all requests were blocked by bot protection)
     if (conn.botBlockedOnly) {
       return Tooltip(
@@ -1231,9 +1353,29 @@ class _ConnectionsScreenState extends ConsumerState<ConnectionsScreen> {
             _buildBotProtectionBlockCard(profile, botBlockCount, isDark),
             const SizedBox(height: 12),
           ],
-          // CRS/WAF Block Card (if has CRS blocks)
-          if (profile.crsBlockCount > 0) ...[
+          // CRS Auto-Block Card (if auto-blocked by CRS threshold)
+          if (profile.crsAutoBlocked) ...[
+            _buildCrsAutoBlockedCard(profile, isDark),
+            const SizedBox(height: 12),
+          ]
+          // CRS Would-Be-Blocked Card (warn mode - exceeds CRS threshold but not blocked)
+          else if (_crsWouldBeBlocked(profile)) ...[
+            _buildCrsWouldBeBlockedCard(profile, isDark),
+            const SizedBox(height: 12),
+          ]
+          // CRS/WAF Block Card (if has CRS blocks but not auto-blocked)
+          else if (profile.crsBlockCount > 0) ...[
             _buildCrsBlockCard(profile, isDark),
+            const SizedBox(height: 12),
+          ],
+          // DoS Blocked Card (if blocked by DoS protection)
+          if (profile.isDosBlocked) ...[
+            _buildDosBlockedCard(profile, isDark),
+            const SizedBox(height: 12),
+          ]
+          // DoS Rate Limited Card (if has DoS blocks but not currently blocked)
+          else if (profile.dosBlockCount > 0) ...[
+            _buildDosRateLimitedCard(profile, isDark),
             const SizedBox(height: 12),
           ],
           // Bot Detection Summary (full width, prominent)
@@ -1560,6 +1702,178 @@ class _ConnectionsScreenState extends ConsumerState<ConnectionsScreen> {
     }
   }
 
+  Widget _buildDosBlockedCard(ConnectionProfile profile, bool isDark) {
+    // Calculate time remaining if we have expiry info
+    String expiryText = '';
+    if (profile.dosExpiresAt != null) {
+      final now = DateTime.now();
+      final diff = profile.dosExpiresAt!.difference(now);
+      if (diff.isNegative) {
+        expiryText = 'Expired (pending cleanup)';
+      } else if (diff.inHours > 0) {
+        expiryText = '${diff.inHours}h ${diff.inMinutes % 60}m remaining';
+      } else if (diff.inMinutes > 0) {
+        expiryText = '${diff.inMinutes}m remaining';
+      } else {
+        expiryText = 'Less than 1 minute remaining';
+      }
+    }
+
+    return Card(
+      color: Colors.red.shade900.withAlpha(isDark ? 50 : 30),
+      child: Padding(
+        padding: const EdgeInsets.all(16),
+        child: Row(
+          children: [
+            Icon(Icons.flash_off, color: Colors.red.shade300, size: 32),
+            const SizedBox(width: 16),
+            Expanded(
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Text(
+                    'DoS BLOCKED',
+                    style: TextStyle(
+                      fontWeight: FontWeight.bold,
+                      color: Colors.red.shade300,
+                      fontSize: 16,
+                    ),
+                  ),
+                  const SizedBox(height: 4),
+                  Text(
+                    'This IP is blocked by DoS protection for exceeding rate limits.',
+                    style: TextStyle(
+                      fontSize: 13,
+                      color: isDark ? Colors.white70 : Colors.black87,
+                    ),
+                  ),
+                  const SizedBox(height: 4),
+                  Wrap(
+                    spacing: 12,
+                    runSpacing: 4,
+                    children: [
+                      Text(
+                        'Reason: ${profile.dosBlockReason ?? "Rate limit exceeded"}',
+                        style: TextStyle(
+                          fontSize: 12,
+                          color: isDark ? Colors.white60 : Colors.black54,
+                        ),
+                      ),
+                      if (profile.dosPenaltyLevel > 0)
+                        Container(
+                          padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
+                          decoration: BoxDecoration(
+                            color: Colors.red.shade900.withAlpha(100),
+                            borderRadius: BorderRadius.circular(4),
+                          ),
+                          child: Text(
+                            'Penalty Level ${profile.dosPenaltyLevel}',
+                            style: TextStyle(
+                              fontSize: 11,
+                              color: Colors.red.shade300,
+                              fontWeight: FontWeight.w500,
+                            ),
+                          ),
+                        ),
+                      if (expiryText.isNotEmpty)
+                        Text(
+                          expiryText,
+                          style: TextStyle(
+                            fontSize: 12,
+                            color: isDark ? Colors.white60 : Colors.black54,
+                          ),
+                        ),
+                    ],
+                  ),
+                ],
+              ),
+            ),
+            OutlinedButton.icon(
+              icon: const Icon(Icons.speed, size: 18),
+              label: const Text('View DoS'),
+              style: OutlinedButton.styleFrom(foregroundColor: Colors.red.shade300),
+              onPressed: () => context.go('/dos-protection'),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+
+  Widget _buildDosRateLimitedCard(ConnectionProfile profile, bool isDark) {
+    return Card(
+      color: Colors.amber.withAlpha(isDark ? 40 : 25),
+      child: Padding(
+        padding: const EdgeInsets.all(16),
+        child: Row(
+          children: [
+            Icon(Icons.speed, color: Colors.amber.shade800, size: 32),
+            const SizedBox(width: 16),
+            Expanded(
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Text(
+                    'RATE LIMITED',
+                    style: TextStyle(
+                      fontWeight: FontWeight.bold,
+                      color: Colors.amber.shade800,
+                      fontSize: 16,
+                    ),
+                  ),
+                  const SizedBox(height: 4),
+                  Text(
+                    'This IP has triggered DoS rate limits and may be throttled.',
+                    style: TextStyle(
+                      fontSize: 13,
+                      color: isDark ? Colors.white70 : Colors.black87,
+                    ),
+                  ),
+                  const SizedBox(height: 4),
+                  Wrap(
+                    spacing: 12,
+                    runSpacing: 4,
+                    children: [
+                      Text(
+                        'Rate limit hits: ${formatNumber(profile.dosBlockCount)}',
+                        style: TextStyle(
+                          fontSize: 12,
+                          color: isDark ? Colors.white60 : Colors.black54,
+                        ),
+                      ),
+                      if (profile.dosPenaltyLevel > 0)
+                        Container(
+                          padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
+                          decoration: BoxDecoration(
+                            color: Colors.amber.withAlpha(80),
+                            borderRadius: BorderRadius.circular(4),
+                          ),
+                          child: Text(
+                            'Penalty Level ${profile.dosPenaltyLevel}',
+                            style: TextStyle(
+                              fontSize: 11,
+                              color: Colors.amber.shade800,
+                              fontWeight: FontWeight.w500,
+                            ),
+                          ),
+                        ),
+                    ],
+                  ),
+                ],
+              ),
+            ),
+            OutlinedButton.icon(
+              icon: const Icon(Icons.speed, size: 18),
+              label: const Text('View DoS'),
+              style: OutlinedButton.styleFrom(foregroundColor: Colors.amber.shade800),
+              onPressed: () => context.go('/dos-protection'),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+
   Widget _buildAutoBlockedCard(ConnectionProfile profile, bool isDark) {
     final state = ref.watch(connectionsProvider(_selectedTenantId!));
     final threshold = state.autoBlockThreshold;
@@ -1734,6 +2048,190 @@ class _ConnectionsScreenState extends ConsumerState<ConnectionsScreen> {
                     label: const Text('Auto-Block Settings'),
                     style: OutlinedButton.styleFrom(foregroundColor: Colors.amber),
                     onPressed: () => context.go('/bot-protection'),
+                  ),
+                ),
+              ],
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+
+  /// Check if this IP would be blocked by CRS auto-block in warn mode
+  bool _crsWouldBeBlocked(ConnectionProfile profile) {
+    final state = ref.read(connectionsProvider(_selectedTenantId!));
+    final threshold = state.crsAutoBlockThreshold;
+    final isWarnMode = state.isCrsWarnMode;
+    return isWarnMode && threshold > 0 && profile.crsBlockCount >= threshold && !profile.crsAutoBlocked;
+  }
+
+  Widget _buildCrsAutoBlockedCard(ConnectionProfile profile, bool isDark) {
+    final state = ref.watch(connectionsProvider(_selectedTenantId!));
+    final threshold = state.crsAutoBlockThreshold;
+
+    // Calculate time remaining if we have expiry info
+    String expiryText = '';
+    if (profile.expiresAt != null) {
+      final now = DateTime.now();
+      final diff = profile.expiresAt!.difference(now);
+      if (diff.isNegative) {
+        expiryText = 'Expired (pending cleanup)';
+      } else if (diff.inHours > 0) {
+        expiryText = '${diff.inHours}h ${diff.inMinutes % 60}m remaining';
+      } else if (diff.inMinutes > 0) {
+        expiryText = '${diff.inMinutes}m remaining';
+      } else {
+        expiryText = 'Less than 1 minute remaining';
+      }
+    }
+
+    return Card(
+      color: Colors.red.withAlpha(isDark ? 45 : 30),
+      child: Padding(
+        padding: const EdgeInsets.all(16),
+        child: Row(
+          children: [
+            const Icon(Icons.shield, color: Colors.red, size: 32),
+            const SizedBox(width: 16),
+            Expanded(
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  const Text(
+                    'CRS AUTO-BLOCKED',
+                    style: TextStyle(
+                      fontWeight: FontWeight.bold,
+                      color: Colors.red,
+                      fontSize: 16,
+                    ),
+                  ),
+                  const SizedBox(height: 4),
+                  Text(
+                    'This IP was automatically blocked after exceeding the WAF violation threshold ($threshold blocks).',
+                    style: TextStyle(
+                      fontSize: 13,
+                      color: isDark ? Colors.white70 : Colors.black87,
+                    ),
+                  ),
+                  const SizedBox(height: 4),
+                  Row(
+                    children: [
+                      Text(
+                        'WAF blocks: ${formatNumber(profile.crsBlockCount)}',
+                        style: TextStyle(
+                          fontSize: 12,
+                          color: isDark ? Colors.white60 : Colors.black54,
+                        ),
+                      ),
+                      if (expiryText.isNotEmpty) ...[
+                        const SizedBox(width: 16),
+                        Icon(Icons.timer, size: 14, color: isDark ? Colors.white60 : Colors.black54),
+                        const SizedBox(width: 4),
+                        Text(
+                          expiryText,
+                          style: TextStyle(
+                            fontSize: 12,
+                            color: isDark ? Colors.white60 : Colors.black54,
+                          ),
+                        ),
+                      ],
+                    ],
+                  ),
+                ],
+              ),
+            ),
+            Column(
+              children: [
+                Tooltip(
+                  message: 'Add to global whitelist (bypasses ALL blocking)',
+                  child: OutlinedButton.icon(
+                    icon: const Icon(Icons.verified_user_outlined, size: 18),
+                    label: const Text('Whitelist IP'),
+                    style: OutlinedButton.styleFrom(foregroundColor: Colors.green),
+                    onPressed: () => _confirmWhitelistIp(profile),
+                  ),
+                ),
+                const SizedBox(height: 8),
+                Tooltip(
+                  message: 'Go to OWASP Rules settings',
+                  child: OutlinedButton.icon(
+                    icon: const Icon(Icons.settings, size: 18),
+                    label: const Text('Auto-Block Settings'),
+                    style: OutlinedButton.styleFrom(foregroundColor: Colors.red),
+                    onPressed: () => context.go('/owasp-rules'),
+                  ),
+                ),
+              ],
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+
+  Widget _buildCrsWouldBeBlockedCard(ConnectionProfile profile, bool isDark) {
+    final state = ref.watch(connectionsProvider(_selectedTenantId!));
+    final threshold = state.crsAutoBlockThreshold;
+
+    return Card(
+      color: Colors.amber.withAlpha(isDark ? 45 : 30),
+      child: Padding(
+        padding: const EdgeInsets.all(16),
+        child: Row(
+          children: [
+            const Icon(Icons.warning_amber, color: Colors.amber, size: 32),
+            const SizedBox(width: 16),
+            Expanded(
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  const Text(
+                    'CRS WOULD BE BLOCKED',
+                    style: TextStyle(
+                      fontWeight: FontWeight.bold,
+                      color: Colors.amber,
+                      fontSize: 16,
+                    ),
+                  ),
+                  const SizedBox(height: 4),
+                  Text(
+                    'This IP exceeds the WAF violation threshold ($threshold blocks) and would be blocked if CRS auto-block mode is enabled.',
+                    style: TextStyle(
+                      fontSize: 13,
+                      color: isDark ? Colors.white70 : Colors.black87,
+                    ),
+                  ),
+                  const SizedBox(height: 4),
+                  Text(
+                    'WAF blocks: ${formatNumber(profile.crsBlockCount)}',
+                    style: TextStyle(
+                      fontSize: 12,
+                      color: isDark ? Colors.white60 : Colors.black54,
+                    ),
+                  ),
+                ],
+              ),
+            ),
+            Column(
+              children: [
+                Tooltip(
+                  message: 'Add to global whitelist (bypasses ALL blocking)',
+                  child: OutlinedButton.icon(
+                    icon: const Icon(Icons.verified_user_outlined, size: 18),
+                    label: const Text('Whitelist IP'),
+                    style: OutlinedButton.styleFrom(foregroundColor: Colors.green),
+                    onPressed: () => _confirmWhitelistIp(profile),
+                  ),
+                ),
+                const SizedBox(height: 8),
+                Tooltip(
+                  message: 'Go to OWASP Rules settings to enable auto-block mode',
+                  child: OutlinedButton.icon(
+                    icon: const Icon(Icons.settings, size: 18),
+                    label: const Text('Auto-Block Settings'),
+                    style: OutlinedButton.styleFrom(foregroundColor: Colors.amber),
+                    onPressed: () => context.go('/owasp-rules'),
                   ),
                 ),
               ],

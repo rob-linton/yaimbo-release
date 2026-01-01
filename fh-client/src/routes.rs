@@ -14,6 +14,7 @@ use tracing::{error, info, warn};
 use crate::blockrules::BlockRuleSet;
 use crate::bot_protection::{BotCategory, BotCheckResult, BotProtectionConfig, WhitelistEntry};
 use crate::config::{Config, LoadBalancerConfig, UpstreamConfig};
+use crate::dos_protection::{DosConfig, DosDecision, DosProtectionEngine};
 use crate::loadbalancer::LoadBalancer;
 use crate::state::SharedState;
 use crate::waf::{self, CompiledWafConfig, WafResultCache};
@@ -374,6 +375,8 @@ pub struct DynamicRoutes {
     lb_config: LoadBalancerConfig,
     /// WAF result cache for identical request optimization
     waf_cache: Arc<WafResultCache>,
+    /// DoS protection engine (global, shared across all tenants)
+    dos_engine: Arc<DosProtectionEngine>,
 }
 
 impl DynamicRoutes {
@@ -395,6 +398,7 @@ impl DynamicRoutes {
             forced_tenant,
             lb_config: config.loadbalancer.clone(),
             waf_cache: Arc::new(WafResultCache::new()),
+            dos_engine: Arc::new(DosProtectionEngine::new(100_000)), // Max 100K IP limiters
         }
     }
 
@@ -650,6 +654,21 @@ impl DynamicRoutes {
                 None
             }
         };
+
+        // Load DoS protection configuration
+        let dos_config_map: HashMap<String, String> = client
+            .hgetall(format!("fh:tenant:{}:dos:config", tenant_id))
+            .await
+            .unwrap_or_default();
+
+        if !dos_config_map.is_empty() {
+            let dos_config = DosConfig::from_redis(&dos_config_map);
+            info!(
+                "Loaded DoS config for tenant {}: mode={:?}, ip_burst={}, tenant_limit={}",
+                tenant_id, dos_config.mode, dos_config.ip_burst_limit, dos_config.tenant_limit
+            );
+            self.dos_engine.set_config(tenant_id, dos_config);
+        }
 
         info!("Lazy-loaded {} routes for tenant {}", routes.len(), tenant_id);
 
@@ -1033,6 +1052,25 @@ impl DynamicRoutes {
         &self.waf_cache
     }
 
+    /// Get the DoS protection engine
+    pub fn dos_engine(&self) -> &DosProtectionEngine {
+        &self.dos_engine
+    }
+
+    /// Check DoS protection for a request (TIER 0.5)
+    ///
+    /// Returns a DosDecision indicating whether to Allow, Throttle, or Block.
+    pub fn check_dos(
+        &self,
+        tenant_id: &str,
+        client_ip: &str,
+        user_agent: &str,
+        headers: &[(String, String)],
+        path: &str,
+    ) -> DosDecision {
+        self.dos_engine.check(tenant_id, client_ip, user_agent, headers, path)
+    }
+
     /// Add an IP to the in-memory blocklist for a tenant
     pub fn add_to_blocklist(&self, tenant_id: &str, ip: &str) {
         if let Some(tenant) = self.tenant_cache.get(tenant_id) {
@@ -1167,6 +1205,7 @@ impl DynamicRoutes {
             domain: Option<String>,
             ip: Option<String>,
             reason: Option<String>,
+            duration_secs: Option<u64>,
         }
 
         match serde_json::from_str::<UpdateMessage>(payload) {
@@ -1276,6 +1315,32 @@ impl DynamicRoutes {
                         if let Some(tenant_id) = &msg.tenant_id {
                             self.invalidate_tenant(tenant_id);
                             info!("CRS config updated for tenant {}, cache invalidated", tenant_id);
+                        }
+                    }
+
+                    // DoS protection config updates
+                    "dos_config_updated" => {
+                        // Tenant-specific DoS config changed - invalidate that tenant's DoS config
+                        if let Some(tenant_id) = &msg.tenant_id {
+                            self.dos_engine.invalidate_config(tenant_id);
+                            self.invalidate_tenant(tenant_id);
+                            info!("DoS config updated for tenant {}, config invalidated", tenant_id);
+                        }
+                    }
+                    "dos_ip_blocked" => {
+                        // IP manually blocked - add to in-memory block list
+                        if let (Some(tenant_id), Some(ip)) = (&msg.tenant_id, &msg.ip) {
+                            let reason = msg.reason.as_deref().unwrap_or("Manual block");
+                            let duration = msg.duration_secs.unwrap_or(3600);
+                            self.dos_engine.block_ip(tenant_id, ip, reason, duration);
+                            info!("DoS: Blocked IP {} for tenant {} ({}s)", ip, tenant_id, duration);
+                        }
+                    }
+                    "dos_ip_unblocked" => {
+                        // IP manually unblocked - remove from in-memory block list
+                        if let (Some(tenant_id), Some(ip)) = (&msg.tenant_id, &msg.ip) {
+                            self.dos_engine.unblock_ip(tenant_id, ip);
+                            info!("DoS: Unblocked IP {} for tenant {}", ip, tenant_id);
                         }
                     }
 

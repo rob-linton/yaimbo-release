@@ -30,14 +30,19 @@ This document describes the complete Redis data model used by fh-client for conf
    - [Per-Tenant CRS Configuration](#per-tenant-crs-configuration)
    - [CRS Metrics](#crs-metrics)
    - [CRS Pub/Sub](#crs-pubsub)
-7. [Metrics Data Model](#metrics-data-model)
+7. [DoS Protection](#dos-protection)
+   - [Global DoS Configuration](#global-dos-configuration)
+   - [Per-Tenant DoS Configuration](#per-tenant-dos-configuration)
+   - [DoS Metrics](#dos-metrics)
+   - [DoS Pub/Sub](#dos-pubsub)
+8. [Metrics Data Model](#metrics-data-model)
    - [Per-Tenant Metrics](#per-tenant-metrics)
    - [Global Metrics](#global-metrics)
    - [Multi-Instance Aggregation](#multi-instance-aggregation)
    - [Error Tracking](#error-tracking)
    - [Connection Profiles (Per-IP Behavioral Tracking)](#connection-profiles-per-ip-behavioral-tracking)
-8. [Key Reference](#key-reference)
-9. [Operations Guide](#operations-guide)
+9. [Key Reference](#key-reference)
+10. [Operations Guide](#operations-guide)
 
 ---
 
@@ -1691,6 +1696,259 @@ CRS configuration changes are published to `fh:routes:updates`:
 
 ---
 
+## DoS Protection
+
+DoS protection provides rate limiting and attack detection using sliding window counters, adaptive thresholds, and behavioral fingerprinting. The system operates at TIER 0.5 (after global RPS increment, before domain lookup) for maximum performance.
+
+### Evaluation Flow
+
+```
+Request arrives
+      │
+      ▼
+┌─────────────────────────────────────────────────────────────────┐
+│ TIER 0: Global RPS Increment (<50ns)                            │
+└──────────────────────┬──────────────────────────────────────────┘
+                       │
+                       ▼
+┌─────────────────────────────────────────────────────────────────┐
+│ TIER 0.5: DoS Protection (~200ns target)                        │
+│ - Check blocked IPs cache (DashMap O(1))                        │
+│ - Per-IP sliding window rate check                              │
+│ - Per-tenant rate check                                         │
+│ - Distributed attack fingerprint check                          │
+│ - Slowloris detection                                           │
+│ - Decision: Allow | Throttle | Block                            │
+└──────────────────────┬──────────────────────────────────────────┘
+                       │
+                       ▼
+┌─────────────────────────────────────────────────────────────────┐
+│ TIER 1+: Existing logic (whitelist, blocks, WAF, etc.)          │
+└─────────────────────────────────────────────────────────────────┘
+```
+
+### Global DoS Configuration
+
+#### `fh:config:dos:defaults` (Hash)
+
+Global default DoS settings that tenants inherit.
+
+```
+Type: HASH
+Fields: Configuration key-value pairs
+```
+
+**Schema:**
+
+| Field | Type | Default | Description |
+|-------|------|---------|-------------|
+| `enabled` | string | "true" | Enable DoS protection |
+| `mode` | string | "block" | "off" \| "warn" \| "throttle" \| "block" |
+| `ip_burst_limit` | string | "100" | Max requests per second per IP |
+| `ip_sustained_limit` | string | "1000" | Max requests per minute per IP |
+| `tenant_limit` | string | "10000" | Max RPS for entire tenant |
+| `adaptive_enabled` | string | "true" | Learn normal traffic patterns using EMA |
+| `slowloris_enabled` | string | "true" | Detect slow-read attacks |
+| `ddos_detection_enabled` | string | "true" | Fingerprint clustering for DDoS |
+| `auto_block_threshold` | string | "5" | Violations before auto-blocking |
+| `auto_block_duration_secs` | string | "3600" | Auto-block duration in seconds |
+
+**Operations:**
+```bash
+# Set global DoS defaults
+redis-cli HSET fh:config:dos:defaults \
+  enabled "true" \
+  mode "block" \
+  ip_burst_limit "100" \
+  ip_sustained_limit "1000" \
+  tenant_limit "10000"
+
+# Get all DoS defaults
+redis-cli HGETALL fh:config:dos:defaults
+```
+
+---
+
+### Per-Tenant DoS Configuration
+
+#### `fh:tenant:{tenant_id}:dos:config` (Hash)
+
+Per-tenant DoS configuration (overrides defaults).
+
+```
+Type: HASH
+Fields: Same as global defaults
+```
+
+**Operations:**
+```bash
+# Set tenant-specific DoS config
+redis-cli HSET fh:tenant:acme:dos:config \
+  enabled "true" \
+  mode "block" \
+  ip_burst_limit "200"
+
+# Get tenant DoS config
+redis-cli HGETALL fh:tenant:acme:dos:config
+```
+
+#### `fh:tenant:{tenant_id}:dos:blocked` (Set)
+
+Currently blocked IPs for this tenant.
+
+```
+Type: SET
+Members: IP addresses
+```
+
+**Operations:**
+```bash
+# Add blocked IP
+redis-cli SADD fh:tenant:acme:dos:blocked "203.0.113.45"
+
+# List blocked IPs
+redis-cli SMEMBERS fh:tenant:acme:dos:blocked
+
+# Remove blocked IP
+redis-cli SREM fh:tenant:acme:dos:blocked "203.0.113.45"
+
+# Check if IP is blocked
+redis-cli SISMEMBER fh:tenant:acme:dos:blocked "203.0.113.45"
+```
+
+#### `fh:tenant:{tenant_id}:dos:blocked:meta:{ip}` (Hash)
+
+Block metadata for a specific IP.
+
+```
+Type: HASH
+Fields:
+  - reason: Why the IP was blocked
+  - blocked_at: Unix timestamp when blocked
+  - expires_at: Unix timestamp when block expires
+  - penalty_level: Progressive penalty level (0-4)
+```
+
+**Operations:**
+```bash
+# Get block metadata
+redis-cli HGETALL fh:tenant:acme:dos:blocked:meta:203.0.113.45
+
+# Set block with expiry
+redis-cli HSET fh:tenant:acme:dos:blocked:meta:203.0.113.45 \
+  reason "Rate limit exceeded" \
+  blocked_at "$(date +%s)" \
+  expires_at "$(($(date +%s) + 3600))" \
+  penalty_level "1"
+```
+
+#### `fh:tenant:{tenant_id}:dos:attacks:history` (List)
+
+Recent attack events for debugging and display.
+
+```
+Type: LIST
+Max Size: 100 (trimmed on insert)
+Order: LIFO (newest first)
+```
+
+**Attack Event JSON Schema:**
+```json
+{
+  "ts": 1702656000,
+  "ip": "203.0.113.45",
+  "type": "http_flood",
+  "severity": "high",
+  "rps": 150,
+  "fingerprint_cluster": 23,
+  "action": "blocked"
+}
+```
+
+**Operations:**
+```bash
+# Get recent attacks (last 10)
+redis-cli LRANGE fh:tenant:acme:dos:attacks:history 0 9
+```
+
+---
+
+### DoS Metrics
+
+Metrics for DoS protection use the same summary-based architecture as other metrics.
+
+#### Counters (INCRBY - Multi-Instance Safe)
+
+| Key Pattern | Description |
+|-------------|-------------|
+| `fh:tenant:{id}:metrics:dos:blocked_count` | Total requests blocked by DoS protection |
+| `fh:tenant:{id}:metrics:dos:throttled_count` | Total requests throttled (delayed) |
+
+**Operations:**
+```bash
+# Get total DoS blocks
+redis-cli GET fh:tenant:acme:metrics:dos:blocked_count
+
+# Get total throttled requests
+redis-cli GET fh:tenant:acme:metrics:dos:throttled_count
+```
+
+#### Sorted Sets (Top N Tracking)
+
+| Key Pattern | Description |
+|-------------|-------------|
+| `fh:tenant:{id}:metrics:dos:top_offenders` | ZSET: IP → block count (top blocked IPs) |
+
+**Operations:**
+```bash
+# Get top 10 blocked IPs
+redis-cli ZREVRANGE fh:tenant:acme:metrics:dos:top_offenders 0 9 WITHSCORES
+
+# Get block count for specific IP
+redis-cli ZSCORE fh:tenant:acme:metrics:dos:top_offenders "203.0.113.45"
+```
+
+#### Lists
+
+| Key Pattern | Max Size | Description |
+|-------------|----------|-------------|
+| `fh:tenant:{id}:metrics:dos:recent_blocks` | 100 | Recent blocks (JSON, LIFO) |
+
+**Recent Block JSON Schema:**
+```json
+{
+  "ts": 1702656000,
+  "ip": "203.0.113.45",
+  "reason": "burst_limit_exceeded",
+  "penalty_level": 2,
+  "duration_secs": 3600
+}
+```
+
+---
+
+### DoS Pub/Sub
+
+DoS configuration changes are published to `fh:routes:updates`:
+
+```json
+{"action": "dos_config_updated", "tenant_id": "acme"}
+{"action": "dos_ip_blocked", "tenant_id": "acme", "ip": "203.0.113.45", "reason": "Rate limit exceeded", "duration_secs": 3600}
+{"action": "dos_ip_unblocked", "tenant_id": "acme", "ip": "203.0.113.45"}
+{"action": "dos_attack_detected", "tenant_id": "acme", "type": "http_flood", "severity": "high"}
+```
+
+**Actions:**
+
+| Action | Fields | Description |
+|--------|--------|-------------|
+| `dos_config_updated` | `tenant_id` | Tenant DoS config changed (mode, thresholds) |
+| `dos_ip_blocked` | `tenant_id`, `ip`, `reason`, `duration_secs` | IP was blocked |
+| `dos_ip_unblocked` | `tenant_id`, `ip` | IP was unblocked |
+| `dos_attack_detected` | `tenant_id`, `type`, `severity` | Attack pattern detected |
+
+---
+
 ## Metrics Data Model
 
 Metrics use a **summary-based architecture** with multi-instance support. Each fh-client instance:
@@ -2118,6 +2376,13 @@ fh:
     │   ├── exclusions                         # SET: Excluded rule IDs
     │   ├── whitelist                          # SET: Path patterns to skip
     │   └── recent_blocks                      # LIST: Last 100 blocks (JSON)
+    │
+    │ # DoS Protection (per-tenant configuration)
+    ├── dos:
+    │   ├── config                             # HASH: mode, limits, thresholds
+    │   ├── blocked                            # SET: Blocked IPs
+    │   ├── blocked:meta:{ip}                  # HASH: Block metadata (reason, expiry, penalty)
+    │   └── attacks:history                    # LIST: Attack history (JSON)
     │
     │ # Metrics (summary-based, multi-instance safe)
     └── metrics:

@@ -1,6 +1,7 @@
 mod blockrules;
 mod bot_protection;
 mod config;
+mod dos_protection;
 mod geo;
 mod health;
 mod loadbalancer;
@@ -24,12 +25,13 @@ use tokio_tungstenite::tungstenite::handshake::derive_accept_key;
 use std::net::SocketAddr;
 use std::path::Path;
 use std::sync::Arc;
-use std::time::Instant;
+use std::time::{Duration, Instant};
 use tokio::net::TcpListener;
 use tracing::{debug, error, info, trace, warn, Level};
 use tracing_subscriber::FmtSubscriber;
 
 use config::{new_shared_config, watch_config, Config, SharedConfig};
+use dos_protection::DosDecision;
 use health::HealthChecker;
 use routes::{new_shared_routes, RouteResult, SharedRoutes};
 use state::{new_shared_state, ErrorLogEntry, RedisState, RequestMetrics, SharedState};
@@ -241,6 +243,25 @@ fn waf_test_response(
         .unwrap()
 }
 
+/// Create a 429 Too Many Requests response for DoS protection
+fn dos_response(status: u16, reason: &str, retry_after_secs: u64) -> Response<BoxBody<Bytes, hyper::Error>> {
+    let body = format!(
+        r#"{{"error":"rate_limit","message":"{}","retry_after":{}}}"#,
+        reason, retry_after_secs
+    );
+    Response::builder()
+        .status(StatusCode::from_u16(status).unwrap_or(StatusCode::TOO_MANY_REQUESTS))
+        .header("content-type", "application/json")
+        .header("retry-after", retry_after_secs.to_string())
+        .header("x-rate-limit-reason", reason)
+        .body(
+            http_body_util::Full::new(Bytes::from(body))
+                .map_err(|never| match never {})
+                .boxed()
+        )
+        .unwrap()
+}
+
 async fn handle_request(
     req: Request<Incoming>,
     _shared_config: SharedConfig,
@@ -441,6 +462,82 @@ async fn handle_request(
 
         // Only check blocks if NOT whitelisted
         if !is_whitelisted {
+            // TIER 0.5: DoS Protection Check (before any other blocking logic)
+            // Target latency: <500ns - uses only atomic operations
+            let dos_decision = shared_routes.check_dos(
+                &tenant_id,
+                &client_ip,
+                &user_agent,
+                &headers_for_profile,
+                &path,
+            );
+
+            match dos_decision {
+                DosDecision::Block { reason, ttl_secs } => {
+                    // Record metrics for DoS blocked requests
+                    if let Some(ref rs) = state {
+                        rs.increment_tenant_rps(&tenant_id);
+                        let latency_us = start_time.elapsed().as_micros() as u64;
+
+                        rs.record_request_metrics(RequestMetrics {
+                            tenant_id: tenant_id.clone(),
+                            route_id: "dos_blocked".to_string(),
+                            method: method.clone(),
+                            status_code: 429,
+                            bytes_in: 0,
+                            bytes_out: 0,
+                            latency_us,
+                            is_error: false,
+                            error_info: None,
+                        });
+
+                        rs.record_connection_profile(
+                            &tenant_id,
+                            &client_ip,
+                            429,
+                            0,
+                            0,
+                            &user_agent,
+                            &headers_for_profile,
+                            "dos_blocked",
+                            &path,
+                        );
+                    }
+                    warn!("DoS blocked: {} for tenant {} - {} (ttl={}s)", client_ip, tenant_id, reason, ttl_secs);
+                    return Ok(dos_response(429, &reason, ttl_secs));
+                }
+                DosDecision::Throttle { delay_ms, reason } => {
+                    debug!("DoS throttle: {} for tenant {} - {} (delay={}ms)", client_ip, tenant_id, reason, delay_ms);
+                    tokio::time::sleep(Duration::from_millis(delay_ms)).await;
+                }
+                DosDecision::Challenge { challenge_type, reason } => {
+                    // For now, treat challenge as a 429 with retry-after header
+                    if let dos_protection::ChallengeType::Backoff { retry_after_secs } = challenge_type {
+                        if let Some(ref rs) = state {
+                            rs.increment_tenant_rps(&tenant_id);
+                            let latency_us = start_time.elapsed().as_micros() as u64;
+
+                            rs.record_request_metrics(RequestMetrics {
+                                tenant_id: tenant_id.clone(),
+                                route_id: "dos_challenged".to_string(),
+                                method: method.clone(),
+                                status_code: 429,
+                                bytes_in: 0,
+                                bytes_out: 0,
+                                latency_us,
+                                is_error: false,
+                                error_info: None,
+                            });
+                        }
+                        debug!("DoS challenge: {} for tenant {} - {}", client_ip, tenant_id, reason);
+                        return Ok(dos_response(429, &reason, retry_after_secs));
+                    }
+                }
+                DosDecision::Allow => {
+                    // Continue to other checks
+                }
+            }
+
             // Get geo info only if tenant has geo rules and we have a Redis connection
         let (country_code, asn) = if shared_routes.has_geo_rules(&tenant_id) {
             if let Some(ref redis_state) = state {

@@ -20,6 +20,7 @@ import 'handlers/plan_handlers.dart';
 import 'handlers/bot_protection_handlers.dart';
 import 'handlers/whitelist_handlers.dart';
 import 'handlers/crs_handlers.dart';
+import 'handlers/dos_handlers.dart';
 import 'middleware/cors_middleware.dart';
 import 'middleware/auth_middleware.dart';
 import 'redis_service.dart';
@@ -109,6 +110,10 @@ Future<void> startServer(ServerConfig config) async {
     authService: authService,
   );
   final crsHandlers = CrsHandlers(
+    redisService: redisService,
+    authService: authService,
+  );
+  final dosHandlers = DosHandlers(
     redisService: redisService,
     authService: authService,
   );
@@ -296,6 +301,20 @@ Future<void> startServer(ServerConfig config) async {
   protectedRouter.delete('/api/tenants/<id>/crs/preset', crsHandlers.clearPreset);
   protectedRouter.post('/api/tenants/<id>/crs/test', crsHandlers.testRules);
   protectedRouter.get('/api/tenants/<id>/metrics/crs-summary', crsHandlers.getCrsMetricsSummary);
+  protectedRouter.get('/api/tenants/<id>/crs/auto-block', crsHandlers.getAutoBlockConfig);
+  protectedRouter.put('/api/tenants/<id>/crs/auto-block', crsHandlers.updateAutoBlockConfig);
+  protectedRouter.post('/api/tenants/<id>/crs/auto-block/reset', crsHandlers.resetAutoBlockCounts);
+
+  // DoS protection routes (per-tenant)
+  protectedRouter.get('/api/tenants/<id>/dos', dosHandlers.getConfig);
+  protectedRouter.put('/api/tenants/<id>/dos', dosHandlers.updateConfig);
+  protectedRouter.get('/api/tenants/<id>/dos/status', dosHandlers.getStatus);
+  protectedRouter.get('/api/tenants/<id>/dos/blocks', dosHandlers.getBlocks);
+  protectedRouter.post('/api/tenants/<id>/dos/blocks', dosHandlers.blockIp);
+  protectedRouter.delete('/api/tenants/<id>/dos/blocks/<ip|.*>', dosHandlers.unblockIp);
+  protectedRouter.post('/api/tenants/<id>/dos/reset-counters', dosHandlers.resetCounters);
+  protectedRouter.get('/api/tenants/<id>/dos/attacks', dosHandlers.getAttackHistory);
+  protectedRouter.get('/api/tenants/<id>/metrics/dos-summary', dosHandlers.getMetricsSummary);
 
   // Raw access routes (super-admin only)
   protectedRouter.get('/api/raw/keys', rawHandlers.scanKeys);

@@ -918,8 +918,16 @@ class ConnectionProfile {
   final bool isWhitelisted;
   // CRS/WAF block tracking
   final int crsBlockCount;
+  final bool crsAutoBlocked;
   final String? lastCrsRule;
   final String? lastCrsCategory;
+  // DoS protection block tracking
+  final int dosBlockCount;
+  final bool isDosBlocked;
+  final String? dosBlockReason;
+  final DateTime? dosBlockedAt;
+  final int dosPenaltyLevel;
+  final DateTime? dosExpiresAt;
 
   const ConnectionProfile({
     required this.ip,
@@ -959,8 +967,15 @@ class ConnectionProfile {
     this.botBlockedOnly = false,
     this.isWhitelisted = false,
     this.crsBlockCount = 0,
+    this.crsAutoBlocked = false,
     this.lastCrsRule,
     this.lastCrsCategory,
+    this.dosBlockCount = 0,
+    this.isDosBlocked = false,
+    this.dosBlockReason,
+    this.dosBlockedAt,
+    this.dosPenaltyLevel = 0,
+    this.dosExpiresAt,
   });
 
   factory ConnectionProfile.fromJson(Map<String, dynamic> json) {
@@ -1002,8 +1017,15 @@ class ConnectionProfile {
       botBlockedOnly: json['bot_blocked_only'] as bool? ?? false,
       isWhitelisted: json['is_whitelisted'] as bool? ?? false,
       crsBlockCount: _toInt(json['crs_block_count']),
+      crsAutoBlocked: json['crs_auto_blocked'] as bool? ?? false,
       lastCrsRule: json['last_crs_rule'] as String?,
       lastCrsCategory: json['last_crs_category'] as String?,
+      dosBlockCount: _toInt(json['dos_block_count']),
+      isDosBlocked: json['is_dos_blocked'] as bool? ?? false,
+      dosBlockReason: json['dos_block_reason'] as String?,
+      dosBlockedAt: _toDateTime(json['dos_blocked_at']),
+      dosPenaltyLevel: _toInt(json['dos_penalty_level']),
+      dosExpiresAt: _toDateTime(json['dos_expires_at']),
     );
   }
 
@@ -1062,8 +1084,15 @@ class ConnectionProfile {
       botBlockedOnly: botBlockedOnly ?? this.botBlockedOnly,
       isWhitelisted: isWhitelisted,
       crsBlockCount: crsBlockCount,
+      crsAutoBlocked: crsAutoBlocked,
       lastCrsRule: lastCrsRule,
       lastCrsCategory: lastCrsCategory,
+      dosBlockCount: dosBlockCount,
+      isDosBlocked: isDosBlocked,
+      dosBlockReason: dosBlockReason,
+      dosBlockedAt: dosBlockedAt,
+      dosPenaltyLevel: dosPenaltyLevel,
+      dosExpiresAt: dosExpiresAt,
     );
   }
 
@@ -1149,9 +1178,15 @@ class ConnectionsState {
   final String sortBy;
   final bool isLoading;
   final String? error;
-  // Auto-block configuration
+  // Bot protection auto-block configuration
   final String autoBlockMode;  // 'off', 'warn', or 'block'
   final int autoBlockThreshold;
+  // CRS/WAF auto-block configuration
+  final String crsAutoBlockMode;  // 'off', 'warn', or 'block'
+  final int crsAutoBlockThreshold;
+  // DoS protection auto-block configuration
+  final String dosAutoBlockMode;  // 'off', 'warn', 'throttle', or 'block'
+  final int dosAutoBlockThreshold;
 
   const ConnectionsState({
     this.connections = const [],
@@ -1161,16 +1196,41 @@ class ConnectionsState {
     this.error,
     this.autoBlockMode = 'off',
     this.autoBlockThreshold = 25,
+    this.crsAutoBlockMode = 'off',
+    this.crsAutoBlockThreshold = 5,
+    this.dosAutoBlockMode = 'off',
+    this.dosAutoBlockThreshold = 5,
   });
 
-  /// Whether auto-blocking is active (warn or block mode)
+  /// Whether bot auto-blocking is active (warn or block mode)
   bool get autoBlockEnabled => autoBlockMode != 'off';
 
-  /// Whether we're in warn-only mode (monitor but don't block)
+  /// Whether bot auto-block is in warn-only mode (monitor but don't block)
   bool get isWarnMode => autoBlockMode == 'warn';
 
-  /// Whether we're actively blocking
+  /// Whether bot auto-block is actively blocking
   bool get isBlockMode => autoBlockMode == 'block';
+
+  /// Whether CRS auto-blocking is active (warn or block mode)
+  bool get crsAutoBlockEnabled => crsAutoBlockMode != 'off';
+
+  /// Whether CRS auto-block is in warn-only mode
+  bool get isCrsWarnMode => crsAutoBlockMode == 'warn';
+
+  /// Whether CRS auto-block is actively blocking
+  bool get isCrsBlockMode => crsAutoBlockMode == 'block';
+
+  /// Whether DoS auto-blocking is active (warn, throttle, or block mode)
+  bool get dosAutoBlockEnabled => dosAutoBlockMode != 'off';
+
+  /// Whether DoS auto-block is in warn-only mode
+  bool get isDosWarnMode => dosAutoBlockMode == 'warn';
+
+  /// Whether DoS auto-block is in throttle mode
+  bool get isDosThrottleMode => dosAutoBlockMode == 'throttle';
+
+  /// Whether DoS auto-block is actively blocking
+  bool get isDosBlockMode => dosAutoBlockMode == 'block';
 
   ConnectionsState copyWith({
     List<ConnectionProfile>? connections,
@@ -1180,6 +1240,10 @@ class ConnectionsState {
     String? error,
     String? autoBlockMode,
     int? autoBlockThreshold,
+    String? crsAutoBlockMode,
+    int? crsAutoBlockThreshold,
+    String? dosAutoBlockMode,
+    int? dosAutoBlockThreshold,
   }) {
     return ConnectionsState(
       connections: connections ?? this.connections,
@@ -1189,6 +1253,10 @@ class ConnectionsState {
       error: error,
       autoBlockMode: autoBlockMode ?? this.autoBlockMode,
       autoBlockThreshold: autoBlockThreshold ?? this.autoBlockThreshold,
+      crsAutoBlockMode: crsAutoBlockMode ?? this.crsAutoBlockMode,
+      crsAutoBlockThreshold: crsAutoBlockThreshold ?? this.crsAutoBlockThreshold,
+      dosAutoBlockMode: dosAutoBlockMode ?? this.dosAutoBlockMode,
+      dosAutoBlockThreshold: dosAutoBlockThreshold ?? this.dosAutoBlockThreshold,
     );
   }
 }
@@ -1218,6 +1286,10 @@ class ConnectionsNotifier extends StateNotifier<ConnectionsState> {
         totalTracked: result['total_tracked'] as int? ?? 0,
         autoBlockMode: result['auto_block_mode'] as String? ?? 'off',
         autoBlockThreshold: result['auto_block_threshold'] as int? ?? 25,
+        crsAutoBlockMode: result['crs_auto_block_mode'] as String? ?? 'off',
+        crsAutoBlockThreshold: result['crs_auto_block_threshold'] as int? ?? 5,
+        dosAutoBlockMode: result['dos_auto_block_mode'] as String? ?? 'off',
+        dosAutoBlockThreshold: result['dos_auto_block_threshold'] as int? ?? 5,
         isLoading: false,
       );
     } catch (e) {

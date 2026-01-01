@@ -2053,6 +2053,17 @@ impl MetricsAccumulator {
                     }
                 }
             }
+
+            // === PHASE 6: Check auto-block thresholds for CRS/WAF blocks ===
+            // Collect unique IPs per tenant from WAF blocks
+            for (tenant_id, entries) in &waf_blocks_by_tenant {
+                let ips: Vec<String> = entries.iter().map(|e| e.ip.clone()).collect::<std::collections::HashSet<_>>().into_iter().collect();
+                if !ips.is_empty() {
+                    if let Err(e) = Self::check_crs_auto_block_thresholds(client, tenant_id, &ips).await {
+                        warn!("Failed to check CRS auto-block thresholds for tenant {}: {}", tenant_id, e);
+                    }
+                }
+            }
         } else if let Err(ref e) = result {
             debug!("Pipeline execution failed: {}, restoring buffers", e);
             // Restore errors, bot blocks, WAF blocks, and WAF warns to buffer for retry
@@ -2224,6 +2235,157 @@ impl MetricsAccumulator {
 
                         info!(
                             "Auto-blocked IP {} for tenant {} (bot blocks: {} >= threshold: {})",
+                            ip, tenant_id, current_count, threshold
+                        );
+                    }
+                }
+            }
+        }
+
+        Ok(())
+    }
+
+    /// Check and trigger auto-blocks for IPs that exceed the CRS/WAF block threshold
+    ///
+    /// This is called after WAF blocks are flushed. It checks each IP's current
+    /// score in the crs:top_ips ZSET against the tenant's CRS auto-block configuration.
+    ///
+    /// Modes:
+    /// - "off": No tracking or blocking
+    /// - "warn": Track and log what would be blocked, but don't actually block
+    /// - "block": Actually block IPs that exceed threshold
+    pub async fn check_crs_auto_block_thresholds(
+        client: &RedisClient,
+        tenant_id: &str,
+        ips: &[String],
+    ) -> Result<(), RedisError> {
+        if ips.is_empty() {
+            return Ok(());
+        }
+
+        // Load CRS auto-block config for this tenant
+        let config_key = format!("fh:tenant:{}:crs:auto_block_config", tenant_id);
+        let config: std::collections::HashMap<String, String> = client.hgetall(&config_key).await.unwrap_or_default();
+
+        // Parse mode (no legacy support needed - this is new)
+        let mode = config.get("mode").map(|s| s.as_str()).unwrap_or("off");
+
+        // Check if mode is active (warn or block)
+        if mode == "off" {
+            return Ok(());
+        }
+
+        let is_warn_mode = mode == "warn";
+
+        // Default threshold is 5 (lower than bot protection's 25) since WAF violations are more serious
+        let threshold: u64 = config.get("threshold")
+            .and_then(|v| v.parse().ok())
+            .unwrap_or(5);
+
+        let duration_hours: u64 = config.get("duration_hours")
+            .and_then(|v| v.parse().ok())
+            .unwrap_or(24);
+
+        if threshold == 0 {
+            return Ok(());  // Disabled via threshold=0
+        }
+
+        // Load global whitelist to skip whitelisted IPs
+        let whitelist_key = format!("fh:tenant:{}:whitelist", tenant_id);
+        let whitelist: Vec<String> = client.smembers(&whitelist_key).await.unwrap_or_default();
+        let whitelisted_ips: std::collections::HashSet<String> = whitelist.iter()
+            .filter_map(|entry| {
+                if entry.starts_with("ip:") {
+                    Some(entry[3..].to_string())
+                } else {
+                    None
+                }
+            })
+            .collect();
+
+        let top_ips_key = format!("fh:tenant:{}:metrics:crs:top_ips", tenant_id);
+
+        // Check each IP's current score
+        for ip in ips {
+            // Skip if whitelisted
+            if whitelisted_ips.contains(ip) {
+                continue;
+            }
+
+            // Get current score
+            let score: Option<f64> = client.zscore(&top_ips_key, ip).await.ok().flatten();
+            let current_count = score.map(|s| s as u64).unwrap_or(0);
+
+            if current_count >= threshold {
+                // Check if already blocked
+                let blocklist_key = format!("fh:tenant:{}:blocklist", tenant_id);
+                let is_blocked: bool = client.sismember(&blocklist_key, ip).await.unwrap_or(false);
+
+                if !is_blocked {
+                    if is_warn_mode {
+                        // Warn mode: log but don't actually block
+                        info!(
+                            "WARN MODE: IP {} would be auto-blocked for tenant {} (WAF violations: {} >= threshold: {})",
+                            ip, tenant_id, current_count, threshold
+                        );
+
+                        // Publish warning notification (for UI to show "would be blocked")
+                        let msg = serde_json::json!({
+                            "action": "ip_would_be_blocked",
+                            "tenant_id": tenant_id,
+                            "ip": ip,
+                            "crs_blocks": current_count,
+                            "threshold": threshold,
+                            "mode": "warn",
+                            "trigger_source": "crs",
+                        });
+                        let _: Result<i64, _> = client.publish("fh:routes:updates", msg.to_string()).await;
+                    } else {
+                        // Block mode: actually block the IP
+                        let now = SystemTime::now()
+                            .duration_since(UNIX_EPOCH)
+                            .unwrap_or_default()
+                            .as_secs();
+
+                        let expires_at = now + (duration_hours * 3600);
+
+                        // Add to blocklist
+                        let _: Result<i64, _> = client.sadd(&blocklist_key, ip).await;
+
+                        // Add metadata
+                        let meta_key = format!("fh:tenant:{}:blocklist:meta:{}", tenant_id, ip);
+                        let reason = format!("Auto-blocked: exceeded {} WAF violations", threshold);
+
+                        // Build metadata as a vector of (field, value) tuples
+                        let meta_values: Vec<(&str, String)> = vec![
+                            ("reason", reason.clone()),
+                            ("blocked_at", now.to_string()),
+                            ("blocked_by", "crs-auto-block".to_string()),
+                            ("auto_blocked", "true".to_string()),
+                            ("trigger_source", "crs".to_string()),
+                            ("trigger_threshold", threshold.to_string()),
+                            ("block_count", current_count.to_string()),
+                            ("expires_at", expires_at.to_string()),
+                        ];
+
+                        let _: Result<i64, _> = client.hset(&meta_key, meta_values).await;
+                        // Set TTL on metadata to match expiry
+                        let _: Result<bool, _> = client.expire(&meta_key, (duration_hours * 3600) as i64).await;
+
+                        // Publish notification
+                        let msg = serde_json::json!({
+                            "action": "ip_blocked",
+                            "tenant_id": tenant_id,
+                            "ip": ip,
+                            "reason": reason,
+                            "auto_blocked": true,
+                            "trigger_source": "crs",
+                            "expires_at": expires_at,
+                        });
+                        let _: Result<i64, _> = client.publish("fh:routes:updates", msg.to_string()).await;
+
+                        info!(
+                            "Auto-blocked IP {} for tenant {} (WAF violations: {} >= threshold: {})",
                             ip, tenant_id, current_count, threshold
                         );
                     }

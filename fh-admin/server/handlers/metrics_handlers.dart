@@ -351,13 +351,17 @@ class MetricsHandlers {
     final crsBlockedIps = await redisService.zrevrangeWithScores(
         'fh:tenant:$id:metrics:crs:top_ips', 0, limit - 1);
 
+    // ALSO get DoS-blocked IPs
+    final dosBlockedIps = await redisService.zrevrangeWithScores(
+        'fh:tenant:$id:metrics:dos:top_offenders', 0, limit - 1);
+
     // Build a merged set of IPs to process
-    // Map: IP -> (requestScore, botBlockScore, crsBlockScore)
-    final ipScores = <String, (double, double, double)>{};
+    // Map: IP -> (requestScore, botBlockScore, crsBlockScore, dosBlockScore)
+    final ipScores = <String, (double, double, double, double)>{};
 
     // Add IPs from main ZSET
     for (final (ip, score) in topIps) {
-      ipScores[ip] = (score, 0.0, 0.0);
+      ipScores[ip] = (score, 0.0, 0.0, 0.0);
     }
 
     // Add/update IPs from bot blocks ZSET
@@ -365,10 +369,10 @@ class MetricsHandlers {
       if (ipScores.containsKey(ip)) {
         // IP exists - update bot score
         final existing = ipScores[ip]!;
-        ipScores[ip] = (existing.$1, botScore, existing.$3);
+        ipScores[ip] = (existing.$1, botScore, existing.$3, existing.$4);
       } else {
         // IP only in bot blocks - add with 0 request score
-        ipScores[ip] = (0.0, botScore, 0.0);
+        ipScores[ip] = (0.0, botScore, 0.0, 0.0);
       }
     }
 
@@ -377,10 +381,22 @@ class MetricsHandlers {
       if (ipScores.containsKey(ip)) {
         // IP exists - update CRS score
         final existing = ipScores[ip]!;
-        ipScores[ip] = (existing.$1, existing.$2, crsScore);
+        ipScores[ip] = (existing.$1, existing.$2, crsScore, existing.$4);
       } else {
         // IP only in CRS blocks - add with 0 request/bot scores
-        ipScores[ip] = (0.0, 0.0, crsScore);
+        ipScores[ip] = (0.0, 0.0, crsScore, 0.0);
+      }
+    }
+
+    // Add/update IPs from DoS blocks ZSET
+    for (final (ip, dosScore) in dosBlockedIps) {
+      if (ipScores.containsKey(ip)) {
+        // IP exists - update DoS score
+        final existing = ipScores[ip]!;
+        ipScores[ip] = (existing.$1, existing.$2, existing.$3, dosScore);
+      } else {
+        // IP only in DoS blocks - add with 0 request/bot/crs scores
+        ipScores[ip] = (0.0, 0.0, 0.0, dosScore);
       }
     }
 
@@ -388,7 +404,7 @@ class MetricsHandlers {
     // Use the merged count since it includes both regular and bot-blocked-only IPs
     final totalTracked = ipScores.length;
 
-    // Get auto-block configuration for threshold info
+    // Get bot protection auto-block configuration for threshold info
     final autoBlockConfig = await redisService.hgetall(
         'fh:tenant:$id:bot_protection:auto_block_config');
     // Support legacy 'enabled' field by converting to mode
@@ -397,6 +413,13 @@ class MetricsHandlers {
       autoBlockMode = 'block';  // Legacy: enabled=true means block mode
     }
     final autoBlockThreshold = int.tryParse(autoBlockConfig['threshold'] ?? '25') ?? 25;
+
+    // Get CRS auto-block configuration for WAF threshold info
+    final crsAutoBlockConfig = await redisService.hgetall(
+        'fh:tenant:$id:crs:auto_block_config');
+    final crsAutoBlockMode = crsAutoBlockConfig['mode'] ?? 'off';
+    // Default threshold is 5 (lower than bot protection) since WAF violations are more serious
+    final crsAutoBlockThreshold = int.tryParse(crsAutoBlockConfig['threshold'] ?? '5') ?? 5;
 
     // Fetch blocklist to check block status for each IP
     final blockedIps = await redisService.smembers('fh:tenant:$id:blocklist');
@@ -415,6 +438,15 @@ class MetricsHandlers {
       }
     }
 
+    // Get DoS auto-block configuration
+    final dosAutoBlockConfig = await redisService.hgetall(
+        'fh:tenant:$id:dos:config');
+    final dosAutoBlockMode = dosAutoBlockConfig['mode'] ?? 'off';
+    final dosAutoBlockThreshold = int.tryParse(dosAutoBlockConfig['auto_block_threshold'] ?? '5') ?? 5;
+
+    // Get DoS blocked IPs set
+    final dosBlockedSet = (await redisService.smembers('fh:tenant:$id:dos:blocked')).toSet();
+
     // Fetch full profile for each IP
     final connections = <Map<String, dynamic>>[];
     for (final entry in ipScores.entries) {
@@ -423,11 +455,13 @@ class MetricsHandlers {
       final requestScore = scores.$1;
       final botBlockScore = scores.$2;
       final crsBlockScore = scores.$3;
+      final dosBlockScore = scores.$4;
       final botBlockCount = botBlockScore.toInt();
       final crsBlockCount = crsBlockScore.toInt();
+      final dosBlockCount = dosBlockScore.toInt();
 
-      // Check if this IP only appears in bot/CRS blocks (no regular requests)
-      final botBlockedOnly = requestScore == 0.0 && (botBlockScore > 0 || crsBlockScore > 0);
+      // Check if this IP only appears in bot/CRS/DoS blocks (no regular requests)
+      final botBlockedOnly = requestScore == 0.0 && (botBlockScore > 0 || crsBlockScore > 0 || dosBlockScore > 0);
 
       final profileKey = 'fh:tenant:$id:metrics:ips:profile:$ip';
       final profileJson = await redisService.get(profileKey);
@@ -476,6 +510,8 @@ class MetricsHandlers {
         profile['block_reason'] = meta['reason'];
         profile['blocked_at'] = int.tryParse(meta['blocked_at'] ?? '0');
         profile['auto_blocked'] = meta['auto_blocked'] == 'true';
+        // Check if this was a CRS auto-block (vs bot auto-block)
+        profile['crs_auto_blocked'] = meta['auto_blocked'] == 'true' && meta['trigger_source'] == 'crs';
         final expiresAt = meta['expires_at'];
         if (expiresAt != null) {
           profile['expires_at'] = int.tryParse(expiresAt);
@@ -506,6 +542,22 @@ class MetricsHandlers {
         }
       }
 
+      // Add DoS block count and status
+      profile['dos_block_count'] = dosBlockCount;
+      profile['is_dos_blocked'] = dosBlockedSet.contains(ip);
+
+      // If IP is DoS blocked, get metadata
+      if (dosBlockedSet.contains(ip)) {
+        final dosMeta = await redisService.hgetall('fh:tenant:$id:dos:blocked:meta:$ip');
+        profile['dos_block_reason'] = dosMeta['reason'];
+        profile['dos_blocked_at'] = int.tryParse(dosMeta['blocked_at'] ?? '0');
+        profile['dos_penalty_level'] = int.tryParse(dosMeta['penalty_level'] ?? '0');
+        final dosExpiresAt = dosMeta['expires_at'];
+        if (dosExpiresAt != null) {
+          profile['dos_expires_at'] = int.tryParse(dosExpiresAt);
+        }
+      }
+
       // Add whitelist status
       profile['is_whitelisted'] = _isIpWhitelisted(ip, whitelistedIps, whitelistedCidrs);
 
@@ -526,14 +578,24 @@ class MetricsHandlers {
       return bBotBlocks.compareTo(aBotBlocks);
     });
 
-    // Ensure IPs with significant bot activity are always included
-    // Split into two groups: high bot activity and others
-    final highBotActivity = connections.where((c) => (c['bot_block_count'] as int? ?? 0) >= 10).toList();
-    final others = connections.where((c) => (c['bot_block_count'] as int? ?? 0) < 10).toList();
+    // Ensure IPs with significant security activity are always included
+    // Split into two groups: high security activity (bot, CRS, or DoS blocks) and others
+    final highSecurityActivity = connections.where((c) {
+      final botBlocks = c['bot_block_count'] as int? ?? 0;
+      final crsBlocks = c['crs_block_count'] as int? ?? 0;
+      final dosBlocks = c['dos_block_count'] as int? ?? 0;
+      return botBlocks >= 10 || crsBlocks >= 5 || dosBlocks >= 5;
+    }).toList();
+    final others = connections.where((c) {
+      final botBlocks = c['bot_block_count'] as int? ?? 0;
+      final crsBlocks = c['crs_block_count'] as int? ?? 0;
+      final dosBlocks = c['dos_block_count'] as int? ?? 0;
+      return botBlocks < 10 && crsBlocks < 5 && dosBlocks < 5;
+    }).toList();
 
-    // Take high bot activity IPs first, then fill remaining slots with others
+    // Take high security activity IPs first, then fill remaining slots with others
     final limitedConnections = <Map<String, dynamic>>[];
-    limitedConnections.addAll(highBotActivity.take(limit));
+    limitedConnections.addAll(highSecurityActivity.take(limit));
     final remaining = limit - limitedConnections.length;
     if (remaining > 0) {
       limitedConnections.addAll(others.take(remaining));
@@ -547,6 +609,10 @@ class MetricsHandlers {
         'limit': limit,
         'auto_block_mode': autoBlockMode,
         'auto_block_threshold': autoBlockThreshold,
+        'crs_auto_block_mode': crsAutoBlockMode,
+        'crs_auto_block_threshold': crsAutoBlockThreshold,
+        'dos_auto_block_mode': dosAutoBlockMode,
+        'dos_auto_block_threshold': dosAutoBlockThreshold,
       }),
       headers: {'content-type': 'application/json'},
     );

@@ -30,6 +30,7 @@ const sidebarItems = [
   SidebarItem(title: 'Connections', icon: Icons.people, route: '/connections'),
   SidebarItem(title: 'Block Rules', icon: Icons.block, route: '/blocks'),
   SidebarItem(title: 'Bot Protection', icon: Icons.security, route: '/bot-protection'),
+  SidebarItem(title: 'DoS Protection', icon: Icons.speed, route: '/dos-protection'),
   SidebarItem(title: 'OWASP Rules', icon: Icons.shield, route: '/owasp-rules'),
   SidebarItem(title: 'Audit Log', icon: Icons.history, route: '/audit'),
   SidebarItem(title: 'Settings', icon: Icons.settings, route: '/settings'),
