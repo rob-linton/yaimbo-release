@@ -240,6 +240,10 @@ class _OwaspRulesScreenState extends ConsumerState<OwaspRulesScreen> {
           _buildConfigCard(tenantId, isDark, state),
           const SizedBox(height: 16),
 
+          // Auto-block settings card
+          _buildCrsAutoBlockCard(tenantId, isDark, state),
+          const SizedBox(height: 16),
+
           // Performance tier card
           _buildPerformanceTierCard(tenantId, isDark, state),
           const SizedBox(height: 16),
@@ -254,10 +258,6 @@ class _OwaspRulesScreenState extends ConsumerState<OwaspRulesScreen> {
 
           // Path whitelist card
           _buildPathWhitelistCard(tenantId, isDark, state),
-          const SizedBox(height: 16),
-
-          // Auto-block settings card
-          _buildCrsAutoBlockCard(tenantId, isDark, state),
           const SizedBox(height: 16),
 
           // Recent blocks card
