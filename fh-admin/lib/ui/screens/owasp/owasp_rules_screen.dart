@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:go_router/go_router.dart';
 import 'package:intl/intl.dart';
 
 import '../../../providers/auth_provider.dart';
@@ -354,6 +355,54 @@ class _OwaspRulesScreenState extends ConsumerState<OwaspRulesScreen> {
               ],
             ),
             const SizedBox(height: 20),
+
+            // CRS Not Loaded warning banner
+            if (state.crsVersion == null)
+              Container(
+                margin: const EdgeInsets.only(bottom: 16),
+                padding: const EdgeInsets.all(16),
+                decoration: BoxDecoration(
+                  color: AppTheme.warning.withAlpha(25),
+                  borderRadius: BorderRadius.circular(8),
+                  border: Border.all(color: AppTheme.warning.withAlpha(100)),
+                ),
+                child: Row(
+                  children: [
+                    Icon(Icons.warning_amber_rounded,
+                        color: AppTheme.warning, size: 24),
+                    const SizedBox(width: 12),
+                    Expanded(
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          Text(
+                            'OWASP CRS Rules Not Loaded',
+                            style: TextStyle(
+                              fontWeight: FontWeight.bold,
+                              color: AppTheme.warning,
+                            ),
+                          ),
+                          const SizedBox(height: 4),
+                          Text(
+                            'Download and load CRS rules in Global Settings to enable WAF protection.',
+                            style: TextStyle(
+                              fontSize: 13,
+                              color: isDark
+                                  ? AppTheme.darkTextSecondary
+                                  : AppTheme.lightTextSecondary,
+                            ),
+                          ),
+                        ],
+                      ),
+                    ),
+                    const SizedBox(width: 12),
+                    TextButton(
+                      onPressed: () => context.go('/settings'),
+                      child: const Text('Go to Settings'),
+                    ),
+                  ],
+                ),
+              ),
 
             // Enable/Disable toggle
             SwitchListTile(
