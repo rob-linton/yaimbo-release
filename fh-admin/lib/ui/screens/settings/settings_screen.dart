@@ -13,6 +13,7 @@ import '../../widgets/plans_management_card.dart';
 import '../../widgets/quota_usage_bar.dart';
 import '../../../providers/route_provider.dart';
 import '../../../providers/domain_provider.dart';
+import '../../../providers/crs_provider.dart';
 
 // Define which fields belong to which section
 const _loadBalancerFields = [
@@ -52,6 +53,9 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen>
         setState(() => _selectedTenantId = _defaultsSelection);
         // Super-admin: load global settings
         ref.read(geoIpProvider.notifier).load();
+        // Load CRS global state (releases and status)
+        ref.read(crsGlobalProvider.notifier).loadStatus();
+        ref.read(crsGlobalProvider.notifier).loadReleases();
         // Load global defaults
         ref.read(globalConfigDefaultsProvider.notifier).loadDefaults();
         // Also load tenant list for tenant selector
@@ -133,6 +137,7 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen>
 
   Widget _buildGlobalSettingsTab(bool isDark) {
     final geoIpState = ref.watch(geoIpProvider);
+    final crsGlobalState = ref.watch(crsGlobalProvider);
 
     return Padding(
       padding: const EdgeInsets.all(24),
@@ -176,6 +181,13 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen>
                   // GeoIP Database Card
                   _GeoIpDatabaseCard(
                     geoIpState: geoIpState,
+                    isDark: isDark,
+                  ),
+                  const SizedBox(height: 16),
+
+                  // CRS/WAF Database Card
+                  _CrsDatabaseCard(
+                    crsGlobalState: crsGlobalState,
                     isDark: isDark,
                   ),
                 ],
@@ -1672,6 +1684,451 @@ class _GeoIpDatabaseCardState extends ConsumerState<_GeoIpDatabaseCard> {
 }
 
 // ============================================================
+// CRS/WAF DATABASE CARD (Super-Admin Only)
+// ============================================================
+
+class _CrsDatabaseCard extends ConsumerStatefulWidget {
+  final CrsGlobalState crsGlobalState;
+  final bool isDark;
+
+  const _CrsDatabaseCard({
+    required this.crsGlobalState,
+    required this.isDark,
+  });
+
+  @override
+  ConsumerState<_CrsDatabaseCard> createState() => _CrsDatabaseCardState();
+}
+
+class _CrsDatabaseCardState extends ConsumerState<_CrsDatabaseCard> {
+  String? _selectedVersion;
+
+  @override
+  Widget build(BuildContext context) {
+    final state = widget.crsGlobalState;
+    final isDark = widget.isDark;
+    final status = state.status;
+
+    return Card(
+      child: Padding(
+        padding: const EdgeInsets.all(20),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            // Header
+            Row(
+              children: [
+                Container(
+                  padding: const EdgeInsets.all(8),
+                  decoration: BoxDecoration(
+                    color: Colors.deepPurple.withAlpha(25),
+                    borderRadius: BorderRadius.circular(8),
+                  ),
+                  child: const Icon(Icons.security, color: Colors.deepPurple, size: 20),
+                ),
+                const SizedBox(width: 12),
+                Expanded(
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Text(
+                        'CRS/WAF Database',
+                        style: Theme.of(context).textTheme.titleMedium?.copyWith(
+                              fontWeight: FontWeight.bold,
+                            ),
+                      ),
+                      Text(
+                        'OWASP Core Rule Set for Web Application Firewall',
+                        style: TextStyle(
+                          fontSize: 12,
+                          color: isDark ? AppTheme.darkTextSecondary : AppTheme.lightTextSecondary,
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+                _buildStatusChip(status),
+              ],
+            ),
+            const Divider(height: 32),
+
+            // Setup Instructions (expandable)
+            ExpansionTile(
+              tilePadding: EdgeInsets.zero,
+              title: Row(
+                children: [
+                  Icon(Icons.help_outline, size: 18, color: isDark ? AppTheme.darkTextSecondary : AppTheme.lightTextSecondary),
+                  const SizedBox(width: 8),
+                  Text(
+                    'Setup Instructions',
+                    style: TextStyle(
+                      fontSize: 14,
+                      color: isDark ? AppTheme.darkTextSecondary : AppTheme.lightTextSecondary,
+                    ),
+                  ),
+                ],
+              ),
+              children: [
+                SizedBox(
+                  width: double.infinity,
+                  child: Container(
+                    padding: const EdgeInsets.all(16),
+                    margin: const EdgeInsets.only(bottom: 16),
+                    decoration: BoxDecoration(
+                      color: isDark ? Colors.deepPurple.withAlpha(15) : Colors.deepPurple.withAlpha(10),
+                      borderRadius: BorderRadius.circular(8),
+                      border: Border.all(color: Colors.deepPurple.withAlpha(50)),
+                    ),
+                    child: SelectionArea(
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          Text(
+                            '1. Download OWASP CRS',
+                            style: TextStyle(fontWeight: FontWeight.bold, color: isDark ? Colors.white : Colors.black87),
+                          ),
+                          const SizedBox(height: 4),
+                          Text(
+                            '   • Select a CRS version from the dropdown below\n'
+                            '   • Click "Download from GitHub" to fetch the rules\n'
+                            '   • Latest stable versions are recommended',
+                            style: TextStyle(fontSize: 13, color: isDark ? AppTheme.darkTextSecondary : AppTheme.lightTextSecondary),
+                          ),
+                          const SizedBox(height: 12),
+                          Text(
+                            '2. Load into Redis',
+                            style: TextStyle(fontWeight: FontWeight.bold, color: isDark ? Colors.white : Colors.black87),
+                          ),
+                          const SizedBox(height: 4),
+                          Text(
+                            '   • After download, click "Load into Redis"\n'
+                            '   • Rules are parsed and stored for fast access\n'
+                            '   • This may take a few seconds',
+                            style: TextStyle(fontSize: 13, color: isDark ? AppTheme.darkTextSecondary : AppTheme.lightTextSecondary),
+                          ),
+                          const SizedBox(height: 12),
+                          Text(
+                            '3. Configure per Tenant',
+                            style: TextStyle(fontWeight: FontWeight.bold, color: isDark ? Colors.white : Colors.black87),
+                          ),
+                          const SizedBox(height: 4),
+                          Text(
+                            '   • Go to OWASP Rules screen to configure per-tenant settings\n'
+                            '   • Enable categories, set performance tiers, add exclusions\n'
+                            '   • Each tenant can customize their WAF configuration',
+                            style: TextStyle(fontSize: 13, color: isDark ? AppTheme.darkTextSecondary : AppTheme.lightTextSecondary),
+                          ),
+                        ],
+                      ),
+                    ),
+                  ),
+                ),
+              ],
+            ),
+
+            // Error display
+            if (state.error != null)
+              Padding(
+                padding: const EdgeInsets.only(bottom: 16),
+                child: Container(
+                  padding: const EdgeInsets.all(12),
+                  decoration: BoxDecoration(
+                    color: AppTheme.error.withAlpha(25),
+                    borderRadius: BorderRadius.circular(8),
+                  ),
+                  child: Row(
+                    children: [
+                      Icon(Icons.error_outline, color: AppTheme.error, size: 20),
+                      const SizedBox(width: 8),
+                      Expanded(child: Text(state.error!)),
+                    ],
+                  ),
+                ),
+              ),
+
+            // Database Status Section
+            Text(
+              'Database Status',
+              style: Theme.of(context).textTheme.titleSmall?.copyWith(
+                    fontWeight: FontWeight.bold,
+                  ),
+            ),
+            const SizedBox(height: 12),
+            Container(
+              padding: const EdgeInsets.all(16),
+              decoration: BoxDecoration(
+                color: isDark ? Colors.grey[900] : Colors.grey[100],
+                borderRadius: BorderRadius.circular(8),
+              ),
+              child: Column(
+                children: [
+                  _buildStatusRow('Status', status?.status ?? 'Not configured'),
+                  if (status?.version != null)
+                    _buildStatusRow('Version', status!.version!),
+                  _buildStatusRow('Total Rules', '${status?.totalRules ?? 0}'),
+                  if (status?.loadedAt != null)
+                    _buildStatusRow('Loaded At', _formatLoadedAt(status!.loadedAt!)),
+                  if (status?.categoryRuleCounts.isNotEmpty == true)
+                    _buildStatusRow('Categories', '${status!.categoryRuleCounts.length}'),
+                ],
+              ),
+            ),
+            const SizedBox(height: 24),
+
+            // Download Section
+            Text(
+              'Download & Load',
+              style: Theme.of(context).textTheme.titleSmall?.copyWith(
+                    fontWeight: FontWeight.bold,
+                  ),
+            ),
+            const SizedBox(height: 12),
+            Row(
+              children: [
+                Expanded(
+                  child: DropdownButtonFormField<String>(
+                    initialValue: _selectedVersion,
+                    decoration: InputDecoration(
+                      labelText: 'CRS Version',
+                      hintText: 'Select version to download',
+                      border: OutlineInputBorder(
+                        borderRadius: BorderRadius.circular(8),
+                      ),
+                      contentPadding: const EdgeInsets.symmetric(horizontal: 12, vertical: 12),
+                    ),
+                    items: state.releases
+                        .where((r) => !r.prerelease)
+                        .take(10)
+                        .map((release) => DropdownMenuItem(
+                              value: release.tag,
+                              child: Text(release.tag),
+                            ))
+                        .toList(),
+                    onChanged: (v) => setState(() => _selectedVersion = v),
+                  ),
+                ),
+                const SizedBox(width: 16),
+                FilledButton.icon(
+                  onPressed: state.isLoading || _selectedVersion == null
+                      ? null
+                      : _downloadCrs,
+                  icon: state.isLoading && status?.status == 'downloading'
+                      ? const SizedBox(
+                          width: 16,
+                          height: 16,
+                          child: CircularProgressIndicator(strokeWidth: 2, color: Colors.white),
+                        )
+                      : const Icon(Icons.cloud_download),
+                  label: Text(status?.status == 'downloading' ? 'Downloading...' : 'Download from GitHub'),
+                ),
+              ],
+            ),
+            const SizedBox(height: 16),
+            Row(
+              children: [
+                Expanded(
+                  child: Text(
+                    status?.status == 'downloaded'
+                        ? 'CRS downloaded. Click Load to parse and store rules in Redis.'
+                        : status?.status == 'ready'
+                            ? 'CRS is loaded and ready. You can re-download to update.'
+                            : 'Download CRS rules first, then load them into the database.',
+                    style: TextStyle(
+                      color: isDark ? AppTheme.darkTextSecondary : AppTheme.lightTextSecondary,
+                    ),
+                  ),
+                ),
+                const SizedBox(width: 16),
+                FilledButton.icon(
+                  onPressed: state.isLoading || (status?.status != 'downloaded' && status?.status != 'ready')
+                      ? null
+                      : _loadCrs,
+                  icon: state.isLoading && status?.status == 'loading'
+                      ? const SizedBox(
+                          width: 16,
+                          height: 16,
+                          child: CircularProgressIndicator(strokeWidth: 2, color: Colors.white),
+                        )
+                      : const Icon(Icons.upload),
+                  label: Text(status?.status == 'loading' ? 'Loading...' : 'Load into Redis'),
+                  style: FilledButton.styleFrom(
+                    backgroundColor: AppTheme.success,
+                  ),
+                ),
+              ],
+            ),
+
+            // Category counts (if loaded)
+            if (status?.isReady == true && status!.categoryRuleCounts.isNotEmpty) ...[
+              const SizedBox(height: 24),
+              Text(
+                'Rule Categories',
+                style: Theme.of(context).textTheme.titleSmall?.copyWith(
+                      fontWeight: FontWeight.bold,
+                    ),
+              ),
+              const SizedBox(height: 12),
+              Wrap(
+                spacing: 8,
+                runSpacing: 8,
+                children: status.categoryRuleCounts.entries.map((entry) {
+                  return Chip(
+                    avatar: CircleAvatar(
+                      backgroundColor: _getCategoryColor(entry.key),
+                      radius: 12,
+                      child: Text(
+                        entry.value.toString(),
+                        style: const TextStyle(
+                          fontSize: 10,
+                          color: Colors.white,
+                          fontWeight: FontWeight.bold,
+                        ),
+                      ),
+                    ),
+                    label: Text(_getCategoryLabel(entry.key)),
+                    visualDensity: VisualDensity.compact,
+                  );
+                }).toList(),
+              ),
+            ],
+          ],
+        ),
+      ),
+    );
+  }
+
+  Widget _buildStatusChip(CrsStatus? status) {
+    Color color;
+    String label;
+
+    if (status == null || status.needsConfiguration) {
+      color = Colors.grey;
+      label = 'Not Configured';
+    } else if (status.status == 'downloading') {
+      color = Colors.blue;
+      label = 'Downloading';
+    } else if (status.status == 'downloaded') {
+      color = Colors.orange;
+      label = 'Downloaded';
+    } else if (status.status == 'loading') {
+      color = Colors.blue;
+      label = 'Loading';
+    } else if (status.hasError) {
+      color = AppTheme.error;
+      label = 'Error';
+    } else if (status.isReady) {
+      color = AppTheme.success;
+      label = 'Ready';
+    } else {
+      color = Colors.grey;
+      label = status.status;
+    }
+
+    return Container(
+      padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
+      decoration: BoxDecoration(
+        color: color.withAlpha(25),
+        borderRadius: BorderRadius.circular(16),
+        border: Border.all(color: color.withAlpha(100)),
+      ),
+      child: Text(
+        label,
+        style: TextStyle(color: color, fontWeight: FontWeight.w500, fontSize: 12),
+      ),
+    );
+  }
+
+  Widget _buildStatusRow(String label, String value) {
+    return Padding(
+      padding: const EdgeInsets.symmetric(vertical: 4),
+      child: Row(
+        mainAxisAlignment: MainAxisAlignment.spaceBetween,
+        children: [
+          Text(label, style: TextStyle(color: widget.isDark ? AppTheme.darkTextSecondary : AppTheme.lightTextSecondary)),
+          Text(value, style: const TextStyle(fontWeight: FontWeight.w500)),
+        ],
+      ),
+    );
+  }
+
+  String _formatLoadedAt(String loadedAt) {
+    try {
+      final timestamp = int.parse(loadedAt);
+      final dt = DateTime.fromMillisecondsSinceEpoch(timestamp * 1000);
+      return '${dt.year}-${dt.month.toString().padLeft(2, '0')}-${dt.day.toString().padLeft(2, '0')} '
+          '${dt.hour.toString().padLeft(2, '0')}:${dt.minute.toString().padLeft(2, '0')}';
+    } catch (_) {
+      return loadedAt;
+    }
+  }
+
+  Color _getCategoryColor(String categoryId) {
+    final colors = [
+      Colors.blue,
+      Colors.green,
+      Colors.orange,
+      Colors.purple,
+      Colors.red,
+      Colors.teal,
+      Colors.indigo,
+      Colors.pink,
+      Colors.amber,
+      Colors.cyan,
+      Colors.deepOrange,
+      Colors.lightBlue,
+    ];
+    return colors[categoryId.hashCode.abs() % colors.length];
+  }
+
+  String _getCategoryLabel(String categoryId) {
+    // Convert category IDs like "REQUEST-920-PROTOCOL-ENFORCEMENT" to readable labels
+    final parts = categoryId.split('-');
+    if (parts.length >= 3) {
+      // Skip "REQUEST" and number, join the rest
+      return parts.skip(2).join(' ').toLowerCase().split(' ').map((word) {
+        if (word.isEmpty) return word;
+        return word[0].toUpperCase() + word.substring(1);
+      }).join(' ');
+    }
+    return categoryId;
+  }
+
+  Future<void> _downloadCrs() async {
+    if (_selectedVersion == null) return;
+
+    await ref.read(crsGlobalProvider.notifier).downloadCrs(_selectedVersion!);
+
+    if (mounted) {
+      final state = ref.read(crsGlobalProvider);
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text(state.error == null
+              ? 'CRS downloaded successfully'
+              : 'Failed to download CRS: ${state.error}'),
+          backgroundColor: state.error == null ? AppTheme.success : AppTheme.error,
+        ),
+      );
+    }
+  }
+
+  Future<void> _loadCrs() async {
+    await ref.read(crsGlobalProvider.notifier).loadCrs();
+
+    if (mounted) {
+      final state = ref.read(crsGlobalProvider);
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text(state.error == null
+              ? 'CRS loaded into Redis successfully'
+              : 'Failed to load CRS: ${state.error}'),
+          backgroundColor: state.error == null ? AppTheme.success : AppTheme.error,
+        ),
+      );
+    }
+  }
+}
+
+// ============================================================
 // PASSWORD CHANGE CARD
 // ============================================================
 
@@ -2944,7 +3401,7 @@ class _SuperAdminPlanCardState extends ConsumerState<_SuperAdminPlanCard> {
       children: [
         Expanded(
           child: DropdownButtonFormField<String>(
-            value: plans.any((p) => p.id == currentPlanId) ? currentPlanId : null,
+            initialValue: plans.any((p) => p.id == currentPlanId) ? currentPlanId : null,
             decoration: const InputDecoration(
               labelText: 'Current Plan',
               border: OutlineInputBorder(),

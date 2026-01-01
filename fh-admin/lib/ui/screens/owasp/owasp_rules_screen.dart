@@ -23,11 +23,8 @@ class OwaspRulesScreen extends ConsumerStatefulWidget {
   ConsumerState<OwaspRulesScreen> createState() => _OwaspRulesScreenState();
 }
 
-class _OwaspRulesScreenState extends ConsumerState<OwaspRulesScreen>
-    with SingleTickerProviderStateMixin {
-  late TabController _tabController;
+class _OwaspRulesScreenState extends ConsumerState<OwaspRulesScreen> {
   String? _selectedTenantId;
-  String? _selectedVersion;
   final Set<String> _expandedCategories = {};
   // Scroll controller to preserve scroll position across rebuilds
   final ScrollController _scrollController = ScrollController();
@@ -37,26 +34,20 @@ class _OwaspRulesScreenState extends ConsumerState<OwaspRulesScreen>
   @override
   void initState() {
     super.initState();
-    _tabController = TabController(length: 2, vsync: this);
 
     WidgetsBinding.instance.addPostFrameCallback((_) {
       final authState = ref.read(authProvider);
       if (authState.isSuperAdmin) {
         ref.read(tenantListProvider.notifier).loadTenants();
-        ref.read(crsGlobalProvider.notifier).loadStatus();
-        ref.read(crsGlobalProvider.notifier).loadReleases();
       } else if (authState.tenantId != null) {
         setState(() => _selectedTenantId = authState.tenantId);
         ref.read(crsConfigProvider(authState.tenantId!).notifier).load();
-        // Non-super-admin goes directly to tenant config tab
-        _tabController.index = 1;
       }
     });
   }
 
   @override
   void dispose() {
-    _tabController.dispose();
     _scrollController.dispose();
     super.dispose();
   }
@@ -103,362 +94,36 @@ class _OwaspRulesScreenState extends ConsumerState<OwaspRulesScreen>
                   ],
                 ),
               ),
+              // Refresh button
+              if (_selectedTenantId != null)
+                IconButton(
+                  onPressed: () {
+                    ref.read(crsConfigProvider(_selectedTenantId!).notifier).load();
+                  },
+                  icon: const Icon(Icons.refresh),
+                  tooltip: 'Refresh',
+                ),
             ],
           ),
           const SizedBox(height: 16),
 
-          // Tab bar (super-admin only)
+          // Tenant selector for super admin
           if (authState.isSuperAdmin) ...[
-            Container(
-              decoration: BoxDecoration(
-                color: isDark ? AppTheme.darkSurface : AppTheme.lightSurface,
-                borderRadius: BorderRadius.circular(8),
-                border: Border.all(
-                  color: isDark ? AppTheme.darkBorder : AppTheme.lightBorder,
-                ),
-              ),
-              child: TabBar(
-                controller: _tabController,
-                labelColor: AppTheme.primary,
-                unselectedLabelColor:
-                    isDark ? AppTheme.darkTextSecondary : AppTheme.lightTextSecondary,
-                indicatorSize: TabBarIndicatorSize.tab,
-                dividerColor: Colors.transparent,
-                tabs: const [
-                  Tab(text: 'CRS Database'),
-                  Tab(text: 'Tenant Config'),
-                ],
-              ),
-            ),
+            _buildTenantSelector(isDark),
             const SizedBox(height: 16),
           ],
 
-          // Tab content
-          Expanded(
-            child: authState.isSuperAdmin
-                ? TabBarView(
-                    controller: _tabController,
-                    children: [
-                      _buildCrsDatabaseTab(isDark),
-                      _buildTenantConfigTab(isDark),
-                    ],
-                  )
-                : _buildTenantConfigTab(isDark),
-          ),
+          // Main content
+          if (_selectedTenantId == null)
+            Expanded(child: _buildSelectTenantMessage(isDark))
+          else
+            Expanded(child: _buildTenantContent(_selectedTenantId!, isDark)),
         ],
       ),
     );
   }
 
-  // ==================== CRS Database Tab ====================
-
-  Widget _buildCrsDatabaseTab(bool isDark) {
-    final globalState = ref.watch(crsGlobalProvider);
-
-    return SingleChildScrollView(
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          // Status card
-          _buildStatusCard(isDark, globalState),
-          const SizedBox(height: 16),
-
-          // Download card
-          _buildDownloadCard(isDark, globalState),
-          const SizedBox(height: 16),
-
-          // Rule categories card (if loaded)
-          if (globalState.status?.isReady == true)
-            _buildCategoriesCard(isDark, globalState),
-        ],
-      ),
-    );
-  }
-
-  Widget _buildStatusCard(bool isDark, CrsGlobalState state) {
-    final status = state.status;
-
-    IconData statusIcon;
-    Color statusColor;
-    String statusText;
-
-    if (status == null || status.needsConfiguration) {
-      statusIcon = Icons.warning_outlined;
-      statusColor = AppTheme.warning;
-      statusText = 'Not Configured';
-    } else if (status.isLoading) {
-      statusIcon = Icons.sync;
-      statusColor = AppTheme.primary;
-      statusText = 'Loading...';
-    } else if (status.hasError) {
-      statusIcon = Icons.error_outline;
-      statusColor = AppTheme.error;
-      statusText = 'Error';
-    } else if (status.isReady) {
-      statusIcon = Icons.check_circle_outline;
-      statusColor = AppTheme.success;
-      statusText = 'Ready';
-    } else {
-      statusIcon = Icons.info_outline;
-      statusColor = AppTheme.primary;
-      statusText = status.status;
-    }
-
-    return Card(
-      child: Padding(
-        padding: const EdgeInsets.all(20),
-        child: Row(
-          children: [
-            Container(
-              padding: const EdgeInsets.all(12),
-              decoration: BoxDecoration(
-                color: statusColor.withAlpha(25),
-                borderRadius: BorderRadius.circular(12),
-              ),
-              child: Icon(statusIcon, color: statusColor, size: 28),
-            ),
-            const SizedBox(width: 16),
-            Expanded(
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  Text(
-                    'CRS Status: $statusText',
-                    style: Theme.of(context).textTheme.titleMedium?.copyWith(
-                          fontWeight: FontWeight.bold,
-                        ),
-                  ),
-                  if (status?.version != null) ...[
-                    const SizedBox(height: 4),
-                    Text(
-                      'Version: ${status!.version}',
-                      style: TextStyle(
-                        color: isDark
-                            ? AppTheme.darkTextSecondary
-                            : AppTheme.lightTextSecondary,
-                      ),
-                    ),
-                  ],
-                  if (status?.totalRules != null && status!.totalRules > 0) ...[
-                    const SizedBox(height: 4),
-                    Text(
-                      '${status.totalRules} rules loaded',
-                      style: TextStyle(
-                        color: isDark
-                            ? AppTheme.darkTextSecondary
-                            : AppTheme.lightTextSecondary,
-                      ),
-                    ),
-                  ],
-                  if (status?.error != null) ...[
-                    const SizedBox(height: 8),
-                    Text(
-                      status!.error!,
-                      style: TextStyle(color: AppTheme.error),
-                    ),
-                  ],
-                ],
-              ),
-            ),
-            IconButton(
-              onPressed: () {
-                ref.read(crsGlobalProvider.notifier).loadStatus();
-              },
-              icon: const Icon(Icons.refresh),
-              tooltip: 'Refresh Status',
-            ),
-          ],
-        ),
-      ),
-    );
-  }
-
-  Widget _buildDownloadCard(bool isDark, CrsGlobalState state) {
-    return Card(
-      child: Padding(
-        padding: const EdgeInsets.all(20),
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            Row(
-              children: [
-                Icon(
-                  Icons.download,
-                  color: isDark ? AppTheme.darkTextSecondary : AppTheme.lightTextSecondary,
-                ),
-                const SizedBox(width: 12),
-                Text(
-                  'Download OWASP CRS',
-                  style: Theme.of(context).textTheme.titleMedium?.copyWith(
-                        fontWeight: FontWeight.bold,
-                      ),
-                ),
-              ],
-            ),
-            const SizedBox(height: 16),
-
-            // Version selector
-            Row(
-              children: [
-                Expanded(
-                  child: DropdownButtonFormField<String>(
-                    initialValue: _selectedVersion,
-                    decoration: InputDecoration(
-                      labelText: 'Version',
-                      hintText: 'Select CRS version',
-                      border: OutlineInputBorder(
-                        borderRadius: BorderRadius.circular(8),
-                      ),
-                    ),
-                    items: state.releases
-                        .where((r) => !r.prerelease)
-                        .take(10)
-                        .map((release) => DropdownMenuItem(
-                              value: release.tag,
-                              child: Text(release.tag),
-                            ))
-                        .toList(),
-                    onChanged: (v) => setState(() => _selectedVersion = v),
-                  ),
-                ),
-                const SizedBox(width: 16),
-                ElevatedButton.icon(
-                  onPressed: state.isLoading || _selectedVersion == null
-                      ? null
-                      : () async {
-                          await ref
-                              .read(crsGlobalProvider.notifier)
-                              .downloadCrs(_selectedVersion!);
-                        },
-                  icon: state.isLoading
-                      ? const SizedBox(
-                          width: 16,
-                          height: 16,
-                          child: CircularProgressIndicator(strokeWidth: 2),
-                        )
-                      : const Icon(Icons.download),
-                  label: const Text('Download'),
-                ),
-              ],
-            ),
-
-            const SizedBox(height: 16),
-
-            // Load button (enabled after download)
-            Row(
-              children: [
-                Expanded(
-                  child: Text(
-                    state.status?.status == 'downloaded'
-                        ? 'CRS downloaded. Click Load to parse and store rules in Redis.'
-                        : 'Download CRS rules first, then load them into the database.',
-                    style: TextStyle(
-                      color: isDark
-                          ? AppTheme.darkTextSecondary
-                          : AppTheme.lightTextSecondary,
-                    ),
-                  ),
-                ),
-                const SizedBox(width: 16),
-                ElevatedButton.icon(
-                  onPressed: state.isLoading ||
-                          state.status?.status != 'downloaded'
-                      ? null
-                      : () async {
-                          await ref.read(crsGlobalProvider.notifier).loadCrs();
-                        },
-                  icon: state.isLoading
-                      ? const SizedBox(
-                          width: 16,
-                          height: 16,
-                          child: CircularProgressIndicator(strokeWidth: 2),
-                        )
-                      : const Icon(Icons.upload),
-                  label: const Text('Load into Redis'),
-                  style: ElevatedButton.styleFrom(
-                    backgroundColor: AppTheme.success,
-                  ),
-                ),
-              ],
-            ),
-          ],
-        ),
-      ),
-    );
-  }
-
-  Widget _buildCategoriesCard(bool isDark, CrsGlobalState state) {
-    final categories = state.status?.categoryRuleCounts ?? {};
-
-    return Card(
-      child: Padding(
-        padding: const EdgeInsets.all(20),
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            Row(
-              children: [
-                Icon(
-                  Icons.category,
-                  color: isDark ? AppTheme.darkTextSecondary : AppTheme.lightTextSecondary,
-                ),
-                const SizedBox(width: 12),
-                Text(
-                  'Rule Categories',
-                  style: Theme.of(context).textTheme.titleMedium?.copyWith(
-                        fontWeight: FontWeight.bold,
-                      ),
-                ),
-              ],
-            ),
-            const SizedBox(height: 16),
-            Wrap(
-              spacing: 12,
-              runSpacing: 12,
-              children: categories.entries.map((entry) {
-                return Chip(
-                  avatar: CircleAvatar(
-                    backgroundColor: _getCategoryColor(entry.key),
-                    child: Text(
-                      entry.value.toString(),
-                      style: const TextStyle(
-                        fontSize: 10,
-                        color: Colors.white,
-                        fontWeight: FontWeight.bold,
-                      ),
-                    ),
-                  ),
-                  label: Text(_getCategoryLabel(entry.key)),
-                );
-              }).toList(),
-            ),
-          ],
-        ),
-      ),
-    );
-  }
-
-  // ==================== Tenant Config Tab ====================
-
-  Widget _buildTenantConfigTab(bool isDark) {
-    final authState = ref.watch(authProvider);
-
-    return Column(
-      children: [
-        // Tenant selector for super admin
-        if (authState.isSuperAdmin) ...[
-          _buildTenantSelector(isDark),
-          const SizedBox(height: 16),
-        ],
-
-        // Main content
-        if (_selectedTenantId == null)
-          Expanded(child: _buildSelectTenantMessage(isDark))
-        else
-          Expanded(child: _buildTenantContent(_selectedTenantId!, isDark)),
-      ],
-    );
-  }
+  // ==================== Tenant Selector ====================
 
   Widget _buildTenantSelector(bool isDark) {
     final tenantsState = ref.watch(tenantListProvider);
@@ -588,6 +253,10 @@ class _OwaspRulesScreenState extends ConsumerState<OwaspRulesScreen>
 
           // Path whitelist card
           _buildPathWhitelistCard(tenantId, isDark, state),
+          const SizedBox(height: 16),
+
+          // Auto-block settings card
+          _buildCrsAutoBlockCard(tenantId, isDark, state),
           const SizedBox(height: 16),
 
           // Recent blocks card
@@ -1230,7 +899,7 @@ class _OwaspRulesScreenState extends ConsumerState<OwaspRulesScreen>
             phase: 3,
             enabled: phase3Enabled,
             title: 'Phase 3: Response Headers',
-            subtitle: '${state.phase3Count} rules • Minimal performance impact',
+            subtitle: '${state.phase3Count} rules • ~1% overhead',
             icon: Icons.description_outlined,
             warningLevel: 'info',
           ),
@@ -1244,7 +913,7 @@ class _OwaspRulesScreenState extends ConsumerState<OwaspRulesScreen>
             phase: 4,
             enabled: phase4Enabled,
             title: 'Phase 4: Response Body',
-            subtitle: '${state.phase4Count} rules • Buffers responses',
+            subtitle: '${state.phase4Count} rules • ~24% overhead (~63K RPS)',
             icon: Icons.article_outlined,
             warningLevel: 'warning',
           ),
@@ -1282,7 +951,7 @@ class _OwaspRulesScreenState extends ConsumerState<OwaspRulesScreen>
                         ),
                         const SizedBox(height: 4),
                         Text(
-                          'Phase 4 buffers response bodies for inspection. '
+                          'Response body inspection reduces throughput by ~24% (from ~76K to ~63K RPS). '
                           'Large responses, streaming content, and binary files are automatically exempted.',
                           style: TextStyle(
                             fontSize: 12,
@@ -1450,13 +1119,13 @@ class _OwaspRulesScreenState extends ConsumerState<OwaspRulesScreen>
             ),
             SizedBox(height: 16),
             Text(
-              'Performance considerations:',
+              'Performance impact (~24% reduction):',
               style: TextStyle(fontWeight: FontWeight.bold),
             ),
             SizedBox(height: 8),
+            Text('• Throughput drops from ~76K to ~63K RPS'),
+            Text('• Latency increases by ~30%'),
             Text('• Responses must be buffered before inspection'),
-            Text('• Adds latency to response delivery'),
-            Text('• Increases memory usage'),
             SizedBox(height: 16),
             Text(
               'Automatic exemptions:',
@@ -1508,13 +1177,13 @@ class _OwaspRulesScreenState extends ConsumerState<OwaspRulesScreen>
             ),
             SizedBox(height: 16),
             Text(
-              'Performance impact:',
+              'Performance impact (~1% overhead):',
               style: TextStyle(fontWeight: FontWeight.bold),
             ),
             SizedBox(height: 8),
-            Text('• Minimal - headers are already available'),
+            Text('• Negligible - headers are already available'),
             Text('• No response buffering required'),
-            Text('• Safe for high-traffic applications'),
+            Text('• Maintains ~76K RPS throughput'),
           ],
         ),
         actions: [
@@ -3583,10 +3252,10 @@ class _OwaspRulesScreenState extends ConsumerState<OwaspRulesScreen>
                 _buildLegendIconItem(Icons.info_outline, Colors.blue, 'Notice / Low'),
               ]),
               const Divider(height: 24),
-              _buildLegendSection('Performance Tier', [
-                _buildLegendBadgeItem('HP', Colors.green, 'High Performance (~100 rules)'),
-                _buildLegendBadgeItem('ST', Colors.blue, 'Standard (~300 rules)'),
-                _buildLegendBadgeItem('MS', Colors.orange, 'Maximum Security (~500+ rules)'),
+              _buildLegendSection('Performance Tier (tested at 200 connections)', [
+                _buildLegendBadgeItem('HP', Colors.green, 'High Performance (~100 rules, ~78K RPS)'),
+                _buildLegendBadgeItem('ST', Colors.blue, 'Standard (~300 rules, ~77K RPS)'),
+                _buildLegendBadgeItem('MS', Colors.orange, 'Maximum Security (~500+ rules, ~76K RPS)'),
               ]),
               const Divider(height: 24),
               _buildLegendSection('Paranoia Level', [
@@ -4405,33 +4074,6 @@ class _OwaspRulesScreenState extends ConsumerState<OwaspRulesScreen>
     }
   }
 
-  String _getCategoryLabel(String categoryId) {
-    switch (categoryId) {
-      case 'sqli':
-        return 'SQL Injection';
-      case 'xss':
-        return 'XSS';
-      case 'rce':
-        return 'RCE';
-      case 'lfi':
-        return 'LFI';
-      case 'rfi':
-        return 'RFI';
-      case 'php':
-        return 'PHP';
-      case 'java':
-        return 'Java';
-      case 'protocol':
-        return 'Protocol';
-      case 'disclosure':
-        return 'Disclosure';
-      case 'reputation':
-        return 'Reputation';
-      default:
-        return categoryId.toUpperCase();
-    }
-  }
-
   IconData _getCategoryIcon(String categoryId) {
     switch (categoryId) {
       case 'sqli':
@@ -4456,6 +4098,263 @@ class _OwaspRulesScreenState extends ConsumerState<OwaspRulesScreen>
         return Icons.gpp_bad;
       default:
         return Icons.shield;
+    }
+  }
+
+  // ==================== CRS Auto-Block Card ====================
+
+  Widget _buildCrsAutoBlockCard(String tenantId, bool isDark, CrsConfigState state) {
+    final config = state.autoBlockConfig;
+
+    return Card(
+      child: Padding(
+        padding: const EdgeInsets.all(16),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Row(
+              children: [
+                Container(
+                  padding: const EdgeInsets.all(6),
+                  decoration: BoxDecoration(
+                    color: Colors.deepPurple.withAlpha(25),
+                    borderRadius: BorderRadius.circular(6),
+                  ),
+                  child: Icon(Icons.auto_fix_high, color: Colors.deepPurple, size: 16),
+                ),
+                const SizedBox(width: 8),
+                Text(
+                  'WAF Auto-Block',
+                  style: Theme.of(context).textTheme.titleSmall?.copyWith(
+                        fontWeight: FontWeight.bold,
+                      ),
+                ),
+                const Spacer(),
+                // Mode selector: Off / Warn / Block
+                _buildCrsAutoBlockModeSelector(tenantId, config, isDark),
+              ],
+            ),
+            const SizedBox(height: 8),
+            Text(
+              config.isWarnMode
+                  ? 'Monitoring mode: see what would be blocked without blocking.'
+                  : 'Automatically block IPs that exceed the WAF violation threshold.',
+              style: TextStyle(
+                fontSize: 11,
+                color: config.isWarnMode
+                    ? Colors.amber
+                    : (isDark ? AppTheme.darkTextSecondary : AppTheme.lightTextSecondary),
+              ),
+            ),
+            const SizedBox(height: 12),
+            // Threshold setting
+            Row(
+              children: [
+                Icon(Icons.tune, size: 14, color: isDark ? Colors.white54 : Colors.black54),
+                const SizedBox(width: 6),
+                Text(
+                  'Threshold:',
+                  style: TextStyle(
+                    fontSize: 12,
+                    color: isDark ? Colors.white70 : Colors.black87,
+                  ),
+                ),
+                const Spacer(),
+                _buildCrsThresholdDropdown(tenantId, config, isDark),
+              ],
+            ),
+            const SizedBox(height: 8),
+            // Duration setting
+            Row(
+              children: [
+                Icon(Icons.timer, size: 14, color: isDark ? Colors.white54 : Colors.black54),
+                const SizedBox(width: 6),
+                Text(
+                  'Duration:',
+                  style: TextStyle(
+                    fontSize: 12,
+                    color: isDark ? Colors.white70 : Colors.black87,
+                  ),
+                ),
+                const Spacer(),
+                _buildCrsDurationDropdown(tenantId, config, isDark),
+              ],
+            ),
+            const SizedBox(height: 12),
+            // Reset counts button
+            OutlinedButton.icon(
+              onPressed: () => _showCrsResetCountsDialog(context, tenantId),
+              icon: const Icon(Icons.restart_alt, size: 16),
+              label: const Text('Reset WAF Block Counts'),
+              style: OutlinedButton.styleFrom(
+                foregroundColor: isDark ? Colors.deepPurple[200] : Colors.deepPurple,
+                side: BorderSide(color: isDark ? Colors.deepPurple[300]! : Colors.deepPurple.withAlpha(180)),
+                padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+              ),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+
+  Widget _buildCrsAutoBlockModeSelector(String tenantId, CrsAutoBlockConfig config, bool isDark) {
+    return Container(
+      decoration: BoxDecoration(
+        color: isDark ? Colors.white10 : Colors.grey[200],
+        borderRadius: BorderRadius.circular(6),
+      ),
+      child: Row(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          _buildCrsModeButton(tenantId, config, CrsAutoBlockMode.off, 'Off', Colors.grey, isDark),
+          _buildCrsModeButton(tenantId, config, CrsAutoBlockMode.warn, 'Warn', Colors.amber, isDark),
+          _buildCrsModeButton(tenantId, config, CrsAutoBlockMode.block, 'Block', Colors.red, isDark),
+        ],
+      ),
+    );
+  }
+
+  Widget _buildCrsModeButton(
+    String tenantId,
+    CrsAutoBlockConfig config,
+    CrsAutoBlockMode mode,
+    String label,
+    Color color,
+    bool isDark,
+  ) {
+    final isSelected = config.mode == mode;
+    return MouseRegion(
+      cursor: SystemMouseCursors.click,
+      child: GestureDetector(
+        onTap: () async {
+          if (!isSelected) {
+            await ref
+                .read(crsConfigProvider(tenantId).notifier)
+                .updateAutoBlockConfig(config.copyWith(mode: mode));
+          }
+        },
+        child: Container(
+          padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
+          decoration: BoxDecoration(
+            color: isSelected ? color.withAlpha(isDark ? 80 : 60) : Colors.transparent,
+            borderRadius: BorderRadius.circular(5),
+          ),
+          child: Text(
+            label,
+            style: TextStyle(
+              fontSize: 11,
+              fontWeight: isSelected ? FontWeight.bold : FontWeight.normal,
+              color: isSelected ? color : (isDark ? Colors.white60 : Colors.black54),
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+
+  Widget _buildCrsThresholdDropdown(String tenantId, CrsAutoBlockConfig config, bool isDark) {
+    return Container(
+      padding: const EdgeInsets.symmetric(horizontal: 8),
+      decoration: BoxDecoration(
+        color: isDark ? Colors.white10 : Colors.grey[100],
+        borderRadius: BorderRadius.circular(6),
+      ),
+      child: DropdownButtonHideUnderline(
+        child: DropdownButton<int>(
+          value: _getCrsThresholdPresetValue(config.threshold),
+          isDense: true,
+          style: TextStyle(fontSize: 12, color: isDark ? Colors.white : Colors.black87),
+          items: const [
+            DropdownMenuItem(value: 3, child: Text('Strict (3)')),
+            DropdownMenuItem(value: 5, child: Text('Moderate (5)')),
+            DropdownMenuItem(value: 10, child: Text('Permissive (10)')),
+            DropdownMenuItem(value: 25, child: Text('Very Permissive (25)')),
+          ],
+          onChanged: (value) async {
+            if (value != null) {
+              await ref
+                  .read(crsConfigProvider(tenantId).notifier)
+                  .updateAutoBlockConfig(config.copyWith(threshold: value));
+            }
+          },
+        ),
+      ),
+    );
+  }
+
+  int _getCrsThresholdPresetValue(int threshold) {
+    if (threshold <= 3) return 3;
+    if (threshold <= 5) return 5;
+    if (threshold <= 10) return 10;
+    return 25;
+  }
+
+  Widget _buildCrsDurationDropdown(String tenantId, CrsAutoBlockConfig config, bool isDark) {
+    return Container(
+      padding: const EdgeInsets.symmetric(horizontal: 8),
+      decoration: BoxDecoration(
+        color: isDark ? Colors.white10 : Colors.grey[100],
+        borderRadius: BorderRadius.circular(6),
+      ),
+      child: DropdownButtonHideUnderline(
+        child: DropdownButton<int>(
+          value: _getCrsDurationPresetValue(config.durationHours),
+          isDense: true,
+          style: TextStyle(fontSize: 12, color: isDark ? Colors.white : Colors.black87),
+          items: const [
+            DropdownMenuItem(value: 1, child: Text('1 hour')),
+            DropdownMenuItem(value: 6, child: Text('6 hours')),
+            DropdownMenuItem(value: 24, child: Text('1 day')),
+            DropdownMenuItem(value: 168, child: Text('7 days')),
+            DropdownMenuItem(value: 720, child: Text('30 days')),
+          ],
+          onChanged: (value) async {
+            if (value != null) {
+              await ref
+                  .read(crsConfigProvider(tenantId).notifier)
+                  .updateAutoBlockConfig(config.copyWith(durationHours: value));
+            }
+          },
+        ),
+      ),
+    );
+  }
+
+  int _getCrsDurationPresetValue(int durationHours) {
+    if (durationHours <= 1) return 1;
+    if (durationHours <= 6) return 6;
+    if (durationHours <= 24) return 24;
+    if (durationHours <= 168) return 168;
+    return 720;
+  }
+
+  Future<void> _showCrsResetCountsDialog(BuildContext context, String tenantId) async {
+    final result = await showDialog<bool>(
+      context: context,
+      builder: (context) => AlertDialog(
+        title: const Text('Reset WAF Block Counts?'),
+        content: const Text(
+          'This will reset all WAF block counts for all IPs. '
+          'IPs that were auto-blocked will remain blocked until their duration expires.\n\n'
+          'Are you sure you want to continue?',
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(context, false),
+            child: const Text('Cancel'),
+          ),
+          FilledButton(
+            onPressed: () => Navigator.pop(context, true),
+            style: FilledButton.styleFrom(backgroundColor: Colors.deepPurple),
+            child: const Text('Reset'),
+          ),
+        ],
+      ),
+    );
+
+    if (result == true) {
+      await ref.read(crsConfigProvider(tenantId).notifier).resetAutoBlockCounts();
     }
   }
 }

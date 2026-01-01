@@ -12,10 +12,14 @@ enum CrsMode {
 
 /// Performance tier for CRS rules
 ///
-/// Tiers balance performance vs protection:
-/// - highPerformance: Fast pattern matching, ~100 rules, 50k+ RPS
-/// - standard: Regex patterns, ~300 rules, 25k+ RPS
-/// - maximumSecurity: Full protection, ~500+ rules, 10k+ RPS
+/// Tiers balance performance vs protection (tested at 200 connections):
+/// - highPerformance: Fast pattern matching, ~100 rules, ~78,000 RPS
+/// - standard: Regex patterns, ~300 rules, ~77,000 RPS
+/// - maximumSecurity: Full protection, ~500+ rules, ~76,000 RPS
+///
+/// Note: Tier selection has minimal impact (~3% difference). The significant
+/// performance impact comes from enabling response inspection (phases 3/4),
+/// which reduces throughput by ~24% to ~63,000 RPS.
 enum PerformanceTier {
   highPerformance,   // Was: essential
   standard,          // Was: balanced
@@ -47,9 +51,9 @@ extension PerformanceTierExtension on PerformanceTier {
   };
 
   String get subtitle => switch (this) {
-    PerformanceTier.highPerformance => '50,000+ RPS • Basic Protection',
-    PerformanceTier.standard => '25,000+ RPS • Recommended',
-    PerformanceTier.maximumSecurity => '10,000+ RPS • Full Protection',
+    PerformanceTier.highPerformance => '~78,000 RPS • Basic Protection',
+    PerformanceTier.standard => '~77,000 RPS • Recommended',
+    PerformanceTier.maximumSecurity => '~76,000 RPS • Full Protection',
   };
 
   String get description => switch (this) {
@@ -68,9 +72,9 @@ extension PerformanceTierExtension on PerformanceTier {
   };
 
   String get performanceEstimate => switch (this) {
-    PerformanceTier.highPerformance => '50,000+ RPS',
-    PerformanceTier.standard => '25,000+ RPS',
-    PerformanceTier.maximumSecurity => '10,000+ RPS',
+    PerformanceTier.highPerformance => '~78K RPS',
+    PerformanceTier.standard => '~77K RPS',
+    PerformanceTier.maximumSecurity => '~76K RPS',
   };
 
   String get protectionLevel => switch (this) {
@@ -78,6 +82,111 @@ extension PerformanceTierExtension on PerformanceTier {
     PerformanceTier.standard => 'Standard',
     PerformanceTier.maximumSecurity => 'Maximum',
   };
+}
+
+/// Auto-block mode for CRS: off, warn (monitor only), or block (active blocking)
+enum CrsAutoBlockMode {
+  off,   // Disabled - no tracking or blocking
+  warn,  // Monitor only - track what would be blocked but don't block
+  block, // Active - actually block IPs that exceed threshold
+}
+
+/// Auto-block configuration model for CRS
+class CrsAutoBlockConfig {
+  final CrsAutoBlockMode mode;
+  final int threshold;
+  final int durationHours;
+  final String resetMode;
+  final int lastReset;
+
+  const CrsAutoBlockConfig({
+    this.mode = CrsAutoBlockMode.off,
+    this.threshold = 5,  // Lower than bot protection (25) since WAF violations are more serious
+    this.durationHours = 24,
+    this.resetMode = 'daily',
+    this.lastReset = 0,
+  });
+
+  factory CrsAutoBlockConfig.fromJson(Map<String, dynamic> json) {
+    final modeStr = json['mode'] as String? ?? 'off';
+    final mode = CrsAutoBlockMode.values.firstWhere(
+      (m) => m.name == modeStr,
+      orElse: () => CrsAutoBlockMode.off,
+    );
+
+    return CrsAutoBlockConfig(
+      mode: mode,
+      threshold: json['threshold'] as int? ?? 5,
+      durationHours: json['duration_hours'] as int? ?? 24,
+      resetMode: json['reset_mode'] as String? ?? 'daily',
+      lastReset: json['last_reset'] as int? ?? 0,
+    );
+  }
+
+  CrsAutoBlockConfig copyWith({
+    CrsAutoBlockMode? mode,
+    int? threshold,
+    int? durationHours,
+    String? resetMode,
+    int? lastReset,
+  }) {
+    return CrsAutoBlockConfig(
+      mode: mode ?? this.mode,
+      threshold: threshold ?? this.threshold,
+      durationHours: durationHours ?? this.durationHours,
+      resetMode: resetMode ?? this.resetMode,
+      lastReset: lastReset ?? this.lastReset,
+    );
+  }
+
+  /// Whether auto-blocking is enabled (warn or block mode)
+  bool get enabled => mode != CrsAutoBlockMode.off;
+
+  /// Whether we're in warn-only mode (monitor but don't block)
+  bool get isWarnMode => mode == CrsAutoBlockMode.warn;
+
+  /// Whether we're actively blocking
+  bool get isBlockMode => mode == CrsAutoBlockMode.block;
+
+  /// Returns the threshold preset name based on current value
+  String get presetName {
+    switch (threshold) {
+      case 3:
+        return 'Strict';
+      case 5:
+        return 'Moderate';
+      case 10:
+        return 'Permissive';
+      case 25:
+        return 'Very Permissive';
+      case 0:
+        return 'Disabled';
+      default:
+        return 'Custom ($threshold)';
+    }
+  }
+
+  /// Returns human-readable duration
+  String get durationLabel {
+    if (durationHours == 1) return '1 hour';
+    if (durationHours < 24) return '$durationHours hours';
+    if (durationHours == 24) return '1 day';
+    if (durationHours == 168) return '7 days';
+    if (durationHours == 720) return '30 days';
+    return '$durationHours hours';
+  }
+
+  /// Returns human-readable mode label
+  String get modeLabel {
+    switch (mode) {
+      case CrsAutoBlockMode.off:
+        return 'Off';
+      case CrsAutoBlockMode.warn:
+        return 'Warn';
+      case CrsAutoBlockMode.block:
+        return 'Block';
+    }
+  }
 }
 
 /// CRS category model
@@ -433,6 +542,8 @@ class CrsConfigState {
   final int phase4Count;
   // Phase warnings for UI display
   final Map<String, String> phaseWarnings;
+  // Auto-block configuration
+  final CrsAutoBlockConfig autoBlockConfig;
   final bool isLoading;
   final String? error;
 
@@ -465,6 +576,7 @@ class CrsConfigState {
     this.phase3Count = 0,
     this.phase4Count = 0,
     this.phaseWarnings = const {},
+    this.autoBlockConfig = const CrsAutoBlockConfig(),
     this.isLoading = false,
     this.error,
   });
@@ -499,6 +611,7 @@ class CrsConfigState {
     int? phase3Count,
     int? phase4Count,
     Map<String, String>? phaseWarnings,
+    CrsAutoBlockConfig? autoBlockConfig,
     bool? isLoading,
     String? error,
   }) {
@@ -531,6 +644,7 @@ class CrsConfigState {
       phase3Count: phase3Count ?? this.phase3Count,
       phase4Count: phase4Count ?? this.phase4Count,
       phaseWarnings: phaseWarnings ?? this.phaseWarnings,
+      autoBlockConfig: autoBlockConfig ?? this.autoBlockConfig,
       isLoading: isLoading ?? this.isLoading,
       error: error,
     );
@@ -644,6 +758,10 @@ class CrsConfigNotifier extends StateNotifier<CrsConfigState> {
       final blocksList = (blocksData['blocks'] as List<dynamic>?) ?? [];
       final recentBlocks = blocksList.map((json) => CrsBlockEntry.fromJson(json as Map<String, dynamic>)).toList();
 
+      // Load auto-block config
+      final autoBlockData = await _apiClient.get('/api/tenants/$_tenantId/crs/auto-block');
+      final autoBlockConfig = CrsAutoBlockConfig.fromJson(autoBlockData);
+
       state = CrsConfigState(
         enabled: enabled,
         mode: mode,
@@ -673,6 +791,7 @@ class CrsConfigNotifier extends StateNotifier<CrsConfigState> {
         phase3Count: phase3Count,
         phase4Count: phase4Count,
         phaseWarnings: phaseWarnings,
+        autoBlockConfig: autoBlockConfig,
         isLoading: false,
       );
     } catch (e) {
@@ -1055,6 +1174,37 @@ class CrsConfigNotifier extends StateNotifier<CrsConfigState> {
         anomalyScore: 0,
         wouldBlock: false,
       );
+    }
+  }
+
+  /// Update auto-block configuration
+  Future<void> updateAutoBlockConfig(CrsAutoBlockConfig config) async {
+    try {
+      await _apiClient.put('/api/tenants/$_tenantId/crs/auto-block', {
+        'mode': config.mode.name,
+        'threshold': config.threshold,
+        'duration_hours': config.durationHours,
+        'reset_mode': config.resetMode,
+      });
+
+      state = state.copyWith(autoBlockConfig: config);
+    } catch (e) {
+      state = state.copyWith(error: e.toString());
+    }
+  }
+
+  /// Reset CRS block counts for all IPs
+  Future<void> resetAutoBlockCounts() async {
+    try {
+      final response = await _apiClient.post('/api/tenants/$_tenantId/crs/auto-block/reset', {});
+      final timestamp = response['timestamp'] as int? ?? 0;
+
+      // Update the lastReset timestamp in the config
+      state = state.copyWith(
+        autoBlockConfig: state.autoBlockConfig.copyWith(lastReset: timestamp),
+      );
+    } catch (e) {
+      state = state.copyWith(error: e.toString());
     }
   }
 }

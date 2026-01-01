@@ -75,7 +75,7 @@ class _BotProtectionScreenState extends ConsumerState<BotProtectionScreen> {
                     ),
                     const SizedBox(height: 4),
                     Text(
-                      'Automatically block malicious bots using signature-based detection',
+                      'Block malicious bots using signature-based detection • Negligible performance impact (<1%)',
                       style: Theme.of(context).textTheme.bodyMedium?.copyWith(
                             color: isDark
                                 ? AppTheme.darkTextSecondary
@@ -1428,17 +1428,14 @@ class _BotProtectionScreenState extends ConsumerState<BotProtectionScreen> {
             ),
             const SizedBox(height: 12),
             // Reset counts button
-            SizedBox(
-              width: double.infinity,
-              child: OutlinedButton.icon(
-                onPressed: () => _showResetCountsDialog(context, tenantId),
-                icon: const Icon(Icons.restart_alt, size: 16),
-                label: const Text('Reset Block Counts'),
-                style: OutlinedButton.styleFrom(
-                  foregroundColor: Colors.orange,
-                  side: BorderSide(color: Colors.orange.withAlpha(100)),
-                  padding: const EdgeInsets.symmetric(vertical: 8),
-                ),
+            OutlinedButton.icon(
+              onPressed: () => _showResetCountsDialog(context, tenantId),
+              icon: const Icon(Icons.restart_alt, size: 16),
+              label: const Text('Reset Block Counts'),
+              style: OutlinedButton.styleFrom(
+                foregroundColor: isDark ? Colors.orange[300] : Colors.orange,
+                side: BorderSide(color: isDark ? Colors.orange[300]! : Colors.orange.withAlpha(180)),
+                padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
               ),
             ),
           ],
@@ -1477,7 +1474,7 @@ class _BotProtectionScreenState extends ConsumerState<BotProtectionScreen> {
             config,
             AutoBlockMode.block,
             'Block',
-            Colors.deepOrange,
+            Colors.red,
             isDark,
           ),
         ],
@@ -1494,26 +1491,29 @@ class _BotProtectionScreenState extends ConsumerState<BotProtectionScreen> {
     bool isDark,
   ) {
     final isSelected = config.mode == mode;
-    return GestureDetector(
-      onTap: () async {
-        if (!isSelected) {
-          await ref
-              .read(botProtectionProvider(tenantId).notifier)
-              .updateAutoBlockConfig(config.copyWith(mode: mode));
-        }
-      },
-      child: Container(
-        padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
-        decoration: BoxDecoration(
-          color: isSelected ? color.withAlpha(isDark ? 80 : 60) : Colors.transparent,
-          borderRadius: BorderRadius.circular(5),
-        ),
-        child: Text(
-          label,
-          style: TextStyle(
-            fontSize: 11,
-            fontWeight: isSelected ? FontWeight.bold : FontWeight.normal,
-            color: isSelected ? color : (isDark ? Colors.white54 : Colors.black54),
+    return MouseRegion(
+      cursor: SystemMouseCursors.click,
+      child: GestureDetector(
+        onTap: () async {
+          if (!isSelected) {
+            await ref
+                .read(botProtectionProvider(tenantId).notifier)
+                .updateAutoBlockConfig(config.copyWith(mode: mode));
+          }
+        },
+        child: Container(
+          padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
+          decoration: BoxDecoration(
+            color: isSelected ? color.withAlpha(isDark ? 80 : 60) : Colors.transparent,
+            borderRadius: BorderRadius.circular(5),
+          ),
+          child: Text(
+            label,
+            style: TextStyle(
+              fontSize: 11,
+              fontWeight: isSelected ? FontWeight.bold : FontWeight.normal,
+              color: isSelected ? color : (isDark ? Colors.white54 : Colors.black54),
+            ),
           ),
         ),
       ),
