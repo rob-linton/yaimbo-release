@@ -128,6 +128,28 @@ class ApiClient {
     return get('/api/status');
   }
 
+  // Setup (first-run initialization)
+  Future<Map<String, dynamic>> getSetupStatus() async {
+    return get('/api/setup/status');
+  }
+
+  Future<Map<String, dynamic>> setSetupPassword(String password, String confirmPassword) async {
+    return post('/api/setup/password', {
+      'password': password,
+      'confirm_password': confirmPassword,
+    });
+  }
+
+  Future<Map<String, dynamic>> createSetupTenant(String password) async {
+    return post('/api/setup/tenant', {
+      'password': password,
+    });
+  }
+
+  Future<Map<String, dynamic>> completeSetup() async {
+    return post('/api/setup/complete');
+  }
+
   // Tenants
   Future<Map<String, dynamic>> listTenants() async {
     return get('/api/tenants');

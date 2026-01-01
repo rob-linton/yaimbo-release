@@ -3,8 +3,10 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 
 import 'providers/auth_provider.dart';
+import 'providers/setup_provider.dart';
 import 'ui/screens/dashboard_screen.dart';
 import 'ui/screens/login_screen.dart';
+import 'ui/screens/setup_screen.dart';
 import 'ui/screens/tenants/tenant_list_screen.dart';
 import 'ui/screens/tenants/tenant_detail_screen.dart';
 import 'ui/screens/tenants/tenant_create_screen.dart';
@@ -175,7 +177,42 @@ class FhAdminApp extends ConsumerWidget {
   Widget build(BuildContext context, WidgetRef ref) {
     final router = ref.watch(routerProvider);
     final themeMode = ref.watch(themeModeProvider);
+    final setupStatus = ref.watch(setupProvider);
 
+    // Show setup screen if setup is needed
+    if (setupStatus.needsSetup && !setupStatus.isLoading) {
+      return MaterialApp(
+        title: 'FrontHouse Admin',
+        debugShowCheckedModeBanner: false,
+        themeMode: themeMode,
+        theme: AppTheme.lightTheme,
+        darkTheme: AppTheme.darkTheme,
+        home: SetupScreen(
+          onSetupComplete: () {
+            // Refresh setup status after completion
+            ref.read(setupProvider.notifier).checkStatus();
+          },
+        ),
+      );
+    }
+
+    // Show loading screen while checking setup status
+    if (setupStatus.isLoading) {
+      return MaterialApp(
+        title: 'FrontHouse Admin',
+        debugShowCheckedModeBanner: false,
+        themeMode: themeMode,
+        theme: AppTheme.lightTheme,
+        darkTheme: AppTheme.darkTheme,
+        home: const Scaffold(
+          body: Center(
+            child: CircularProgressIndicator(),
+          ),
+        ),
+      );
+    }
+
+    // Normal app with router
     return MaterialApp.router(
       title: 'FrontHouse Admin',
       debugShowCheckedModeBanner: false,

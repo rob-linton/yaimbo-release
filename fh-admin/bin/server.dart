@@ -21,7 +21,7 @@ void main(List<String> arguments) async {
     ..addOption(
       'super-password',
       abbr: 's',
-      help: 'Super-admin password (required)',
+      help: 'Super-admin password (optional, can be set via web UI on first run)',
     )
     ..addOption(
       'cors-origin',
@@ -66,12 +66,7 @@ void main(List<String> arguments) async {
   }
 
   final superPassword = args['super-password'] as String?;
-  if (superPassword == null || superPassword.isEmpty) {
-    print('Error: --super-password is required');
-    print('');
-    print('Usage: dart run bin/server.dart --super-password=yourpassword');
-    exit(1);
-  }
+  // Note: super-password is now optional - can be set via web UI on first run
 
   final config = ServerConfig(
     redisUrl: args['redis'] as String,

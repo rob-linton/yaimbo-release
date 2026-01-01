@@ -72,7 +72,7 @@ class AuthSession {
 
 class AuthService {
   final RedisService redisService;
-  final String superPassword;
+  final String? cliSuperPassword; // Optional CLI password (takes precedence)
   final String _jwtSecret;
   final Duration sessionDuration;
 
@@ -80,10 +80,11 @@ class AuthService {
 
   AuthService({
     required this.redisService,
-    required this.superPassword,
+    String? superPassword, // Now optional
     String? jwtSecret,
     this.sessionDuration = const Duration(hours: 24),
-  }) : _jwtSecret = jwtSecret ?? _generateSecret();
+  })  : cliSuperPassword = superPassword,
+        _jwtSecret = jwtSecret ?? _generateSecret();
 
   static String _generateSecret() {
     final random = Random.secure();
@@ -92,8 +93,24 @@ class AuthService {
   }
 
   /// Verify super admin password
-  bool verifySuperPassword(String password) {
-    return password == superPassword;
+  /// Checks CLI password first (if provided), then falls back to Redis-stored hash
+  Future<bool> verifySuperPassword(String password) async {
+    // CLI password takes precedence (backwards compatible)
+    if (cliSuperPassword != null && cliSuperPassword!.isNotEmpty) {
+      return password == cliSuperPassword;
+    }
+
+    // Fall back to Redis-stored bcrypt hash
+    final hash = await redisService.get('fh:admin:password');
+    if (hash == null || hash.isEmpty) {
+      return false;
+    }
+
+    try {
+      return DBCrypt().checkpw(password, hash);
+    } catch (e) {
+      return false;
+    }
   }
 
   /// Verify tenant password against bcrypt hash in Redis
@@ -122,7 +139,7 @@ class AuthService {
 
   /// Login as super admin
   Future<String?> loginAsSuperAdmin(String password) async {
-    if (!verifySuperPassword(password)) {
+    if (!await verifySuperPassword(password)) {
       return null;
     }
 

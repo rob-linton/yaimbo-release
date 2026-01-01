@@ -21,7 +21,9 @@ import 'handlers/bot_protection_handlers.dart';
 import 'handlers/whitelist_handlers.dart';
 import 'handlers/crs_handlers.dart';
 import 'handlers/dos_handlers.dart';
+import 'handlers/setup_handlers.dart';
 import 'middleware/cors_middleware.dart';
+import 'services/initialization_service.dart';
 import 'middleware/auth_middleware.dart';
 import 'redis_service.dart';
 import 'services/metrics_stream_service.dart';
@@ -31,7 +33,7 @@ import 'services/auto_upgrade_service.dart';
 class ServerConfig {
   final String redisUrl;
   final int port;
-  final String superPassword;
+  final String? superPassword; // Optional - can be set via web UI on first run
   final bool devMode;
   final String? corsOrigin;
   final bool autoOpen;
@@ -39,7 +41,7 @@ class ServerConfig {
   ServerConfig({
     required this.redisUrl,
     required this.port,
-    required this.superPassword,
+    this.superPassword,
     this.devMode = false,
     this.corsOrigin,
     this.autoOpen = false,
@@ -53,10 +55,16 @@ Future<void> startServer(ServerConfig config) async {
   // ignore: avoid_print
   print('Connected to Redis');
 
+  // Create initialization service for first-run setup
+  final initService = InitializationService(redisService: redisService);
+
   final authService = AuthService(
     redisService: redisService,
     superPassword: config.superPassword,
   );
+
+  // Create setup handlers (for first-run web setup)
+  final setupHandlers = SetupHandlers(initService: initService);
 
   final quotaService = QuotaService(redisService: redisService);
 
@@ -153,6 +161,12 @@ Future<void> startServer(ServerConfig config) async {
       headers: {'content-type': 'application/json'},
     );
   });
+
+  // Setup routes (no auth required, but only work before initialization)
+  apiRouter.get('/api/setup/status', setupHandlers.getStatus);
+  apiRouter.post('/api/setup/password', setupHandlers.setPassword);
+  apiRouter.post('/api/setup/tenant', setupHandlers.createTenant);
+  apiRouter.post('/api/setup/complete', setupHandlers.complete);
 
   // WebSocket route for real-time metrics (auth handled in WebSocket handler)
   apiRouter.get('/api/ws/metrics', websocketHandlers.createHandler());
