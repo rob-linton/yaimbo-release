@@ -110,7 +110,7 @@ pub struct DosConfig {
 impl Default for DosConfig {
     fn default() -> Self {
         Self {
-            enabled: true,
+            enabled: false,
             mode: DosMode::Block,
             ip_burst_limit: 100,
             ip_sustained_limit: 1000,
