@@ -105,6 +105,11 @@ async fn main() -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
                     }
                 }
 
+                // Load global DoS defaults (used before tenant lazy-load)
+                if let Err(e) = shared_routes.load_global_dos_defaults(&state).await {
+                    warn!("Failed to load global DoS defaults: {}", e);
+                }
+
                 // Start pub/sub subscription for route updates
                 shared_routes
                     .clone()

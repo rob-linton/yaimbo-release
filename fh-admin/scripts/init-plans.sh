@@ -199,14 +199,50 @@ fi
 echo ""
 
 # ============================================
-# 3. VERIFY SETUP
+# 3. DOS PROTECTION DEFAULTS
+# ============================================
+echo "Setting up DoS protection defaults..."
+
+# Check if DoS defaults already exist
+EXISTING_DOS=$(redis_cmd HLEN fh:config:dos:defaults)
+if [ "$EXISTING_DOS" -gt 0 ]; then
+    echo "  DoS defaults already exist. Skipping..."
+else
+    redis_cmd HSET fh:config:dos:defaults \
+        enabled "true" \
+        mode "block" \
+        ip_burst_limit "100" \
+        ip_sustained_limit "1000" \
+        tenant_limit "10000" \
+        adaptive_enabled "true" \
+        slowloris_enabled "true" \
+        slowloris_threshold "5" \
+        ddos_detection_enabled "true" \
+        auto_block_threshold "5" \
+        auto_block_duration_secs "3600" > /dev/null
+    echo "  Set DoS protection defaults:"
+    echo "    - mode: block"
+    echo "    - ip_burst_limit: 100 req/s"
+    echo "    - ip_sustained_limit: 1000 req/min"
+    echo "    - tenant_limit: 10000 req/s"
+    echo "    - adaptive_enabled: true"
+    echo "    - slowloris_enabled: true"
+    echo "    - auto_block_threshold: 5 violations"
+    echo "    - auto_block_duration: 3600s (1 hour)"
+fi
+echo ""
+
+# ============================================
+# 4. VERIFY SETUP
 # ============================================
 echo "Verifying setup..."
 PLAN_COUNT=$(redis_cmd SCARD fh:plans)
 CONFIG_COUNT=$(redis_cmd HLEN fh:config:defaults)
+DOS_COUNT=$(redis_cmd HLEN fh:config:dos:defaults)
 
 echo "  Plans: $PLAN_COUNT"
 echo "  Config defaults: $CONFIG_COUNT fields"
+echo "  DoS defaults: $DOS_COUNT fields"
 echo ""
 
 # ============================================

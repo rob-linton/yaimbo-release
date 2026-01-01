@@ -9,6 +9,7 @@
 //!
 //! Designed for minimal latency impact (<500ns) at high RPS (40K+).
 
+use arc_swap::ArcSwap;
 use dashmap::DashMap;
 use serde::{Deserialize, Serialize};
 use std::collections::hash_map::DefaultHasher;
@@ -896,6 +897,8 @@ struct BlockEntry {
 /// Coordinates all detection mechanisms and provides the main
 /// check() function called on every request at TIER 0.5.
 pub struct DosProtectionEngine {
+    /// Global defaults (loaded at startup, used when tenant config not loaded)
+    global_defaults: ArcSwap<DosConfig>,
     /// Per-tenant configuration
     configs: DashMap<String, Arc<DosConfig>>,
     /// Per-IP rate limiters (keyed by "tenant_id:ip")
@@ -924,6 +927,7 @@ impl DosProtectionEngine {
     /// Create a new DoS protection engine
     pub fn new(max_ip_cache: usize) -> Self {
         Self {
+            global_defaults: ArcSwap::new(Arc::new(DosConfig::default())),
             configs: DashMap::new(),
             ip_limiters: DashMap::new(),
             tenant_limiters: DashMap::new(),
@@ -936,6 +940,20 @@ impl DosProtectionEngine {
             max_ip_cache,
             last_maintenance: AtomicU64::new(0),
         }
+    }
+
+    /// Set global defaults (loaded from Redis at startup)
+    pub fn set_global_defaults(&self, config: DosConfig) {
+        info!(
+            "DoS global defaults updated: mode={:?}, ip_burst={}, tenant_limit={}",
+            config.mode, config.ip_burst_limit, config.tenant_limit
+        );
+        self.global_defaults.store(Arc::new(config));
+    }
+
+    /// Get global defaults
+    pub fn get_global_defaults(&self) -> Arc<DosConfig> {
+        self.global_defaults.load_full()
     }
 
     /// Main check function - called at TIER 0.5.
@@ -966,12 +984,12 @@ impl DosProtectionEngine {
             // Expired - will be cleaned up by maintenance
         }
 
-        // Get tenant config (or use defaults)
+        // Get tenant config (or use global defaults from Redis)
         let config = self
             .configs
             .get(tenant_id)
             .map(|c| c.clone())
-            .unwrap_or_else(|| Arc::new(DosConfig::default()));
+            .unwrap_or_else(|| self.global_defaults.load_full());
 
         if !config.enabled || config.mode == DosMode::Off {
             return DosDecision::Allow;

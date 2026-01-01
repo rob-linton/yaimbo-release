@@ -219,6 +219,15 @@ class ApiClient {
     return put('/api/config/defaults', defaults);
   }
 
+  // Global DoS Defaults (Super-Admin)
+  Future<Map<String, dynamic>> getGlobalDosDefaults() async {
+    return get('/api/config/dos-defaults');
+  }
+
+  Future<Map<String, dynamic>> updateGlobalDosDefaults(Map<String, dynamic> defaults) async {
+    return put('/api/config/dos-defaults', defaults);
+  }
+
   // GeoIP Database (Super-Admin, Global Settings)
   Future<Map<String, dynamic>> getGeoIpSettings() async {
     return get('/api/geoip/settings');

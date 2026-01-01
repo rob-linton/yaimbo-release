@@ -191,6 +191,10 @@ Future<void> startServer(ServerConfig config) async {
   protectedRouter.get('/api/config/defaults', configHandlers.getGlobalConfigDefaults);
   protectedRouter.put('/api/config/defaults', configHandlers.updateGlobalConfigDefaults);
 
+  // Global DoS defaults routes (super-admin only)
+  protectedRouter.get('/api/config/dos-defaults', configHandlers.getGlobalDosDefaults);
+  protectedRouter.put('/api/config/dos-defaults', configHandlers.updateGlobalDosDefaults);
+
   // Admin API key routes (super-admin only)
   protectedRouter.get('/api/admin/apikeys', configHandlers.listAdminApiKeys);
   protectedRouter.post('/api/admin/apikeys', configHandlers.createAdminApiKey);

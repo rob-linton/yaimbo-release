@@ -589,6 +589,101 @@ final globalConfigDefaultsProvider =
 );
 
 // ============================================================
+// DOS PROTECTION DEFAULTS (Super-Admin Only, Global Settings)
+// ============================================================
+
+/// State for global DoS protection defaults
+class DoSDefaultsState {
+  final Map<String, String> defaults;
+  final bool isLoading;
+  final String? error;
+  final bool isDirty;
+
+  const DoSDefaultsState({
+    this.defaults = const {},
+    this.isLoading = false,
+    this.error,
+    this.isDirty = false,
+  });
+
+  DoSDefaultsState copyWith({
+    Map<String, String>? defaults,
+    bool? isLoading,
+    String? error,
+    bool? isDirty,
+  }) {
+    return DoSDefaultsState(
+      defaults: defaults ?? this.defaults,
+      isLoading: isLoading ?? this.isLoading,
+      error: error,
+      isDirty: isDirty ?? this.isDirty,
+    );
+  }
+}
+
+/// Notifier for global DoS protection defaults
+class DoSDefaultsNotifier extends StateNotifier<DoSDefaultsState> {
+  final ApiClient apiClient;
+
+  DoSDefaultsNotifier(this.apiClient) : super(const DoSDefaultsState());
+
+  Future<void> loadDefaults() async {
+    state = state.copyWith(isLoading: true, error: null);
+
+    try {
+      final result = await apiClient.getGlobalDosDefaults();
+      final defaults = <String, String>{};
+
+      if (result['defaults'] != null) {
+        final data = result['defaults'] as Map<String, dynamic>;
+        data.forEach((key, value) {
+          defaults[key] = value.toString();
+        });
+      }
+
+      state = state.copyWith(defaults: defaults, isLoading: false, isDirty: false);
+    } catch (e) {
+      state = state.copyWith(isLoading: false, error: e.toString());
+    }
+  }
+
+  void setValue(String key, String value) {
+    final newDefaults = Map<String, String>.from(state.defaults);
+    if (value.isEmpty) {
+      newDefaults.remove(key);
+    } else {
+      newDefaults[key] = value;
+    }
+    state = state.copyWith(defaults: newDefaults, isDirty: true);
+  }
+
+  Future<bool> saveDefaults() async {
+    state = state.copyWith(isLoading: true, error: null);
+
+    try {
+      await apiClient.updateGlobalDosDefaults(state.defaults);
+      state = state.copyWith(isLoading: false, isDirty: false);
+      return true;
+    } catch (e) {
+      state = state.copyWith(isLoading: false, error: e.toString());
+      return false;
+    }
+  }
+
+  void reset() {
+    state = const DoSDefaultsState();
+  }
+}
+
+final dosDefaultsProvider =
+    StateNotifierProvider<DoSDefaultsNotifier, DoSDefaultsState>(
+  (ref) {
+    final apiClient = ref.watch(apiClientProvider);
+    return DoSDefaultsNotifier(apiClient);
+  },
+);
+
+// ============================================================
 // GEOIP DATABASE (Super-Admin Only, Global Settings)
 // ============================================================
 

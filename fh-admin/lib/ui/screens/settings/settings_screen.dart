@@ -58,6 +58,8 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen>
         ref.read(crsGlobalProvider.notifier).loadReleases();
         // Load global defaults
         ref.read(globalConfigDefaultsProvider.notifier).loadDefaults();
+        // Load DoS protection defaults
+        ref.read(dosDefaultsProvider.notifier).loadDefaults();
         // Also load tenant list for tenant selector
         ref.read(tenantListProvider.notifier).loadTenants();
       } else if (authState.tenantId != null) {
@@ -138,6 +140,7 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen>
   Widget _buildGlobalSettingsTab(bool isDark) {
     final geoIpState = ref.watch(geoIpProvider);
     final crsGlobalState = ref.watch(crsGlobalProvider);
+    final dosDefaultsState = ref.watch(dosDefaultsProvider);
 
     return Padding(
       padding: const EdgeInsets.all(24),
@@ -188,6 +191,13 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen>
                   // CRS/WAF Database Card
                   _CrsDatabaseCard(
                     crsGlobalState: crsGlobalState,
+                    isDark: isDark,
+                  ),
+                  const SizedBox(height: 16),
+
+                  // DoS Protection Defaults Card
+                  _DoSDefaultsCard(
+                    dosDefaultsState: dosDefaultsState,
                     isDark: isDark,
                   ),
                 ],
@@ -3624,5 +3634,419 @@ class _SuperAdminPlanCardState extends ConsumerState<_SuperAdminPlanCard> {
   String _formatDate(DateTime date) {
     const months = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
     return '${months[date.month - 1]} ${date.day}, ${date.year}';
+  }
+}
+
+// ============================================================
+// DoS Protection Defaults Card (Super-Admin Only)
+// ============================================================
+
+class _DoSDefaultsCard extends ConsumerStatefulWidget {
+  final DoSDefaultsState dosDefaultsState;
+  final bool isDark;
+
+  const _DoSDefaultsCard({
+    required this.dosDefaultsState,
+    required this.isDark,
+  });
+
+  @override
+  ConsumerState<_DoSDefaultsCard> createState() => _DoSDefaultsCardState();
+}
+
+class _DoSDefaultsCardState extends ConsumerState<_DoSDefaultsCard> {
+  final _ipBurstLimitController = TextEditingController();
+  final _ipSustainedLimitController = TextEditingController();
+  final _tenantLimitController = TextEditingController();
+  final _slowlorisThresholdController = TextEditingController();
+  final _autoBlockThresholdController = TextEditingController();
+  final _autoBlockDurationController = TextEditingController();
+
+  @override
+  void initState() {
+    super.initState();
+    _updateControllers();
+  }
+
+  @override
+  void didUpdateWidget(_DoSDefaultsCard oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.dosDefaultsState.defaults != widget.dosDefaultsState.defaults) {
+      _updateControllers();
+    }
+  }
+
+  void _updateControllers() {
+    final defaults = widget.dosDefaultsState.defaults;
+    _ipBurstLimitController.text = defaults['ip_burst_limit'] ?? '100';
+    _ipSustainedLimitController.text = defaults['ip_sustained_limit'] ?? '1000';
+    _tenantLimitController.text = defaults['tenant_limit'] ?? '10000';
+    _slowlorisThresholdController.text = defaults['slowloris_threshold'] ?? '5';
+    _autoBlockThresholdController.text = defaults['auto_block_threshold'] ?? '5';
+    _autoBlockDurationController.text = defaults['auto_block_duration_secs'] ?? '3600';
+  }
+
+  @override
+  void dispose() {
+    _ipBurstLimitController.dispose();
+    _ipSustainedLimitController.dispose();
+    _tenantLimitController.dispose();
+    _slowlorisThresholdController.dispose();
+    _autoBlockThresholdController.dispose();
+    _autoBlockDurationController.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final state = widget.dosDefaultsState;
+    final isDark = widget.isDark;
+    final defaults = state.defaults;
+
+    final mode = defaults['mode'] ?? 'block';
+    final enabled = defaults['enabled'] != 'false';
+    final adaptiveEnabled = defaults['adaptive_enabled'] != 'false';
+    final slowlorisEnabled = defaults['slowloris_enabled'] != 'false';
+    final ddosEnabled = defaults['ddos_detection_enabled'] != 'false';
+
+    return Card(
+      child: Padding(
+        padding: const EdgeInsets.all(20),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            // Header
+            Row(
+              children: [
+                Container(
+                  padding: const EdgeInsets.all(8),
+                  decoration: BoxDecoration(
+                    color: Colors.orange.withAlpha(25),
+                    borderRadius: BorderRadius.circular(8),
+                  ),
+                  child: const Icon(Icons.shield_outlined, color: Colors.orange, size: 20),
+                ),
+                const SizedBox(width: 12),
+                Expanded(
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Text(
+                        'DoS Protection Defaults',
+                        style: Theme.of(context).textTheme.titleMedium?.copyWith(
+                              fontWeight: FontWeight.bold,
+                            ),
+                      ),
+                      Text(
+                        'Global rate limiting and attack protection defaults for all tenants',
+                        style: TextStyle(
+                          fontSize: 12,
+                          color: isDark ? AppTheme.darkTextSecondary : AppTheme.lightTextSecondary,
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+                if (state.isDirty)
+                  Container(
+                    padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
+                    decoration: BoxDecoration(
+                      color: Colors.orange.withAlpha(25),
+                      borderRadius: BorderRadius.circular(4),
+                    ),
+                    child: const Text(
+                      'Unsaved',
+                      style: TextStyle(fontSize: 11, color: Colors.orange),
+                    ),
+                  ),
+              ],
+            ),
+            const Divider(height: 32),
+
+            // Error display
+            if (state.error != null)
+              Padding(
+                padding: const EdgeInsets.only(bottom: 16),
+                child: Container(
+                  padding: const EdgeInsets.all(12),
+                  decoration: BoxDecoration(
+                    color: AppTheme.error.withAlpha(25),
+                    borderRadius: BorderRadius.circular(8),
+                  ),
+                  child: Row(
+                    children: [
+                      const Icon(Icons.error_outline, color: AppTheme.error, size: 20),
+                      const SizedBox(width: 8),
+                      Expanded(child: Text(state.error!)),
+                    ],
+                  ),
+                ),
+              ),
+
+            // Enabled toggle and Mode selector
+            Row(
+              children: [
+                SizedBox(
+                  width: 200,
+                  child: SwitchListTile(
+                    title: const Text('Enabled'),
+                    value: enabled,
+                    contentPadding: EdgeInsets.zero,
+                    onChanged: state.isLoading
+                        ? null
+                        : (value) {
+                            ref.read(dosDefaultsProvider.notifier).setValue('enabled', value ? 'true' : 'false');
+                          },
+                  ),
+                ),
+                const SizedBox(width: 32),
+                const Text('Mode: '),
+                const SizedBox(width: 8),
+                SegmentedButton<String>(
+                  segments: const [
+                    ButtonSegment(value: 'off', label: Text('Off')),
+                    ButtonSegment(value: 'warn', label: Text('Warn')),
+                    ButtonSegment(value: 'throttle', label: Text('Throttle')),
+                    ButtonSegment(value: 'block', label: Text('Block')),
+                  ],
+                  selected: {mode},
+                  onSelectionChanged: state.isLoading
+                      ? null
+                      : (values) {
+                          ref.read(dosDefaultsProvider.notifier).setValue('mode', values.first);
+                        },
+                ),
+              ],
+            ),
+            const SizedBox(height: 24),
+
+            // Rate Limiting Section
+            Text(
+              'Rate Limiting',
+              style: Theme.of(context).textTheme.titleSmall?.copyWith(fontWeight: FontWeight.bold),
+            ),
+            const SizedBox(height: 12),
+            Row(
+              children: [
+                Expanded(
+                  child: TextField(
+                    controller: _ipBurstLimitController,
+                    decoration: const InputDecoration(
+                      labelText: 'Per-IP Burst Limit',
+                      helperText: 'Max requests per second per IP',
+                      suffixText: 'req/s',
+                      border: OutlineInputBorder(),
+                    ),
+                    keyboardType: TextInputType.number,
+                    enabled: !state.isLoading,
+                    onChanged: (value) {
+                      ref.read(dosDefaultsProvider.notifier).setValue('ip_burst_limit', value);
+                    },
+                  ),
+                ),
+                const SizedBox(width: 16),
+                Expanded(
+                  child: TextField(
+                    controller: _ipSustainedLimitController,
+                    decoration: const InputDecoration(
+                      labelText: 'Per-IP Sustained Limit',
+                      helperText: 'Max requests per minute per IP',
+                      suffixText: 'req/min',
+                      border: OutlineInputBorder(),
+                    ),
+                    keyboardType: TextInputType.number,
+                    enabled: !state.isLoading,
+                    onChanged: (value) {
+                      ref.read(dosDefaultsProvider.notifier).setValue('ip_sustained_limit', value);
+                    },
+                  ),
+                ),
+                const SizedBox(width: 16),
+                Expanded(
+                  child: TextField(
+                    controller: _tenantLimitController,
+                    decoration: const InputDecoration(
+                      labelText: 'Tenant Limit',
+                      helperText: 'Max RPS for entire tenant',
+                      suffixText: 'req/s',
+                      border: OutlineInputBorder(),
+                    ),
+                    keyboardType: TextInputType.number,
+                    enabled: !state.isLoading,
+                    onChanged: (value) {
+                      ref.read(dosDefaultsProvider.notifier).setValue('tenant_limit', value);
+                    },
+                  ),
+                ),
+              ],
+            ),
+            const SizedBox(height: 24),
+
+            // Advanced Detection Section
+            Text(
+              'Advanced Detection',
+              style: Theme.of(context).textTheme.titleSmall?.copyWith(fontWeight: FontWeight.bold),
+            ),
+            const SizedBox(height: 12),
+            Wrap(
+              spacing: 24,
+              runSpacing: 8,
+              children: [
+                SizedBox(
+                  width: 240,
+                  child: SwitchListTile(
+                    title: const Text('Adaptive Thresholds'),
+                    subtitle: const Text('Learn normal patterns', style: TextStyle(fontSize: 11)),
+                    value: adaptiveEnabled,
+                    contentPadding: EdgeInsets.zero,
+                    onChanged: state.isLoading
+                        ? null
+                        : (value) {
+                            ref.read(dosDefaultsProvider.notifier).setValue('adaptive_enabled', value ? 'true' : 'false');
+                          },
+                  ),
+                ),
+                SizedBox(
+                  width: 240,
+                  child: SwitchListTile(
+                    title: const Text('Slowloris Detection'),
+                    subtitle: const Text('Detect slow-read attacks', style: TextStyle(fontSize: 11)),
+                    value: slowlorisEnabled,
+                    contentPadding: EdgeInsets.zero,
+                    onChanged: state.isLoading
+                        ? null
+                        : (value) {
+                            ref.read(dosDefaultsProvider.notifier).setValue('slowloris_enabled', value ? 'true' : 'false');
+                          },
+                  ),
+                ),
+                SizedBox(
+                  width: 240,
+                  child: SwitchListTile(
+                    title: const Text('DDoS Fingerprinting'),
+                    subtitle: const Text('Behavioral clustering', style: TextStyle(fontSize: 11)),
+                    value: ddosEnabled,
+                    contentPadding: EdgeInsets.zero,
+                    onChanged: state.isLoading
+                        ? null
+                        : (value) {
+                            ref.read(dosDefaultsProvider.notifier).setValue('ddos_detection_enabled', value ? 'true' : 'false');
+                          },
+                  ),
+                ),
+              ],
+            ),
+            const SizedBox(height: 16),
+            Row(
+              children: [
+                SizedBox(
+                  width: 200,
+                  child: TextField(
+                    controller: _slowlorisThresholdController,
+                    decoration: const InputDecoration(
+                      labelText: 'Slowloris Threshold',
+                      helperText: 'Slow connections',
+                      border: OutlineInputBorder(),
+                    ),
+                    keyboardType: TextInputType.number,
+                    enabled: !state.isLoading && slowlorisEnabled,
+                    onChanged: (value) {
+                      ref.read(dosDefaultsProvider.notifier).setValue('slowloris_threshold', value);
+                    },
+                  ),
+                ),
+              ],
+            ),
+            const SizedBox(height: 24),
+
+            // Auto-Block Section
+            Text(
+              'Auto-Block Escalation',
+              style: Theme.of(context).textTheme.titleSmall?.copyWith(fontWeight: FontWeight.bold),
+            ),
+            const SizedBox(height: 12),
+            Row(
+              children: [
+                SizedBox(
+                  width: 200,
+                  child: TextField(
+                    controller: _autoBlockThresholdController,
+                    decoration: const InputDecoration(
+                      labelText: 'Auto-Block Threshold',
+                      helperText: 'Violations before block',
+                      border: OutlineInputBorder(),
+                    ),
+                    keyboardType: TextInputType.number,
+                    enabled: !state.isLoading,
+                    onChanged: (value) {
+                      ref.read(dosDefaultsProvider.notifier).setValue('auto_block_threshold', value);
+                    },
+                  ),
+                ),
+                const SizedBox(width: 16),
+                SizedBox(
+                  width: 200,
+                  child: TextField(
+                    controller: _autoBlockDurationController,
+                    decoration: const InputDecoration(
+                      labelText: 'Auto-Block Duration',
+                      helperText: 'Duration in seconds',
+                      suffixText: 'sec',
+                      border: OutlineInputBorder(),
+                    ),
+                    keyboardType: TextInputType.number,
+                    enabled: !state.isLoading,
+                    onChanged: (value) {
+                      ref.read(dosDefaultsProvider.notifier).setValue('auto_block_duration_secs', value);
+                    },
+                  ),
+                ),
+              ],
+            ),
+            const SizedBox(height: 24),
+
+            // Save Button
+            Row(
+              mainAxisAlignment: MainAxisAlignment.end,
+              children: [
+                if (state.isDirty)
+                  TextButton(
+                    onPressed: state.isLoading
+                        ? null
+                        : () {
+                            ref.read(dosDefaultsProvider.notifier).loadDefaults();
+                          },
+                    child: const Text('Discard'),
+                  ),
+                const SizedBox(width: 8),
+                ElevatedButton.icon(
+                  onPressed: state.isLoading || !state.isDirty
+                      ? null
+                      : () async {
+                          final success = await ref.read(dosDefaultsProvider.notifier).saveDefaults();
+                          if (context.mounted) {
+                            ScaffoldMessenger.of(context).showSnackBar(
+                              SnackBar(
+                                content: Text(success ? 'DoS defaults saved' : 'Failed to save DoS defaults'),
+                                backgroundColor: success ? AppTheme.success : AppTheme.error,
+                              ),
+                            );
+                          }
+                        },
+                  icon: state.isLoading
+                      ? const SizedBox(
+                          width: 16,
+                          height: 16,
+                          child: CircularProgressIndicator(strokeWidth: 2),
+                        )
+                      : const Icon(Icons.save, size: 18),
+                  label: const Text('Save Defaults'),
+                ),
+              ],
+            ),
+          ],
+        ),
+      ),
+    );
   }
 }

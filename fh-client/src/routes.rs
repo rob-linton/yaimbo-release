@@ -454,6 +454,30 @@ impl DynamicRoutes {
         Ok(())
     }
 
+    /// Load global DoS protection defaults from Redis
+    /// These are used as fallback when tenant-specific config is not loaded
+    pub async fn load_global_dos_defaults(&self, state: &SharedState) -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
+        let client = state.client();
+
+        let dos_defaults: HashMap<String, String> = client
+            .hgetall("fh:config:dos:defaults")
+            .await
+            .unwrap_or_default();
+
+        if !dos_defaults.is_empty() {
+            let config = DosConfig::from_redis(&dos_defaults);
+            info!(
+                "Loaded global DoS defaults: mode={:?}, ip_burst={}, tenant_limit={}",
+                config.mode, config.ip_burst_limit, config.tenant_limit
+            );
+            self.dos_engine.set_global_defaults(config);
+        } else {
+            info!("No global DoS defaults found, using hardcoded defaults");
+        }
+
+        Ok(())
+    }
+
     /// Lookup tenant ID by domain (using domain registry)
     pub fn lookup_tenant(&self, host: &str) -> Option<String> {
         // If forced tenant mode, always return the forced tenant
@@ -1263,6 +1287,14 @@ impl DynamicRoutes {
                         self.clear_tenant_cache();
                     }
 
+                    // Global DoS defaults updated (hot-reload)
+                    "dos_defaults_updated" => {
+                        info!("Reloading global DoS defaults");
+                        if let Err(e) = self.load_global_dos_defaults(state).await {
+                            error!("Failed to reload global DoS defaults: {}", e);
+                        }
+                    }
+
                     // IP blocklist updates (session blocks - immediate, in-memory only)
                     "ip_blocked" => {
                         if let (Some(tenant_id), Some(ip)) = (&msg.tenant_id, &msg.ip) {
@@ -1367,12 +1399,16 @@ impl DynamicRoutes {
                 if !state.is_connected() {
                     info!("Redis disconnected, attempting to reconnect...");
 
-                    // Reload domain registry only - routes will be lazy-loaded on next request
+                    // Reload domain registry and global DoS defaults - routes will be lazy-loaded on next request
                     match self.load_domain_registry(&state).await {
                         Ok(_) => {
                             info!("Successfully reconnected to Redis");
                             // Clear tenant cache so routes are refreshed on next request
                             self.clear_tenant_cache();
+                            // Reload global DoS defaults
+                            if let Err(e) = self.load_global_dos_defaults(&state).await {
+                                warn!("Failed to reload global DoS defaults: {}", e);
+                            }
                             state.set_connected();
                             backoff = Duration::from_secs(1);
                         }

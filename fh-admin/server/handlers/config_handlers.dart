@@ -326,6 +326,58 @@ class ConfigHandlers {
   }
 
   // ============================================================
+  // GLOBAL DOS DEFAULTS ENDPOINTS (Super-Admin Only)
+  // ============================================================
+
+  /// GET /api/config/dos-defaults - Get global DoS protection defaults
+  Future<Response> getGlobalDosDefaults(Request request) async {
+    // SECURITY: Super-admin only
+    final accessCheck = checkSuperAdmin(request);
+    if (accessCheck != null) return accessCheck;
+
+    final defaults = await redisService.hgetall('fh:config:dos:defaults');
+
+    return Response.ok(
+      jsonEncode({'defaults': defaults}),
+      headers: {'content-type': 'application/json'},
+    );
+  }
+
+  /// PUT /api/config/dos-defaults - Update global DoS protection defaults
+  Future<Response> updateGlobalDosDefaults(Request request) async {
+    // SECURITY: Super-admin only
+    final accessCheck = checkSuperAdmin(request);
+    if (accessCheck != null) return accessCheck;
+
+    try {
+      final body = await request.readAsString();
+      final json = jsonDecode(body) as Map<String, dynamic>;
+
+      // Clear and set new defaults
+      await redisService.del('fh:config:dos:defaults');
+      if (json.isNotEmpty) {
+        await redisService.hmset(
+          'fh:config:dos:defaults',
+          json.map((k, v) => MapEntry(k, v.toString())),
+        );
+      }
+
+      // Notify fh-client instances to reload DoS defaults
+      await redisService.publish(
+        'fh:routes:updates',
+        jsonEncode({'action': 'dos_defaults_updated'}),
+      );
+
+      return Response.ok(
+        jsonEncode({'updated': true}),
+        headers: {'content-type': 'application/json'},
+      );
+    } catch (e) {
+      return Response(400, body: jsonEncode({'error': 'Invalid request: $e'}));
+    }
+  }
+
+  // ============================================================
   // SUPER-ADMIN API KEY ENDPOINTS (Super-Admin Only)
   // ============================================================
 
