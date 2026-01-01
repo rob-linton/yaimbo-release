@@ -502,11 +502,18 @@ async fn handle_request(
                             "dos_blocked",
                             &path,
                         );
+
+                        // Record DoS-specific metrics
+                        rs.record_dos_block(&tenant_id, &client_ip, &reason, "block", ttl_secs, &path);
                     }
                     warn!("DoS blocked: {} for tenant {} - {} (ttl={}s)", client_ip, tenant_id, reason, ttl_secs);
                     return Ok(dos_response(429, &reason, ttl_secs));
                 }
                 DosDecision::Throttle { delay_ms, reason } => {
+                    // Record throttle metrics
+                    if let Some(ref rs) = state {
+                        rs.record_dos_block(&tenant_id, &client_ip, &reason, "throttle", delay_ms / 1000, &path);
+                    }
                     debug!("DoS throttle: {} for tenant {} - {} (delay={}ms)", client_ip, tenant_id, reason, delay_ms);
                     tokio::time::sleep(Duration::from_millis(delay_ms)).await;
                 }
@@ -528,6 +535,9 @@ async fn handle_request(
                                 is_error: false,
                                 error_info: None,
                             });
+
+                            // Record DoS-specific metrics for challenge
+                            rs.record_dos_block(&tenant_id, &client_ip, &reason, "challenge", retry_after_secs, &path);
                         }
                         debug!("DoS challenge: {} for tenant {} - {}", client_ip, tenant_id, reason);
                         return Ok(dos_response(429, &reason, retry_after_secs));

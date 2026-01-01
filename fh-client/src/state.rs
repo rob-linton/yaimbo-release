@@ -214,6 +214,23 @@ impl RedisState {
     pub fn record_anomaly_score(&self, tenant_id: &str, score: i32) {
         self.metrics.record_anomaly_score(tenant_id, score);
     }
+
+    /// Record a DoS protection block (HOT PATH)
+    ///
+    /// Tracks DoS blocks for metrics dashboard visibility.
+    /// Updates in-memory counters that get flushed to Redis every 100ms.
+    #[inline(always)]
+    pub fn record_dos_block(
+        &self,
+        tenant_id: &str,
+        client_ip: &str,
+        reason: &str,
+        block_type: &str,
+        ttl_secs: u64,
+        path: &str,
+    ) {
+        self.metrics.record_dos_block(tenant_id, client_ip, reason, block_type, ttl_secs, path);
+    }
 }
 
 /// Shared Redis state
