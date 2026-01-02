@@ -1,5 +1,6 @@
 import 'dart:convert';
 
+import 'package:http/http.dart' as http;
 import 'package:shelf/shelf.dart';
 
 import '../auth_service.dart';
@@ -253,22 +254,123 @@ class DomainHandlers {
     final pendingToken = await redisService.get('fh:domain:$domain:verify:token');
     if (pendingToken == null) {
       return Response.ok(
-        jsonEncode({'verified': false, 'pending': false}),
+        jsonEncode({
+          'verified': false,
+          'pending': false,
+          'error': 'No pending verification. Please initiate verification first.',
+        }),
         headers: {'content-type': 'application/json'},
       );
     }
 
-    // TODO: Actually perform DNS lookup here
-    // For now, return pending status
-    return Response.ok(
-      jsonEncode({
-        'verified': false,
-        'pending': true,
-        'token': pendingToken,
-        'cname_record': '_fh-verify.$domain',
-      }),
-      headers: {'content-type': 'application/json'},
-    );
+    // Query Google DNS-over-HTTPS for CNAME record
+    final cnameRecord = '_fh-verify.$domain';
+    final expectedTarget = '$pendingToken.fronthouse.example.com';
+
+    try {
+      final dnsResponse = await http.get(
+        Uri.parse('https://dns.google/resolve?name=$cnameRecord&type=CNAME'),
+      );
+
+      if (dnsResponse.statusCode != 200) {
+        return Response.ok(
+          jsonEncode({
+            'verified': false,
+            'pending': true,
+            'cname_record': cnameRecord,
+            'cname_target': expectedTarget,
+            'error': 'DNS lookup failed. Please try again.',
+          }),
+          headers: {'content-type': 'application/json'},
+        );
+      }
+
+      final dnsData = jsonDecode(dnsResponse.body) as Map<String, dynamic>;
+
+      // Status 3 = NXDOMAIN (record doesn't exist)
+      if (dnsData['Status'] == 3 || dnsData['Answer'] == null) {
+        return Response.ok(
+          jsonEncode({
+            'verified': false,
+            'pending': true,
+            'cname_record': cnameRecord,
+            'cname_target': expectedTarget,
+            'message': 'CNAME record not found. DNS may still be propagating.',
+          }),
+          headers: {'content-type': 'application/json'},
+        );
+      }
+
+      // Find CNAME answer (type 5)
+      final answers = dnsData['Answer'] as List<dynamic>;
+      final cnameAnswer = answers.cast<Map<String, dynamic>>().firstWhere(
+        (a) => a['type'] == 5,
+        orElse: () => <String, dynamic>{},
+      );
+
+      if (cnameAnswer.isEmpty || cnameAnswer['data'] == null) {
+        return Response.ok(
+          jsonEncode({
+            'verified': false,
+            'pending': true,
+            'cname_record': cnameRecord,
+            'cname_target': expectedTarget,
+            'message': 'CNAME record not found.',
+          }),
+          headers: {'content-type': 'application/json'},
+        );
+      }
+
+      // Normalize: remove trailing dot, lowercase
+      final actualTarget = (cnameAnswer['data']! as String)
+          .toLowerCase()
+          .replaceAll(RegExp(r'\.$'), '');
+      final expected = expectedTarget.toLowerCase();
+
+      if (actualTarget != expected) {
+        return Response.ok(
+          jsonEncode({
+            'verified': false,
+            'pending': true,
+            'cname_record': cnameRecord,
+            'cname_target': expectedTarget,
+            'actual_target': actualTarget,
+            'error': 'CNAME target does not match. Expected: $expectedTarget, found: $actualTarget',
+          }),
+          headers: {'content-type': 'application/json'},
+        );
+      }
+
+      // SUCCESS - Mark domain as verified
+      final now = DateTime.now().millisecondsSinceEpoch ~/ 1000;
+      await redisService.set('fh:domain:$domain:verified_at', now.toString());
+
+      // Add to tenant's verified domains set
+      await redisService.sadd('fh:tenant:$tenantId:domains:verified', domain);
+
+      // Clean up verification token
+      await redisService.del('fh:domain:$domain:verify:token');
+
+      return Response.ok(
+        jsonEncode({
+          'verified': true,
+          'verified_at': now,
+          'message': 'Domain ownership verified successfully!',
+        }),
+        headers: {'content-type': 'application/json'},
+      );
+    } catch (e) {
+      return Response.ok(
+        jsonEncode({
+          'verified': false,
+          'pending': true,
+          'cname_record': cnameRecord,
+          'cname_target': expectedTarget,
+          'error': 'DNS lookup failed: ${e.toString()}',
+        }),
+        headers: {'content-type': 'application/json'},
+      );
+    }
   }
 
   /// POST /api/domains/{domain}/transfer - Transfer domain to another tenant
