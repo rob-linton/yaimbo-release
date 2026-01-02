@@ -1161,9 +1161,8 @@ class _TlsManagementDialogState extends ConsumerState<_TlsManagementDialog> {
           ),
           const SizedBox(height: 8),
           _buildInfoRow('Mode', config.mode.displayName, isDark),
-          if (config.issuer != null) _buildInfoRow('Issuer', config.issuer!, isDark),
-          if (config.expiresAtDateTime != null)
-            _buildInfoRow('Expires', config.expiryDisplay, isDark),
+          _buildInfoRow('Issuer', config.issuer ?? 'Unknown', isDark),
+          _buildInfoRow('Expires', config.expiresAtDateTime != null ? config.expiryDisplay : 'Unknown', isDark),
           if (config.error != null)
             Padding(
               padding: const EdgeInsets.only(top: 8),
@@ -1350,6 +1349,10 @@ class _TlsManagementDialogState extends ConsumerState<_TlsManagementDialog> {
   }
 
   Widget _buildCustomCertOptions(bool isDark) {
+    final tlsState = ref.watch(domainTlsProvider(widget.domain.name));
+    final hasExistingCert = tlsState.config?.mode == TlsMode.custom &&
+        tlsState.config?.status == TlsStatus.active;
+
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
@@ -1361,6 +1364,60 @@ class _TlsManagementDialogState extends ConsumerState<_TlsManagementDialog> {
           ),
         ),
         const SizedBox(height: 12),
+        if (hasExistingCert) ...[
+          Container(
+            padding: const EdgeInsets.all(12),
+            decoration: BoxDecoration(
+              color: AppTheme.success.withAlpha(25),
+              borderRadius: BorderRadius.circular(8),
+              border: Border.all(color: AppTheme.success.withAlpha(100)),
+            ),
+            child: Row(
+              children: [
+                Icon(Icons.check_circle, color: AppTheme.success, size: 20),
+                const SizedBox(width: 12),
+                Expanded(
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Text(
+                        'Certificate already configured',
+                        style: TextStyle(
+                          color: AppTheme.success,
+                          fontWeight: FontWeight.w600,
+                          fontSize: 13,
+                        ),
+                      ),
+                      Text(
+                        'Issuer: ${tlsState.config?.issuer ?? 'Unknown'}',
+                        style: TextStyle(
+                          color: isDark ? AppTheme.darkTextSecondary : AppTheme.lightTextSecondary,
+                          fontSize: 12,
+                        ),
+                      ),
+                      Text(
+                        'Expires: ${tlsState.config?.expiresAtDateTime != null ? tlsState.config!.expiryDisplay : 'Unknown'}',
+                        style: TextStyle(
+                          color: isDark ? AppTheme.darkTextSecondary : AppTheme.lightTextSecondary,
+                          fontSize: 12,
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+              ],
+            ),
+          ),
+          const SizedBox(height: 12),
+          Text(
+            'Upload new certificate to replace:',
+            style: TextStyle(
+              fontSize: 13,
+              color: isDark ? AppTheme.darkTextSecondary : AppTheme.lightTextSecondary,
+            ),
+          ),
+          const SizedBox(height: 8),
+        ],
         TextField(
           controller: _certController,
           decoration: InputDecoration(
