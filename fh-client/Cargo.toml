@@ -9,6 +9,12 @@ hyper = { version = "1", features = ["full"] }
 hyper-util = { version = "0.1", features = ["full"] }
 hyper-rustls = { version = "0.27", default-features = false, features = ["http1", "tls12", "ring", "native-tokio"] }
 rustls = { version = "0.23", default-features = false, features = ["ring", "std", "tls12"] }
+tokio-rustls = { version = "0.26", default-features = false, features = ["ring"] }
+rustls-pemfile = "2"                # PEM certificate parsing
+rcgen = "0.13"                      # Self-signed certificate generation
+instant-acme = "0.7"                # ACME/Let's Encrypt client
+time = "0.3"                        # Time handling for certificate validity
+chrono = "0.4"                      # Date/time for ACME expiry tracking
 http = "1"
 http-body-util = "0.1"
 tokio-tungstenite = "0.24"

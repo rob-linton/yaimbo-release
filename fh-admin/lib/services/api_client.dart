@@ -571,4 +571,60 @@ class ApiClient {
       'message': message,
     });
   }
+
+  // TLS Management
+  Future<Map<String, dynamic>> getTlsConfig(String domain) async {
+    final encodedDomain = Uri.encodeComponent(domain);
+    return get('/api/domains/$encodedDomain/tls');
+  }
+
+  Future<Map<String, dynamic>> updateTlsConfig(String domain, Map<String, dynamic> config) async {
+    final encodedDomain = Uri.encodeComponent(domain);
+    return put('/api/domains/$encodedDomain/tls', config);
+  }
+
+  Future<Map<String, dynamic>> removeTlsConfig(String domain) async {
+    final encodedDomain = Uri.encodeComponent(domain);
+    return delete('/api/domains/$encodedDomain/tls');
+  }
+
+  Future<Map<String, dynamic>> uploadTlsCertificate(
+    String domain, {
+    required String certPem,
+    required String keyPem,
+    String? chainPem,
+  }) async {
+    final encodedDomain = Uri.encodeComponent(domain);
+    return post('/api/domains/$encodedDomain/tls/upload', {
+      'cert_pem': certPem,
+      'key_pem': keyPem,
+      if (chainPem != null) 'chain_pem': chainPem,
+    });
+  }
+
+  Future<Map<String, dynamic>> requestAcmeCertificate(
+    String domain, {
+    required String email,
+    bool staging = true,
+  }) async {
+    final encodedDomain = Uri.encodeComponent(domain);
+    return post('/api/domains/$encodedDomain/tls/acme', {
+      'email': email,
+      'staging': staging,
+    });
+  }
+
+  Future<Map<String, dynamic>> getTlsStatus(String domain) async {
+    final encodedDomain = Uri.encodeComponent(domain);
+    return get('/api/domains/$encodedDomain/tls/status');
+  }
+
+  Future<Map<String, dynamic>> getTlsSummary() async {
+    return get('/api/tls/summary');
+  }
+
+  Future<Map<String, dynamic>> renewTlsCertificate(String domain) async {
+    final encodedDomain = Uri.encodeComponent(domain);
+    return post('/api/domains/$encodedDomain/tls/renew');
+  }
 }

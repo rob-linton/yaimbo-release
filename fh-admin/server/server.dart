@@ -22,6 +22,7 @@ import 'handlers/whitelist_handlers.dart';
 import 'handlers/crs_handlers.dart';
 import 'handlers/dos_handlers.dart';
 import 'handlers/setup_handlers.dart';
+import 'handlers/tls_handlers.dart';
 import 'middleware/cors_middleware.dart';
 import 'services/initialization_service.dart';
 import 'middleware/auth_middleware.dart';
@@ -125,6 +126,10 @@ Future<void> startServer(ServerConfig config) async {
     redisService: redisService,
     authService: authService,
   );
+  final tlsHandlers = TlsHandlers(
+    redisService: redisService,
+    authService: authService,
+  );
 
   // Initialize GeoIP state (reset stale loading states from crashed sessions)
   await geoipHandlers.initialize();
@@ -192,6 +197,16 @@ Future<void> startServer(ServerConfig config) async {
   protectedRouter.post('/api/domains/<domain>/verify', domainHandlers.initiateVerify);
   protectedRouter.get('/api/domains/<domain>/verify/status', domainHandlers.checkVerifyStatus);
   protectedRouter.post('/api/domains/<domain>/transfer', domainHandlers.transfer);
+
+  // TLS routes (per-domain)
+  protectedRouter.get('/api/domains/<domain>/tls', tlsHandlers.getConfig);
+  protectedRouter.put('/api/domains/<domain>/tls', tlsHandlers.updateConfig);
+  protectedRouter.delete('/api/domains/<domain>/tls', tlsHandlers.removeConfig);
+  protectedRouter.post('/api/domains/<domain>/tls/upload', tlsHandlers.uploadCertificate);
+  protectedRouter.post('/api/domains/<domain>/tls/acme', tlsHandlers.requestAcmeCertificate);
+  protectedRouter.get('/api/domains/<domain>/tls/status', tlsHandlers.getStatus);
+  protectedRouter.post('/api/domains/<domain>/tls/renew', tlsHandlers.renewCertificate);
+  protectedRouter.get('/api/tls/summary', tlsHandlers.getSummary);
 
   // Route routes
   protectedRouter.get('/api/tenants/<id>/routes', routeHandlers.list);

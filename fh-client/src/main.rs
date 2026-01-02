@@ -9,6 +9,7 @@ mod metrics;
 mod proxy;
 mod routes;
 mod state;
+mod tls;
 mod waf;
 mod websocket;
 mod whitelist;
@@ -37,6 +38,16 @@ use routes::{new_shared_routes, RouteResult, SharedRoutes};
 use state::{new_shared_state, ErrorLogEntry, RedisState, RequestMetrics, SharedState};
 use metrics::extract_client_ip;
 use waf::{RuleMatch, WafEngine, WafRequestContext, WafResult, WafResultCache};
+
+/// URL of the fh-admin server (from FH_ADMIN_URL env var)
+static ADMIN_URL: std::sync::OnceLock<Option<String>> = std::sync::OnceLock::new();
+
+/// Get the admin URL from environment
+fn get_admin_url() -> Option<&'static str> {
+    ADMIN_URL.get_or_init(|| {
+        std::env::var("FH_ADMIN_URL").ok()
+    }).as_deref()
+}
 
 const CONFIG_FILE: &str = "fh-client.config";
 
@@ -267,6 +278,133 @@ fn dos_response(status: u16, reason: &str, retry_after_secs: u64) -> Response<Bo
         .unwrap()
 }
 
+/// Handle requests to the admin console (/_admin/*)
+///
+/// This proxies requests to the fh-admin server, stripping the /_admin prefix.
+async fn handle_admin_request(
+    req: Request<Incoming>,
+    path: &str,
+) -> Result<Response<BoxBody<Bytes, hyper::Error>>, hyper::Error> {
+    let admin_url = match get_admin_url() {
+        Some(url) => url,
+        None => {
+            warn!("Admin request to {} but FH_ADMIN_URL not configured", path);
+            return Ok(proxy::error_response(
+                StatusCode::SERVICE_UNAVAILABLE,
+                "Admin console not configured",
+            ));
+        }
+    };
+
+    // Strip /_admin prefix and proxy to admin server
+    let admin_path = path.strip_prefix("/_admin").unwrap_or(path);
+    let admin_path = if admin_path.is_empty() { "/" } else { admin_path };
+
+    // Build the admin backend URL
+    let upstream_url = format!("{}{}", admin_url.trim_end_matches('/'), admin_path);
+
+    debug!("Proxying admin request: {} -> {}", path, upstream_url);
+
+    // Create HTTP client and forward request
+    let https = hyper_rustls::HttpsConnectorBuilder::new()
+        .with_native_roots()
+        .expect("no native root CA certs found")
+        .https_or_http()
+        .enable_http1()
+        .build();
+
+    let client: hyper_util::client::legacy::Client<_, http_body_util::Full<Bytes>> =
+        hyper_util::client::legacy::Client::builder(hyper_util::rt::TokioExecutor::new())
+            .build(https);
+
+    // Parse the upstream URL
+    let uri: hyper::Uri = match upstream_url.parse() {
+        Ok(u) => u,
+        Err(e) => {
+            error!("Invalid admin URL: {}", e);
+            return Ok(proxy::error_response(
+                StatusCode::INTERNAL_SERVER_ERROR,
+                "Invalid admin configuration",
+            ));
+        }
+    };
+
+    // Buffer the incoming body
+    let (parts, body) = req.into_parts();
+    let body_bytes = match body.collect().await {
+        Ok(collected) => collected.to_bytes(),
+        Err(e) => {
+            error!("Failed to read admin request body: {}", e);
+            return Ok(proxy::error_response(
+                StatusCode::BAD_REQUEST,
+                "Failed to read request body",
+            ));
+        }
+    };
+
+    // Build forwarded request with original headers
+    let mut builder = hyper::Request::builder()
+        .method(parts.method)
+        .uri(&uri);
+
+    // Copy headers (except host which should be the admin server)
+    for (name, value) in parts.headers.iter() {
+        if name != "host" {
+            builder = builder.header(name, value);
+        }
+    }
+
+    // Set host header to admin server
+    if let Some(host) = uri.host() {
+        builder = builder.header("host", host);
+    }
+
+    let admin_req = match builder.body(http_body_util::Full::new(body_bytes)) {
+        Ok(r) => r,
+        Err(e) => {
+            error!("Failed to build admin request: {}", e);
+            return Ok(proxy::error_response(
+                StatusCode::INTERNAL_SERVER_ERROR,
+                "Failed to build request",
+            ));
+        }
+    };
+
+    // Send request to admin server
+    match client.request(admin_req).await {
+        Ok(response) => {
+            // Convert response body to BoxBody
+            let (parts, body) = response.into_parts();
+            let body_bytes = match body.collect().await {
+                Ok(collected) => collected.to_bytes(),
+                Err(e) => {
+                    error!("Failed to read admin response: {}", e);
+                    return Ok(proxy::error_response(
+                        StatusCode::BAD_GATEWAY,
+                        "Failed to read admin response",
+                    ));
+                }
+            };
+
+            let response = Response::from_parts(
+                parts,
+                http_body_util::Full::new(body_bytes)
+                    .map_err(|never| match never {})
+                    .boxed(),
+            );
+
+            Ok(response)
+        }
+        Err(e) => {
+            error!("Failed to connect to admin server: {}", e);
+            Ok(proxy::error_response(
+                StatusCode::BAD_GATEWAY,
+                "Admin console unavailable",
+            ))
+        }
+    }
+}
+
 async fn handle_request(
     req: Request<Incoming>,
     _shared_config: SharedConfig,
@@ -317,6 +455,12 @@ async fn handle_request(
     let client_ip = extract_client_ip(&headers_for_profile, &remote_addr.ip().to_string());
 
     debug!("{} {} {} {}", remote_addr, method, host, path);
+
+    // RESERVED PATH: /_admin/* -> Proxy to fh-admin
+    // This intercepts admin console requests BEFORE any tenant routing
+    if path.starts_with("/_admin") {
+        return handle_admin_request(req, &path).await;
+    }
 
     // WAF Test Mode: Check for X-FH-WAF-Test header
     // When present, evaluate WAF rules and return JSON results without proxying

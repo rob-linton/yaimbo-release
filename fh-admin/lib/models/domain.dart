@@ -1,3 +1,150 @@
+/// TLS mode for a domain
+enum TlsMode {
+  off,
+  acme,
+  custom;
+
+  static TlsMode fromString(String? s) {
+    switch (s) {
+      case 'acme':
+        return TlsMode.acme;
+      case 'custom':
+        return TlsMode.custom;
+      default:
+        return TlsMode.off;
+    }
+  }
+
+  String get displayName {
+    switch (this) {
+      case TlsMode.off:
+        return 'Off';
+      case TlsMode.acme:
+        return "Let's Encrypt";
+      case TlsMode.custom:
+        return 'Custom Certificate';
+    }
+  }
+}
+
+/// TLS certificate status
+enum TlsStatus {
+  notConfigured,
+  pending,
+  active,
+  expiringSoon, // < 30 days
+  expired,
+  error;
+
+  static TlsStatus fromString(String? s) {
+    switch (s) {
+      case 'pending':
+        return TlsStatus.pending;
+      case 'active':
+        return TlsStatus.active;
+      case 'expiring_soon':
+        return TlsStatus.expiringSoon;
+      case 'expired':
+        return TlsStatus.expired;
+      case 'error':
+        return TlsStatus.error;
+      default:
+        return TlsStatus.notConfigured;
+    }
+  }
+
+  String get displayName {
+    switch (this) {
+      case TlsStatus.notConfigured:
+        return 'Not Configured';
+      case TlsStatus.pending:
+        return 'Pending';
+      case TlsStatus.active:
+        return 'Active';
+      case TlsStatus.expiringSoon:
+        return 'Expiring Soon';
+      case TlsStatus.expired:
+        return 'Expired';
+      case TlsStatus.error:
+        return 'Error';
+    }
+  }
+
+  bool get isHealthy => this == TlsStatus.active;
+  bool get needsAttention =>
+      this == TlsStatus.expiringSoon ||
+      this == TlsStatus.expired ||
+      this == TlsStatus.error;
+}
+
+/// TLS configuration for a domain
+class DomainTlsConfig {
+  final TlsMode mode;
+  final TlsStatus status;
+  final String? acmeEmail;
+  final bool? acmeStaging;
+  final int? expiresAt;
+  final int? issuedAt;
+  final String? issuer;
+  final String? error;
+
+  const DomainTlsConfig({
+    this.mode = TlsMode.off,
+    this.status = TlsStatus.notConfigured,
+    this.acmeEmail,
+    this.acmeStaging,
+    this.expiresAt,
+    this.issuedAt,
+    this.issuer,
+    this.error,
+  });
+
+  factory DomainTlsConfig.fromJson(Map<String, dynamic> json) {
+    return DomainTlsConfig(
+      mode: TlsMode.fromString(json['mode'] as String?),
+      status: TlsStatus.fromString(json['status'] as String?),
+      acmeEmail: json['acme_email'] as String?,
+      acmeStaging: json['acme_staging'] as bool?,
+      expiresAt: json['expires_at'] as int?,
+      issuedAt: json['issued_at'] as int?,
+      issuer: json['issuer'] as String?,
+      error: json['error'] as String?,
+    );
+  }
+
+  Map<String, dynamic> toJson() => {
+        'mode': mode.name,
+        'status': status.name,
+        if (acmeEmail != null) 'acme_email': acmeEmail,
+        if (acmeStaging != null) 'acme_staging': acmeStaging,
+        if (expiresAt != null) 'expires_at': expiresAt,
+        if (issuedAt != null) 'issued_at': issuedAt,
+        if (issuer != null) 'issuer': issuer,
+        if (error != null) 'error': error,
+      };
+
+  DateTime? get expiresAtDateTime =>
+      expiresAt != null ? DateTime.fromMillisecondsSinceEpoch(expiresAt! * 1000) : null;
+
+  DateTime? get issuedAtDateTime =>
+      issuedAt != null ? DateTime.fromMillisecondsSinceEpoch(issuedAt! * 1000) : null;
+
+  int? get daysUntilExpiry {
+    final exp = expiresAtDateTime;
+    if (exp == null) return null;
+    return exp.difference(DateTime.now()).inDays;
+  }
+
+  String get expiryDisplay {
+    final days = daysUntilExpiry;
+    if (days == null) return 'N/A';
+    if (days < 0) return 'Expired';
+    if (days == 0) return 'Today';
+    if (days == 1) return 'Tomorrow';
+    return '$days days';
+  }
+}
+
 class Domain {
   final String name;
   final String tenantId;
@@ -6,6 +153,7 @@ class Domain {
   final int? createdAt;
   final String? verificationToken;
   final String? verificationStatus; // pending, verified, failed
+  final DomainTlsConfig? tlsConfig;
 
   Domain({
     required this.name,
@@ -15,6 +163,7 @@ class Domain {
     this.createdAt,
     this.verificationToken,
     this.verificationStatus,
+    this.tlsConfig,
   });
 
   factory Domain.fromJson(Map<String, dynamic> json) {
@@ -26,6 +175,9 @@ class Domain {
       createdAt: json['created_at'] as int?,
       verificationToken: json['verification_token'] as String?,
       verificationStatus: json['verification_status'] as String?,
+      tlsConfig: json['tls'] != null
+          ? DomainTlsConfig.fromJson(json['tls'] as Map<String, dynamic>)
+          : null,
     );
   }
 
@@ -37,6 +189,7 @@ class Domain {
         'created_at': createdAt,
         'verification_token': verificationToken,
         'verification_status': verificationStatus,
+        if (tlsConfig != null) 'tls': tlsConfig!.toJson(),
       };
 
   Domain copyWith({
@@ -47,6 +200,7 @@ class Domain {
     int? createdAt,
     String? verificationToken,
     String? verificationStatus,
+    DomainTlsConfig? tlsConfig,
   }) {
     return Domain(
       name: name ?? this.name,
@@ -56,6 +210,7 @@ class Domain {
       createdAt: createdAt ?? this.createdAt,
       verificationToken: verificationToken ?? this.verificationToken,
       verificationStatus: verificationStatus ?? this.verificationStatus,
+      tlsConfig: tlsConfig ?? this.tlsConfig,
     );
   }
 

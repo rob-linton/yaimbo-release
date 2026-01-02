@@ -5,8 +5,10 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import '../../../models/domain.dart';
 import '../../../providers/auth_provider.dart';
 import '../../../providers/domain_provider.dart';
+import '../../../providers/tls_provider.dart';
 import '../../theme/app_theme.dart';
 import '../../widgets/confirmation_dialog.dart';
+import '../../widgets/tls_status_badge.dart';
 
 class DomainListScreen extends ConsumerStatefulWidget {
   const DomainListScreen({super.key});
@@ -289,8 +291,14 @@ class _DomainListScreenState extends ConsumerState<DomainListScreen> {
                     style: TextStyle(fontWeight: FontWeight.bold),
                   ),
                 ),
+                const Expanded(
+                  child: Text(
+                    'TLS',
+                    style: TextStyle(fontWeight: FontWeight.bold),
+                  ),
+                ),
                 const SizedBox(
-                  width: 120,
+                  width: 150,
                   child: Text(
                     'Actions',
                     textAlign: TextAlign.center,
@@ -314,6 +322,7 @@ class _DomainListScreenState extends ConsumerState<DomainListScreen> {
                   readOnly: !hasWriteAccess,
                   onVerify: () => _showVerificationDialog(domain),
                   onDelete: () => _confirmDelete(domain),
+                  onTlsManage: () => _showTlsDialog(domain),
                 );
               },
             ),
@@ -459,6 +468,16 @@ class _DomainListScreenState extends ConsumerState<DomainListScreen> {
       }
     }
   }
+
+  Future<void> _showTlsDialog(Domain domain) async {
+    await showDialog(
+      context: context,
+      builder: (context) => _TlsManagementDialog(domain: domain),
+    );
+
+    // Reload domains after dialog closes to refresh TLS status
+    ref.read(domainListProvider.notifier).loadDomains();
+  }
 }
 
 class _DomainRow extends StatelessWidget {
@@ -468,6 +487,7 @@ class _DomainRow extends StatelessWidget {
   final bool readOnly;
   final VoidCallback onVerify;
   final VoidCallback onDelete;
+  final VoidCallback onTlsManage;
 
   const _DomainRow({
     required this.domain,
@@ -476,6 +496,7 @@ class _DomainRow extends StatelessWidget {
     this.readOnly = false,
     required this.onVerify,
     required this.onDelete,
+    required this.onTlsManage,
   });
 
   @override
@@ -543,12 +564,26 @@ class _DomainRow extends StatelessWidget {
             child: _DomainStatusBadge(domain: domain),
           ),
 
+          // TLS Status
+          Expanded(
+            child: TlsStatusBadge(tlsConfig: domain.tlsConfig),
+          ),
+
           // Actions
           SizedBox(
-            width: 120,
+            width: 150,
             child: Row(
               mainAxisAlignment: MainAxisAlignment.center,
               children: [
+                IconButton(
+                  icon: Icon(
+                    Icons.lock_outlined,
+                    size: 20,
+                    color: AppTheme.primary,
+                  ),
+                  onPressed: onTlsManage,
+                  tooltip: 'Manage TLS',
+                ),
                 if (!domain.isVerified)
                   IconButton(
                     icon: Icon(
@@ -848,6 +883,501 @@ class _DnsRecordRow extends StatelessWidget {
             constraints: const BoxConstraints(minWidth: 32, minHeight: 32),
             padding: EdgeInsets.zero,
           ),
+      ],
+    );
+  }
+}
+
+class _TlsManagementDialog extends ConsumerStatefulWidget {
+  final Domain domain;
+
+  const _TlsManagementDialog({required this.domain});
+
+  @override
+  ConsumerState<_TlsManagementDialog> createState() => _TlsManagementDialogState();
+}
+
+class _TlsManagementDialogState extends ConsumerState<_TlsManagementDialog> {
+  TlsMode _selectedMode = TlsMode.off;
+  final _emailController = TextEditingController();
+  final _certController = TextEditingController();
+  final _keyController = TextEditingController();
+  final _chainController = TextEditingController();
+  bool _staging = true;
+
+  @override
+  void initState() {
+    super.initState();
+    // Load current TLS config
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      ref.read(domainTlsProvider(widget.domain.name).notifier).loadConfig();
+    });
+  }
+
+  @override
+  void dispose() {
+    _emailController.dispose();
+    _certController.dispose();
+    _keyController.dispose();
+    _chainController.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final tlsState = ref.watch(domainTlsProvider(widget.domain.name));
+    final isDark = Theme.of(context).brightness == Brightness.dark;
+
+    // Update selected mode when config loads
+    if (tlsState.config != null && _selectedMode == TlsMode.off && tlsState.config!.mode != TlsMode.off) {
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        setState(() {
+          _selectedMode = tlsState.config!.mode;
+          if (tlsState.config!.acmeEmail != null) {
+            _emailController.text = tlsState.config!.acmeEmail!;
+          }
+          _staging = tlsState.config!.acmeStaging ?? true;
+        });
+      });
+    }
+
+    return AlertDialog(
+      title: Row(
+        children: [
+          Icon(Icons.lock_outlined, color: AppTheme.primary),
+          const SizedBox(width: 12),
+          Expanded(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                const Text('TLS Configuration'),
+                Text(
+                  widget.domain.name,
+                  style: TextStyle(
+                    fontSize: 14,
+                    fontWeight: FontWeight.normal,
+                    color: isDark ? AppTheme.darkTextSecondary : AppTheme.lightTextSecondary,
+                  ),
+                ),
+              ],
+            ),
+          ),
+        ],
+      ),
+      content: SizedBox(
+        width: 500,
+        child: tlsState.isLoading
+            ? const Center(child: CircularProgressIndicator())
+            : SingleChildScrollView(
+                child: Column(
+                  mainAxisSize: MainAxisSize.min,
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    // Current status
+                    if (tlsState.config != null && tlsState.config!.status != TlsStatus.notConfigured)
+                      _buildCurrentCertInfo(tlsState.config!, isDark),
+
+                    // Error message
+                    if (tlsState.error != null)
+                      Container(
+                        margin: const EdgeInsets.only(bottom: 16),
+                        padding: const EdgeInsets.all(12),
+                        decoration: BoxDecoration(
+                          color: AppTheme.error.withAlpha(25),
+                          borderRadius: BorderRadius.circular(8),
+                        ),
+                        child: Row(
+                          children: [
+                            Icon(Icons.error_outline, color: AppTheme.error, size: 20),
+                            const SizedBox(width: 12),
+                            Expanded(
+                              child: Text(
+                                tlsState.error!,
+                                style: TextStyle(color: AppTheme.error, fontSize: 13),
+                              ),
+                            ),
+                          ],
+                        ),
+                      ),
+
+                    // Success message
+                    if (tlsState.successMessage != null)
+                      Container(
+                        margin: const EdgeInsets.only(bottom: 16),
+                        padding: const EdgeInsets.all(12),
+                        decoration: BoxDecoration(
+                          color: AppTheme.success.withAlpha(25),
+                          borderRadius: BorderRadius.circular(8),
+                        ),
+                        child: Row(
+                          children: [
+                            Icon(Icons.check_circle, color: AppTheme.success, size: 20),
+                            const SizedBox(width: 12),
+                            Text(
+                              tlsState.successMessage!,
+                              style: TextStyle(color: AppTheme.success, fontSize: 13),
+                            ),
+                          ],
+                        ),
+                      ),
+
+                    // Mode selection
+                    Text(
+                      'TLS Mode',
+                      style: TextStyle(
+                        fontWeight: FontWeight.w600,
+                        color: isDark ? AppTheme.darkText : AppTheme.lightText,
+                      ),
+                    ),
+                    const SizedBox(height: 8),
+                    _buildModeSelector(isDark),
+                    const SizedBox(height: 16),
+
+                    // Mode-specific options
+                    if (_selectedMode == TlsMode.acme) _buildAcmeOptions(isDark),
+                    if (_selectedMode == TlsMode.custom) _buildCustomCertOptions(isDark),
+                  ],
+                ),
+              ),
+      ),
+      actions: [
+        TextButton(
+          onPressed: () => Navigator.pop(context),
+          child: const Text('Cancel'),
+        ),
+        if (_selectedMode == TlsMode.off && tlsState.config?.mode != TlsMode.off)
+          FilledButton(
+            onPressed: tlsState.isSaving
+                ? null
+                : () async {
+                    final success =
+                        await ref.read(domainTlsProvider(widget.domain.name).notifier).disableTls();
+                    if (success && mounted) {
+                      Navigator.pop(context);
+                    }
+                  },
+            style: FilledButton.styleFrom(backgroundColor: AppTheme.error),
+            child: tlsState.isSaving
+                ? const SizedBox(
+                    width: 16,
+                    height: 16,
+                    child: CircularProgressIndicator(strokeWidth: 2, color: Colors.white),
+                  )
+                : const Text('Disable TLS'),
+          ),
+        if (_selectedMode == TlsMode.acme)
+          FilledButton(
+            onPressed: tlsState.isSaving || _emailController.text.isEmpty
+                ? null
+                : () async {
+                    final success = await ref
+                        .read(domainTlsProvider(widget.domain.name).notifier)
+                        .requestAcmeCertificate(
+                          email: _emailController.text,
+                          staging: _staging,
+                        );
+                    if (success && mounted) {
+                      // Don't close - show success message
+                    }
+                  },
+            child: tlsState.isSaving
+                ? const SizedBox(
+                    width: 16,
+                    height: 16,
+                    child: CircularProgressIndicator(strokeWidth: 2, color: Colors.white),
+                  )
+                : const Text('Request Certificate'),
+          ),
+        if (_selectedMode == TlsMode.custom)
+          FilledButton(
+            onPressed: tlsState.isSaving ||
+                    _certController.text.isEmpty ||
+                    _keyController.text.isEmpty
+                ? null
+                : () async {
+                    final success = await ref
+                        .read(domainTlsProvider(widget.domain.name).notifier)
+                        .uploadCertificate(
+                          certPem: _certController.text,
+                          keyPem: _keyController.text,
+                          chainPem: _chainController.text.isNotEmpty ? _chainController.text : null,
+                        );
+                    if (success && mounted) {
+                      Navigator.pop(context);
+                    }
+                  },
+            child: tlsState.isSaving
+                ? const SizedBox(
+                    width: 16,
+                    height: 16,
+                    child: CircularProgressIndicator(strokeWidth: 2, color: Colors.white),
+                  )
+                : const Text('Upload Certificate'),
+          ),
+      ],
+    );
+  }
+
+  Widget _buildCurrentCertInfo(DomainTlsConfig config, bool isDark) {
+    return Container(
+      margin: const EdgeInsets.only(bottom: 16),
+      padding: const EdgeInsets.all(12),
+      decoration: BoxDecoration(
+        color: isDark ? AppTheme.darkSurface : AppTheme.lightSurface,
+        borderRadius: BorderRadius.circular(8),
+        border: Border.all(
+          color: isDark ? AppTheme.darkBorder : AppTheme.lightBorder,
+        ),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Row(
+            children: [
+              Text(
+                'Current Certificate',
+                style: TextStyle(
+                  fontWeight: FontWeight.w600,
+                  color: isDark ? AppTheme.darkText : AppTheme.lightText,
+                ),
+              ),
+              const Spacer(),
+              TlsStatusBadge(tlsConfig: config),
+            ],
+          ),
+          const SizedBox(height: 8),
+          _buildInfoRow('Mode', config.mode.displayName, isDark),
+          if (config.issuer != null) _buildInfoRow('Issuer', config.issuer!, isDark),
+          if (config.expiresAtDateTime != null)
+            _buildInfoRow('Expires', config.expiryDisplay, isDark),
+          if (config.error != null)
+            Padding(
+              padding: const EdgeInsets.only(top: 8),
+              child: Text(
+                config.error!,
+                style: TextStyle(color: AppTheme.error, fontSize: 12),
+              ),
+            ),
+        ],
+      ),
+    );
+  }
+
+  Widget _buildInfoRow(String label, String value, bool isDark) {
+    return Padding(
+      padding: const EdgeInsets.only(top: 4),
+      child: Row(
+        children: [
+          SizedBox(
+            width: 80,
+            child: Text(
+              label,
+              style: TextStyle(
+                fontSize: 13,
+                color: isDark ? AppTheme.darkTextSecondary : AppTheme.lightTextSecondary,
+              ),
+            ),
+          ),
+          Expanded(
+            child: Text(
+              value,
+              style: const TextStyle(fontSize: 13),
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+
+  Widget _buildModeSelector(bool isDark) {
+    return Column(
+      children: [
+        _buildModeOption(
+          TlsMode.off,
+          'Off',
+          'No TLS - HTTP only',
+          Icons.lock_open_outlined,
+          isDark,
+        ),
+        const SizedBox(height: 8),
+        _buildModeOption(
+          TlsMode.acme,
+          "Let's Encrypt",
+          'Free automated certificates via ACME',
+          Icons.auto_awesome,
+          isDark,
+        ),
+        const SizedBox(height: 8),
+        _buildModeOption(
+          TlsMode.custom,
+          'Custom Certificate',
+          'Upload your own PEM certificate',
+          Icons.upload_file,
+          isDark,
+        ),
+      ],
+    );
+  }
+
+  Widget _buildModeOption(TlsMode mode, String title, String subtitle, IconData icon, bool isDark) {
+    final isSelected = _selectedMode == mode;
+    return InkWell(
+      onTap: () => setState(() => _selectedMode = mode),
+      borderRadius: BorderRadius.circular(8),
+      child: Container(
+        padding: const EdgeInsets.all(12),
+        decoration: BoxDecoration(
+          borderRadius: BorderRadius.circular(8),
+          border: Border.all(
+            color: isSelected ? AppTheme.primary : (isDark ? AppTheme.darkBorder : AppTheme.lightBorder),
+            width: isSelected ? 2 : 1,
+          ),
+          color: isSelected ? AppTheme.primary.withAlpha(15) : null,
+        ),
+        child: Row(
+          children: [
+            Icon(
+              icon,
+              color: isSelected ? AppTheme.primary : (isDark ? AppTheme.darkTextSecondary : AppTheme.lightTextSecondary),
+            ),
+            const SizedBox(width: 12),
+            Expanded(
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Text(
+                    title,
+                    style: TextStyle(
+                      fontWeight: FontWeight.w500,
+                      color: isSelected ? AppTheme.primary : null,
+                    ),
+                  ),
+                  Text(
+                    subtitle,
+                    style: TextStyle(
+                      fontSize: 12,
+                      color: isDark ? AppTheme.darkTextSecondary : AppTheme.lightTextSecondary,
+                    ),
+                  ),
+                ],
+              ),
+            ),
+            Radio<TlsMode>(
+              value: mode,
+              groupValue: _selectedMode,
+              onChanged: (value) => setState(() => _selectedMode = value!),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+
+  Widget _buildAcmeOptions(bool isDark) {
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        Text(
+          "Let's Encrypt Configuration",
+          style: TextStyle(
+            fontWeight: FontWeight.w600,
+            color: isDark ? AppTheme.darkText : AppTheme.lightText,
+          ),
+        ),
+        const SizedBox(height: 12),
+        TextField(
+          controller: _emailController,
+          decoration: InputDecoration(
+            labelText: 'Email Address',
+            hintText: 'admin@example.com',
+            helperText: 'Used for expiry notifications and account recovery',
+            border: OutlineInputBorder(borderRadius: BorderRadius.circular(8)),
+            prefixIcon: const Icon(Icons.email_outlined),
+          ),
+          keyboardType: TextInputType.emailAddress,
+        ),
+        const SizedBox(height: 12),
+        CheckboxListTile(
+          value: _staging,
+          onChanged: (value) => setState(() => _staging = value ?? true),
+          title: const Text('Use staging server'),
+          subtitle: Text(
+            'For testing - generates untrusted certificates',
+            style: TextStyle(
+              fontSize: 12,
+              color: isDark ? AppTheme.darkTextSecondary : AppTheme.lightTextSecondary,
+            ),
+          ),
+          controlAffinity: ListTileControlAffinity.leading,
+          contentPadding: EdgeInsets.zero,
+        ),
+        const SizedBox(height: 8),
+        Card(
+          color: AppTheme.warning.withAlpha(25),
+          child: Padding(
+            padding: const EdgeInsets.all(12),
+            child: Row(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Icon(Icons.info_outline, color: AppTheme.warning, size: 20),
+                const SizedBox(width: 12),
+                Expanded(
+                  child: Text(
+                    'Ensure your domain\'s DNS A record points to this server before requesting a certificate.',
+                    style: TextStyle(fontSize: 13, color: AppTheme.warning),
+                  ),
+                ),
+              ],
+            ),
+          ),
+        ),
+      ],
+    );
+  }
+
+  Widget _buildCustomCertOptions(bool isDark) {
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        Text(
+          'Custom Certificate',
+          style: TextStyle(
+            fontWeight: FontWeight.w600,
+            color: isDark ? AppTheme.darkText : AppTheme.lightText,
+          ),
+        ),
+        const SizedBox(height: 12),
+        TextField(
+          controller: _certController,
+          decoration: InputDecoration(
+            labelText: 'Certificate (PEM)',
+            hintText: '-----BEGIN CERTIFICATE-----\n...',
+            border: OutlineInputBorder(borderRadius: BorderRadius.circular(8)),
+          ),
+          maxLines: 4,
+        ),
+        const SizedBox(height: 12),
+        TextField(
+          controller: _keyController,
+          decoration: InputDecoration(
+            labelText: 'Private Key (PEM)',
+            hintText: '-----BEGIN PRIVATE KEY-----\n...',
+            border: OutlineInputBorder(borderRadius: BorderRadius.circular(8)),
+          ),
+          maxLines: 4,
+          obscureText: true,
+        ),
+        const SizedBox(height: 12),
+        TextField(
+          controller: _chainController,
+          decoration: InputDecoration(
+            labelText: 'Certificate Chain (Optional)',
+            hintText: '-----BEGIN CERTIFICATE-----\n...',
+            helperText: 'Intermediate certificates if needed',
+            border: OutlineInputBorder(borderRadius: BorderRadius.circular(8)),
+          ),
+          maxLines: 3,
+        ),
       ],
     );
   }
