@@ -596,9 +596,9 @@ class ApiClient {
   }) async {
     final encodedDomain = Uri.encodeComponent(domain);
     return post('/api/domains/$encodedDomain/tls/upload', {
-      'cert_pem': certPem,
-      'key_pem': keyPem,
-      if (chainPem != null) 'chain_pem': chainPem,
+      'cert': certPem,
+      'key': keyPem,
+      if (chainPem != null) 'chain': chainPem,
     });
   }
 
