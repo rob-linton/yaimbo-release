@@ -595,7 +595,9 @@ class _DomainRow extends StatelessWidget {
                     icon: Icon(
                       Icons.lock_outlined,
                       size: 20,
-                      color: AppTheme.primary,
+                      color: domain.tlsConfig == null || domain.tlsConfig?.mode == TlsMode.off
+                          ? AppTheme.darkTextSecondary
+                          : AppTheme.primary,
                     ),
                     onPressed: onTlsManage,
                     tooltip: 'Manage TLS',
