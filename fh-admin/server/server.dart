@@ -191,6 +191,9 @@ Future<void> startServer(ServerConfig config) async {
   protectedRouter.put('/api/tenants/<id>', tenantHandlers.update);
   protectedRouter.delete('/api/tenants/<id>', tenantHandlers.delete);
   protectedRouter.put('/api/tenants/<id>/password', tenantHandlers.updatePassword);
+  protectedRouter.get('/api/tenants/<id>/profile', tenantHandlers.getProfile);
+  protectedRouter.put('/api/tenants/<id>/profile', tenantHandlers.updateProfile);
+  protectedRouter.put('/api/tenants/<id>/password/change', tenantHandlers.changePassword);
   protectedRouter.put('/api/tenants/<id>/status', tenantHandlers.updateStatus);
   protectedRouter.put('/api/tenants/<id>/enabled', tenantHandlers.updateEnabled);
 
@@ -238,6 +241,11 @@ Future<void> startServer(ServerConfig config) async {
   protectedRouter.get('/api/admin/apikeys', configHandlers.listAdminApiKeys);
   protectedRouter.post('/api/admin/apikeys', configHandlers.createAdminApiKey);
   protectedRouter.delete('/api/admin/apikeys/<kid>', configHandlers.deleteAdminApiKey);
+
+  // Admin profile routes (super-admin only)
+  protectedRouter.get('/api/admin/profile', authHandlers.getAdminProfile);
+  protectedRouter.put('/api/admin/profile', authHandlers.updateAdminProfile);
+  protectedRouter.put('/api/admin/password', authHandlers.updateAdminPassword);
 
   // GeoIP routes (super-admin only)
   protectedRouter.get('/api/geoip/settings', geoipHandlers.getSettings);

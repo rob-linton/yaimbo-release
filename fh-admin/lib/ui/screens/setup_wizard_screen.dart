@@ -20,9 +20,10 @@ class _SetupWizardScreenState extends ConsumerState<SetupWizardScreen> {
   int _currentStep = 0;
   final _formKey = GlobalKey<FormState>();
 
-  // Step 1: Password
+  // Step 1: Password and Email
   final _passwordController = TextEditingController();
   final _confirmPasswordController = TextEditingController();
+  final _adminEmailController = TextEditingController();
   bool _obscurePassword = true;
   bool _obscureConfirmPassword = true;
 
@@ -42,6 +43,7 @@ class _SetupWizardScreenState extends ConsumerState<SetupWizardScreen> {
   void dispose() {
     _passwordController.dispose();
     _confirmPasswordController.dispose();
+    _adminEmailController.dispose();
     _tenantPasswordController.dispose();
     super.dispose();
   }
@@ -151,6 +153,27 @@ class _SetupWizardScreenState extends ConsumerState<SetupWizardScreen> {
             obscureText: _obscureConfirmPassword,
             validator: (value) {
               if (value != _passwordController.text) return 'Passwords do not match';
+              return null;
+            },
+          ),
+          const SizedBox(height: 16),
+
+          // Email field
+          TextFormField(
+            controller: _adminEmailController,
+            decoration: const InputDecoration(
+              labelText: 'Email Address (optional)',
+              hintText: 'For account recovery and notifications',
+              prefixIcon: Icon(Icons.email),
+            ),
+            keyboardType: TextInputType.emailAddress,
+            validator: (value) {
+              if (value != null && value.isNotEmpty) {
+                final emailRegex = RegExp(r'^[\w-\.]+@([\w-]+\.)+[\w-]{2,4}$');
+                if (!emailRegex.hasMatch(value)) {
+                  return 'Please enter a valid email address';
+                }
+              }
               return null;
             },
           ),
@@ -346,6 +369,8 @@ class _SetupWizardScreenState extends ConsumerState<SetupWizardScreen> {
         const SizedBox(height: 16),
 
         _buildSummaryRow(context, 'Super Admin Password', 'Configured', Icons.check_circle, AppTheme.success),
+        if (_adminEmailController.text.isNotEmpty)
+          _buildSummaryRow(context, 'Admin Email', _adminEmailController.text, Icons.email, AppTheme.info),
         if (_createDefaultTenant)
           _buildSummaryRow(context, 'Default Tenant', 'Will be created', Icons.check_circle, AppTheme.success),
         _buildSummaryRow(
@@ -424,11 +449,12 @@ class _SetupWizardScreenState extends ConsumerState<SetupWizardScreen> {
       // Validate password form
       if (!_formKey.currentState!.validate()) return;
 
-      // Set password
+      // Set password and email
       final setupNotifier = ref.read(setupProvider.notifier);
       final passwordSet = await setupNotifier.setPassword(
         _passwordController.text,
         _confirmPasswordController.text,
+        email: _adminEmailController.text.isNotEmpty ? _adminEmailController.text : null,
       );
 
       if (!passwordSet) return;

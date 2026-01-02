@@ -283,6 +283,110 @@ class TenantHandlers {
     }
   }
 
+  /// GET `/api/tenants/{id}/profile` - Get tenant profile (email)
+  Future<Response> getProfile(Request request, String id) async {
+    final accessCheck = checkTenantAccess(request, id);
+    if (accessCheck != null) return accessCheck;
+
+    try {
+      final metadata = await redisService.hgetall('fh:tenant:$id:metadata');
+      final email = metadata['contact_email'];
+
+      return Response.ok(
+        jsonEncode({'email': email}),
+        headers: {'content-type': 'application/json'},
+      );
+    } catch (e) {
+      return Response(400, body: jsonEncode({'error': 'Invalid request: $e'}));
+    }
+  }
+
+  /// PUT `/api/tenants/{id}/profile` - Update tenant profile (email)
+  Future<Response> updateProfile(Request request, String id) async {
+    final accessCheck = checkTenantAccess(request, id);
+    if (accessCheck != null) return accessCheck;
+
+    try {
+      final body = await request.readAsString();
+      final json = jsonDecode(body) as Map<String, dynamic>;
+      final email = json['email'] as String?;
+
+      if (email != null) {
+        await redisService.hset('fh:tenant:$id:metadata', 'contact_email', email);
+      }
+
+      // Update timestamp
+      final now = DateTime.now().millisecondsSinceEpoch ~/ 1000;
+      await redisService.set('fh:tenant:$id:updated_at', now.toString());
+
+      return Response.ok(
+        jsonEncode({'updated': true}),
+        headers: {'content-type': 'application/json'},
+      );
+    } catch (e) {
+      return Response(400, body: jsonEncode({'error': 'Invalid request: $e'}));
+    }
+  }
+
+  /// PUT `/api/tenants/{id}/password/change` - Update password with verification
+  Future<Response> changePassword(Request request, String id) async {
+    final accessCheck = checkTenantAccess(request, id);
+    if (accessCheck != null) return accessCheck;
+
+    try {
+      final body = await request.readAsString();
+      final json = jsonDecode(body) as Map<String, dynamic>;
+      final currentPassword = json['current_password'] as String?;
+      final newPassword = json['new_password'] as String?;
+
+      if (currentPassword == null || currentPassword.isEmpty) {
+        return Response(
+          400,
+          body: jsonEncode({'error': 'current_password is required'}),
+          headers: {'content-type': 'application/json'},
+        );
+      }
+
+      if (newPassword == null || newPassword.isEmpty) {
+        return Response(
+          400,
+          body: jsonEncode({'error': 'new_password is required'}),
+          headers: {'content-type': 'application/json'},
+        );
+      }
+
+      if (newPassword.length < 12) {
+        return Response(
+          400,
+          body: jsonEncode({'error': 'Password must be at least 12 characters'}),
+          headers: {'content-type': 'application/json'},
+        );
+      }
+
+      final success =
+          await authService.updateTenantPassword(id, currentPassword, newPassword);
+
+      if (!success) {
+        return Response(
+          401,
+          body: jsonEncode({'error': 'Current password is incorrect'}),
+          headers: {'content-type': 'application/json'},
+        );
+      }
+
+      // Update timestamp
+      final now = DateTime.now().millisecondsSinceEpoch ~/ 1000;
+      await redisService.set('fh:tenant:$id:updated_at', now.toString());
+
+      return Response.ok(
+        jsonEncode({'updated': true}),
+        headers: {'content-type': 'application/json'},
+      );
+    } catch (e) {
+      return Response(400, body: jsonEncode({'error': 'Invalid request: $e'}));
+    }
+  }
+
   /// PUT `/api/tenants/{id}/status` - Update status
   Future<Response> updateStatus(Request request, String id) async {
     final accessCheck = checkSuperAdmin(request);

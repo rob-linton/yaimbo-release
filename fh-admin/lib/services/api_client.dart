@@ -123,6 +123,24 @@ class ApiClient {
     return get('/api/auth/session');
   }
 
+  // Admin profile (super admin only)
+  Future<Map<String, dynamic>> getAdminProfile() async {
+    return get('/api/admin/profile');
+  }
+
+  Future<Map<String, dynamic>> updateAdminProfile({String? email}) async {
+    return put('/api/admin/profile', {
+      if (email != null) 'email': email,
+    });
+  }
+
+  Future<Map<String, dynamic>> updateAdminPassword(String currentPassword, String newPassword) async {
+    return put('/api/admin/password', {
+      'current_password': currentPassword,
+      'new_password': newPassword,
+    });
+  }
+
   // Status
   Future<Map<String, dynamic>> getStatus() async {
     return get('/api/status');
@@ -133,10 +151,11 @@ class ApiClient {
     return get('/api/setup/status');
   }
 
-  Future<Map<String, dynamic>> setSetupPassword(String password, String confirmPassword) async {
+  Future<Map<String, dynamic>> setSetupPassword(String password, String confirmPassword, {String? email}) async {
     return post('/api/setup/password', {
       'password': password,
       'confirm_password': confirmPassword,
+      if (email != null && email.isNotEmpty) 'email': email,
     });
   }
 
@@ -173,6 +192,23 @@ class ApiClient {
 
   Future<Map<String, dynamic>> updateTenantPassword(String id, String password) async {
     return put('/api/tenants/$id/password', {'password': password});
+  }
+
+  Future<Map<String, dynamic>> getTenantProfile(String id) async {
+    return get('/api/tenants/$id/profile');
+  }
+
+  Future<Map<String, dynamic>> updateTenantProfile(String id, {String? email}) async {
+    return put('/api/tenants/$id/profile', {
+      if (email != null) 'email': email,
+    });
+  }
+
+  Future<Map<String, dynamic>> changeTenantPassword(String id, String currentPassword, String newPassword) async {
+    return put('/api/tenants/$id/password/change', {
+      'current_password': currentPassword,
+      'new_password': newPassword,
+    });
   }
 
   // Domains

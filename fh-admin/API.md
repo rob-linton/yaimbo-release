@@ -318,7 +318,7 @@ Delete tenant (cascades to domains, routes, etc.).
 
 ### PUT /api/tenants/:id/password
 
-Update tenant password.
+Update tenant password (without current password verification).
 
 **Auth:** Tenant Write
 
@@ -333,6 +333,67 @@ Update tenant password.
 ```json
 {
   "updated": true
+}
+```
+
+### GET /api/tenants/:id/profile
+
+Get tenant profile (email from metadata).
+
+**Auth:** Tenant Access
+
+**Response:**
+```json
+{
+  "email": "contact@example.com"
+}
+```
+
+### PUT /api/tenants/:id/profile
+
+Update tenant profile.
+
+**Auth:** Tenant Access
+
+**Request Body:**
+```json
+{
+  "email": "newemail@example.com"
+}
+```
+
+**Response:**
+```json
+{
+  "updated": true
+}
+```
+
+### PUT /api/tenants/:id/password/change
+
+Change tenant password with current password verification.
+
+**Auth:** Tenant Access
+
+**Request Body:**
+```json
+{
+  "current_password": "oldpassword123",
+  "new_password": "newpassword123"
+}
+```
+
+**Response:**
+```json
+{
+  "updated": true
+}
+```
+
+**Error (401):**
+```json
+{
+  "error": "Current password is incorrect"
 }
 ```
 
@@ -1228,6 +1289,71 @@ Revoke super-admin API key.
 ```json
 {
   "deleted": true
+}
+```
+
+---
+
+## Admin Profile
+
+### GET /api/admin/profile
+
+Get super-admin profile.
+
+**Auth:** Super-Admin
+
+**Response:**
+```json
+{
+  "email": "admin@example.com"
+}
+```
+
+### PUT /api/admin/profile
+
+Update super-admin profile.
+
+**Auth:** Super-Admin
+
+**Request:**
+```json
+{
+  "email": "newemail@example.com"
+}
+```
+
+**Response:**
+```json
+{
+  "success": true
+}
+```
+
+### PUT /api/admin/password
+
+Change super-admin password.
+
+**Auth:** Super-Admin
+
+**Request:**
+```json
+{
+  "current_password": "oldpassword123",
+  "new_password": "newpassword123"
+}
+```
+
+**Response:**
+```json
+{
+  "success": true
+}
+```
+
+**Error (401):**
+```json
+{
+  "error": "Current password is incorrect"
 }
 ```
 

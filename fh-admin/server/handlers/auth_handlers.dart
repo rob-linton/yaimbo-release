@@ -143,4 +143,122 @@ class AuthHandlers {
       headers: {'content-type': 'application/json'},
     );
   }
+
+  // ============================================
+  // Super Admin Profile Management
+  // ============================================
+
+  /// Helper to check super admin access
+  Response? _checkSuperAdmin(Request request) {
+    final session = request.context['session'] as AuthSession?;
+    if (session == null || !session.isSuperAdmin) {
+      return Response(
+        403,
+        body: jsonEncode({'error': 'Super admin access required'}),
+        headers: {'content-type': 'application/json'},
+      );
+    }
+    return null;
+  }
+
+  /// GET /api/admin/profile - Get super admin profile
+  Future<Response> getAdminProfile(Request request) async {
+    final check = _checkSuperAdmin(request);
+    if (check != null) return check;
+
+    final email = await authService.getSuperAdminEmail();
+
+    return Response.ok(
+      jsonEncode({
+        'email': email,
+      }),
+      headers: {'content-type': 'application/json'},
+    );
+  }
+
+  /// PUT /api/admin/profile - Update super admin profile
+  Future<Response> updateAdminProfile(Request request) async {
+    final check = _checkSuperAdmin(request);
+    if (check != null) return check;
+
+    try {
+      final body = await request.readAsString();
+      final json = jsonDecode(body) as Map<String, dynamic>;
+      final email = json['email'] as String?;
+
+      if (email != null) {
+        await authService.setSuperAdminEmail(email);
+      }
+
+      return Response.ok(
+        jsonEncode({'success': true}),
+        headers: {'content-type': 'application/json'},
+      );
+    } catch (e) {
+      return Response(
+        400,
+        body: jsonEncode({'error': 'Invalid request: $e'}),
+        headers: {'content-type': 'application/json'},
+      );
+    }
+  }
+
+  /// PUT /api/admin/password - Update super admin password
+  Future<Response> updateAdminPassword(Request request) async {
+    final check = _checkSuperAdmin(request);
+    if (check != null) return check;
+
+    try {
+      final body = await request.readAsString();
+      final json = jsonDecode(body) as Map<String, dynamic>;
+      final currentPassword = json['current_password'] as String?;
+      final newPassword = json['new_password'] as String?;
+
+      if (currentPassword == null || currentPassword.isEmpty) {
+        return Response(
+          400,
+          body: jsonEncode({'error': 'current_password is required'}),
+          headers: {'content-type': 'application/json'},
+        );
+      }
+
+      if (newPassword == null || newPassword.isEmpty) {
+        return Response(
+          400,
+          body: jsonEncode({'error': 'new_password is required'}),
+          headers: {'content-type': 'application/json'},
+        );
+      }
+
+      if (newPassword.length < 12) {
+        return Response(
+          400,
+          body: jsonEncode({'error': 'Password must be at least 12 characters'}),
+          headers: {'content-type': 'application/json'},
+        );
+      }
+
+      final success =
+          await authService.updateSuperAdminPassword(currentPassword, newPassword);
+
+      if (!success) {
+        return Response(
+          401,
+          body: jsonEncode({'error': 'Current password is incorrect'}),
+          headers: {'content-type': 'application/json'},
+        );
+      }
+
+      return Response.ok(
+        jsonEncode({'success': true}),
+        headers: {'content-type': 'application/json'},
+      );
+    } catch (e) {
+      return Response(
+        400,
+        body: jsonEncode({'error': 'Invalid request: $e'}),
+        headers: {'content-type': 'application/json'},
+      );
+    }
+  }
 }

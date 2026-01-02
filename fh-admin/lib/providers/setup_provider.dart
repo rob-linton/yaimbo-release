@@ -64,12 +64,12 @@ class SetupNotifier extends StateNotifier<SetupStatus> {
     }
   }
 
-  /// Set the super-admin password
-  Future<bool> setPassword(String password, String confirmPassword) async {
+  /// Set the super-admin password and optional email
+  Future<bool> setPassword(String password, String confirmPassword, {String? email}) async {
     state = state.copyWith(isLoading: true, error: null);
 
     try {
-      await apiClient.setSetupPassword(password, confirmPassword);
+      await apiClient.setSetupPassword(password, confirmPassword, email: email);
       state = state.copyWith(
         hasPassword: true,
         isLoading: false,

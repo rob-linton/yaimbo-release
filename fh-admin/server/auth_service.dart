@@ -113,6 +113,30 @@ class AuthService {
     }
   }
 
+  /// Get super admin email
+  Future<String?> getSuperAdminEmail() async {
+    return await redisService.get('fh:admin:email');
+  }
+
+  /// Set super admin email
+  Future<void> setSuperAdminEmail(String email) async {
+    await redisService.set('fh:admin:email', email);
+  }
+
+  /// Update super admin password (requires current password verification)
+  Future<bool> updateSuperAdminPassword(
+      String currentPassword, String newPassword) async {
+    // Verify current password
+    if (!await verifySuperPassword(currentPassword)) {
+      return false;
+    }
+
+    // Hash and store new password
+    final hash = DBCrypt().hashpw(newPassword, DBCrypt().gensalt());
+    await redisService.set('fh:admin:password', hash);
+    return true;
+  }
+
   /// Verify tenant password against bcrypt hash in Redis
   Future<bool> verifyTenantPassword(String tenantId, String password) async {
     // Check if tenant exists
@@ -313,6 +337,20 @@ class AuthService {
   Future<void> setTenantPassword(String tenantId, String password) async {
     final hash = hashPassword(password);
     await redisService.set('fh:tenant:$tenantId:password', hash);
+  }
+
+  /// Update tenant password (requires current password verification)
+  Future<bool> updateTenantPassword(
+      String tenantId, String currentPassword, String newPassword) async {
+    // Verify current password
+    if (!await verifyTenantPassword(tenantId, currentPassword)) {
+      return false;
+    }
+
+    // Hash and store new password
+    final hash = hashPassword(newPassword);
+    await redisService.set('fh:tenant:$tenantId:password', hash);
+    return true;
   }
 
   /// Hash an API key using SHA-256

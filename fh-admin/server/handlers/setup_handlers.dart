@@ -67,7 +67,10 @@ class SetupHandlers {
         );
       }
 
-      await initService.setSuperAdminPassword(password);
+      // Get optional email
+      final email = json['email'] as String?;
+
+      await initService.setSuperAdminPassword(password, email: email);
 
       return Response.ok(
         jsonEncode({'success': true, 'message': 'Super-admin password set'}),

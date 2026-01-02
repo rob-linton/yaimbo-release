@@ -4,6 +4,7 @@ import 'package:go_router/go_router.dart';
 
 import '../../providers/auth_provider.dart';
 import '../theme/app_theme.dart';
+import 'profile_dialog.dart';
 
 class SidebarItem {
   final String title;
@@ -52,6 +53,51 @@ class Sidebar extends ConsumerStatefulWidget {
 }
 
 class _SidebarState extends ConsumerState<Sidebar> {
+  /// Get initials for the avatar
+  String _getInitials(AuthState authState) {
+    if (authState.isSuperAdmin) {
+      return 'SA';
+    }
+    final name = authState.username ?? authState.tenantId ?? 'U';
+    if (name.length >= 2) {
+      return name.substring(0, 2).toUpperCase();
+    }
+    return name.toUpperCase();
+  }
+
+  /// Show the profile dialog
+  Future<void> _showProfileDialog(
+    BuildContext context,
+    WidgetRef ref,
+    AuthState authState,
+  ) async {
+    final apiClient = ref.read(apiClientProvider);
+
+    // Fetch current email
+    String? currentEmail;
+    try {
+      if (authState.isSuperAdmin) {
+        final result = await apiClient.getAdminProfile();
+        currentEmail = result['email'] as String?;
+      } else if (authState.tenantId != null) {
+        final result = await apiClient.getTenantProfile(authState.tenantId!);
+        currentEmail = result['email'] as String?;
+      }
+    } catch (_) {
+      // Ignore errors fetching email
+    }
+
+    if (!context.mounted) return;
+
+    await showProfileDialog(
+      context: context,
+      apiClient: apiClient,
+      isSuperAdmin: authState.isSuperAdmin,
+      tenantId: authState.isSuperAdmin ? null : authState.tenantId,
+      currentEmail: currentEmail,
+    );
+  }
+
   @override
   Widget build(BuildContext context) {
     final authState = ref.watch(authProvider);
@@ -146,77 +192,90 @@ class _SidebarState extends ConsumerState<Sidebar> {
             child: Column(
               mainAxisSize: MainAxisSize.min,
               children: [
-                // User info
+                // User info (clickable to open profile)
                 if (!widget.isCollapsed)
-                  Padding(
-                    padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
-                    child: Row(
-                      children: [
-                        CircleAvatar(
-                          radius: 16,
-                          backgroundColor: AppTheme.primary.withAlpha(50),
-                          child: Icon(
-                            authState.isSuperAdmin
-                                ? Icons.admin_panel_settings
-                                : Icons.person,
-                            size: 18,
-                            color: AppTheme.primary,
-                          ),
-                        ),
-                        const SizedBox(width: 12),
-                        Expanded(
-                          child: Column(
-                            crossAxisAlignment: CrossAxisAlignment.start,
-                            mainAxisSize: MainAxisSize.min,
-                            children: [
-                              Row(
+                  Material(
+                    color: Colors.transparent,
+                    child: InkWell(
+                      borderRadius: BorderRadius.circular(8),
+                      onTap: () => _showProfileDialog(context, ref, authState),
+                      child: Padding(
+                        padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
+                        child: Row(
+                          children: [
+                            CircleAvatar(
+                              radius: 16,
+                              backgroundColor: AppTheme.primary.withAlpha(50),
+                              child: Text(
+                                _getInitials(authState),
+                                style: TextStyle(
+                                  fontSize: 12,
+                                  fontWeight: FontWeight.w600,
+                                  color: AppTheme.primary,
+                                ),
+                              ),
+                            ),
+                            const SizedBox(width: 12),
+                            Expanded(
+                              child: Column(
+                                crossAxisAlignment: CrossAxisAlignment.start,
+                                mainAxisSize: MainAxisSize.min,
                                 children: [
-                                  Flexible(
-                                    child: Text(
-                                      authState.isSuperAdmin
-                                          ? 'Super Admin'
-                                          : authState.username ?? authState.tenantId ?? 'Unknown',
-                                      style: Theme.of(context).textTheme.titleSmall,
-                                      overflow: TextOverflow.ellipsis,
-                                    ),
-                                  ),
-                                  if (authState.isOperator) ...[
-                                    const SizedBox(width: 6),
-                                    Container(
-                                      padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
-                                      decoration: BoxDecoration(
-                                        color: AppTheme.warning.withAlpha(30),
-                                        borderRadius: BorderRadius.circular(4),
-                                        border: Border.all(color: AppTheme.warning.withAlpha(100)),
-                                      ),
-                                      child: Text(
-                                        'View Only',
-                                        style: TextStyle(
-                                          fontSize: 10,
-                                          fontWeight: FontWeight.w600,
-                                          color: AppTheme.warning,
+                                  Row(
+                                    children: [
+                                      Flexible(
+                                        child: Text(
+                                          authState.isSuperAdmin
+                                              ? 'Super Admin'
+                                              : authState.username ?? authState.tenantId ?? 'Unknown',
+                                          style: Theme.of(context).textTheme.titleSmall,
+                                          overflow: TextOverflow.ellipsis,
                                         ),
                                       ),
-                                    ),
-                                  ],
+                                      if (authState.isOperator) ...[
+                                        const SizedBox(width: 6),
+                                        Container(
+                                          padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
+                                          decoration: BoxDecoration(
+                                            color: AppTheme.warning.withAlpha(30),
+                                            borderRadius: BorderRadius.circular(4),
+                                            border: Border.all(color: AppTheme.warning.withAlpha(100)),
+                                          ),
+                                          child: Text(
+                                            'View Only',
+                                            style: TextStyle(
+                                              fontSize: 10,
+                                              fontWeight: FontWeight.w600,
+                                              color: AppTheme.warning,
+                                            ),
+                                          ),
+                                        ),
+                                      ],
+                                    ],
+                                  ),
+                                  Text(
+                                    authState.isSuperAdmin
+                                        ? 'Full access'
+                                        : authState.isOperator
+                                            ? 'Operator'
+                                            : 'Tenant admin',
+                                    style: Theme.of(context).textTheme.bodySmall?.copyWith(
+                                          color: isDark
+                                              ? AppTheme.darkTextSecondary
+                                              : AppTheme.lightTextSecondary,
+                                        ),
+                                  ),
                                 ],
                               ),
-                              Text(
-                                authState.isSuperAdmin
-                                    ? 'Full access'
-                                    : authState.isOperator
-                                        ? 'Operator'
-                                        : 'Tenant admin',
-                                style: Theme.of(context).textTheme.bodySmall?.copyWith(
-                                      color: isDark
-                                          ? AppTheme.darkTextSecondary
-                                          : AppTheme.lightTextSecondary,
-                                    ),
-                              ),
-                            ],
-                          ),
+                            ),
+                            Icon(
+                              Icons.chevron_right,
+                              size: 16,
+                              color: isDark ? AppTheme.darkTextSecondary : AppTheme.lightTextSecondary,
+                            ),
+                          ],
                         ),
-                      ],
+                      ),
                     ),
                   ),
 

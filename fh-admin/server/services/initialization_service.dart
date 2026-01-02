@@ -54,10 +54,23 @@ class InitializationService {
   // Super Admin Password Management
   // ============================================
 
-  /// Set the super admin password (stores bcrypt hash)
-  Future<void> setSuperAdminPassword(String password) async {
+  /// Set the super admin password (stores bcrypt hash) and optional email
+  Future<void> setSuperAdminPassword(String password, {String? email}) async {
     final hash = DBCrypt().hashpw(password, DBCrypt().gensalt());
     await redisService.set('fh:admin:password', hash);
+    if (email != null && email.isNotEmpty) {
+      await redisService.set('fh:admin:email', email);
+    }
+  }
+
+  /// Get super admin email
+  Future<String?> getSuperAdminEmail() async {
+    return await redisService.get('fh:admin:email');
+  }
+
+  /// Set super admin email
+  Future<void> setSuperAdminEmail(String email) async {
+    await redisService.set('fh:admin:email', email);
   }
 
   /// Verify super admin password against stored hash
