@@ -1378,9 +1378,9 @@ class _TlsManagementDialogState extends ConsumerState<_TlsManagementDialog> {
       children: [
         _buildModeOption(
           TlsMode.off,
-          'Off',
-          'No TLS - HTTP only',
-          Icons.lock_open_outlined,
+          'Self-Signed',
+          'Auto-generated self-signed certificate',
+          Icons.lock_outlined,
           isDark,
         ),
         const SizedBox(height: 8),
