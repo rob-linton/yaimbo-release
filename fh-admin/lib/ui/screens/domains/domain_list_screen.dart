@@ -702,7 +702,7 @@ class _VerificationDialog extends ConsumerWidget {
         children: [
           Icon(Icons.verified_outlined, color: AppTheme.primary),
           const SizedBox(width: 12),
-          const Text('Verify Domain'),
+          const Text('Domain Authorisation'),
         ],
       ),
       content: ConstrainedBox(
@@ -932,6 +932,12 @@ class _TlsManagementDialogState extends ConsumerState<_TlsManagementDialog> {
   bool _staging = true;
   bool _initializedFromConfig = false;
 
+  // DNS verification state for ACME
+  String? _serverIp;
+  bool _dnsVerified = false;
+  bool _checkingDns = false;
+  String? _dnsError;
+
   @override
   void initState() {
     super.initState();
@@ -939,9 +945,10 @@ class _TlsManagementDialogState extends ConsumerState<_TlsManagementDialog> {
     _emailController.addListener(_onTextChanged);
     _certController.addListener(_onTextChanged);
     _keyController.addListener(_onTextChanged);
-    // Load current TLS config
+    // Load current TLS config and server IP
     WidgetsBinding.instance.addPostFrameCallback((_) {
       ref.read(domainTlsProvider(widget.domain.name).notifier).loadConfig();
+      _loadServerIp();
     });
   }
 
@@ -959,6 +966,56 @@ class _TlsManagementDialogState extends ConsumerState<_TlsManagementDialog> {
     _keyController.dispose();
     _chainController.dispose();
     super.dispose();
+  }
+
+  Future<void> _loadServerIp() async {
+    try {
+      final api = ref.read(apiClientProvider);
+      final response = await api.getServerIp();
+      if (mounted) {
+        setState(() {
+          _serverIp = response['server_ip'] as String?;
+        });
+      }
+    } catch (e) {
+      // Silently fail - we'll show a message in the UI if needed
+    }
+  }
+
+  Future<void> _checkDns() async {
+    setState(() {
+      _checkingDns = true;
+      _dnsError = null;
+    });
+
+    try {
+      final api = ref.read(apiClientProvider);
+      final response = await api.checkDns(widget.domain.name);
+
+      if (mounted) {
+        final isConfigured = response['dns_configured'] as bool? ?? false;
+        final resolvedIps = (response['resolved_ips'] as List<dynamic>?)?.cast<String>() ?? [];
+
+        setState(() {
+          _checkingDns = false;
+          _dnsVerified = isConfigured;
+          if (!isConfigured) {
+            if (resolvedIps.isEmpty) {
+              _dnsError = 'No A record found for ${widget.domain.name}';
+            } else {
+              _dnsError = 'DNS resolves to ${resolvedIps.join(", ")} but should point to $_serverIp';
+            }
+          }
+        });
+      }
+    } catch (e) {
+      if (mounted) {
+        setState(() {
+          _checkingDns = false;
+          _dnsError = 'DNS check failed: $e';
+        });
+      }
+    }
   }
 
   @override
@@ -1107,7 +1164,7 @@ class _TlsManagementDialogState extends ConsumerState<_TlsManagementDialog> {
           ),
         if (_selectedMode == TlsMode.acme)
           FilledButton(
-            onPressed: tlsState.isSaving || _emailController.text.isEmpty
+            onPressed: tlsState.isSaving || _emailController.text.isEmpty || !_dnsVerified
                 ? null
                 : () async {
                     final success = await ref
@@ -1497,26 +1554,202 @@ class _TlsManagementDialogState extends ConsumerState<_TlsManagementDialog> {
           controlAffinity: ListTileControlAffinity.leading,
           contentPadding: EdgeInsets.zero,
         ),
-        const SizedBox(height: 8),
-        Card(
-          color: AppTheme.warning.withAlpha(25),
-          child: Padding(
-            padding: const EdgeInsets.all(12),
-            child: Row(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Icon(Icons.info_outline, color: AppTheme.warning, size: 20),
-                const SizedBox(width: 12),
-                Expanded(
-                  child: Text(
-                    'Ensure your domain\'s DNS A record points to this server before requesting a certificate.',
-                    style: TextStyle(fontSize: 13, color: AppTheme.warning),
+        const SizedBox(height: 16),
+
+        // DNS Instructions
+        Container(
+          padding: const EdgeInsets.all(16),
+          decoration: BoxDecoration(
+            color: isDark ? Colors.grey.shade900 : Colors.grey.shade100,
+            borderRadius: BorderRadius.circular(8),
+            border: Border.all(
+              color: _dnsVerified
+                  ? AppTheme.success.withAlpha(150)
+                  : (isDark ? Colors.grey.shade700 : Colors.grey.shade300),
+            ),
+          ),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Row(
+                children: [
+                  Icon(
+                    _dnsVerified ? Icons.check_circle : Icons.dns_outlined,
+                    size: 20,
+                    color: _dnsVerified ? AppTheme.success : (isDark ? AppTheme.darkText : AppTheme.lightText),
+                  ),
+                  const SizedBox(width: 8),
+                  Text(
+                    'DNS Configuration',
+                    style: TextStyle(
+                      fontWeight: FontWeight.w600,
+                      color: isDark ? AppTheme.darkText : AppTheme.lightText,
+                    ),
+                  ),
+                  if (_dnsVerified) ...[
+                    const Spacer(),
+                    Container(
+                      padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 2),
+                      decoration: BoxDecoration(
+                        color: AppTheme.success.withAlpha(25),
+                        borderRadius: BorderRadius.circular(4),
+                      ),
+                      child: Text(
+                        'Verified',
+                        style: TextStyle(
+                          fontSize: 12,
+                          fontWeight: FontWeight.w500,
+                          color: AppTheme.success,
+                        ),
+                      ),
+                    ),
+                  ],
+                ],
+              ),
+              const SizedBox(height: 12),
+              Text(
+                'Add an A record in your DNS provider pointing to this server:',
+                style: TextStyle(
+                  fontSize: 13,
+                  color: isDark ? AppTheme.darkTextSecondary : AppTheme.lightTextSecondary,
+                ),
+              ),
+              const SizedBox(height: 12),
+
+              // DNS Record details
+              Container(
+                padding: const EdgeInsets.all(12),
+                decoration: BoxDecoration(
+                  color: isDark ? Colors.black26 : Colors.white,
+                  borderRadius: BorderRadius.circular(6),
+                  border: Border.all(
+                    color: isDark ? Colors.grey.shade800 : Colors.grey.shade300,
+                  ),
+                ),
+                child: Column(
+                  children: [
+                    _buildDnsRecordRow('Type', 'A', isDark),
+                    const Divider(height: 16),
+                    _buildDnsRecordRow('Name', widget.domain.name, isDark, copyable: true),
+                    const Divider(height: 16),
+                    _buildDnsRecordRow(
+                      'Value',
+                      _serverIp ?? 'Loading...',
+                      isDark,
+                      copyable: _serverIp != null,
+                    ),
+                  ],
+                ),
+              ),
+              const SizedBox(height: 8),
+              Text(
+                'Note: If running behind NAT or a proxy, this IP may not be accurate. '
+                'Verify it matches your server\'s public IP address.',
+                style: TextStyle(
+                  fontSize: 11,
+                  fontStyle: FontStyle.italic,
+                  color: isDark ? AppTheme.darkTextSecondary : AppTheme.lightTextSecondary,
+                ),
+              ),
+
+              // Error message
+              if (_dnsError != null) ...[
+                const SizedBox(height: 12),
+                Container(
+                  padding: const EdgeInsets.all(10),
+                  decoration: BoxDecoration(
+                    color: AppTheme.error.withAlpha(20),
+                    borderRadius: BorderRadius.circular(6),
+                  ),
+                  child: Row(
+                    children: [
+                      Icon(Icons.error_outline, size: 16, color: AppTheme.error),
+                      const SizedBox(width: 8),
+                      Expanded(
+                        child: Text(
+                          _dnsError!,
+                          style: TextStyle(fontSize: 12, color: AppTheme.error),
+                        ),
+                      ),
+                    ],
                   ),
                 ),
               ],
+
+              // Check DNS button
+              const SizedBox(height: 12),
+              SizedBox(
+                width: double.infinity,
+                child: FilledButton.icon(
+                  onPressed: _checkingDns ? null : _checkDns,
+                  style: FilledButton.styleFrom(
+                    backgroundColor: AppTheme.primary,
+                  ),
+                  icon: _checkingDns
+                      ? const SizedBox(
+                          width: 16,
+                          height: 16,
+                          child: CircularProgressIndicator(
+                            strokeWidth: 2,
+                            color: Colors.white,
+                          ),
+                        )
+                      : Icon(
+                          _dnsVerified ? Icons.refresh : Icons.search,
+                          size: 18,
+                        ),
+                  label: Text(_checkingDns
+                      ? 'Checking...'
+                      : (_dnsVerified ? 'Re-check DNS' : 'Check DNS')),
+                ),
+              ),
+            ],
+          ),
+        ),
+      ],
+    );
+  }
+
+  Widget _buildDnsRecordRow(String label, String value, bool isDark, {bool copyable = false}) {
+    return Row(
+      children: [
+        SizedBox(
+          width: 60,
+          child: Text(
+            label,
+            style: TextStyle(
+              fontSize: 12,
+              fontWeight: FontWeight.w500,
+              color: isDark ? AppTheme.darkTextSecondary : AppTheme.lightTextSecondary,
             ),
           ),
         ),
+        Expanded(
+          child: SelectableText(
+            value,
+            style: TextStyle(
+              fontSize: 13,
+              fontFamily: 'monospace',
+              color: isDark ? AppTheme.darkText : AppTheme.lightText,
+            ),
+          ),
+        ),
+        if (copyable)
+          IconButton(
+            icon: const Icon(Icons.copy, size: 16),
+            padding: EdgeInsets.zero,
+            constraints: const BoxConstraints(),
+            tooltip: 'Copy to clipboard',
+            onPressed: () {
+              Clipboard.setData(ClipboardData(text: value));
+              ScaffoldMessenger.of(context).showSnackBar(
+                SnackBar(
+                  content: Text('Copied: $value'),
+                  duration: const Duration(seconds: 2),
+                ),
+              );
+            },
+          ),
       ],
     );
   }
