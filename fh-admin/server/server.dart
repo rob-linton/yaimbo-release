@@ -387,15 +387,22 @@ Future<void> startServer(ServerConfig config) async {
   );
 
   // Serve static files from Flutter web build
+  // Check both 'web' (Docker) and 'build/web' (local dev) paths
   Handler staticHandler;
-  final webBuildPath = 'build/web';
-  if (Directory(webBuildPath).existsSync()) {
+  String? webPath;
+  if (Directory('web').existsSync()) {
+    webPath = 'web'; // Docker: files at /app/web
+  } else if (Directory('build/web').existsSync()) {
+    webPath = 'build/web'; // Local dev: files at build/web
+  }
+
+  if (webPath != null) {
     staticHandler = createStaticHandler(
-      webBuildPath,
+      webPath,
       defaultDocument: 'index.html',
     );
   } else {
-    // In dev mode, return a message that web build is not available
+    // Web build not found
     staticHandler = (Request request) => Response.ok(
           'Flutter web build not found. Run: flutter build web',
           headers: {'content-type': 'text/plain'},
@@ -403,14 +410,16 @@ Future<void> startServer(ServerConfig config) async {
   }
 
   // Cascade: API routes first, then static files
+  // Order: unprotected API → static files → protected API
+  // This ensures static files (Flutter web) are served without auth
   final handler = const Pipeline()
       .addMiddleware(logRequests())
       .addMiddleware(corsMiddleware)
       .addHandler(
         Cascade()
             .add(apiRouter.call)
-            .add(Pipeline().addMiddleware(authMiddleware).addHandler(protectedRouter.call).call)
             .add(staticHandler)
+            .add(Pipeline().addMiddleware(authMiddleware).addHandler(protectedRouter.call).call)
             .handler,
       );
 

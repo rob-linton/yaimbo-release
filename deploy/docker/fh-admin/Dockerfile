@@ -18,7 +18,7 @@ RUN flutter precache --web
 
 WORKDIR /build
 COPY fh-admin/ .
-RUN flutter pub get && flutter build web --release
+RUN flutter pub get && flutter build web --release --base-href=/_admin/
 RUN dart compile exe bin/server.dart -o fh-admin-server
 
 # Stage 2: Runtime
