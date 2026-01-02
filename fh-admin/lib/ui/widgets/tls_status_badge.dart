@@ -58,7 +58,8 @@ class TlsStatusBadge extends StatelessWidget {
 
   (IconData, Color, String) _getStatusInfo() {
     if (tlsConfig == null || tlsConfig!.mode == TlsMode.off) {
-      return (Icons.lock_open_outlined, AppTheme.darkTextSecondary, 'TLS Off');
+      // fh-client auto-generates a self-signed certificate when TLS mode is off
+      return (Icons.lock_outlined, AppTheme.darkTextSecondary, 'Self-Signed');
     }
 
     final status = tlsConfig!.status;
@@ -129,7 +130,8 @@ class TlsModeBadge extends StatelessWidget {
   (IconData, Color, String) _getModeInfo() {
     switch (mode) {
       case TlsMode.off:
-        return (Icons.lock_open_outlined, AppTheme.darkTextSecondary, 'Off');
+        // fh-client auto-generates a self-signed certificate when TLS mode is off
+        return (Icons.lock_outlined, AppTheme.darkTextSecondary, 'Self-Signed');
       case TlsMode.acme:
         return (Icons.auto_awesome, AppTheme.success, "Let's Encrypt");
       case TlsMode.custom:

@@ -18,7 +18,7 @@ enum TlsMode {
   String get displayName {
     switch (this) {
       case TlsMode.off:
-        return 'Off';
+        return 'Self-Signed'; // fh-client auto-generates a self-signed certificate
       case TlsMode.acme:
         return "Let's Encrypt";
       case TlsMode.custom:
