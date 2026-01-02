@@ -10,13 +10,17 @@ This document describes the complete Redis data model used by fh-client for conf
 2. [Configuration Data Model](#configuration-data-model)
    - [Tenant Registry](#tenant-registry)
    - [Domain Registry](#domain-registry)
+   - [TLS / Certificate Management](#tls--certificate-management)
    - [Tenant Identity](#tenant-identity)
+   - [Tenant Users](#tenant-users)
    - [Domain Verification](#domain-verification)
    - [API Keys](#api-keys)
    - [Usage Quotas](#usage-quotas)
    - [Audit Log](#audit-log)
    - [Tenant Configuration](#tenant-configuration)
    - [Routes](#routes)
+   - [Subscription Plans](#subscription-plans)
+   - [GeoIP Database](#geoip-database)
    - [Pub/Sub Channels](#pubsub-channels)
 3. [Business Rules](#business-rules)
 4. [Global IP Whitelist](#global-ip-whitelist)
@@ -2286,6 +2290,38 @@ fh:
 │
 │ # Global Defaults (Super-Admin Only)
 ├── config:defaults                            # HASH: Global LB config defaults
+├── config:dos:defaults                        # HASH: Global DoS protection defaults
+├── config:server_ip                           # STRING: Cached public IP for DNS verification (TTL 300s)
+│
+│ # Subscription Plans (Super-Admin manages, all users read)
+├── plans                                      # SET: All plan IDs
+├── plan:{id}                                  # HASH: Plan definition
+│   ├── name                                   # Display name
+│   ├── description                            # Plan description
+│   ├── quotas                                 # JSON: {max_routes, max_domains, max_rps, ...}
+│   ├── price_monthly                          # Cents (0=free, -1=custom)
+│   ├── price_yearly                           # Cents (optional)
+│   ├── features                               # JSON array of feature strings
+│   ├── badge                                  # Optional badge text ("Popular")
+│   ├── selectable                             # "true" or "false"
+│   ├── display_order                          # Sort order (lower=first)
+│   ├── created_at                             # Unix timestamp
+│   └── updated_at                             # Unix timestamp
+│
+│ # GeoIP Database (Super-Admin Only)
+├── geo:
+│   ├── settings                               # HASH: MaxMind credentials
+│   │   ├── account_id                         # MaxMind account ID
+│   │   ├── license_key                        # MaxMind license key (encrypted)
+│   │   ├── last_updated                       # Unix timestamp of last update
+│   │   ├── country_version                    # Country database version
+│   │   └── asn_version                        # ASN database version
+│   ├── country:v4                             # ZSET: IPv4 country ranges (score=end_ip)
+│   ├── country:v6                             # ZSET: IPv6 country ranges
+│   ├── asn:v4                                 # ZSET: IPv4 ASN ranges
+│   ├── asn:v6                                 # ZSET: IPv6 ASN ranges
+│   ├── status                                 # STRING: ready|loading|error|not_configured
+│   └── error                                  # STRING: Last error message
 │
 │ # Bot Protection Signatures (Global, Super-Admin Only)
 ├── bot_signatures:{category_id}               # HASH: Signature definition
@@ -2308,12 +2344,42 @@ fh:
 │   │   ├── description                        # What this category protects against
 │   │   ├── rule_count                         # Number of rules
 │   │   └── paranoia_levels                    # JSON array [1,2,3,4]
-│   └── rules:{category}                       # HASH: rule_id → JSON rule definition
+│   ├── rules:{category}                       # HASH: rule_id → JSON rule definition
+│   ├── rule:{rule_id}:tier                    # STRING: "essential" | "balanced" | "comprehensive"
+│   ├── rule:{rule_id}:cost                    # STRING: Numeric operator cost value
+│   ├── stats:essential_count                  # STRING: Count of essential tier rules
+│   ├── stats:balanced_count                   # STRING: Count of balanced tier rules
+│   ├── stats:comprehensive_count              # STRING: Count of comprehensive tier rules
+│   └── presets                                # HASH: preset_id → JSON preset definition
 │
 ├── domain:{domain}                            # STRING: tenant_id (ownership)
 ├── domain:{domain}:verified_at                # STRING: Unix timestamp
+├── domain:{domain}:verify:token               # STRING: Pending verification token
+├── domain:{domain}:tls:mode                   # STRING: "off" | "acme" | "custom"
+├── domain:{domain}:tls:status                 # STRING: "pending" | "active" | "expired" | "error"
+├── domain:{domain}:tls:cert                   # STRING: PEM certificate (base64)
+├── domain:{domain}:tls:key                    # STRING: PEM private key (base64)
+├── domain:{domain}:tls:chain                  # STRING: PEM certificate chain (optional)
+├── domain:{domain}:tls:expires_at             # STRING: Unix timestamp
+├── domain:{domain}:tls:issued_at              # STRING: Unix timestamp
+├── domain:{domain}:tls:issuer                 # STRING: Certificate issuer
+├── domain:{domain}:tls:error                  # STRING: Last error message
+├── domain:{domain}:tls:acme:email             # STRING: ACME contact email
+├── domain:{domain}:tls:acme:staging           # STRING: "true" | "false"
 │
-├── apikey:{key_hash}                          # STRING: tenant_id (reverse lookup)
+├── acme:account:{email}                       # STRING: ACME account credentials (JSON)
+│
+├── apikey:{key_hash}                          # STRING: tenant_id or "__super__" (reverse lookup)
+│
+├── admin:
+│   ├── password                               # STRING: bcrypt hash of super-admin password
+│   ├── session:{token}                        # STRING: Admin session data (JSON)
+│   ├── apikeys                                # SET: Super-admin API key IDs
+│   └── apikey:{keyId}                         # HASH: name, created_at, key_hash, last_used_at
+│
+│ # First-Run Setup State
+├── initialized                                # STRING: "true" when first-run setup complete
+├── initialized:timestamp                      # STRING: Unix timestamp of setup completion
 │
 ├── metrics:
 │   ├── total:
@@ -2321,7 +2387,8 @@ fh:
 │   │   ├── errors                             # Counter (INCRBY): Total errors
 │   │   ├── status:{1xx,2xx,3xx,4xx,5xx}      # Counter (INCRBY): Status codes
 │   │   ├── bytes:{in,out}                     # Counter (INCRBY): Byte counts
-│   │   └── latency:{sum,count}                # Counter (INCRBY): Latency tracking
+│   │   ├── latency:{sum,count}                # Counter (INCRBY): Latency tracking
+│   │   └── crs:score:{sum,count}              # Counter (INCRBY): Global WAF score tracking
 │   ├── instance:{uuid}:                       # Per-instance gauges (SET with 30s TTL)
 │   │   ├── connections                        # Instance connection count
 │   │   ├── websockets                         # Instance WebSocket count
@@ -2353,8 +2420,21 @@ fh:
     ├── apikeys                                # SET: API key IDs
     ├── apikey:{key_id}                        # HASH: Key metadata
     │
+    │ # Users
+    ├── users                                  # SET: User IDs
+    ├── user:{userId}                          # HASH: username, password_hash, role, enabled, created_at, last_login
+    │
     │ # Audit
     ├── audit                                  # LIST: Last 100 events (JSON)
+    │
+    │ # Billing & Auto-Upgrade
+    ├── last_quota_breach                      # STRING: Unix timestamp of last RPS/bandwidth breach
+    ├── billing_cycle_start                    # STRING: Unix timestamp of billing period start
+    ├── billing_cycle_bytes_in                 # STRING: bytes:in counter at cycle start
+    ├── billing_cycle_bytes_out                # STRING: bytes:out counter at cycle start
+    │
+    │ # Permanent IP Blocklist
+    ├── blocklist                              # SET: Permanently blocked IPs
     │
     │ # Global IP Whitelist (bypasses ALL blocking)
     ├── whitelist                              # SET: Entries (ip:X, cidr:Y)
@@ -2364,7 +2444,13 @@ fh:
     ├── bot_protection:
     │   ├── categories                         # SET: Enabled category IDs
     │   ├── whitelist                          # SET: Path/UA exceptions (path:X, ua:Y)
-    │   └── recent_blocks                      # LIST: Last 100 blocks (JSON)
+    │   ├── recent_blocks                      # LIST: Last 100 blocks (JSON)
+    │   └── auto_block_config                  # HASH: Auto-block settings
+    │       ├── mode                           # "off" | "warn" | "block"
+    │       ├── threshold                      # Block count to trigger (default: 25)
+    │       ├── duration_hours                 # Auto-block duration (default: 24)
+    │       ├── reset_mode                     # "daily" | "rolling"
+    │       └── last_reset                     # Unix timestamp of last count reset
     │
     │ # OWASP CRS / WAF (per-tenant configuration)
     ├── crs:
@@ -2372,10 +2458,21 @@ fh:
     │   ├── mode                               # STRING: "off" | "warn" | "block"
     │   ├── paranoia_level                     # STRING: "1" | "2" | "3" | "4"
     │   ├── anomaly_threshold                  # STRING: Score threshold (default: "5")
+    │   ├── enabled_phases                     # SET: "1", "2" (default), opt-in: "3", "4"
+    │   ├── performance_tier                   # STRING: "essential" | "balanced" | "comprehensive"
+    │   ├── preset                             # STRING: Applied preset ID (wordpress, nodejs, etc.)
+    │   ├── preset_applied_at                  # STRING: Unix timestamp when preset was applied
     │   ├── categories                         # SET: Enabled category IDs
     │   ├── exclusions                         # SET: Excluded rule IDs
+    │   ├── inclusions                         # SET: Included rule IDs (force-enable)
     │   ├── whitelist                          # SET: Path patterns to skip
-    │   └── recent_blocks                      # LIST: Last 100 blocks (JSON)
+    │   ├── recent_blocks                      # LIST: Last 100 blocks (JSON)
+    │   └── auto_block_config                  # HASH: Auto-block escalation settings
+    │       ├── mode                           # "off" | "warn" | "block"
+    │       ├── threshold                      # Integer (default: 5)
+    │       ├── duration_hours                 # Integer (default: 24)
+    │       ├── reset_mode                     # "daily" | "rolling"
+    │       └── last_reset                     # Unix timestamp
     │
     │ # DoS Protection (per-tenant configuration)
     ├── dos:
@@ -2393,6 +2490,7 @@ fh:
         ├── errors:
         │   ├── proxy                          # Counter (INCRBY): Error count
         │   └── recent                         # List: Last 10 errors (JSON)
+        ├── peak_rps                           # STRING: Peak 1-min RPS (updated by auto_upgrade_service)
         ├── instance:{uuid}:                   # Per-instance gauges (SET with 30s TTL)
         │   ├── connections                    # Instance connection count
         │   └── websockets                     # Instance WebSocket count
@@ -2405,14 +2503,23 @@ fh:
         │   ├── category:{cat_id}              # Counter (INCRBY): Blocks per category
         │   ├── top_ips                        # ZSET: IP → block count
         │   └── top_paths                      # ZSET: path → block count
-        └── crs:                               # OWASP CRS / WAF metrics
-            ├── total_blocked                  # Counter (INCRBY): Total CRS blocks
-            ├── total_warned                   # Counter (INCRBY): Total warn-mode matches
-            ├── category:{cat}                 # Counter (INCRBY): Blocks per category
-            ├── rule:{rule_id}                 # Counter (INCRBY): Blocks per rule
-            ├── top_ips                        # ZSET: IP → block count
-            ├── top_rules                      # ZSET: rule_id → count
-            └── top_paths                      # ZSET: path → count
+        ├── crs:                               # OWASP CRS / WAF metrics
+        │   ├── total_blocked                  # Counter (INCRBY): Total CRS blocks
+        │   ├── total_warned                   # Counter (INCRBY): Total warn-mode matches
+        │   ├── category:{cat}                 # Counter (INCRBY): Blocks per category
+        │   ├── warned:category:{cat}          # Counter (INCRBY): Warns per category
+        │   ├── rule:{rule_id}                 # Counter (INCRBY): Blocks per rule
+        │   ├── score:sum                      # Counter (INCRBY): WAF score sum
+        │   ├── score:count                    # Counter (INCRBY): WAF score count (for avg)
+        │   ├── top_ips                        # ZSET: IP → block count
+        │   ├── top_rules                      # ZSET: rule_id → count
+        │   ├── warned:top_rules               # ZSET: Top warned rules
+        │   └── top_paths                      # ZSET: path → count
+        └── dos:                               # DoS protection metrics
+            ├── blocked_count                  # Counter (INCRBY): Total requests blocked
+            ├── throttled_count                # Counter (INCRBY): Total requests throttled
+            ├── top_offenders                  # ZSET: IP → block count
+            └── recent_blocks                  # LIST: Last 100 blocks (JSON)
 ```
 
 ---

@@ -642,4 +642,190 @@ class ApiClient {
   Future<Map<String, dynamic>> getServerIp() async {
     return get('/api/dns/server-ip');
   }
+
+  // ============================================================
+  // Bot Signatures (Global)
+  // ============================================================
+
+  Future<Map<String, dynamic>> getBotSignatures() async {
+    return get('/api/bot-signatures');
+  }
+
+  Future<Map<String, dynamic>> updateBotProtectionCategory(String tenantId, String categoryId, bool enabled) async {
+    return put('/api/tenants/$tenantId/bot-protection/categories/$categoryId', {'enabled': enabled});
+  }
+
+  Future<Map<String, dynamic>> getRecentBotBlocks(String tenantId) async {
+    return get('/api/tenants/$tenantId/bot-protection/recent-blocks');
+  }
+
+  // ============================================================
+  // OWASP CRS / WAF (Global - Super-Admin)
+  // ============================================================
+
+  Future<Map<String, dynamic>> getCrsReleases() async {
+    return get('/api/crs/releases');
+  }
+
+  Future<Map<String, dynamic>> getCrsSettings() async {
+    return get('/api/crs/settings');
+  }
+
+  Future<Map<String, dynamic>> getCrsStatus() async {
+    return get('/api/crs/status');
+  }
+
+  Future<Map<String, dynamic>> getCrsProgress() async {
+    return get('/api/crs/progress');
+  }
+
+  Future<Map<String, dynamic>> downloadCrs({String? version}) async {
+    return post('/api/crs/download', version != null ? {'version': version} : null);
+  }
+
+  Future<Map<String, dynamic>> loadCrs() async {
+    return post('/api/crs/load');
+  }
+
+  Future<Map<String, dynamic>> getCrsPresets() async {
+    return get('/api/crs/presets');
+  }
+
+  Future<Map<String, dynamic>> getCrsPerformanceStats() async {
+    return get('/api/crs/performance-stats');
+  }
+
+  Future<Map<String, dynamic>> getCrsBackup() async {
+    return get('/api/crs/backup');
+  }
+
+  Future<Map<String, dynamic>> restoreCrs(Map<String, dynamic> backup) async {
+    return post('/api/crs/restore', backup);
+  }
+
+  // ============================================================
+  // OWASP CRS / WAF (Per-Tenant)
+  // ============================================================
+
+  Future<Map<String, dynamic>> getCrsConfig(String tenantId) async {
+    return get('/api/tenants/$tenantId/crs');
+  }
+
+  Future<Map<String, dynamic>> updateCrsConfig(String tenantId, Map<String, dynamic> config) async {
+    return put('/api/tenants/$tenantId/crs', config);
+  }
+
+  Future<Map<String, dynamic>> updateCrsCategory(String tenantId, String categoryId, bool enabled) async {
+    return put('/api/tenants/$tenantId/crs/categories/$categoryId', {'enabled': enabled});
+  }
+
+  Future<Map<String, dynamic>> getCrsCategoryRules(String tenantId, String categoryId) async {
+    return get('/api/tenants/$tenantId/crs/categories/$categoryId/rules');
+  }
+
+  Future<Map<String, dynamic>> updateCrsCategoryRules(String tenantId, String categoryId, Map<String, dynamic> rules) async {
+    return put('/api/tenants/$tenantId/crs/categories/$categoryId/rules', rules);
+  }
+
+  Future<Map<String, dynamic>> resetCrsCategory(String tenantId, String categoryId) async {
+    return post('/api/tenants/$tenantId/crs/categories/$categoryId/reset');
+  }
+
+  Future<Map<String, dynamic>> addCrsExclusion(String tenantId, String ruleId) async {
+    return post('/api/tenants/$tenantId/crs/exclusions', {'rule_id': ruleId});
+  }
+
+  Future<Map<String, dynamic>> removeCrsExclusion(String tenantId, String ruleId) async {
+    return delete('/api/tenants/$tenantId/crs/exclusions/$ruleId');
+  }
+
+  Future<Map<String, dynamic>> addCrsInclusion(String tenantId, String ruleId) async {
+    return post('/api/tenants/$tenantId/crs/inclusions', {'rule_id': ruleId});
+  }
+
+  Future<Map<String, dynamic>> removeCrsInclusion(String tenantId, String ruleId) async {
+    return delete('/api/tenants/$tenantId/crs/inclusions/$ruleId');
+  }
+
+  Future<Map<String, dynamic>> addCrsWhitelist(String tenantId, String path) async {
+    return post('/api/tenants/$tenantId/crs/whitelist', {'path': path});
+  }
+
+  Future<Map<String, dynamic>> removeCrsWhitelist(String tenantId, String path) async {
+    final encodedPath = Uri.encodeComponent(path);
+    return delete('/api/tenants/$tenantId/crs/whitelist/$encodedPath');
+  }
+
+  Future<Map<String, dynamic>> getRecentCrsBlocks(String tenantId) async {
+    return get('/api/tenants/$tenantId/crs/recent-blocks');
+  }
+
+  Future<Map<String, dynamic>> applyCrsPreset(String tenantId, String presetId) async {
+    return post('/api/tenants/$tenantId/crs/preset', {'preset_id': presetId});
+  }
+
+  Future<Map<String, dynamic>> clearCrsPreset(String tenantId) async {
+    return delete('/api/tenants/$tenantId/crs/preset');
+  }
+
+  Future<Map<String, dynamic>> testCrsRules(String tenantId, Map<String, dynamic> request) async {
+    return post('/api/tenants/$tenantId/crs/test', request);
+  }
+
+  Future<Map<String, dynamic>> getCrsAutoBlock(String tenantId) async {
+    return get('/api/tenants/$tenantId/crs/auto-block');
+  }
+
+  Future<Map<String, dynamic>> updateCrsAutoBlock(String tenantId, Map<String, dynamic> config) async {
+    return put('/api/tenants/$tenantId/crs/auto-block', config);
+  }
+
+  Future<Map<String, dynamic>> resetCrsAutoBlockCounts(String tenantId) async {
+    return post('/api/tenants/$tenantId/crs/auto-block/reset');
+  }
+
+  // ============================================================
+  // DoS Protection (Per-Tenant)
+  // ============================================================
+
+  Future<Map<String, dynamic>> getDosConfig(String tenantId) async {
+    return get('/api/tenants/$tenantId/dos');
+  }
+
+  Future<Map<String, dynamic>> updateDosConfig(String tenantId, Map<String, dynamic> config) async {
+    return put('/api/tenants/$tenantId/dos', config);
+  }
+
+  Future<Map<String, dynamic>> getDosStatus(String tenantId) async {
+    return get('/api/tenants/$tenantId/dos/status');
+  }
+
+  Future<Map<String, dynamic>> getDosAttacks(String tenantId) async {
+    return get('/api/tenants/$tenantId/dos/attacks');
+  }
+
+  Future<Map<String, dynamic>> getDosBlocks(String tenantId) async {
+    return get('/api/tenants/$tenantId/dos/blocks');
+  }
+
+  Future<Map<String, dynamic>> addDosBlock(String tenantId, String ip, {String? reason, int? durationSecs}) async {
+    return post('/api/tenants/$tenantId/dos/blocks', {
+      'ip': ip,
+      if (reason != null) 'reason': reason,
+      if (durationSecs != null) 'duration_secs': durationSecs,
+    });
+  }
+
+  Future<Map<String, dynamic>> removeDosBlock(String tenantId, String ip) async {
+    final encodedIp = Uri.encodeComponent(ip);
+    return delete('/api/tenants/$tenantId/dos/blocks/$encodedIp');
+  }
+
+  Future<Map<String, dynamic>> resetDosCounters(String tenantId) async {
+    return post('/api/tenants/$tenantId/dos/reset-counters');
+  }
+
+  Future<Map<String, dynamic>> getDosMetricsSummary(String tenantId) async {
+    return get('/api/tenants/$tenantId/metrics/dos-summary');
+  }
 }

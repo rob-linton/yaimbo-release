@@ -1,0 +1,3178 @@
+# fh-admin REST API Reference
+
+This document provides a comprehensive reference for all REST API endpoints in the fh-admin server.
+
+## Table of Contents
+
+- [Authentication](#authentication)
+- [Setup (First-Run)](#setup-first-run)
+- [Tenants](#tenants)
+- [Domains](#domains)
+- [DNS Verification](#dns-verification)
+- [TLS / Certificates](#tls--certificates)
+- [Routes](#routes)
+- [Configuration](#configuration)
+- [API Keys](#api-keys)
+- [Users](#users)
+- [Plans](#plans)
+- [Metrics](#metrics)
+- [IP Blocking](#ip-blocking)
+- [Global Whitelist](#global-whitelist)
+- [Bot Protection](#bot-protection)
+- [OWASP CRS / WAF (Global)](#owasp-crs--waf-global)
+- [OWASP CRS / WAF (Per-Tenant)](#owasp-crs--waf-per-tenant)
+- [DoS Protection](#dos-protection)
+- [GeoIP Database](#geoip-database)
+- [Raw Redis Access](#raw-redis-access)
+- [Audit Log](#audit-log)
+- [WebSocket](#websocket)
+- [System Status](#system-status)
+
+---
+
+## Common Headers
+
+All authenticated endpoints require:
+```
+Authorization: Bearer <token>
+```
+
+Or API key authentication:
+```
+X-API-Key: fh_key_xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx
+```
+
+## Access Levels
+
+| Level | Description |
+|-------|-------------|
+| **No Auth** | Public endpoint, no authentication required |
+| **Any Auth** | Any authenticated user (token or API key) |
+| **Tenant** | Authenticated user with access to specific tenant |
+| **Tenant Write** | Tenant access + write permissions (not operator API key) |
+| **Super-Admin** | Super-admin authentication required |
+
+---
+
+## Authentication
+
+### POST /api/auth/login
+
+Login as super-admin, tenant admin, or operational user.
+
+**Auth:** No Auth
+
+**Request Body (Super-Admin):**
+```json
+{
+  "super_password": "your-super-admin-password"
+}
+```
+
+**Request Body (Tenant Admin):**
+```json
+{
+  "tenant_id": "acme",
+  "password": "tenant-password"
+}
+```
+
+**Request Body (Operational User):**
+```json
+{
+  "tenant_id": "acme",
+  "username": "operator1",
+  "password": "user-password"
+}
+```
+
+**Response:**
+```json
+{
+  "token": "eyJhbGciOiJIUzI1NiIs...",
+  "tenant_id": "acme",
+  "is_super_admin": false,
+  "role": "admin",
+  "user_id": "user-123",
+  "username": "operator1"
+}
+```
+
+### POST /api/auth/logout
+
+Invalidate current session.
+
+**Auth:** Any Auth
+
+**Response:**
+```json
+{
+  "success": true
+}
+```
+
+### GET /api/auth/session
+
+Get current session information.
+
+**Auth:** Any Auth
+
+**Response:**
+```json
+{
+  "tenant_id": "acme",
+  "is_super_admin": false,
+  "role": "admin",
+  "user_id": "user-123",
+  "expires_at": "2025-01-15T10:30:00Z"
+}
+```
+
+---
+
+## Setup (First-Run)
+
+These endpoints only work before the system is initialized.
+
+### GET /api/setup/status
+
+Check initialization state.
+
+**Auth:** No Auth
+
+**Response:**
+```json
+{
+  "initialized": false,
+  "has_password": false,
+  "needs_setup": true
+}
+```
+
+### POST /api/setup/password
+
+Set super-admin password (only works once).
+
+**Auth:** No Auth
+
+**Request Body:**
+```json
+{
+  "password": "your-secure-password-12chars",
+  "confirm_password": "your-secure-password-12chars"
+}
+```
+
+**Constraints:** Password must be 12+ characters.
+
+**Response:**
+```json
+{
+  "success": true,
+  "message": "Super-admin password set"
+}
+```
+
+### POST /api/setup/tenant
+
+Create default tenant during setup.
+
+**Auth:** No Auth
+
+**Request Body:**
+```json
+{
+  "password": "tenant-password"
+}
+```
+
+**Response:**
+```json
+{
+  "success": true,
+  "tenant_id": "default"
+}
+```
+
+### POST /api/setup/complete
+
+Complete setup wizard and seed defaults.
+
+**Auth:** No Auth
+
+**Response:**
+```json
+{
+  "success": true,
+  "initialized": true
+}
+```
+
+---
+
+## Tenants
+
+### GET /api/tenants
+
+List all tenants (super-admin) or own tenant (tenant-admin).
+
+**Auth:** Any Auth
+
+**Response:**
+```json
+{
+  "tenants": ["acme", "beta", "default"]
+}
+```
+
+### POST /api/tenants
+
+Create new tenant.
+
+**Auth:** Super-Admin
+
+**Request Body:**
+```json
+{
+  "id": "new-tenant",
+  "status": "active",
+  "password": "tenant-password",
+  "plan": "starter",
+  "metadata": {
+    "company": "Acme Inc"
+  },
+  "quota": {
+    "max_routes": 20,
+    "max_domains": 10
+  }
+}
+```
+
+**Response:**
+```json
+{
+  "id": "new-tenant",
+  "created": true
+}
+```
+
+### GET /api/tenants/:id
+
+Get tenant details.
+
+**Auth:** Tenant
+
+**Response:**
+```json
+{
+  "id": "acme",
+  "enabled": true,
+  "status": "active",
+  "created_at": 1704067200,
+  "updated_at": 1704153600,
+  "routes": [...],
+  "domains": ["api.acme.com", "app.acme.com"],
+  "quota": {
+    "max_routes": "20",
+    "max_domains": "10"
+  },
+  "has_password": true
+}
+```
+
+### PUT /api/tenants/:id
+
+Update tenant.
+
+**Auth:** Tenant Write
+
+**Request Body:**
+```json
+{
+  "enabled": true,
+  "metadata": {
+    "company": "Acme Corp"
+  }
+}
+```
+
+**Response:**
+```json
+{
+  "updated": true
+}
+```
+
+### DELETE /api/tenants/:id
+
+Delete tenant (cascades to domains, routes, etc.).
+
+**Auth:** Super-Admin
+
+**Response:**
+```json
+{
+  "deleted": true
+}
+```
+
+### PUT /api/tenants/:id/password
+
+Update tenant password.
+
+**Auth:** Tenant Write
+
+**Request Body:**
+```json
+{
+  "password": "new-password"
+}
+```
+
+**Response:**
+```json
+{
+  "updated": true
+}
+```
+
+### PUT /api/tenants/:id/status
+
+Update tenant status.
+
+**Auth:** Super-Admin
+
+**Request Body:**
+```json
+{
+  "status": "active"
+}
+```
+
+**Values:** `active`, `suspended`, `pending`, `archived`
+
+**Response:**
+```json
+{
+  "updated": true
+}
+```
+
+### PUT /api/tenants/:id/enabled
+
+Enable or disable tenant.
+
+**Auth:** Super-Admin
+
+**Request Body:**
+```json
+{
+  "enabled": true
+}
+```
+
+**Response:**
+```json
+{
+  "updated": true
+}
+```
+
+---
+
+## Domains
+
+### GET /api/domains
+
+List all domains.
+
+**Auth:** Any Auth
+
+**Response:**
+```json
+{
+  "domains": [
+    {
+      "domain": "api.acme.com",
+      "tenant_id": "acme",
+      "verified": true,
+      "verified_at": 1704067200
+    }
+  ]
+}
+```
+
+### POST /api/domains
+
+Register a new domain.
+
+**Auth:** Tenant Write
+
+**Request Body:**
+```json
+{
+  "domain": "new.acme.com",
+  "tenant_id": "acme"
+}
+```
+
+**Response:**
+```json
+{
+  "domain": "new.acme.com",
+  "tenant_id": "acme",
+  "created": true
+}
+```
+
+### GET /api/domains/:domain
+
+Get domain details.
+
+**Auth:** Tenant
+
+**Response:**
+```json
+{
+  "domain": "api.acme.com",
+  "tenant_id": "acme",
+  "verified": true,
+  "verified_at": 1704067200
+}
+```
+
+### DELETE /api/domains/:domain
+
+Delete/release domain.
+
+**Auth:** Tenant Write
+
+**Response:**
+```json
+{
+  "deleted": true
+}
+```
+
+### POST /api/domains/:domain/verify
+
+Initiate DNS verification.
+
+**Auth:** Tenant Write
+
+**Response:**
+```json
+{
+  "domain": "api.acme.com",
+  "token": "fh-verify-abc123",
+  "cname_record": "_fh-verify.api.acme.com",
+  "cname_target": "verify.fronthou.se",
+  "instructions": "Add a CNAME record..."
+}
+```
+
+### GET /api/domains/:domain/verify/status
+
+Check verification status.
+
+**Auth:** Tenant
+
+**Response:**
+```json
+{
+  "verified": false,
+  "pending": true,
+  "token": "fh-verify-abc123",
+  "cname_record": "_fh-verify.api.acme.com"
+}
+```
+
+### POST /api/domains/:domain/transfer
+
+Transfer domain to another tenant.
+
+**Auth:** Super-Admin
+
+**Request Body:**
+```json
+{
+  "tenant_id": "new-owner"
+}
+```
+
+**Response:**
+```json
+{
+  "transferred": true,
+  "new_tenant_id": "new-owner"
+}
+```
+
+---
+
+## DNS Verification
+
+### GET /api/domains/:domain/dns/check
+
+Check if DNS is pointing to this server.
+
+**Auth:** Tenant
+
+**Response:**
+```json
+{
+  "domain": "api.acme.com",
+  "resolved_ips": ["203.0.113.50"],
+  "server_ip": "203.0.113.50",
+  "is_pointing_to_server": true,
+  "dns_configured": true,
+  "message": "DNS is correctly configured"
+}
+```
+
+### GET /api/dns/server-ip
+
+Get this server's public IP address.
+
+**Auth:** Any Auth
+
+**Response:**
+```json
+{
+  "server_ip": "203.0.113.50",
+  "message": "Server IP detected successfully"
+}
+```
+
+### GET /api/domains/:domain/dns/instructions
+
+Get DNS setup instructions.
+
+**Auth:** Tenant
+
+**Response:**
+```json
+{
+  "domain": "api.acme.com",
+  "server_ip": "203.0.113.50",
+  "instructions": {
+    "type": "A",
+    "name": "api.acme.com",
+    "value": "203.0.113.50",
+    "ttl": 300
+  },
+  "steps": [
+    "Log into your DNS provider",
+    "Add an A record with the values above",
+    "Wait for DNS propagation (up to 24 hours)"
+  ],
+  "notes": [
+    "If using Cloudflare, ensure proxy is enabled for SSL"
+  ]
+}
+```
+
+---
+
+## TLS / Certificates
+
+### GET /api/domains/:domain/tls
+
+Get TLS configuration.
+
+**Auth:** Tenant
+
+**Response:**
+```json
+{
+  "domain": "api.acme.com",
+  "mode": "acme",
+  "status": "active",
+  "expires_at": 1712534400,
+  "issued_at": 1704758400,
+  "issuer": "Let's Encrypt Authority X3",
+  "error": null,
+  "acme": {
+    "email": "admin@acme.com",
+    "staging": false
+  }
+}
+```
+
+### PUT /api/domains/:domain/tls
+
+Update TLS mode.
+
+**Auth:** Tenant Write
+
+**Request Body:**
+```json
+{
+  "mode": "acme",
+  "email": "admin@acme.com",
+  "staging": false
+}
+```
+
+**Values for mode:** `off`, `acme`, `custom`
+
+**Response:**
+```json
+{
+  "updated": true,
+  "mode": "acme"
+}
+```
+
+### DELETE /api/domains/:domain/tls
+
+Remove TLS configuration.
+
+**Auth:** Tenant Write
+
+**Response:**
+```json
+{
+  "deleted": true
+}
+```
+
+### POST /api/domains/:domain/tls/upload
+
+Upload custom PEM certificate.
+
+**Auth:** Tenant Write
+
+**Request Body:**
+```json
+{
+  "cert": "-----BEGIN CERTIFICATE-----\n...\n-----END CERTIFICATE-----",
+  "key": "-----BEGIN PRIVATE KEY-----\n...\n-----END PRIVATE KEY-----",
+  "chain": "-----BEGIN CERTIFICATE-----\n...\n-----END CERTIFICATE-----"
+}
+```
+
+**Response:**
+```json
+{
+  "uploaded": true,
+  "status": "active",
+  "certificate": {
+    "subject": "api.acme.com",
+    "issuer": "DigiCert Inc",
+    "expires_at": 1735689600,
+    "sans": ["api.acme.com", "www.api.acme.com"]
+  }
+}
+```
+
+### POST /api/domains/:domain/tls/acme
+
+Request Let's Encrypt certificate.
+
+**Auth:** Tenant Write
+
+**Request Body:**
+```json
+{
+  "email": "admin@acme.com",
+  "staging": false
+}
+```
+
+**Response:**
+```json
+{
+  "requested": true,
+  "status": "pending",
+  "message": "Certificate request initiated"
+}
+```
+
+### GET /api/domains/:domain/tls/status
+
+Get certificate status.
+
+**Auth:** Tenant
+
+**Response:**
+```json
+{
+  "domain": "api.acme.com",
+  "status": "active",
+  "issuer": "Let's Encrypt Authority X3",
+  "expires_at": 1712534400,
+  "days_until_expiry": 89,
+  "error": null
+}
+```
+
+### POST /api/domains/:domain/tls/renew
+
+Force certificate renewal.
+
+**Auth:** Tenant Write
+
+**Response:**
+```json
+{
+  "renewing": true,
+  "message": "Certificate renewal initiated"
+}
+```
+
+### GET /api/tls/summary
+
+Get TLS summary for dashboard.
+
+**Auth:** Any Auth
+
+**Response:**
+```json
+{
+  "active_count": 12,
+  "expiring_soon_count": 2,
+  "error_count": 1,
+  "not_configured_count": 5,
+  "expiring_domains": [
+    {
+      "domain": "old.acme.com",
+      "expires_at": 1705363200,
+      "days_until_expiry": 12
+    }
+  ]
+}
+```
+
+---
+
+## Routes
+
+### GET /api/tenants/:id/routes
+
+List tenant routes.
+
+**Auth:** Tenant
+
+**Response:**
+```json
+{
+  "routes": [
+    {
+      "id": "api-route",
+      "host": "api.acme.com",
+      "path_prefix": "/",
+      "upstream": "http://backend:8080",
+      "upstreams": [
+        {"url": "http://backend1:8080", "weight": 2},
+        {"url": "http://backend2:8080", "weight": 1}
+      ],
+      "priority": 100,
+      "enabled": true,
+      "health_check_path": "/health",
+      "health_check_interval": 30
+    }
+  ]
+}
+```
+
+### POST /api/tenants/:id/routes
+
+Create route.
+
+**Auth:** Tenant Write
+
+**Request Body:**
+```json
+{
+  "id": "new-route",
+  "host": "api.acme.com",
+  "path_prefix": "/v2",
+  "upstreams": [
+    {"url": "http://backend:8080", "weight": 1}
+  ],
+  "priority": 50,
+  "enabled": true,
+  "health_check_path": "/health"
+}
+```
+
+**Response:**
+```json
+{
+  "route": {...},
+  "created": true
+}
+```
+
+### GET /api/tenants/:id/routes/:rid
+
+Get specific route.
+
+**Auth:** Tenant
+
+**Response:**
+```json
+{
+  "id": "api-route",
+  "host": "api.acme.com",
+  "path_prefix": "/",
+  "upstream": "http://backend:8080",
+  "priority": 100,
+  "enabled": true
+}
+```
+
+### PUT /api/tenants/:id/routes/:rid
+
+Update route.
+
+**Auth:** Tenant Write
+
+**Request Body:** Same as POST
+
+**Response:**
+```json
+{
+  "updated": true
+}
+```
+
+### DELETE /api/tenants/:id/routes/:rid
+
+Delete route.
+
+**Auth:** Tenant Write
+
+**Response:**
+```json
+{
+  "deleted": true
+}
+```
+
+### POST /api/tenants/:id/routes/reorder
+
+Reorder routes by priority.
+
+**Auth:** Tenant Write
+
+**Request Body:**
+```json
+{
+  "order": ["route-1", "route-2", "route-3"]
+}
+```
+
+**Response:**
+```json
+{
+  "reordered": true
+}
+```
+
+---
+
+## Configuration
+
+### GET /api/tenants/:id/config
+
+Get load balancer config overrides.
+
+**Auth:** Tenant
+
+**Response:**
+```json
+{
+  "config": {
+    "dead_upstream_cooldown": "30",
+    "failures_until_dead": "3",
+    "max_retries": "1",
+    "max_body_size": "10485760"
+  }
+}
+```
+
+### PUT /api/tenants/:id/config
+
+Update load balancer config.
+
+**Auth:** Tenant Write
+
+**Request Body:**
+```json
+{
+  "dead_upstream_cooldown": "60",
+  "failures_until_dead": "5"
+}
+```
+
+**Response:**
+```json
+{
+  "updated": true
+}
+```
+
+### GET /api/tenants/:id/quota
+
+Get tenant quotas.
+
+**Auth:** Tenant
+
+**Response:**
+```json
+{
+  "quota": {
+    "max_routes": "20",
+    "max_domains": "10",
+    "max_apikeys": "5",
+    "max_rps": "1000",
+    "max_bandwidth_gb": "100"
+  }
+}
+```
+
+### PUT /api/tenants/:id/quota
+
+Update tenant quotas.
+
+**Auth:** Super-Admin
+
+**Request Body:**
+```json
+{
+  "max_routes": "50",
+  "max_domains": "25"
+}
+```
+
+**Response:**
+```json
+{
+  "updated": true
+}
+```
+
+### GET /api/tenants/:id/metadata
+
+Get tenant metadata.
+
+**Auth:** Tenant
+
+**Response:**
+```json
+{
+  "metadata": {
+    "plan": "starter",
+    "plan_changed_at": "1704067200",
+    "company": "Acme Inc"
+  }
+}
+```
+
+### PUT /api/tenants/:id/metadata
+
+Update tenant metadata.
+
+**Auth:** Tenant Write
+
+**Request Body:**
+```json
+{
+  "company": "Acme Corporation"
+}
+```
+
+**Response:**
+```json
+{
+  "updated": true
+}
+```
+
+### GET /api/config/defaults
+
+Get global config defaults.
+
+**Auth:** Super-Admin
+
+**Response:**
+```json
+{
+  "defaults": {
+    "dead_upstream_cooldown": "30",
+    "failures_until_dead": "3",
+    "max_retries": "1",
+    "max_body_size": "10485760"
+  }
+}
+```
+
+### PUT /api/config/defaults
+
+Update global config defaults.
+
+**Auth:** Super-Admin
+
+**Request Body:**
+```json
+{
+  "dead_upstream_cooldown": "45"
+}
+```
+
+**Response:**
+```json
+{
+  "updated": true
+}
+```
+
+### GET /api/config/dos-defaults
+
+Get global DoS protection defaults.
+
+**Auth:** Super-Admin
+
+**Response:**
+```json
+{
+  "defaults": {
+    "mode": "block",
+    "ip_burst_limit": "100",
+    "ip_sustained_limit": "1000",
+    "tenant_limit": "10000"
+  }
+}
+```
+
+### PUT /api/config/dos-defaults
+
+Update global DoS protection defaults.
+
+**Auth:** Super-Admin
+
+**Request Body:**
+```json
+{
+  "ip_burst_limit": "150"
+}
+```
+
+**Response:**
+```json
+{
+  "updated": true
+}
+```
+
+---
+
+## API Keys
+
+### GET /api/tenants/:id/apikeys
+
+List tenant API keys.
+
+**Auth:** Tenant
+
+**Response:**
+```json
+{
+  "apikeys": [
+    {
+      "id": "key-123",
+      "name": "Production Key",
+      "created_at": 1704067200,
+      "last_used_at": 1704153600
+    }
+  ]
+}
+```
+
+### POST /api/tenants/:id/apikeys
+
+Create tenant API key.
+
+**Auth:** Tenant Write
+
+**Request Body:**
+```json
+{
+  "name": "CI/CD Key"
+}
+```
+
+**Response:**
+```json
+{
+  "key": "fh_key_abc123def456...",
+  "id": "key-456",
+  "name": "CI/CD Key",
+  "created_at": 1704240000
+}
+```
+
+**Note:** The full key is only returned once at creation time.
+
+### DELETE /api/tenants/:id/apikeys/:kid
+
+Revoke API key.
+
+**Auth:** Tenant Write
+
+**Response:**
+```json
+{
+  "deleted": true
+}
+```
+
+### GET /api/admin/apikeys
+
+List super-admin API keys.
+
+**Auth:** Super-Admin
+
+**Response:**
+```json
+{
+  "apikeys": [
+    {
+      "id": "admin-key-1",
+      "name": "Automation Key",
+      "created_at": 1704067200
+    }
+  ]
+}
+```
+
+### POST /api/admin/apikeys
+
+Create super-admin API key.
+
+**Auth:** Super-Admin
+
+**Request Body:**
+```json
+{
+  "name": "Terraform Key"
+}
+```
+
+**Response:**
+```json
+{
+  "key": "fh_key_xyz789...",
+  "id": "admin-key-2",
+  "name": "Terraform Key",
+  "created_at": 1704240000
+}
+```
+
+### DELETE /api/admin/apikeys/:kid
+
+Revoke super-admin API key.
+
+**Auth:** Super-Admin
+
+**Response:**
+```json
+{
+  "deleted": true
+}
+```
+
+---
+
+## Users
+
+### GET /api/tenants/:id/users
+
+List tenant users.
+
+**Auth:** Tenant (admin role)
+
+**Response:**
+```json
+{
+  "users": [
+    {
+      "id": "user-123",
+      "username": "operator1",
+      "role": "operator",
+      "enabled": true,
+      "created_at": 1704067200,
+      "last_login": 1704153600
+    }
+  ]
+}
+```
+
+### POST /api/tenants/:id/users
+
+Create user.
+
+**Auth:** Tenant (admin role)
+
+**Request Body:**
+```json
+{
+  "username": "newuser",
+  "password": "secure-password",
+  "role": "operator"
+}
+```
+
+**Values for role:** `admin`, `operator`
+
+**Response:**
+```json
+{
+  "user": {
+    "id": "user-456",
+    "username": "newuser",
+    "role": "operator"
+  },
+  "created": true
+}
+```
+
+### GET /api/tenants/:id/users/:uid
+
+Get user details.
+
+**Auth:** Tenant (admin role)
+
+**Response:**
+```json
+{
+  "id": "user-123",
+  "username": "operator1",
+  "role": "operator",
+  "enabled": true,
+  "created_at": 1704067200,
+  "last_login": 1704153600
+}
+```
+
+### PUT /api/tenants/:id/users/:uid
+
+Update user.
+
+**Auth:** Tenant (admin role)
+
+**Request Body:**
+```json
+{
+  "role": "admin"
+}
+```
+
+**Response:**
+```json
+{
+  "updated": true
+}
+```
+
+### DELETE /api/tenants/:id/users/:uid
+
+Delete user.
+
+**Auth:** Tenant (admin role)
+
+**Response:**
+```json
+{
+  "deleted": true
+}
+```
+
+### PUT /api/tenants/:id/users/:uid/password
+
+Update user password.
+
+**Auth:** Tenant (admin role or own user)
+
+**Request Body:**
+```json
+{
+  "password": "new-password"
+}
+```
+
+**Response:**
+```json
+{
+  "updated": true
+}
+```
+
+### PUT /api/tenants/:id/users/:uid/enabled
+
+Enable or disable user.
+
+**Auth:** Tenant (admin role)
+
+**Request Body:**
+```json
+{
+  "enabled": false
+}
+```
+
+**Response:**
+```json
+{
+  "updated": true
+}
+```
+
+---
+
+## Plans
+
+### GET /api/plans
+
+List subscription plans.
+
+**Auth:** Any Auth
+
+**Response:**
+```json
+{
+  "plans": [
+    {
+      "id": "free",
+      "name": "Free",
+      "description": "For personal projects",
+      "quotas": {
+        "max_routes": 5,
+        "max_domains": 2
+      },
+      "price_monthly": 0,
+      "features": ["5 routes", "2 domains"],
+      "selectable": true,
+      "display_order": 1
+    }
+  ]
+}
+```
+
+### POST /api/plans
+
+Create plan.
+
+**Auth:** Super-Admin
+
+**Request Body:**
+```json
+{
+  "id": "enterprise",
+  "name": "Enterprise",
+  "description": "For large organizations",
+  "quotas": {
+    "max_routes": -1,
+    "max_domains": -1
+  },
+  "price_monthly": -1,
+  "features": ["Unlimited routes", "Unlimited domains", "Priority support"],
+  "selectable": false,
+  "display_order": 5,
+  "badge": "Contact Us"
+}
+```
+
+**Response:**
+```json
+{
+  "plan": {...},
+  "created": true
+}
+```
+
+### PUT /api/plans/:id
+
+Update plan.
+
+**Auth:** Super-Admin
+
+**Request Body:** Same as POST
+
+**Response:**
+```json
+{
+  "updated": true
+}
+```
+
+### DELETE /api/plans/:id
+
+Delete plan (fails if tenants are using it).
+
+**Auth:** Super-Admin
+
+**Response:**
+```json
+{
+  "deleted": true
+}
+```
+
+### GET /api/tenants/:id/plan
+
+Get tenant's current plan.
+
+**Auth:** Tenant
+
+**Response:**
+```json
+{
+  "plan": {
+    "id": "starter",
+    "name": "Starter",
+    "quotas": {...}
+  }
+}
+```
+
+### PUT /api/tenants/:id/plan
+
+Change tenant's plan.
+
+**Auth:** Super-Admin
+
+**Request Body:**
+```json
+{
+  "plan_id": "pro"
+}
+```
+
+**Response:**
+```json
+{
+  "updated": true,
+  "quotas": {
+    "max_routes": "50",
+    "max_domains": "25"
+  }
+}
+```
+
+---
+
+## Metrics
+
+### GET /api/tenants/:id/metrics/summary
+
+Get real-time metrics summary.
+
+**Auth:** Tenant
+
+**Response:**
+```json
+{
+  "requests": 1234567,
+  "errors": 123,
+  "status_2xx": 1100000,
+  "status_3xx": 50000,
+  "status_4xx": 80000,
+  "status_5xx": 4567,
+  "bytes_in": 5368709120,
+  "bytes_out": 10737418240,
+  "avg_latency_ms": 45.5,
+  "connections": 150,
+  "websockets": 25,
+  "instances": 3
+}
+```
+
+### GET /api/tenants/:id/metrics/timeseries
+
+Get time-series metrics.
+
+**Auth:** Tenant
+
+**Query Params:**
+- `metric`: `rps`, `latency`, `errors` (default: `rps`)
+- `period`: `1m`, `2m`, `5m`, `15m` (default: `2m`)
+
+**Response:**
+```json
+{
+  "timeseries": [
+    {
+      "timestamp": 1704067200,
+      "value": 125.5
+    }
+  ]
+}
+```
+
+### GET /api/tenants/:id/metrics/routes
+
+Get per-route metrics.
+
+**Auth:** Tenant
+
+**Response:**
+```json
+{
+  "routes": [
+    {
+      "route_id": "api-route",
+      "requests": 500000,
+      "errors": 50,
+      "avg_latency_ms": 35.2
+    }
+  ]
+}
+```
+
+### GET /api/tenants/:id/metrics/errors
+
+Get recent errors.
+
+**Auth:** Tenant
+
+**Response:**
+```json
+{
+  "errors": [
+    {
+      "timestamp": 1704153600,
+      "route_id": "api-route",
+      "upstream": "http://backend1:8080",
+      "error": "connection refused",
+      "count": 5
+    }
+  ]
+}
+```
+
+### GET /api/tenants/:id/metrics/connections
+
+Get connection metrics per instance.
+
+**Auth:** Tenant
+
+**Response:**
+```json
+{
+  "instances": [
+    {
+      "uuid": "abc-123",
+      "connections": 50,
+      "websockets": 10
+    }
+  ],
+  "total_connections": 150,
+  "total_websockets": 25
+}
+```
+
+### GET /api/tenants/:id/metrics/bot-summary
+
+Get bot protection metrics.
+
+**Auth:** Tenant
+
+**Response:**
+```json
+{
+  "total_blocked": 5000,
+  "categories": {
+    "scrapers": 2500,
+    "spam_bots": 1500,
+    "vulnerability_scanners": 1000
+  },
+  "top_ips": [
+    {"ip": "1.2.3.4", "count": 500}
+  ],
+  "top_paths": [
+    {"path": "/wp-admin", "count": 1000}
+  ]
+}
+```
+
+### GET /api/tenants/:id/metrics/crs-summary
+
+Get WAF metrics.
+
+**Auth:** Tenant
+
+**Response:**
+```json
+{
+  "total_blocked": 1000,
+  "total_warned": 500,
+  "categories": {
+    "sqli": 300,
+    "xss": 200,
+    "rce": 100
+  },
+  "top_rules": [
+    {"rule_id": "942100", "count": 150}
+  ],
+  "top_ips": [
+    {"ip": "5.6.7.8", "count": 100}
+  ]
+}
+```
+
+### GET /api/tenants/:id/metrics/dos-summary
+
+Get DoS protection metrics.
+
+**Auth:** Tenant
+
+**Response:**
+```json
+{
+  "total_blocked": 10000,
+  "total_throttled": 5000,
+  "top_offenders": [
+    {"ip": "9.10.11.12", "count": 5000}
+  ],
+  "recent_blocks": [...]
+}
+```
+
+### GET /api/metrics/global
+
+Get global metrics across all tenants.
+
+**Auth:** Super-Admin
+
+**Response:**
+```json
+{
+  "total_requests": 50000000,
+  "total_errors": 50000,
+  "active_tenants": 25,
+  "total_instances": 10
+}
+```
+
+### DELETE /api/tenants/:id/metrics
+
+Reset/clear all metrics.
+
+**Auth:** Super-Admin
+
+**Response:**
+```json
+{
+  "deleted": true
+}
+```
+
+---
+
+## IP Blocking
+
+### GET /api/tenants/:id/connections/blocked
+
+Get session-blocked IPs.
+
+**Auth:** Tenant
+
+**Response:**
+```json
+{
+  "blocked": [
+    {
+      "ip": "1.2.3.4",
+      "reason": "Manual block",
+      "blocked_at": 1704067200,
+      "expires_at": null
+    }
+  ]
+}
+```
+
+### POST /api/tenants/:id/connections/:ip/block
+
+Block IP (session-based).
+
+**Auth:** Tenant Write
+
+**Request Body:**
+```json
+{
+  "reason": "Suspicious activity"
+}
+```
+
+**Response:**
+```json
+{
+  "blocked": true,
+  "ip": "1.2.3.4"
+}
+```
+
+### DELETE /api/tenants/:id/connections/:ip/block
+
+Unblock IP.
+
+**Auth:** Tenant Write
+
+**Response:**
+```json
+{
+  "unblocked": true
+}
+```
+
+### GET /api/tenants/:id/blocks/permanent
+
+Get permanently blocked IPs.
+
+**Auth:** Tenant
+
+**Response:**
+```json
+{
+  "blocks": [
+    {
+      "ip": "5.6.7.8",
+      "added_at": 1704067200,
+      "added_by": "admin",
+      "note": "Known attacker"
+    }
+  ]
+}
+```
+
+### POST /api/tenants/:id/blocks/permanent
+
+Add permanent IP block.
+
+**Auth:** Tenant Write
+
+**Request Body:**
+```json
+{
+  "ip": "9.10.11.12",
+  "note": "Repeated abuse"
+}
+```
+
+**Response:**
+```json
+{
+  "blocked": true,
+  "ip": "9.10.11.12"
+}
+```
+
+### DELETE /api/tenants/:id/blocks/permanent/:ip
+
+Remove permanent block.
+
+**Auth:** Tenant Write
+
+**Response:**
+```json
+{
+  "removed": true
+}
+```
+
+---
+
+## Global Whitelist
+
+Whitelisted IPs/CIDRs bypass ALL blocking (IP blocklist, bot protection, DoS, WAF).
+
+### GET /api/tenants/:id/whitelist
+
+Get global whitelist.
+
+**Auth:** Tenant
+
+**Response:**
+```json
+{
+  "whitelist": [
+    {
+      "entry": "ip:192.168.1.100",
+      "type": "ip",
+      "added_at": 1704067200,
+      "added_by": "admin",
+      "note": "Office IP"
+    },
+    {
+      "entry": "cidr:10.0.0.0/8",
+      "type": "cidr",
+      "added_at": 1704067200,
+      "note": "Internal network"
+    }
+  ]
+}
+```
+
+### POST /api/tenants/:id/whitelist
+
+Add whitelist entry.
+
+**Auth:** Tenant Write
+
+**Request Body:**
+```json
+{
+  "type": "ip",
+  "value": "203.0.113.50",
+  "note": "Partner API server"
+}
+```
+
+**Values for type:** `ip`, `cidr`
+
+**Response:**
+```json
+{
+  "added": true,
+  "entry": "ip:203.0.113.50"
+}
+```
+
+### DELETE /api/tenants/:id/whitelist/:entry
+
+Remove whitelist entry.
+
+**Auth:** Tenant Write
+
+**Note:** Entry is URI-encoded (e.g., `ip%3A192.168.1.100`)
+
+**Response:**
+```json
+{
+  "removed": true
+}
+```
+
+### PUT /api/tenants/:id/whitelist/:entry
+
+Update whitelist entry metadata.
+
+**Auth:** Tenant Write
+
+**Request Body:**
+```json
+{
+  "note": "Updated description"
+}
+```
+
+**Response:**
+```json
+{
+  "updated": true
+}
+```
+
+---
+
+## Bot Protection
+
+### GET /api/bot-signatures
+
+Get all bot signature categories.
+
+**Auth:** Any Auth
+
+**Response:**
+```json
+{
+  "categories": [
+    {
+      "id": "scrapers",
+      "name": "Web Scrapers",
+      "description": "Automated content scrapers",
+      "performance": "low",
+      "ua_patterns": ["*bot*", "*crawler*"],
+      "path_patterns": ["/robots.txt"]
+    }
+  ]
+}
+```
+
+### GET /api/tenants/:id/bot-protection
+
+Get tenant bot protection config.
+
+**Auth:** Tenant
+
+**Response:**
+```json
+{
+  "enabled_categories": ["scrapers", "spam_bots"],
+  "whitelist": [
+    {"entry": "path:/health", "type": "path"},
+    {"entry": "ua:Googlebot/*", "type": "ua"}
+  ],
+  "auto_block_config": {
+    "mode": "block",
+    "threshold": 25,
+    "duration_hours": 24,
+    "reset_mode": "daily"
+  },
+  "stats": {
+    "total_blocked": 5000
+  }
+}
+```
+
+### PUT /api/tenants/:id/bot-protection/categories
+
+Update all enabled categories.
+
+**Auth:** Tenant Write
+
+**Request Body:**
+```json
+{
+  "categories": ["scrapers", "spam_bots", "vulnerability_scanners"]
+}
+```
+
+**Response:**
+```json
+{
+  "updated": true
+}
+```
+
+### PUT /api/tenants/:id/bot-protection/categories/:cat
+
+Toggle single category.
+
+**Auth:** Tenant Write
+
+**Request Body:**
+```json
+{
+  "enabled": true
+}
+```
+
+**Response:**
+```json
+{
+  "updated": true
+}
+```
+
+### POST /api/tenants/:id/bot-protection/whitelist
+
+Add path/UA whitelist entry.
+
+**Auth:** Tenant Write
+
+**Request Body:**
+```json
+{
+  "entry": "path:/api/health"
+}
+```
+
+**Format:** `path:/pattern` or `ua:User-Agent/*`
+
+**Response:**
+```json
+{
+  "added": true,
+  "entry": "path:/api/health"
+}
+```
+
+### DELETE /api/tenants/:id/bot-protection/whitelist/:entry
+
+Remove whitelist entry.
+
+**Auth:** Tenant Write
+
+**Response:**
+```json
+{
+  "removed": true
+}
+```
+
+### GET /api/tenants/:id/bot-protection/recent-blocks
+
+Get recent bot blocks.
+
+**Auth:** Tenant
+
+**Response:**
+```json
+{
+  "blocks": [
+    {
+      "timestamp": 1704153600,
+      "ip": "1.2.3.4",
+      "category": "scrapers",
+      "path": "/products",
+      "ua": "python-requests/2.28"
+    }
+  ]
+}
+```
+
+### GET /api/tenants/:id/bot-protection/auto-block
+
+Get auto-block escalation config.
+
+**Auth:** Tenant
+
+**Response:**
+```json
+{
+  "mode": "block",
+  "threshold": 25,
+  "duration_hours": 24,
+  "reset_mode": "daily",
+  "last_reset": 1704067200
+}
+```
+
+### PUT /api/tenants/:id/bot-protection/auto-block
+
+Update auto-block config.
+
+**Auth:** Tenant Write
+
+**Request Body:**
+```json
+{
+  "mode": "block",
+  "threshold": 30,
+  "duration_hours": 48,
+  "reset_mode": "rolling"
+}
+```
+
+**Values for mode:** `off`, `warn`, `block`
+**Values for reset_mode:** `daily`, `rolling`
+
+**Response:**
+```json
+{
+  "updated": true
+}
+```
+
+### POST /api/tenants/:id/bot-protection/auto-block/reset-counts
+
+Reset bot block counts.
+
+**Auth:** Tenant Write
+
+**Response:**
+```json
+{
+  "reset": true
+}
+```
+
+---
+
+## OWASP CRS / WAF (Global)
+
+Super-admin endpoints for managing the CRS rule database.
+
+### GET /api/crs/releases
+
+List available CRS versions from GitHub.
+
+**Auth:** Super-Admin
+
+**Response:**
+```json
+{
+  "releases": [
+    {
+      "version": "v4.0.0",
+      "published_at": "2024-01-15T00:00:00Z",
+      "download_url": "https://github.com/..."
+    }
+  ]
+}
+```
+
+### GET /api/crs/settings
+
+Get CRS database settings.
+
+**Auth:** Super-Admin
+
+**Response:**
+```json
+{
+  "version": "v4.0.0",
+  "loaded_at": 1704067200,
+  "rule_count": 1500
+}
+```
+
+### GET /api/crs/status
+
+Get CRS loading status.
+
+**Auth:** Super-Admin
+
+**Response:**
+```json
+{
+  "status": "ready",
+  "error": null
+}
+```
+
+**Values:** `not_configured`, `downloading`, `loading`, `ready`, `error`
+
+### GET /api/crs/progress
+
+Get download/load progress.
+
+**Auth:** Super-Admin
+
+**Response:**
+```json
+{
+  "status": "downloading",
+  "progress": 45.5,
+  "current": "REQUEST-942-APPLICATION-ATTACK-SQLI.conf",
+  "total": "150 files"
+}
+```
+
+### POST /api/crs/download
+
+Download CRS from GitHub.
+
+**Auth:** Super-Admin
+
+**Request Body:**
+```json
+{
+  "version": "v4.0.0"
+}
+```
+
+**Response:**
+```json
+{
+  "downloading": true,
+  "version": "v4.0.0"
+}
+```
+
+### POST /api/crs/load
+
+Parse and load CRS rules into Redis.
+
+**Auth:** Super-Admin
+
+**Response:**
+```json
+{
+  "loaded": true,
+  "rule_count": 1500,
+  "categories": 15
+}
+```
+
+### GET /api/crs/presets
+
+List application presets.
+
+**Auth:** Super-Admin
+
+**Response:**
+```json
+{
+  "presets": [
+    {
+      "id": "wordpress",
+      "name": "WordPress",
+      "description": "Optimized for WordPress sites",
+      "exclusions": ["942100", "942200"],
+      "categories": ["sqli", "xss"]
+    }
+  ]
+}
+```
+
+### GET /api/crs/performance-stats
+
+Get rule counts by performance tier.
+
+**Auth:** Super-Admin
+
+**Response:**
+```json
+{
+  "essential": 150,
+  "balanced": 500,
+  "comprehensive": 1500
+}
+```
+
+### GET /api/crs/backup
+
+Export CRS rules as JSON backup.
+
+**Auth:** Super-Admin
+
+**Response:**
+```json
+{
+  "backup": {
+    "version": "v4.0.0",
+    "exported_at": 1704153600,
+    "rules": [...]
+  }
+}
+```
+
+### POST /api/crs/restore
+
+Restore CRS rules from backup.
+
+**Auth:** Super-Admin
+
+**Request Body:**
+```json
+{
+  "backup": {...}
+}
+```
+
+**Response:**
+```json
+{
+  "restored": true
+}
+```
+
+---
+
+## OWASP CRS / WAF (Per-Tenant)
+
+### GET /api/tenants/:id/crs
+
+Get tenant CRS configuration.
+
+**Auth:** Tenant
+
+**Response:**
+```json
+{
+  "enabled": true,
+  "mode": "block",
+  "paranoia_level": 2,
+  "anomaly_threshold": 5,
+  "enabled_phases": ["1", "2"],
+  "performance_tier": "balanced",
+  "preset": "wordpress",
+  "preset_applied_at": 1704067200,
+  "categories": ["sqli", "xss", "rce"],
+  "exclusions": ["942100"],
+  "inclusions": [],
+  "whitelist": ["/health", "/api/webhook"]
+}
+```
+
+### PUT /api/tenants/:id/crs
+
+Update CRS configuration.
+
+**Auth:** Tenant Write
+
+**Request Body:**
+```json
+{
+  "enabled": true,
+  "mode": "block",
+  "paranoia_level": 2,
+  "anomaly_threshold": 8,
+  "performance_tier": "balanced"
+}
+```
+
+**Values for mode:** `off`, `warn`, `block`
+**Values for paranoia_level:** `1`, `2`, `3`, `4`
+**Values for performance_tier:** `essential`, `balanced`, `comprehensive`
+
+**Response:**
+```json
+{
+  "updated": true
+}
+```
+
+### PUT /api/tenants/:id/crs/categories/:cat
+
+Toggle WAF category.
+
+**Auth:** Tenant Write
+
+**Request Body:**
+```json
+{
+  "enabled": true
+}
+```
+
+**Response:**
+```json
+{
+  "updated": true
+}
+```
+
+### GET /api/tenants/:id/crs/categories/:cat/rules
+
+List rules in category.
+
+**Auth:** Tenant
+
+**Response:**
+```json
+{
+  "rules": [
+    {
+      "id": "942100",
+      "name": "SQL Injection Attack Detected",
+      "description": "Detects basic SQL injection attempts",
+      "tier": "essential",
+      "excluded": false,
+      "included": false
+    }
+  ]
+}
+```
+
+### PUT /api/tenants/:id/crs/categories/:cat/rules
+
+Bulk update rules in category.
+
+**Auth:** Tenant Write
+
+**Request Body:**
+```json
+{
+  "rules": [
+    {"id": "942100", "excluded": true},
+    {"id": "942200", "excluded": false}
+  ]
+}
+```
+
+**Response:**
+```json
+{
+  "updated": true
+}
+```
+
+### POST /api/tenants/:id/crs/categories/:cat/reset
+
+Reset category to tier defaults.
+
+**Auth:** Tenant Write
+
+**Response:**
+```json
+{
+  "reset": true
+}
+```
+
+### POST /api/tenants/:id/crs/exclusions
+
+Add rule exclusion.
+
+**Auth:** Tenant Write
+
+**Request Body:**
+```json
+{
+  "rule_id": "942100",
+  "note": "False positive on /api endpoint"
+}
+```
+
+**Response:**
+```json
+{
+  "added": true,
+  "rule_id": "942100"
+}
+```
+
+### DELETE /api/tenants/:id/crs/exclusions/:rule
+
+Remove rule exclusion.
+
+**Auth:** Tenant Write
+
+**Response:**
+```json
+{
+  "removed": true
+}
+```
+
+### POST /api/tenants/:id/crs/inclusions
+
+Add rule inclusion (force enable).
+
+**Auth:** Tenant Write
+
+**Request Body:**
+```json
+{
+  "rule_id": "942100"
+}
+```
+
+**Response:**
+```json
+{
+  "added": true
+}
+```
+
+### DELETE /api/tenants/:id/crs/inclusions/:rule
+
+Remove rule inclusion.
+
+**Auth:** Tenant Write
+
+**Response:**
+```json
+{
+  "removed": true
+}
+```
+
+### POST /api/tenants/:id/crs/whitelist
+
+Add path whitelist (skip WAF).
+
+**Auth:** Tenant Write
+
+**Request Body:**
+```json
+{
+  "path": "/health",
+  "note": "Health check endpoint"
+}
+```
+
+**Response:**
+```json
+{
+  "added": true,
+  "path": "/health"
+}
+```
+
+### DELETE /api/tenants/:id/crs/whitelist/:path
+
+Remove path whitelist.
+
+**Auth:** Tenant Write
+
+**Response:**
+```json
+{
+  "removed": true
+}
+```
+
+### GET /api/tenants/:id/crs/recent-blocks
+
+Get recent WAF blocks.
+
+**Auth:** Tenant
+
+**Response:**
+```json
+{
+  "blocks": [
+    {
+      "timestamp": 1704153600,
+      "ip": "1.2.3.4",
+      "rule_id": "942100",
+      "rule_message": "SQL Injection Attack Detected",
+      "path": "/api/users",
+      "method": "POST",
+      "score": 8
+    }
+  ]
+}
+```
+
+### POST /api/tenants/:id/crs/preset
+
+Apply application preset.
+
+**Auth:** Tenant Write
+
+**Request Body:**
+```json
+{
+  "preset_id": "wordpress"
+}
+```
+
+**Response:**
+```json
+{
+  "applied": true,
+  "preset_id": "wordpress",
+  "exclusions_added": 25,
+  "categories_enabled": ["sqli", "xss"]
+}
+```
+
+### DELETE /api/tenants/:id/crs/preset
+
+Clear applied preset.
+
+**Auth:** Tenant Write
+
+**Response:**
+```json
+{
+  "cleared": true
+}
+```
+
+### POST /api/tenants/:id/crs/test
+
+Test WAF rules against sample request.
+
+**Auth:** Tenant
+
+**Request Body:**
+```json
+{
+  "method": "POST",
+  "path": "/api/users",
+  "query_string": "id=1 OR 1=1",
+  "headers": {
+    "Content-Type": "application/json"
+  },
+  "body": "{\"name\": \"<script>alert(1)</script>\"}"
+}
+```
+
+**Response:**
+```json
+{
+  "would_block": true,
+  "total_score": 15,
+  "threshold": 5,
+  "matched_rules": [
+    {
+      "rule_id": "942100",
+      "message": "SQL Injection Attack Detected",
+      "score": 8,
+      "matched_data": "1 OR 1=1"
+    }
+  ]
+}
+```
+
+### GET /api/tenants/:id/crs/auto-block
+
+Get auto-block escalation config.
+
+**Auth:** Tenant
+
+**Response:**
+```json
+{
+  "mode": "block",
+  "threshold": 5,
+  "duration_hours": 24,
+  "reset_mode": "daily",
+  "last_reset": 1704067200
+}
+```
+
+### PUT /api/tenants/:id/crs/auto-block
+
+Update auto-block config.
+
+**Auth:** Tenant Write
+
+**Request Body:**
+```json
+{
+  "mode": "block",
+  "threshold": 10,
+  "duration_hours": 48,
+  "reset_mode": "rolling"
+}
+```
+
+**Response:**
+```json
+{
+  "updated": true
+}
+```
+
+### POST /api/tenants/:id/crs/auto-block/reset
+
+Reset CRS block counts.
+
+**Auth:** Tenant Write
+
+**Response:**
+```json
+{
+  "reset": true
+}
+```
+
+---
+
+## DoS Protection
+
+### GET /api/tenants/:id/dos
+
+Get DoS protection configuration.
+
+**Auth:** Tenant
+
+**Response:**
+```json
+{
+  "enabled": true,
+  "mode": "block",
+  "ip_burst_limit": 100,
+  "ip_sustained_limit": 1000,
+  "tenant_limit": 10000,
+  "adaptive_enabled": true,
+  "slowloris_enabled": true,
+  "ddos_detection_enabled": true,
+  "auto_block_threshold": 5,
+  "auto_block_duration_secs": 3600
+}
+```
+
+### PUT /api/tenants/:id/dos
+
+Update DoS protection config.
+
+**Auth:** Tenant Write
+
+**Request Body:**
+```json
+{
+  "enabled": true,
+  "mode": "block",
+  "ip_burst_limit": 150,
+  "ip_sustained_limit": 2000,
+  "auto_block_threshold": 10
+}
+```
+
+**Values for mode:** `off`, `warn`, `throttle`, `block`
+
+**Response:**
+```json
+{
+  "updated": true
+}
+```
+
+### GET /api/tenants/:id/dos/status
+
+Get real-time attack status.
+
+**Auth:** Tenant
+
+**Response:**
+```json
+{
+  "under_attack": false,
+  "active_blocks": 5,
+  "recent_attacks": [
+    {
+      "type": "http_flood",
+      "severity": "medium",
+      "started_at": 1704150000,
+      "ended_at": 1704153600,
+      "source_ips": ["1.2.3.4", "5.6.7.8"]
+    }
+  ]
+}
+```
+
+### GET /api/tenants/:id/dos/blocks
+
+Get currently blocked IPs.
+
+**Auth:** Tenant
+
+**Response:**
+```json
+{
+  "blocks": [
+    {
+      "ip": "1.2.3.4",
+      "reason": "burst_limit",
+      "blocked_at": 1704153600,
+      "expires_at": 1704157200,
+      "penalty_level": 2
+    }
+  ]
+}
+```
+
+### POST /api/tenants/:id/dos/blocks
+
+Manually block IP.
+
+**Auth:** Tenant Write
+
+**Request Body:**
+```json
+{
+  "ip": "9.10.11.12",
+  "note": "Suspected attacker"
+}
+```
+
+**Response:**
+```json
+{
+  "blocked": true,
+  "ip": "9.10.11.12"
+}
+```
+
+### DELETE /api/tenants/:id/dos/blocks/:ip
+
+Unblock IP.
+
+**Auth:** Tenant Write
+
+**Response:**
+```json
+{
+  "unblocked": true
+}
+```
+
+### POST /api/tenants/:id/dos/reset-counters
+
+Reset rate limit counters.
+
+**Auth:** Tenant Write
+
+**Response:**
+```json
+{
+  "reset": true
+}
+```
+
+### GET /api/tenants/:id/dos/attacks
+
+Get attack history.
+
+**Auth:** Tenant
+
+**Response:**
+```json
+{
+  "attacks": [
+    {
+      "timestamp": 1704150000,
+      "type": "http_flood",
+      "severity": "high",
+      "duration_secs": 3600,
+      "source_ips": ["1.2.3.4"],
+      "requests_blocked": 50000,
+      "impact": {
+        "peak_rps": 10000,
+        "normal_rps": 100
+      }
+    }
+  ]
+}
+```
+
+---
+
+## GeoIP Database
+
+### GET /api/geoip/settings
+
+Get MaxMind settings.
+
+**Auth:** Super-Admin
+
+**Response:**
+```json
+{
+  "account_id": "123456",
+  "license_key": "***masked***",
+  "last_updated": 1704067200,
+  "country_version": "20240115",
+  "asn_version": "20240115"
+}
+```
+
+### PUT /api/geoip/settings
+
+Update MaxMind credentials.
+
+**Auth:** Super-Admin
+
+**Request Body:**
+```json
+{
+  "account_id": "123456",
+  "license_key": "your-license-key"
+}
+```
+
+**Response:**
+```json
+{
+  "updated": true
+}
+```
+
+### GET /api/geoip/status
+
+Get database status.
+
+**Auth:** Super-Admin
+
+**Response:**
+```json
+{
+  "status": "ready",
+  "country_entries": 500000,
+  "asn_entries": 100000,
+  "last_updated": 1704067200
+}
+```
+
+**Values for status:** `ready`, `loading`, `error`, `not_configured`
+
+### GET /api/geoip/progress
+
+Get download/load progress.
+
+**Auth:** Super-Admin
+
+**Response:**
+```json
+{
+  "status": "downloading",
+  "progress": 75.5,
+  "current_file": "GeoLite2-Country.tar.gz"
+}
+```
+
+### POST /api/geoip/download
+
+Download databases from MaxMind.
+
+**Auth:** Super-Admin
+
+**Response:**
+```json
+{
+  "downloading": true,
+  "message": "Downloading GeoLite2 databases..."
+}
+```
+
+### POST /api/geoip/load
+
+Parse and load into Redis.
+
+**Auth:** Super-Admin
+
+**Response:**
+```json
+{
+  "loaded": true,
+  "country_ranges": 500000,
+  "asn_ranges": 100000
+}
+```
+
+### GET /api/geoip/lookup/:ip
+
+Test GeoIP lookup.
+
+**Auth:** Super-Admin
+
+**Response:**
+```json
+{
+  "ip": "8.8.8.8",
+  "country": "US",
+  "country_name": "United States",
+  "asn": "AS15169",
+  "organization": "Google LLC"
+}
+```
+
+---
+
+## Raw Redis Access
+
+Super-admin only endpoints for direct Redis access.
+
+### GET /api/raw/keys
+
+Scan for keys.
+
+**Auth:** Super-Admin
+
+**Query Params:**
+- `pattern`: Key pattern (default: `*`)
+
+**Response:**
+```json
+{
+  "keys": ["fh:tenant:acme:routes", "fh:tenant:acme:config"]
+}
+```
+
+### GET /api/raw/key/:key
+
+Get key value.
+
+**Auth:** Super-Admin
+
+**Response:**
+```json
+{
+  "key": "fh:tenant:acme:enabled",
+  "value": "true",
+  "type": "string",
+  "ttl": -1
+}
+```
+
+### PUT /api/raw/key/:key
+
+Set key value.
+
+**Auth:** Super-Admin
+
+**Request Body:**
+```json
+{
+  "value": "new-value",
+  "ttl": 3600
+}
+```
+
+**Response:**
+```json
+{
+  "set": true
+}
+```
+
+### DELETE /api/raw/key/:key
+
+Delete key.
+
+**Auth:** Super-Admin
+
+**Response:**
+```json
+{
+  "deleted": true
+}
+```
+
+### POST /api/raw/command
+
+Execute raw Redis command.
+
+**Auth:** Super-Admin
+
+**Request Body:**
+```json
+{
+  "command": "MGET",
+  "args": ["key1", "key2", "key3"]
+}
+```
+
+**Response:**
+```json
+{
+  "result": ["value1", "value2", null]
+}
+```
+
+### POST /api/pubsub/publish
+
+Publish to Redis channel.
+
+**Auth:** Super-Admin
+
+**Request Body:**
+```json
+{
+  "channel": "fh:routes:updates",
+  "message": {
+    "action": "reload_all"
+  }
+}
+```
+
+**Response:**
+```json
+{
+  "published": true,
+  "subscribers": 3
+}
+```
+
+---
+
+## Audit Log
+
+### GET /api/tenants/:id/audit
+
+Get tenant audit log.
+
+**Auth:** Tenant (admin role)
+
+**Response:**
+```json
+{
+  "audit": [
+    {
+      "timestamp": 1704153600,
+      "action": "route_created",
+      "actor": "admin@acme.com",
+      "actor_type": "user",
+      "details": {
+        "route_id": "new-route",
+        "host": "api.acme.com"
+      }
+    }
+  ]
+}
+```
+
+---
+
+## WebSocket
+
+### GET /api/ws/metrics
+
+Real-time metrics streaming.
+
+**Auth:** Bearer token (in query param or WebSocket subprotocol)
+
+**Protocol:** WebSocket
+
+**Message Format (Server → Client):**
+```json
+{
+  "timestamp": 1704153600,
+  "tenant_id": "acme",
+  "rps": 125.5,
+  "latency_ms": 45.2,
+  "errors": 2,
+  "status_2xx": 120,
+  "status_4xx": 3,
+  "status_5xx": 2,
+  "connections": 150,
+  "websockets": 25
+}
+```
+
+**Update Frequency:** Every 1 second
+
+---
+
+## System Status
+
+### GET /api/status
+
+Check API health.
+
+**Auth:** No Auth
+
+**Response:**
+```json
+{
+  "status": "ok",
+  "redis": true,
+  "version": "1.0.0"
+}
+```
+
+---
+
+## Error Responses
+
+All endpoints return errors in this format:
+
+```json
+{
+  "error": "Error message description"
+}
+```
+
+### Common HTTP Status Codes
+
+| Code | Description |
+|------|-------------|
+| 200 | Success |
+| 201 | Created |
+| 400 | Bad Request - Invalid input |
+| 401 | Unauthorized - Missing or invalid auth |
+| 403 | Forbidden - Insufficient permissions |
+| 404 | Not Found - Resource doesn't exist |
+| 409 | Conflict - Resource already exists |
+| 429 | Too Many Requests - Rate limited |
+| 500 | Internal Server Error |
+
+---
+
+## Rate Limiting
+
+API requests are rate-limited per authentication:
+
+| Auth Type | Limit |
+|-----------|-------|
+| No Auth | 10 req/min |
+| API Key | 1000 req/min |
+| Bearer Token | 1000 req/min |
+
+Rate limit headers are included in responses:
+```
+X-RateLimit-Limit: 1000
+X-RateLimit-Remaining: 999
+X-RateLimit-Reset: 1704153660
+```
