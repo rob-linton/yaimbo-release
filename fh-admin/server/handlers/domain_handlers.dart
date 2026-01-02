@@ -222,7 +222,7 @@ class DomainHandlers {
     return Response.ok(
       jsonEncode({
         'domain': domain,
-        'token': token,
+        'verification_token': token,
         'cname_record': '_fh-verify.$domain',
         'cname_target': '$token.fronthouse.example.com',
         'instructions': 'Add a CNAME record: _fh-verify.$domain -> $token.fronthouse.example.com',
