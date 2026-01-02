@@ -1365,7 +1365,6 @@ class _TlsManagementDialogState extends ConsumerState<_TlsManagementDialog> {
             border: OutlineInputBorder(borderRadius: BorderRadius.circular(8)),
           ),
           maxLines: 4,
-          obscureText: true,
         ),
         const SizedBox(height: 12),
         TextField(
