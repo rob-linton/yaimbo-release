@@ -530,6 +530,22 @@ async fn handle_request(
         return handle_admin_request(req, &path).await;
     }
 
+    // HEALTH CHECK: Return simple OK response for Docker healthchecks
+    // This bypasses domain routing to allow container health monitoring
+    if path == "/health" || path == "/healthz" {
+        let redis_ok = state.is_some();
+        let status_json = format!(r#"{{"status":"ok","redis":{}}}"#, redis_ok);
+        return Ok(Response::builder()
+            .status(StatusCode::OK)
+            .header("content-type", "application/json")
+            .body(
+                http_body_util::Full::new(Bytes::from(status_json))
+                    .map_err(|never| match never {})
+                    .boxed()
+            )
+            .unwrap());
+    }
+
     // WAF Test Mode: Check for X-FH-WAF-Test header
     // When present, evaluate WAF rules and return JSON results without proxying
     let is_waf_test = req

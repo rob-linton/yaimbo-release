@@ -38,6 +38,36 @@ class _SetupWizardScreenState extends ConsumerState<SetupWizardScreen> {
   String _tlsEmail = '';
   bool _tlsStaging = true;
   bool _dnsVerified = false;
+  String? _serverIp;
+  bool _loadingServerIp = false;
+
+  @override
+  void initState() {
+    super.initState();
+    // Defer IP fetch to avoid setState during build
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      _fetchServerIp();
+    });
+  }
+
+  Future<void> _fetchServerIp() async {
+    if (_loadingServerIp || !mounted) return;
+    setState(() => _loadingServerIp = true);
+    try {
+      final api = ref.read(apiClientProvider);
+      final response = await api.getServerIp();
+      if (mounted) {
+        setState(() {
+          _serverIp = response['server_ip'] as String?;
+          _loadingServerIp = false;
+        });
+      }
+    } catch (e) {
+      if (mounted) {
+        setState(() => _loadingServerIp = false);
+      }
+    }
+  }
 
   @override
   void dispose() {
@@ -330,7 +360,11 @@ class _SetupWizardScreenState extends ConsumerState<SetupWizardScreen> {
           const SizedBox(height: 12),
           _buildDnsExplanationRow('Type', 'A', isDark),
           _buildDnsExplanationRow('Name', 'your-domain.com', isDark),
-          _buildDnsExplanationRow('Value', 'Your server\'s IP (shown below)', isDark),
+          _buildDnsExplanationRow(
+            'Value',
+            _loadingServerIp ? 'Loading...' : (_serverIp ?? 'Unable to detect'),
+            isDark,
+          ),
           _buildDnsExplanationRow('TTL', '300 (5 minutes)', isDark),
           const SizedBox(height: 12),
           // Cloudflare tip
@@ -721,6 +755,7 @@ class _SetupWizardScreenState extends ConsumerState<SetupWizardScreen> {
                     ),
                     child: Stepper(
                       currentStep: _currentStep,
+                      physics: const ClampingScrollPhysics(),
                       onStepContinue: setupStatus.isLoading ? null : _handleStepContinue,
                       onStepCancel: _currentStep > 0 && !setupStatus.isLoading ? _handleStepCancel : null,
                       onStepTapped: (step) {
