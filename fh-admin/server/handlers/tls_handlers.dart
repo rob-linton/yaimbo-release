@@ -1,5 +1,6 @@
 import 'dart:convert';
 
+import 'package:basic_utils/basic_utils.dart';
 import 'package:shelf/shelf.dart';
 
 import '../auth_service.dart';
@@ -178,6 +179,75 @@ class TlsHandlers {
         return Response(400, body: jsonEncode({'error': 'Invalid private key PEM format'}));
       }
 
+      // Parse certificate to extract metadata
+      Map<String, dynamic> certInfo = {};
+      String issuer = 'Custom';
+      int? notBefore;
+      int? notAfter;
+      String? subject;
+      List<String>? subjectAltNames;
+
+      try {
+        final x509 = X509Utils.x509CertificateFromPem(certPem);
+        final tbsCert = x509.tbsCertificate;
+
+        // Extract subject (CN)
+        if (tbsCert != null) {
+          final subjectMap = tbsCert.subject;
+          subject = subjectMap['CN'] ?? subjectMap.values.firstOrNull;
+
+          // Extract issuer
+          final issuerMap = tbsCert.issuer;
+          issuer = issuerMap['CN'] ?? issuerMap['O'] ?? 'Custom';
+
+          // Extract validity dates
+          final validity = tbsCert.validity;
+          notBefore = validity.notBefore.millisecondsSinceEpoch;
+          notAfter = validity.notAfter.millisecondsSinceEpoch;
+
+          // Extract SANs (Subject Alternative Names)
+          final extensions = tbsCert.extensions;
+          if (extensions != null) {
+            subjectAltNames = extensions.subjectAlternativNames;
+          }
+        }
+
+        certInfo = {
+          'subject': subject,
+          'issuer': issuer,
+          'not_before': notBefore != null ? notBefore ~/ 1000 : null,
+          'not_after': notAfter != null ? notAfter ~/ 1000 : null,
+          'subject_alt_names': subjectAltNames,
+          'serial_number': tbsCert?.serialNumber.toString(),
+          'signature_algorithm': x509.signatureAlgorithm,
+        };
+      } catch (e) {
+        // Certificate parsing failed, but we can still store it
+        // Just use defaults
+        certInfo = {'parse_error': e.toString()};
+      }
+
+      // Verify domain matches certificate
+      final certDomains = <String>[
+        if (subject != null) subject,
+        ...?subjectAltNames,
+      ];
+      final domainMatches = certDomains.isEmpty || certDomains.any((d) {
+        if (d.startsWith('*.')) {
+          // Wildcard match
+          final suffix = d.substring(1); // Remove *
+          return domain.endsWith(suffix) || domain == d.substring(2);
+        }
+        return d == domain;
+      });
+
+      if (!domainMatches && certDomains.isNotEmpty) {
+        return Response(400, body: jsonEncode({
+          'error': 'Certificate does not cover domain "$domain"',
+          'certificate_domains': certDomains,
+        }));
+      }
+
       // Store certificate
       await redisService.set('fh:domain:$domain:tls:mode', 'custom');
       await redisService.set('fh:domain:$domain:tls:cert', certPem);
@@ -186,9 +256,13 @@ class TlsHandlers {
         await redisService.set('fh:domain:$domain:tls:chain', chainPem);
       }
       await redisService.set('fh:domain:$domain:tls:status', 'active');
-      await redisService.set('fh:domain:$domain:tls:issuer', 'Custom');
-      await redisService.set('fh:domain:$domain:tls:issued_at',
-          (DateTime.now().millisecondsSinceEpoch ~/ 1000).toString());
+      await redisService.set('fh:domain:$domain:tls:issuer', issuer);
+      if (notBefore != null) {
+        await redisService.set('fh:domain:$domain:tls:issued_at', (notBefore ~/ 1000).toString());
+      }
+      if (notAfter != null) {
+        await redisService.set('fh:domain:$domain:tls:expires_at', (notAfter ~/ 1000).toString());
+      }
 
       // Publish update notification
       await redisService.publish('fh:routes:updates', jsonEncode({
@@ -198,7 +272,11 @@ class TlsHandlers {
       }));
 
       return Response.ok(
-        jsonEncode({'uploaded': true, 'status': 'active'}),
+        jsonEncode({
+          'uploaded': true,
+          'status': 'active',
+          'certificate': certInfo,
+        }),
         headers: {'content-type': 'application/json'},
       );
     } catch (e) {

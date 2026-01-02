@@ -1,0 +1,581 @@
+import 'package:flutter/material.dart';
+import 'package:flutter_riverpod/flutter_riverpod.dart';
+
+import '../../providers/auth_provider.dart';
+import '../../providers/setup_provider.dart';
+import '../theme/app_theme.dart';
+import '../widgets/dns_instructions_card.dart';
+
+/// Multi-step setup wizard for first-time configuration
+class SetupWizardScreen extends ConsumerStatefulWidget {
+  final VoidCallback onSetupComplete;
+
+  const SetupWizardScreen({super.key, required this.onSetupComplete});
+
+  @override
+  ConsumerState<SetupWizardScreen> createState() => _SetupWizardScreenState();
+}
+
+class _SetupWizardScreenState extends ConsumerState<SetupWizardScreen> {
+  int _currentStep = 0;
+  final _formKey = GlobalKey<FormState>();
+
+  // Step 1: Password
+  final _passwordController = TextEditingController();
+  final _confirmPasswordController = TextEditingController();
+  bool _obscurePassword = true;
+  bool _obscureConfirmPassword = true;
+
+  // Step 1 optional: Default tenant
+  bool _createDefaultTenant = false;
+  final _tenantPasswordController = TextEditingController();
+  bool _obscureTenantPassword = true;
+
+  // Step 2: TLS Configuration
+  bool _configureTls = false;
+  String _tlsDomain = '';
+  String _tlsEmail = '';
+  bool _tlsStaging = true;
+  bool _dnsVerified = false;
+
+  @override
+  void dispose() {
+    _passwordController.dispose();
+    _confirmPasswordController.dispose();
+    _tenantPasswordController.dispose();
+    super.dispose();
+  }
+
+  List<Step> _buildSteps(BuildContext context, SetupStatus setupStatus) {
+    final isDark = Theme.of(context).brightness == Brightness.dark;
+
+    return [
+      // Step 1: Admin Password
+      Step(
+        title: const Text('Admin Account'),
+        subtitle: const Text('Set your super-admin password'),
+        isActive: _currentStep >= 0,
+        state: _currentStep > 0 ? StepState.complete : StepState.indexed,
+        content: _buildPasswordStep(context, isDark),
+      ),
+
+      // Step 2: TLS Configuration (Optional)
+      Step(
+        title: const Text('TLS Certificate'),
+        subtitle: Text(_configureTls ? 'Configure HTTPS' : 'Optional'),
+        isActive: _currentStep >= 1,
+        state: _currentStep > 1
+            ? StepState.complete
+            : _currentStep == 1
+                ? StepState.indexed
+                : StepState.disabled,
+        content: _buildTlsStep(context, isDark),
+      ),
+
+      // Step 3: Complete
+      Step(
+        title: const Text('Complete Setup'),
+        subtitle: const Text('Review and finish'),
+        isActive: _currentStep >= 2,
+        state: _currentStep == 2 ? StepState.indexed : StepState.disabled,
+        content: _buildCompleteStep(context, isDark, setupStatus),
+      ),
+    ];
+  }
+
+  Widget _buildPasswordStep(BuildContext context, bool isDark) {
+    return Form(
+      key: _formKey,
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          // Passphrase tip
+          Container(
+            padding: const EdgeInsets.all(12),
+            decoration: BoxDecoration(
+              color: AppTheme.info.withAlpha(25),
+              borderRadius: BorderRadius.circular(8),
+              border: Border.all(color: AppTheme.info.withAlpha(50)),
+            ),
+            child: Row(
+              children: [
+                Icon(Icons.lightbulb_outline, color: AppTheme.info, size: 20),
+                const SizedBox(width: 12),
+                Expanded(
+                  child: Text(
+                    'Tip: Use a passphrase like "correct horse battery staple"',
+                    style: TextStyle(
+                      color: isDark ? AppTheme.darkText : AppTheme.lightText,
+                      fontSize: 13,
+                    ),
+                  ),
+                ),
+              ],
+            ),
+          ),
+          const SizedBox(height: 24),
+
+          // Password field
+          TextFormField(
+            controller: _passwordController,
+            decoration: InputDecoration(
+              labelText: 'Super Admin Password',
+              hintText: 'Minimum 12 characters',
+              prefixIcon: const Icon(Icons.lock),
+              suffixIcon: IconButton(
+                icon: Icon(_obscurePassword ? Icons.visibility_off : Icons.visibility),
+                onPressed: () => setState(() => _obscurePassword = !_obscurePassword),
+              ),
+            ),
+            obscureText: _obscurePassword,
+            validator: (value) {
+              if (value == null || value.isEmpty) return 'Please enter a password';
+              if (value.length < 12) return 'Password must be at least 12 characters';
+              return null;
+            },
+          ),
+          const SizedBox(height: 16),
+
+          // Confirm password
+          TextFormField(
+            controller: _confirmPasswordController,
+            decoration: InputDecoration(
+              labelText: 'Confirm Password',
+              hintText: 'Re-enter your password',
+              prefixIcon: const Icon(Icons.lock_outline),
+              suffixIcon: IconButton(
+                icon: Icon(_obscureConfirmPassword ? Icons.visibility_off : Icons.visibility),
+                onPressed: () => setState(() => _obscureConfirmPassword = !_obscureConfirmPassword),
+              ),
+            ),
+            obscureText: _obscureConfirmPassword,
+            validator: (value) {
+              if (value != _passwordController.text) return 'Passwords do not match';
+              return null;
+            },
+          ),
+          const SizedBox(height: 24),
+
+          // Divider
+          Row(
+            children: [
+              Expanded(child: Divider(color: isDark ? AppTheme.darkBorder : AppTheme.lightBorder)),
+              Padding(
+                padding: const EdgeInsets.symmetric(horizontal: 12),
+                child: Text('Optional', style: TextStyle(
+                  color: isDark ? AppTheme.darkTextSecondary : AppTheme.lightTextSecondary,
+                  fontSize: 12,
+                )),
+              ),
+              Expanded(child: Divider(color: isDark ? AppTheme.darkBorder : AppTheme.lightBorder)),
+            ],
+          ),
+          const SizedBox(height: 16),
+
+          // Create default tenant
+          CheckboxListTile(
+            value: _createDefaultTenant,
+            onChanged: (v) => setState(() => _createDefaultTenant = v ?? false),
+            title: const Text('Create a default tenant'),
+            subtitle: const Text('Creates a "default" tenant with localhost domain'),
+            contentPadding: EdgeInsets.zero,
+            controlAffinity: ListTileControlAffinity.leading,
+          ),
+
+          if (_createDefaultTenant) ...[
+            const SizedBox(height: 16),
+            TextFormField(
+              controller: _tenantPasswordController,
+              decoration: InputDecoration(
+                labelText: 'Default Tenant Password',
+                hintText: 'Password for the default tenant',
+                prefixIcon: const Icon(Icons.business),
+                suffixIcon: IconButton(
+                  icon: Icon(_obscureTenantPassword ? Icons.visibility_off : Icons.visibility),
+                  onPressed: () => setState(() => _obscureTenantPassword = !_obscureTenantPassword),
+                ),
+              ),
+              obscureText: _obscureTenantPassword,
+              validator: (value) {
+                if (_createDefaultTenant) {
+                  if (value == null || value.isEmpty) return 'Please enter a tenant password';
+                  if (value.length < 12) return 'Password must be at least 12 characters';
+                }
+                return null;
+              },
+            ),
+          ],
+        ],
+      ),
+    );
+  }
+
+  Widget _buildTlsStep(BuildContext context, bool isDark) {
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        Text(
+          'Configure a TLS certificate for HTTPS access. This is recommended for production use.',
+          style: TextStyle(
+            color: isDark ? AppTheme.darkTextSecondary : AppTheme.lightTextSecondary,
+          ),
+        ),
+        const SizedBox(height: 16),
+
+        // Configure TLS toggle
+        SwitchListTile(
+          value: _configureTls,
+          onChanged: (v) => setState(() {
+            _configureTls = v;
+            _dnsVerified = false;
+          }),
+          title: const Text('Configure Let\'s Encrypt Certificate'),
+          subtitle: const Text('Free, automatic HTTPS certificate'),
+          contentPadding: EdgeInsets.zero,
+        ),
+
+        if (_configureTls) ...[
+          const SizedBox(height: 24),
+
+          // Domain input
+          TextFormField(
+            initialValue: _tlsDomain,
+            decoration: const InputDecoration(
+              labelText: 'Domain Name',
+              hintText: 'e.g., proxy.example.com',
+              prefixIcon: Icon(Icons.language),
+            ),
+            onChanged: (v) => setState(() {
+              _tlsDomain = v;
+              _dnsVerified = false;
+            }),
+          ),
+          const SizedBox(height: 16),
+
+          // Email input
+          TextFormField(
+            initialValue: _tlsEmail,
+            decoration: const InputDecoration(
+              labelText: 'Email Address',
+              hintText: 'For certificate expiry notifications',
+              prefixIcon: Icon(Icons.email),
+            ),
+            onChanged: (v) => setState(() => _tlsEmail = v),
+          ),
+          const SizedBox(height: 16),
+
+          // Staging toggle
+          CheckboxListTile(
+            value: _tlsStaging,
+            onChanged: (v) => setState(() => _tlsStaging = v ?? true),
+            title: const Text('Use staging server (recommended for testing)'),
+            subtitle: const Text('Staging certificates are not trusted by browsers'),
+            contentPadding: EdgeInsets.zero,
+            controlAffinity: ListTileControlAffinity.leading,
+          ),
+
+          const SizedBox(height: 24),
+
+          // DNS Instructions
+          if (_tlsDomain.isNotEmpty && _tlsDomain.contains('.')) ...[
+            DnsInstructionsCard(
+              domain: _tlsDomain,
+              onDnsVerified: () => setState(() => _dnsVerified = true),
+            ),
+            if (_dnsVerified)
+              Padding(
+                padding: const EdgeInsets.only(top: 16),
+                child: Container(
+                  padding: const EdgeInsets.all(12),
+                  decoration: BoxDecoration(
+                    color: AppTheme.success.withAlpha(25),
+                    borderRadius: BorderRadius.circular(8),
+                    border: Border.all(color: AppTheme.success.withAlpha(50)),
+                  ),
+                  child: Row(
+                    children: [
+                      Icon(Icons.check_circle, color: AppTheme.success, size: 20),
+                      const SizedBox(width: 12),
+                      const Text('DNS verified! You can proceed to request a certificate.'),
+                    ],
+                  ),
+                ),
+              ),
+          ],
+        ],
+
+        if (!_configureTls) ...[
+          const SizedBox(height: 16),
+          Container(
+            padding: const EdgeInsets.all(12),
+            decoration: BoxDecoration(
+              color: AppTheme.warning.withAlpha(25),
+              borderRadius: BorderRadius.circular(8),
+              border: Border.all(color: AppTheme.warning.withAlpha(50)),
+            ),
+            child: Row(
+              children: [
+                Icon(Icons.info_outline, color: AppTheme.warning, size: 20),
+                const SizedBox(width: 12),
+                Expanded(
+                  child: Text(
+                    'Without TLS, FrontHouse will use a self-signed certificate. '
+                    'You can configure TLS later in the Domains section.',
+                    style: TextStyle(
+                      color: isDark ? AppTheme.darkText : AppTheme.lightText,
+                      fontSize: 13,
+                    ),
+                  ),
+                ),
+              ],
+            ),
+          ),
+        ],
+      ],
+    );
+  }
+
+  Widget _buildCompleteStep(BuildContext context, bool isDark, SetupStatus setupStatus) {
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        Text(
+          'Review your configuration:',
+          style: Theme.of(context).textTheme.titleMedium,
+        ),
+        const SizedBox(height: 16),
+
+        _buildSummaryRow(context, 'Super Admin Password', 'Configured', Icons.check_circle, AppTheme.success),
+        if (_createDefaultTenant)
+          _buildSummaryRow(context, 'Default Tenant', 'Will be created', Icons.check_circle, AppTheme.success),
+        _buildSummaryRow(
+          context,
+          'TLS Certificate',
+          _configureTls ? 'Let\'s Encrypt ($_tlsDomain)' : 'Self-signed (configure later)',
+          _configureTls ? Icons.lock : Icons.lock_open,
+          _configureTls ? AppTheme.success : AppTheme.warning,
+        ),
+
+        const SizedBox(height: 24),
+
+        if (setupStatus.error != null)
+          Container(
+            padding: const EdgeInsets.all(12),
+            margin: const EdgeInsets.only(bottom: 16),
+            decoration: BoxDecoration(
+              color: AppTheme.error.withAlpha(25),
+              borderRadius: BorderRadius.circular(8),
+              border: Border.all(color: AppTheme.error.withAlpha(50)),
+            ),
+            child: Row(
+              children: [
+                const Icon(Icons.error_outline, color: AppTheme.error, size: 20),
+                const SizedBox(width: 8),
+                Expanded(
+                  child: Text(
+                    setupStatus.error!.replaceAll('ApiException(400): ', '').replaceAll('ApiException(403): ', ''),
+                    style: const TextStyle(color: AppTheme.error),
+                  ),
+                ),
+              ],
+            ),
+          ),
+
+        Text(
+          'Click "Complete Setup" to initialize the database with default plans, '
+          'configuration, and bot protection signatures.',
+          style: TextStyle(
+            color: isDark ? AppTheme.darkTextSecondary : AppTheme.lightTextSecondary,
+            fontSize: 13,
+          ),
+        ),
+      ],
+    );
+  }
+
+  Widget _buildSummaryRow(BuildContext context, String label, String value, IconData icon, Color color) {
+    return Padding(
+      padding: const EdgeInsets.symmetric(vertical: 8),
+      child: Row(
+        children: [
+          Icon(icon, color: color, size: 20),
+          const SizedBox(width: 12),
+          Expanded(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text(label, style: const TextStyle(fontWeight: FontWeight.w500)),
+                Text(value, style: TextStyle(
+                  color: Theme.of(context).brightness == Brightness.dark
+                      ? AppTheme.darkTextSecondary
+                      : AppTheme.lightTextSecondary,
+                  fontSize: 13,
+                )),
+              ],
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+
+  Future<void> _handleStepContinue() async {
+    if (_currentStep == 0) {
+      // Validate password form
+      if (!_formKey.currentState!.validate()) return;
+
+      // Set password
+      final setupNotifier = ref.read(setupProvider.notifier);
+      final passwordSet = await setupNotifier.setPassword(
+        _passwordController.text,
+        _confirmPasswordController.text,
+      );
+
+      if (!passwordSet) return;
+
+      // Create default tenant if requested
+      if (_createDefaultTenant) {
+        final tenantCreated = await setupNotifier.createDefaultTenant(
+          _tenantPasswordController.text,
+        );
+        if (!tenantCreated) return;
+      }
+
+      setState(() => _currentStep = 1);
+    } else if (_currentStep == 1) {
+      // TLS step - just proceed, actual TLS config happens after setup
+      setState(() => _currentStep = 2);
+    } else if (_currentStep == 2) {
+      // Complete setup
+      final setupNotifier = ref.read(setupProvider.notifier);
+      final completed = await setupNotifier.completeSetup();
+
+      if (completed) {
+        // If TLS was configured, trigger ACME request
+        if (_configureTls && _tlsDomain.isNotEmpty && _tlsEmail.isNotEmpty) {
+          try {
+            final apiClient = ref.read(apiClientProvider);
+            // First create the domain if needed
+            // Then configure TLS
+            await apiClient.updateTlsConfig(_tlsDomain, {
+              'mode': 'acme',
+              'email': _tlsEmail,
+              'staging': _tlsStaging,
+            });
+            // Request certificate
+            await apiClient.requestAcmeCertificate(_tlsDomain, email: _tlsEmail, staging: _tlsStaging);
+          } catch (e) {
+            // TLS config is optional, don't block setup completion
+            debugPrint('TLS configuration error: $e');
+          }
+        }
+
+        if (mounted) {
+          widget.onSetupComplete();
+        }
+      }
+    }
+  }
+
+  void _handleStepCancel() {
+    if (_currentStep > 0) {
+      setState(() => _currentStep -= 1);
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final setupStatus = ref.watch(setupProvider);
+    final isDark = Theme.of(context).brightness == Brightness.dark;
+
+    return Scaffold(
+      body: Center(
+        child: SingleChildScrollView(
+          padding: const EdgeInsets.all(24),
+          child: ConstrainedBox(
+            constraints: const BoxConstraints(maxWidth: 700),
+            child: Column(
+              mainAxisAlignment: MainAxisAlignment.center,
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                // Logo/Title
+                Icon(Icons.rocket_launch_rounded, size: 64, color: AppTheme.primary),
+                const SizedBox(height: 16),
+                Text(
+                  'Welcome to FrontHouse',
+                  style: Theme.of(context).textTheme.displaySmall?.copyWith(fontWeight: FontWeight.bold),
+                  textAlign: TextAlign.center,
+                ),
+                const SizedBox(height: 8),
+                Text(
+                  "Let's set up your admin account",
+                  style: Theme.of(context).textTheme.titleMedium?.copyWith(
+                    color: isDark ? AppTheme.darkTextSecondary : AppTheme.lightTextSecondary,
+                  ),
+                  textAlign: TextAlign.center,
+                ),
+                const SizedBox(height: 32),
+
+                // Stepper
+                Card(
+                  child: Theme(
+                    data: Theme.of(context).copyWith(
+                      colorScheme: Theme.of(context).colorScheme.copyWith(
+                        primary: AppTheme.primary,
+                      ),
+                    ),
+                    child: Stepper(
+                      currentStep: _currentStep,
+                      onStepContinue: setupStatus.isLoading ? null : _handleStepContinue,
+                      onStepCancel: _currentStep > 0 && !setupStatus.isLoading ? _handleStepCancel : null,
+                      onStepTapped: (step) {
+                        // Only allow going back
+                        if (step < _currentStep) {
+                          setState(() => _currentStep = step);
+                        }
+                      },
+                      controlsBuilder: (context, details) {
+                        return Padding(
+                          padding: const EdgeInsets.only(top: 24),
+                          child: Row(
+                            children: [
+                              ElevatedButton(
+                                onPressed: setupStatus.isLoading ? null : details.onStepContinue,
+                                child: setupStatus.isLoading
+                                    ? const SizedBox(
+                                        height: 20,
+                                        width: 20,
+                                        child: CircularProgressIndicator(strokeWidth: 2, color: Colors.white),
+                                      )
+                                    : Text(_currentStep == 2 ? 'Complete Setup' : 'Continue'),
+                              ),
+                              if (_currentStep > 0 && !setupStatus.isLoading) ...[
+                                const SizedBox(width: 12),
+                                TextButton(
+                                  onPressed: details.onStepCancel,
+                                  child: const Text('Back'),
+                                ),
+                              ],
+                              if (_currentStep == 1 && !_configureTls) ...[
+                                const SizedBox(width: 12),
+                                TextButton(
+                                  onPressed: () => setState(() => _currentStep = 2),
+                                  child: const Text('Skip TLS'),
+                                ),
+                              ],
+                            ],
+                          ),
+                        );
+                      },
+                      steps: _buildSteps(context, setupStatus),
+                    ),
+                  ),
+                ),
+              ],
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+}

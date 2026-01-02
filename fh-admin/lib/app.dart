@@ -6,7 +6,7 @@ import 'providers/auth_provider.dart';
 import 'providers/setup_provider.dart';
 import 'ui/screens/dashboard_screen.dart';
 import 'ui/screens/login_screen.dart';
-import 'ui/screens/setup_screen.dart';
+import 'ui/screens/setup_wizard_screen.dart';
 import 'ui/screens/tenants/tenant_list_screen.dart';
 import 'ui/screens/tenants/tenant_detail_screen.dart';
 import 'ui/screens/tenants/tenant_create_screen.dart';
@@ -188,7 +188,7 @@ class FhAdminApp extends ConsumerWidget {
         themeMode: themeMode,
         theme: AppTheme.lightTheme,
         darkTheme: AppTheme.darkTheme,
-        home: SetupScreen(
+        home: SetupWizardScreen(
           onSetupComplete: () {
             // Refresh setup status after completion
             ref.read(setupProvider.notifier).checkStatus();

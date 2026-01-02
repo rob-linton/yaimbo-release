@@ -23,6 +23,7 @@ import 'handlers/crs_handlers.dart';
 import 'handlers/dos_handlers.dart';
 import 'handlers/setup_handlers.dart';
 import 'handlers/tls_handlers.dart';
+import 'handlers/dns_handlers.dart';
 import 'middleware/cors_middleware.dart';
 import 'services/initialization_service.dart';
 import 'middleware/auth_middleware.dart';
@@ -130,6 +131,10 @@ Future<void> startServer(ServerConfig config) async {
     redisService: redisService,
     authService: authService,
   );
+  final dnsHandlers = DnsHandlers(
+    redisService: redisService,
+    authService: authService,
+  );
 
   // Initialize GeoIP state (reset stale loading states from crashed sessions)
   await geoipHandlers.initialize();
@@ -207,6 +212,11 @@ Future<void> startServer(ServerConfig config) async {
   protectedRouter.get('/api/domains/<domain>/tls/status', tlsHandlers.getStatus);
   protectedRouter.post('/api/domains/<domain>/tls/renew', tlsHandlers.renewCertificate);
   protectedRouter.get('/api/tls/summary', tlsHandlers.getSummary);
+
+  // DNS verification routes (for ACME pre-validation)
+  protectedRouter.get('/api/domains/<domain>/dns/check', dnsHandlers.checkDns);
+  protectedRouter.get('/api/domains/<domain>/dns/instructions', dnsHandlers.getInstructions);
+  protectedRouter.get('/api/dns/server-ip', dnsHandlers.getServerIp);
 
   // Route routes
   protectedRouter.get('/api/tenants/<id>/routes', routeHandlers.list);

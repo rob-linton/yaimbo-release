@@ -6,6 +6,7 @@ import '../../providers/auth_provider.dart';
 import '../../providers/metrics_provider.dart';
 import '../../providers/tenant_provider.dart';
 import '../widgets/flowing_time_series_chart.dart';
+import '../widgets/tls_health_card.dart';
 
 /// Dashboard screen with embedded real-time metrics wall monitor.
 ///
@@ -215,6 +216,13 @@ class _DashboardScreenState extends ConsumerState<DashboardScreen> {
                               child: _buildStatusCodesSummary(
                                 latestTick,
                                 metricsState.isStale,
+                              ),
+                            ),
+                            const SizedBox(width: 16),
+                            const Expanded(
+                              child: TlsHealthCard(
+                                height: 140,
+                                darkMode: true,
                               ),
                             ),
                           ],

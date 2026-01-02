@@ -627,4 +627,19 @@ class ApiClient {
     final encodedDomain = Uri.encodeComponent(domain);
     return post('/api/domains/$encodedDomain/tls/renew');
   }
+
+  // DNS verification methods
+  Future<Map<String, dynamic>> checkDns(String domain) async {
+    final encodedDomain = Uri.encodeComponent(domain);
+    return get('/api/domains/$encodedDomain/dns/check');
+  }
+
+  Future<Map<String, dynamic>> getDnsInstructions(String domain) async {
+    final encodedDomain = Uri.encodeComponent(domain);
+    return get('/api/domains/$encodedDomain/dns/instructions');
+  }
+
+  Future<Map<String, dynamic>> getServerIp() async {
+    return get('/api/dns/server-ip');
+  }
 }
