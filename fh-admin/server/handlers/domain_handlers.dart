@@ -37,11 +37,13 @@ class DomainHandlers {
         final tenantId = await redisService.get(key);
         if (tenantId != null) {
           final verifiedAt = await redisService.get('$key:verified_at');
+          final tlsConfig = await _getTlsConfig(domain);
           domains.add({
             'domain': domain,
             'tenant_id': tenantId,
             'verified': verifiedAt != null,
             'verified_at': verifiedAt != null ? int.tryParse(verifiedAt) : null,
+            'tls': tlsConfig,
           });
         }
       }
@@ -50,11 +52,13 @@ class DomainHandlers {
       final tenantDomains = await redisService.smembers('fh:tenant:${session.tenantId}:domains');
       for (final domain in tenantDomains) {
         final verifiedAt = await redisService.get('fh:domain:$domain:verified_at');
+        final tlsConfig = await _getTlsConfig(domain);
         domains.add({
           'domain': domain,
           'tenant_id': session.tenantId,
           'verified': verifiedAt != null,
           'verified_at': verifiedAt != null ? int.tryParse(verifiedAt) : null,
+          'tls': tlsConfig,
         });
       }
     }
@@ -63,6 +67,27 @@ class DomainHandlers {
       jsonEncode({'domains': domains}),
       headers: {'content-type': 'application/json'},
     );
+  }
+
+  /// Helper to get TLS config for a domain
+  Future<Map<String, dynamic>?> _getTlsConfig(String domain) async {
+    final mode = await redisService.get('fh:domain:$domain:tls:mode');
+    if (mode == null || mode == 'off') return null;
+
+    final status = await redisService.get('fh:domain:$domain:tls:status');
+    final expiresAt = await redisService.get('fh:domain:$domain:tls:expires_at');
+    final issuedAt = await redisService.get('fh:domain:$domain:tls:issued_at');
+    final issuer = await redisService.get('fh:domain:$domain:tls:issuer');
+    final error = await redisService.get('fh:domain:$domain:tls:error');
+
+    return {
+      'mode': mode,
+      'status': status ?? 'pending',
+      'expires_at': expiresAt != null ? int.tryParse(expiresAt) : null,
+      'issued_at': issuedAt != null ? int.tryParse(issuedAt) : null,
+      'issuer': issuer,
+      'error': error,
+    };
   }
 
   /// POST /api/domains - Register domain
@@ -123,6 +148,7 @@ class DomainHandlers {
     if (accessCheck != null) return accessCheck;
 
     final verifiedAt = await redisService.get('fh:domain:$domain:verified_at');
+    final tlsConfig = await _getTlsConfig(domain);
 
     return Response.ok(
       jsonEncode({
@@ -130,6 +156,7 @@ class DomainHandlers {
         'tenant_id': tenantId,
         'verified': verifiedAt != null,
         'verified_at': verifiedAt != null ? int.tryParse(verifiedAt) : null,
+        'tls': tlsConfig,
       }),
       headers: {'content-type': 'application/json'},
     );
