@@ -2,7 +2,7 @@
 # Works on any host OS with Docker (macOS, Linux, etc.)
 
 # Stage 1: Build
-FROM rust:1.83-slim-bookworm AS builder
+FROM rust:1.85-slim-bookworm AS builder
 WORKDIR /build
 COPY fh-client/ .
 RUN cargo build --release

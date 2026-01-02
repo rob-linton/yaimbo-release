@@ -1,0 +1,25 @@
+# Build artifacts
+fh-client/target/
+fh-admin/build/
+fh-admin/.dart_tool/
+fh-test-backend/.dart_tool/
+
+# IDE
+.vscode/
+.idea/
+*.iml
+
+# Git
+.git/
+.gitignore
+
+# Documentation
+*.md
+!README.md
+
+# OS files
+.DS_Store
+Thumbs.db
+
+# Deploy artifacts (not needed in build context)
+deploy/dist/

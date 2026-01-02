@@ -1,8 +1,8 @@
 # fh-admin Dockerfile (multi-stage build)
 # Works on any host OS with Docker (macOS, Linux, etc.)
 
-# Stage 1: Flutter web build
-FROM debian:bookworm-slim AS flutter-builder
+# Stage 1: Flutter web build + Dart server compile
+FROM debian:bookworm-slim AS builder
 
 RUN apt-get update && apt-get install -y \
     curl \
@@ -19,15 +19,9 @@ RUN flutter precache --web
 WORKDIR /build
 COPY fh-admin/ .
 RUN flutter pub get && flutter build web --release
+RUN dart compile exe bin/server.dart -o fh-admin-server
 
-# Stage 2: Dart server compile
-FROM dart:stable AS dart-builder
-
-WORKDIR /build
-COPY fh-admin/ .
-RUN dart pub get && dart compile exe bin/server.dart -o server
-
-# Stage 3: Runtime
+# Stage 2: Runtime
 FROM debian:bookworm-slim
 
 # Install CA certificates for Redis TLS (if needed) and curl for healthcheck
@@ -44,11 +38,9 @@ RUN mkdir -p /app/web && chown -R fh:fh /app
 
 WORKDIR /app
 
-# Copy server binary from dart builder
-COPY --from=dart-builder /build/server /app/server
-
-# Copy Flutter web build
-COPY --from=flutter-builder /build/build/web /app/web
+# Copy server binary and Flutter web build from builder
+COPY --from=builder /build/fh-admin-server /app/server
+COPY --from=builder /build/build/web /app/web
 
 # Switch to non-root user
 USER fh

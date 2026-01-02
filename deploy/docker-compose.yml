@@ -99,7 +99,7 @@ services:
     networks:
       - fh-internal
     healthcheck:
-      test: ["CMD", "/backend-go", "-health-check"]
+      test: ["CMD", "curl", "-sf", "http://localhost:8001/health"]
       interval: 10s
       timeout: 3s
       retries: 3
@@ -118,7 +118,7 @@ services:
     networks:
       - fh-internal
     healthcheck:
-      test: ["CMD", "/backend-go", "-health-check"]
+      test: ["CMD", "curl", "-sf", "http://localhost:8001/health"]
       interval: 10s
       timeout: 3s
       retries: 3
