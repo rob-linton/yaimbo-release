@@ -86,6 +86,10 @@ class DomainTlsConfig {
   final int? expiresAt;
   final int? issuedAt;
   final String? issuer;
+  final String? subject;
+  final String? serialNumber;
+  final String? signatureAlgorithm;
+  final List<String>? subjectAltNames;
   final String? error;
 
   const DomainTlsConfig({
@@ -96,6 +100,10 @@ class DomainTlsConfig {
     this.expiresAt,
     this.issuedAt,
     this.issuer,
+    this.subject,
+    this.serialNumber,
+    this.signatureAlgorithm,
+    this.subjectAltNames,
     this.error,
   });
 
@@ -118,6 +126,10 @@ class DomainTlsConfig {
       expiresAt: json['expires_at'] as int?,
       issuedAt: json['issued_at'] as int?,
       issuer: json['issuer'] as String?,
+      subject: json['subject'] as String?,
+      serialNumber: json['serial_number'] as String?,
+      signatureAlgorithm: json['signature_algorithm'] as String?,
+      subjectAltNames: (json['subject_alt_names'] as List<dynamic>?)?.cast<String>(),
       error: json['error'] as String?,
     );
   }
@@ -130,6 +142,10 @@ class DomainTlsConfig {
         if (expiresAt != null) 'expires_at': expiresAt,
         if (issuedAt != null) 'issued_at': issuedAt,
         if (issuer != null) 'issuer': issuer,
+        if (subject != null) 'subject': subject,
+        if (serialNumber != null) 'serial_number': serialNumber,
+        if (signatureAlgorithm != null) 'signature_algorithm': signatureAlgorithm,
+        if (subjectAltNames != null) 'subject_alt_names': subjectAltNames,
         if (error != null) 'error': error,
       };
 

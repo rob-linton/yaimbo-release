@@ -78,7 +78,18 @@ class DomainHandlers {
     final expiresAt = await redisService.get('fh:domain:$domain:tls:expires_at');
     final issuedAt = await redisService.get('fh:domain:$domain:tls:issued_at');
     final issuer = await redisService.get('fh:domain:$domain:tls:issuer');
+    final subject = await redisService.get('fh:domain:$domain:tls:subject');
+    final serialNumber = await redisService.get('fh:domain:$domain:tls:serial_number');
+    final signatureAlgorithm = await redisService.get('fh:domain:$domain:tls:signature_algorithm');
+    final subjectAltNamesJson = await redisService.get('fh:domain:$domain:tls:subject_alt_names');
     final error = await redisService.get('fh:domain:$domain:tls:error');
+
+    List<String>? subjectAltNames;
+    if (subjectAltNamesJson != null) {
+      try {
+        subjectAltNames = (jsonDecode(subjectAltNamesJson) as List<dynamic>).cast<String>();
+      } catch (_) {}
+    }
 
     return {
       'mode': mode,
@@ -86,6 +97,10 @@ class DomainHandlers {
       'expires_at': expiresAt != null ? int.tryParse(expiresAt) : null,
       'issued_at': issuedAt != null ? int.tryParse(issuedAt) : null,
       'issuer': issuer,
+      'subject': subject,
+      'serial_number': serialNumber,
+      'signature_algorithm': signatureAlgorithm,
+      'subject_alt_names': subjectAltNames,
       'error': error,
     };
   }

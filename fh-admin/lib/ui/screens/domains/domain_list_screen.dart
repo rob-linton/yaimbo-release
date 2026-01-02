@@ -1133,42 +1133,174 @@ class _TlsManagementDialogState extends ConsumerState<_TlsManagementDialog> {
   }
 
   Widget _buildCurrentCertInfo(DomainTlsConfig config, bool isDark) {
+    final isValid = config.status == TlsStatus.active;
+    final validityColor = isValid ? AppTheme.success : AppTheme.warning;
+
     return Container(
       margin: const EdgeInsets.only(bottom: 16),
-      padding: const EdgeInsets.all(12),
       decoration: BoxDecoration(
         color: isDark ? AppTheme.darkSurface : AppTheme.lightSurface,
-        borderRadius: BorderRadius.circular(8),
+        borderRadius: BorderRadius.circular(12),
         border: Border.all(
-          color: isDark ? AppTheme.darkBorder : AppTheme.lightBorder,
+          color: isValid
+              ? AppTheme.success.withAlpha(100)
+              : (isDark ? AppTheme.darkBorder : AppTheme.lightBorder),
+          width: isValid ? 2 : 1,
         ),
+        boxShadow: isValid ? [
+          BoxShadow(
+            color: AppTheme.success.withAlpha(20),
+            blurRadius: 8,
+            offset: const Offset(0, 2),
+          ),
+        ] : null,
       ),
       child: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          Row(
-            children: [
-              Text(
-                'Current Certificate',
-                style: TextStyle(
-                  fontWeight: FontWeight.w600,
-                  color: isDark ? AppTheme.darkText : AppTheme.lightText,
-                ),
+          // Header with seal
+          Container(
+            padding: const EdgeInsets.all(16),
+            decoration: BoxDecoration(
+              color: isValid
+                  ? AppTheme.success.withAlpha(15)
+                  : (isDark ? AppTheme.darkBorder.withAlpha(50) : AppTheme.lightBorder.withAlpha(50)),
+              borderRadius: const BorderRadius.only(
+                topLeft: Radius.circular(11),
+                topRight: Radius.circular(11),
               ),
-              const Spacer(),
-              TlsStatusBadge(tlsConfig: config),
-            ],
+            ),
+            child: Row(
+              children: [
+                // Certificate icon
+                Container(
+                  padding: const EdgeInsets.all(8),
+                  decoration: BoxDecoration(
+                    color: validityColor.withAlpha(30),
+                    borderRadius: BorderRadius.circular(8),
+                  ),
+                  child: Icon(
+                    Icons.workspace_premium,
+                    color: validityColor,
+                    size: 24,
+                  ),
+                ),
+                const SizedBox(width: 12),
+                Expanded(
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Text(
+                        'SSL/TLS Certificate',
+                        style: TextStyle(
+                          fontWeight: FontWeight.w600,
+                          fontSize: 15,
+                          color: isDark ? AppTheme.darkText : AppTheme.lightText,
+                        ),
+                      ),
+                      Text(
+                        config.mode.displayName,
+                        style: TextStyle(
+                          fontSize: 12,
+                          color: isDark ? AppTheme.darkTextSecondary : AppTheme.lightTextSecondary,
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+                // Validity seal
+                if (isValid) _buildValiditySeal(config, isDark),
+              ],
+            ),
           ),
-          const SizedBox(height: 8),
-          _buildInfoRow('Mode', config.mode.displayName, isDark),
-          _buildInfoRow('Issuer', config.issuer ?? 'Unknown', isDark),
-          _buildInfoRow('Expires', config.expiresAtDateTime != null ? config.expiryDisplay : 'Unknown', isDark),
-          if (config.error != null)
-            Padding(
-              padding: const EdgeInsets.only(top: 8),
-              child: Text(
-                config.error!,
-                style: TextStyle(color: AppTheme.error, fontSize: 12),
+          // Certificate details
+          Padding(
+            padding: const EdgeInsets.all(16),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                _buildCertField('Subject', config.subject ?? widget.domain.name, isDark),
+                _buildCertField('Issuer', config.issuer ?? 'Unknown', isDark),
+                _buildCertField('Valid From', _formatDate(config.issuedAtDateTime), isDark),
+                _buildCertField('Valid Until', _formatDate(config.expiresAtDateTime), isDark),
+                if (config.serialNumber != null)
+                  _buildCertField('Serial Number', _truncateSerial(config.serialNumber!), isDark),
+                if (config.signatureAlgorithm != null)
+                  _buildCertField('Signature', config.signatureAlgorithm!, isDark),
+                if (config.subjectAltNames != null && config.subjectAltNames!.isNotEmpty)
+                  _buildCertField('Alt Names', config.subjectAltNames!.take(3).join(', ') +
+                      (config.subjectAltNames!.length > 3 ? ' +${config.subjectAltNames!.length - 3} more' : ''), isDark),
+                if (config.error != null)
+                  Padding(
+                    padding: const EdgeInsets.only(top: 12),
+                    child: Container(
+                      padding: const EdgeInsets.all(8),
+                      decoration: BoxDecoration(
+                        color: AppTheme.error.withAlpha(20),
+                        borderRadius: BorderRadius.circular(6),
+                      ),
+                      child: Row(
+                        children: [
+                          Icon(Icons.error_outline, color: AppTheme.error, size: 16),
+                          const SizedBox(width: 8),
+                          Expanded(
+                            child: Text(
+                              config.error!,
+                              style: TextStyle(color: AppTheme.error, fontSize: 12),
+                            ),
+                          ),
+                        ],
+                      ),
+                    ),
+                  ),
+              ],
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+
+  Widget _buildValiditySeal(DomainTlsConfig config, bool isDark) {
+    final days = config.daysUntilExpiry;
+    return Container(
+      padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+      decoration: BoxDecoration(
+        gradient: LinearGradient(
+          colors: [
+            AppTheme.success,
+            AppTheme.success.withAlpha(200),
+          ],
+          begin: Alignment.topLeft,
+          end: Alignment.bottomRight,
+        ),
+        borderRadius: BorderRadius.circular(8),
+        boxShadow: [
+          BoxShadow(
+            color: AppTheme.success.withAlpha(60),
+            blurRadius: 6,
+            offset: const Offset(0, 2),
+          ),
+        ],
+      ),
+      child: Column(
+        children: [
+          const Icon(Icons.verified, color: Colors.white, size: 20),
+          const SizedBox(height: 2),
+          Text(
+            'VALID',
+            style: const TextStyle(
+              color: Colors.white,
+              fontSize: 10,
+              fontWeight: FontWeight.bold,
+              letterSpacing: 1,
+            ),
+          ),
+          if (days != null)
+            Text(
+              '$days days',
+              style: TextStyle(
+                color: Colors.white.withAlpha(200),
+                fontSize: 9,
               ),
             ),
         ],
@@ -1176,17 +1308,18 @@ class _TlsManagementDialogState extends ConsumerState<_TlsManagementDialog> {
     );
   }
 
-  Widget _buildInfoRow(String label, String value, bool isDark) {
+  Widget _buildCertField(String label, String value, bool isDark) {
     return Padding(
-      padding: const EdgeInsets.only(top: 4),
+      padding: const EdgeInsets.only(bottom: 8),
       child: Row(
+        crossAxisAlignment: CrossAxisAlignment.start,
         children: [
           SizedBox(
-            width: 80,
+            width: 100,
             child: Text(
               label,
               style: TextStyle(
-                fontSize: 13,
+                fontSize: 12,
                 color: isDark ? AppTheme.darkTextSecondary : AppTheme.lightTextSecondary,
               ),
             ),
@@ -1194,12 +1327,26 @@ class _TlsManagementDialogState extends ConsumerState<_TlsManagementDialog> {
           Expanded(
             child: Text(
               value,
-              style: const TextStyle(fontSize: 13),
+              style: TextStyle(
+                fontSize: 12,
+                fontWeight: FontWeight.w500,
+                color: isDark ? AppTheme.darkText : AppTheme.lightText,
+              ),
             ),
           ),
         ],
       ),
     );
+  }
+
+  String _formatDate(DateTime? date) {
+    if (date == null) return 'Unknown';
+    return '${date.year}-${date.month.toString().padLeft(2, '0')}-${date.day.toString().padLeft(2, '0')}';
+  }
+
+  String _truncateSerial(String serial) {
+    if (serial.length <= 20) return serial;
+    return '${serial.substring(0, 8)}...${serial.substring(serial.length - 8)}';
   }
 
   Widget _buildModeSelector(bool isDark) {
@@ -1368,38 +1515,73 @@ class _TlsManagementDialogState extends ConsumerState<_TlsManagementDialog> {
           Container(
             padding: const EdgeInsets.all(12),
             decoration: BoxDecoration(
-              color: AppTheme.success.withAlpha(25),
-              borderRadius: BorderRadius.circular(8),
-              border: Border.all(color: AppTheme.success.withAlpha(100)),
+              color: AppTheme.success.withAlpha(20),
+              borderRadius: BorderRadius.circular(10),
+              border: Border.all(color: AppTheme.success.withAlpha(80)),
             ),
             child: Row(
+              crossAxisAlignment: CrossAxisAlignment.start,
               children: [
-                Icon(Icons.check_circle, color: AppTheme.success, size: 20),
+                // Seal badge
+                Container(
+                  padding: const EdgeInsets.all(8),
+                  decoration: BoxDecoration(
+                    gradient: LinearGradient(
+                      colors: [AppTheme.success, AppTheme.success.withAlpha(180)],
+                      begin: Alignment.topLeft,
+                      end: Alignment.bottomRight,
+                    ),
+                    borderRadius: BorderRadius.circular(8),
+                  ),
+                  child: Column(
+                    children: [
+                      const Icon(Icons.verified, color: Colors.white, size: 18),
+                      const SizedBox(height: 2),
+                      const Text(
+                        'VALID',
+                        style: TextStyle(
+                          color: Colors.white,
+                          fontSize: 8,
+                          fontWeight: FontWeight.bold,
+                          letterSpacing: 0.5,
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
                 const SizedBox(width: 12),
                 Expanded(
                   child: Column(
                     crossAxisAlignment: CrossAxisAlignment.start,
                     children: [
                       Text(
-                        'Certificate already configured',
+                        'Certificate Active',
                         style: TextStyle(
                           color: AppTheme.success,
                           fontWeight: FontWeight.w600,
                           fontSize: 13,
                         ),
                       ),
+                      const SizedBox(height: 4),
+                      Text(
+                        'Subject: ${tlsState.config?.subject ?? widget.domain.name}',
+                        style: TextStyle(
+                          color: isDark ? AppTheme.darkTextSecondary : AppTheme.lightTextSecondary,
+                          fontSize: 11,
+                        ),
+                      ),
                       Text(
                         'Issuer: ${tlsState.config?.issuer ?? 'Unknown'}',
                         style: TextStyle(
                           color: isDark ? AppTheme.darkTextSecondary : AppTheme.lightTextSecondary,
-                          fontSize: 12,
+                          fontSize: 11,
                         ),
                       ),
                       Text(
-                        'Expires: ${tlsState.config?.expiresAtDateTime != null ? tlsState.config!.expiryDisplay : 'Unknown'}',
+                        'Valid until: ${tlsState.config?.expiresAtDateTime != null ? _formatDate(tlsState.config!.expiresAtDateTime) : 'Unknown'} (${tlsState.config?.expiryDisplay ?? 'N/A'})',
                         style: TextStyle(
                           color: isDark ? AppTheme.darkTextSecondary : AppTheme.lightTextSecondary,
-                          fontSize: 12,
+                          fontSize: 11,
                         ),
                       ),
                     ],
@@ -1408,12 +1590,13 @@ class _TlsManagementDialogState extends ConsumerState<_TlsManagementDialog> {
               ],
             ),
           ),
-          const SizedBox(height: 12),
+          const SizedBox(height: 16),
           Text(
             'Upload new certificate to replace:',
             style: TextStyle(
               fontSize: 13,
-              color: isDark ? AppTheme.darkTextSecondary : AppTheme.lightTextSecondary,
+              fontWeight: FontWeight.w500,
+              color: isDark ? AppTheme.darkText : AppTheme.lightText,
             ),
           ),
           const SizedBox(height: 8),

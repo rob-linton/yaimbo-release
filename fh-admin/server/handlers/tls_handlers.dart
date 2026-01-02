@@ -33,9 +33,20 @@ class TlsHandlers {
     final expiresAt = await redisService.get('fh:domain:$domain:tls:expires_at');
     final issuedAt = await redisService.get('fh:domain:$domain:tls:issued_at');
     final issuer = await redisService.get('fh:domain:$domain:tls:issuer');
+    final subject = await redisService.get('fh:domain:$domain:tls:subject');
+    final serialNumber = await redisService.get('fh:domain:$domain:tls:serial_number');
+    final signatureAlgorithm = await redisService.get('fh:domain:$domain:tls:signature_algorithm');
+    final subjectAltNamesJson = await redisService.get('fh:domain:$domain:tls:subject_alt_names');
     final error = await redisService.get('fh:domain:$domain:tls:error');
     final acmeEmail = await redisService.get('fh:domain:$domain:tls:acme:email');
     final acmeStaging = await redisService.get('fh:domain:$domain:tls:acme:staging');
+
+    List<String>? subjectAltNames;
+    if (subjectAltNamesJson != null) {
+      try {
+        subjectAltNames = (jsonDecode(subjectAltNamesJson) as List<dynamic>).cast<String>();
+      } catch (_) {}
+    }
 
     return Response.ok(
       jsonEncode({
@@ -45,6 +56,10 @@ class TlsHandlers {
         'expires_at': expiresAt != null ? int.tryParse(expiresAt) : null,
         'issued_at': issuedAt != null ? int.tryParse(issuedAt) : null,
         'issuer': issuer,
+        'subject': subject,
+        'serial_number': serialNumber,
+        'signature_algorithm': signatureAlgorithm,
+        'subject_alt_names': subjectAltNames,
         'error': error,
         'acme': mode == 'acme' ? {
           'email': acmeEmail,
@@ -257,11 +272,23 @@ class TlsHandlers {
       }
       await redisService.set('fh:domain:$domain:tls:status', 'active');
       await redisService.set('fh:domain:$domain:tls:issuer', issuer);
+      if (subject != null) {
+        await redisService.set('fh:domain:$domain:tls:subject', subject);
+      }
       if (notBefore != null) {
         await redisService.set('fh:domain:$domain:tls:issued_at', (notBefore ~/ 1000).toString());
       }
       if (notAfter != null) {
         await redisService.set('fh:domain:$domain:tls:expires_at', (notAfter ~/ 1000).toString());
+      }
+      if (certInfo['serial_number'] != null) {
+        await redisService.set('fh:domain:$domain:tls:serial_number', certInfo['serial_number'].toString());
+      }
+      if (certInfo['signature_algorithm'] != null) {
+        await redisService.set('fh:domain:$domain:tls:signature_algorithm', certInfo['signature_algorithm'].toString());
+      }
+      if (subjectAltNames != null && subjectAltNames.isNotEmpty) {
+        await redisService.set('fh:domain:$domain:tls:subject_alt_names', jsonEncode(subjectAltNames));
       }
 
       // Publish update notification
