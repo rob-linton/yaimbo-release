@@ -9,8 +9,8 @@ void main(List<String> arguments) async {
     ..addOption(
       'redis',
       abbr: 'r',
-      defaultsTo: 'redis://127.0.0.1:6379',
-      help: 'Redis connection string',
+      defaultsTo: Platform.environment['REDIS_URL'] ?? 'redis://127.0.0.1:6379',
+      help: 'Redis connection string (or set REDIS_URL env var)',
     )
     ..addOption(
       'port',
