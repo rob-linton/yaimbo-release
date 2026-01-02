@@ -287,7 +287,7 @@ class _DomainListScreenState extends ConsumerState<DomainListScreen> {
                   ),
                 const Expanded(
                   child: Text(
-                    'Status',
+                    'DNS Status',
                     style: TextStyle(fontWeight: FontWeight.bold),
                   ),
                 ),
