@@ -72,7 +72,10 @@ services:
       context: ..
       dockerfile: deploy/docker/fh-admin/Dockerfile
     container_name: fh-admin
-    # No ports exposed - only accessible via fh-client /_admin/ proxy
+    # Production: No ports exposed - only accessible via fh-client /_admin/ proxy
+    # Development: Uncomment to access directly at http://localhost:8888 (no TLS)
+    # ports:
+    #   - "8888:8888"
     environment:
       - REDIS_URL=redis://:${REDIS_PASSWORD:-changeme}@redis:6379
       - PORT=8888
