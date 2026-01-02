@@ -1,12 +1,19 @@
-# fh-client Dockerfile
-# Slim container that copies pre-built binary from deploy/dist/
-# Build binary first: ./deploy/scripts/build-fh-client-ubuntu.sh
+# fh-client Dockerfile (multi-stage build)
+# Works on any host OS with Docker (macOS, Linux, etc.)
 
+# Stage 1: Build
+FROM rust:1.83-slim-bookworm AS builder
+WORKDIR /build
+COPY fh-client/ .
+RUN cargo build --release
+
+# Stage 2: Runtime
 FROM debian:bookworm-slim
 
-# Install CA certificates for HTTPS backends and ACME
+# Install CA certificates for HTTPS backends and ACME, curl for healthcheck
 RUN apt-get update && apt-get install -y --no-install-recommends \
     ca-certificates \
+    curl \
     && rm -rf /var/lib/apt/lists/*
 
 # Create non-root user
@@ -17,12 +24,27 @@ RUN mkdir -p /app /certs && chown -R fh:fh /app /certs
 
 WORKDIR /app
 
-# Copy pre-built binary from dist/
-COPY dist/fh-client /app/fh-client
-RUN chmod +x /app/fh-client
+# Copy binary from builder
+COPY --from=builder /build/target/release/fh-client /app/fh-client
 
-# Copy default config (will be overridden by volume mount)
-COPY fh-client.config /app/fh-client.config
+# Create minimal config - Redis URL and admin URL from env vars
+# All other settings (routes, load balancer config) come from Redis
+RUN printf '%s\n' \
+    '[server]' \
+    'listen_address = "0.0.0.0:8080"' \
+    'https_address = "0.0.0.0:443"' \
+    'http_address = "0.0.0.0:80"' \
+    '' \
+    '[redis]' \
+    'connection_string = "${REDIS_URL}"' \
+    'routes_enabled = true' \
+    '' \
+    '[tenant]' \
+    'id = "default"' \
+    '' \
+    '[admin]' \
+    'url = "${FH_ADMIN_URL}"' \
+    > /app/fh-client.config
 
 # Switch to non-root user
 USER fh
@@ -33,11 +55,11 @@ USER fh
 # 8080 - HTTP (health checks, internal)
 EXPOSE 80 443 8080
 
+# Environment variables
+ENV RUST_LOG=info
+
 # Health check on internal HTTP port
 HEALTHCHECK --interval=10s --timeout=3s --start-period=5s --retries=3 \
     CMD curl -sf http://localhost:8080/health || exit 1
-
-# Environment variables
-ENV RUST_LOG=info
 
 ENTRYPOINT ["/app/fh-client"]

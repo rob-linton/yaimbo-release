@@ -1,11 +1,13 @@
-# FrontHouse Production Docker Compose
+# FrontHouse Docker Compose
 #
-# Build binaries first:
-#   ./scripts/build-ubuntu.sh
+# Build images:
+#   ./scripts/build.sh
 #
-# Then build and run:
-#   docker compose build
-#   docker compose up -d
+# Or build and run directly:
+#   docker compose up --build -d
+#
+# With test backends:
+#   docker compose --profile with-backends up --build -d
 #
 # Access admin console:
 #   https://<your-domain>/_admin/
@@ -34,16 +36,18 @@ services:
 
   # fh-client - Main reverse proxy with TLS termination
   fh-client:
+    image: fronthouse/fh-client:latest
     build:
-      context: .
-      dockerfile: docker/fh-client/Dockerfile
+      context: ..
+      dockerfile: deploy/docker/fh-client/Dockerfile
     container_name: fh-client
     ports:
       - "80:80"     # HTTP (ACME challenges + redirect)
       - "443:443"   # HTTPS (TLS termination)
     volumes:
       - certs:/certs
-      - ./fh-client.config:/app/fh-client.config:ro
+      # Optional: mount custom config to override built-in minimal config
+      # - ./fh-client.config:/app/fh-client.config:ro
     environment:
       - REDIS_URL=redis://:${REDIS_PASSWORD:-changeme}@redis:6379
       - RUST_LOG=${RUST_LOG:-info}
@@ -63,9 +67,10 @@ services:
 
   # fh-admin - Admin dashboard (internal only, accessed via /_admin/)
   fh-admin:
+    image: fronthouse/fh-admin:latest
     build:
-      context: .
-      dockerfile: docker/fh-admin/Dockerfile
+      context: ..
+      dockerfile: deploy/docker/fh-admin/Dockerfile
     container_name: fh-admin
     # No ports exposed - only accessible via fh-client /_admin/ proxy
     environment:
@@ -85,9 +90,10 @@ services:
 
   # Test backend 1 (optional - for testing load balancing)
   backend-1:
+    image: fronthouse/backend-go:latest
     build:
-      context: .
-      dockerfile: docker/backend-go/Dockerfile
+      context: ..
+      dockerfile: deploy/docker/backend-go/Dockerfile
     container_name: fh-backend-1
     command: ["-port", "8001", "-name", "backend-1"]
     networks:
@@ -103,9 +109,10 @@ services:
 
   # Test backend 2 (optional - for testing load balancing)
   backend-2:
+    image: fronthouse/backend-go:latest
     build:
-      context: .
-      dockerfile: docker/backend-go/Dockerfile
+      context: ..
+      dockerfile: deploy/docker/backend-go/Dockerfile
     container_name: fh-backend-2
     command: ["-port", "8001", "-name", "backend-2"]
     networks:
