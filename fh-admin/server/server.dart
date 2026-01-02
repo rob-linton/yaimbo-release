@@ -164,13 +164,15 @@ Future<void> startServer(ServerConfig config) async {
   apiRouter.post('/api/auth/logout', authHandlers.logout);
   apiRouter.get('/api/auth/session', authHandlers.getSession);
 
-  // Status route (no auth required)
-  apiRouter.get('/api/status', (Request request) async {
+  // Health/status routes (no auth required)
+  Future<Response> healthHandler(Request request) async {
     return Response.ok(
       '{"status":"ok","redis":${redisService.isConnected}}',
       headers: {'content-type': 'application/json'},
     );
-  });
+  }
+  apiRouter.get('/api/status', healthHandler);
+  apiRouter.get('/api/health', healthHandler);
 
   // Setup routes (no auth required, but only work before initialization)
   apiRouter.get('/api/setup/status', setupHandlers.getStatus);
