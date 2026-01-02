@@ -456,7 +456,7 @@ Delete/release domain.
 
 ### POST /api/domains/:domain/verify
 
-Initiate DNS verification.
+Initiate DNS verification. Generates a unique token and returns CNAME record instructions.
 
 **Auth:** Tenant Write
 
@@ -464,26 +464,67 @@ Initiate DNS verification.
 ```json
 {
   "domain": "api.acme.com",
-  "token": "fh-verify-abc123",
+  "verification_token": "fh-verify-m5x2k9f",
   "cname_record": "_fh-verify.api.acme.com",
-  "cname_target": "verify.fronthou.se",
-  "instructions": "Add a CNAME record..."
+  "cname_target": "fh-verify-m5x2k9f.fronthouse.example.com",
+  "instructions": "Add a CNAME record: _fh-verify.api.acme.com -> fh-verify-m5x2k9f.fronthouse.example.com"
 }
 ```
 
+Token expires after 24 hours.
+
 ### GET /api/domains/:domain/verify/status
 
-Check verification status.
+Check verification status. Queries Google DNS-over-HTTPS to validate the CNAME record.
 
 **Auth:** Tenant
 
-**Response:**
+**Response (already verified):**
+```json
+{
+  "verified": true,
+  "verified_at": 1704153600
+}
+```
+
+**Response (pending - CNAME not found):**
 ```json
 {
   "verified": false,
   "pending": true,
-  "token": "fh-verify-abc123",
-  "cname_record": "_fh-verify.api.acme.com"
+  "cname_record": "_fh-verify.api.acme.com",
+  "cname_target": "fh-verify-m5x2k9f.fronthouse.example.com",
+  "message": "CNAME record not found. DNS may still be propagating."
+}
+```
+
+**Response (pending - wrong target):**
+```json
+{
+  "verified": false,
+  "pending": true,
+  "cname_record": "_fh-verify.api.acme.com",
+  "cname_target": "fh-verify-m5x2k9f.fronthouse.example.com",
+  "actual_target": "wrong-value.example.com",
+  "error": "CNAME target does not match. Expected: fh-verify-m5x2k9f.fronthouse.example.com, found: wrong-value.example.com"
+}
+```
+
+**Response (verification successful):**
+```json
+{
+  "verified": true,
+  "verified_at": 1704153600,
+  "message": "Domain ownership verified successfully!"
+}
+```
+
+**Response (no pending verification):**
+```json
+{
+  "verified": false,
+  "pending": false,
+  "error": "No pending verification. Please initiate verification first."
 }
 ```
 
