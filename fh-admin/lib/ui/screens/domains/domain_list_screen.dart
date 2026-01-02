@@ -908,14 +908,25 @@ class _TlsManagementDialogState extends ConsumerState<_TlsManagementDialog> {
   @override
   void initState() {
     super.initState();
+    // Add listeners to update button state when text changes
+    _emailController.addListener(_onTextChanged);
+    _certController.addListener(_onTextChanged);
+    _keyController.addListener(_onTextChanged);
     // Load current TLS config
     WidgetsBinding.instance.addPostFrameCallback((_) {
       ref.read(domainTlsProvider(widget.domain.name).notifier).loadConfig();
     });
   }
 
+  void _onTextChanged() {
+    setState(() {});
+  }
+
   @override
   void dispose() {
+    _emailController.removeListener(_onTextChanged);
+    _certController.removeListener(_onTextChanged);
+    _keyController.removeListener(_onTextChanged);
     _emailController.dispose();
     _certController.dispose();
     _keyController.dispose();
