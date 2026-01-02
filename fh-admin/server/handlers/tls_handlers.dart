@@ -188,7 +188,7 @@ class TlsHandlers {
       await redisService.set('fh:domain:$domain:tls:status', 'active');
       await redisService.set('fh:domain:$domain:tls:issuer', 'Custom');
       await redisService.set('fh:domain:$domain:tls:issued_at',
-          DateTime.now().millisecondsSinceEpoch ~/ 1000 as String);
+          (DateTime.now().millisecondsSinceEpoch ~/ 1000).toString());
 
       // Publish update notification
       await redisService.publish('fh:routes:updates', jsonEncode({
@@ -348,12 +348,19 @@ class TlsHandlers {
       });
     }
 
+    // Filter to only expiring domains for the expiring list
+    final expiringDomains = domains.where((d) {
+      final days = d['days_until_expiry'] as int?;
+      return days != null && days > 0 && days <= 30;
+    }).toList();
+
     return Response.ok(
       jsonEncode({
-        'active': activeCount,
-        'expiring': expiringCount,
-        'error': errorCount,
-        'domains': domains,
+        'active_count': activeCount,
+        'expiring_soon_count': expiringCount,
+        'error_count': errorCount,
+        'not_configured_count': domainList.length - activeCount - expiringCount - errorCount,
+        'expiring_domains': expiringDomains,
       }),
       headers: {'content-type': 'application/json'},
     );
