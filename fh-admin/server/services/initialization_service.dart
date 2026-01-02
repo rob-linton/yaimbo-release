@@ -605,12 +605,16 @@ class InitializationService {
     final tenantId = 'default';
     final now = DateTime.now().millisecondsSinceEpoch ~/ 1000;
 
+    // Hash password first (needed whether tenant exists or not)
+    final passwordHash = DBCrypt().hashpw(password, DBCrypt().gensalt());
+
     // Check if tenant already exists
     final exists = await redisService.sismember('fh:tenants', tenantId);
-    if (exists) return;
-
-    // Hash password
-    final passwordHash = DBCrypt().hashpw(password, DBCrypt().gensalt());
+    if (exists) {
+      // Update the password for existing tenant
+      await redisService.set('fh:tenant:$tenantId:password', passwordHash);
+      return;
+    }
 
     // Create tenant
     await redisService.sadd('fh:tenants', tenantId);
