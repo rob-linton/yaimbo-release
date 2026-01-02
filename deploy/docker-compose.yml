@@ -78,6 +78,7 @@ services:
       - PORT=8888
     networks:
       - fh-internal
+      - fh-external
     depends_on:
       redis:
         condition: service_healthy

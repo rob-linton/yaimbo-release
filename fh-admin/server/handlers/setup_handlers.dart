@@ -1,15 +1,18 @@
 import 'dart:convert';
+import 'dart:io';
 
 import 'package:shelf/shelf.dart';
 
 import '../services/initialization_service.dart';
+import '../redis_service.dart';
 
 /// Handlers for first-run setup endpoints
 /// These endpoints are unauthenticated but only work before initialization is complete
 class SetupHandlers {
   final InitializationService initService;
+  final RedisService redisService;
 
-  SetupHandlers({required this.initService});
+  SetupHandlers({required this.initService, required this.redisService});
 
   /// GET /api/setup/status - Check initialization state (no auth required)
   Future<Response> getStatus(Request request) async {
@@ -182,5 +185,209 @@ class SetupHandlers {
         headers: {'content-type': 'application/json'},
       );
     }
+  }
+
+  /// GET /api/setup/server-ip - Get server's public IP (no auth, setup only)
+  Future<Response> getServerIp(Request request) async {
+    // Check if setup is already complete
+    if (await initService.isInitialized()) {
+      return Response(
+        403,
+        body: jsonEncode({'error': 'Setup already complete'}),
+        headers: {'content-type': 'application/json'},
+      );
+    }
+
+    try {
+      final serverIp = await _getServerPublicIp();
+      return Response.ok(
+        jsonEncode({'server_ip': serverIp}),
+        headers: {'content-type': 'application/json'},
+      );
+    } catch (e) {
+      return Response(
+        500,
+        body: jsonEncode({'error': 'Could not determine server IP: $e'}),
+        headers: {'content-type': 'application/json'},
+      );
+    }
+  }
+
+  /// POST /api/setup/dns-check - Check DNS for a domain (no auth, setup only)
+  Future<Response> checkDns(Request request) async {
+    // Check if setup is already complete
+    if (await initService.isInitialized()) {
+      return Response(
+        403,
+        body: jsonEncode({'error': 'Setup already complete'}),
+        headers: {'content-type': 'application/json'},
+      );
+    }
+
+    try {
+      final body = await request.readAsString();
+      final data = jsonDecode(body) as Map<String, dynamic>;
+      final domain = data['domain'] as String?;
+
+      if (domain == null || domain.isEmpty) {
+        return Response(
+          400,
+          body: jsonEncode({'error': 'Domain required'}),
+          headers: {'content-type': 'application/json'},
+        );
+      }
+
+      try {
+        final resolvedAddresses = await InternetAddress.lookup(domain);
+        final ips = resolvedAddresses
+            .where((a) => a.type == InternetAddressType.IPv4)
+            .map((a) => a.address)
+            .toList();
+        final serverIp = await _getServerPublicIp();
+        final isPointingToServer = ips.contains(serverIp);
+
+        return Response.ok(
+          jsonEncode({
+            'domain': domain,
+            'resolved_ips': ips,
+            'server_ip': serverIp,
+            'is_pointing_to_server': isPointingToServer,
+            'dns_configured': isPointingToServer,
+            'message': isPointingToServer
+                ? 'DNS is correctly configured'
+                : ips.isEmpty
+                    ? 'No A record found for $domain'
+                    : 'DNS resolves to ${ips.join(", ")} but should point to $serverIp',
+          }),
+          headers: {'content-type': 'application/json'},
+        );
+      } on SocketException catch (e) {
+        final serverIp = await _getServerPublicIp();
+        return Response.ok(
+          jsonEncode({
+            'domain': domain,
+            'resolved_ips': <String>[],
+            'server_ip': serverIp,
+            'is_pointing_to_server': false,
+            'dns_configured': false,
+            'error': 'DNS lookup failed: ${e.message}',
+          }),
+          headers: {'content-type': 'application/json'},
+        );
+      }
+    } catch (e) {
+      return Response(
+        400,
+        body: jsonEncode({'error': 'Invalid request: $e'}),
+        headers: {'content-type': 'application/json'},
+      );
+    }
+  }
+
+  /// POST /api/setup/tls - Request ACME certificate during setup
+  Future<Response> requestTlsCertificate(Request request) async {
+    // Check if setup is already complete
+    if (await initService.isInitialized()) {
+      return Response(
+        403,
+        body: jsonEncode({'error': 'Setup already complete'}),
+        headers: {'content-type': 'application/json'},
+      );
+    }
+
+    try {
+      final body = await request.readAsString();
+      final data = jsonDecode(body) as Map<String, dynamic>;
+      final domain = data['domain'] as String?;
+      final email = data['email'] as String?;
+      final staging = data['staging'] as bool? ?? true;
+
+      if (domain == null || domain.isEmpty) {
+        return Response(
+          400,
+          body: jsonEncode({'error': 'Domain required'}),
+          headers: {'content-type': 'application/json'},
+        );
+      }
+
+      if (email == null || email.isEmpty) {
+        return Response(
+          400,
+          body: jsonEncode({'error': 'Email required'}),
+          headers: {'content-type': 'application/json'},
+        );
+      }
+
+      // Store TLS configuration for the domain
+      // The domain will be created as part of default tenant setup
+      await redisService.set('fh:domain:$domain:tls:mode', 'acme');
+      await redisService.set('fh:domain:$domain:tls:status', 'pending');
+      await redisService.set('fh:domain:$domain:tls:acme:email', email);
+      await redisService.set('fh:domain:$domain:tls:acme:staging', staging ? 'true' : 'false');
+
+      // Store the domain for setup (will be associated with default tenant on complete)
+      await redisService.set('fh:setup:tls:domain', domain);
+      await redisService.set('fh:setup:tls:email', email);
+
+      return Response.ok(
+        jsonEncode({
+          'success': true,
+          'message': 'TLS configuration saved. Certificate will be requested when setup completes.',
+          'domain': domain,
+          'staging': staging,
+        }),
+        headers: {'content-type': 'application/json'},
+      );
+    } catch (e) {
+      return Response(
+        400,
+        body: jsonEncode({'error': 'Invalid request: $e'}),
+        headers: {'content-type': 'application/json'},
+      );
+    }
+  }
+
+  /// Helper to get server's public IP address
+  Future<String> _getServerPublicIp() async {
+    // First, check if we have a cached/configured IP in Redis
+    final configuredIp = await redisService.get('fh:config:server_ip');
+    if (configuredIp != null && configuredIp.isNotEmpty) {
+      return configuredIp;
+    }
+
+    // Try to detect public IP using external service
+    final client = HttpClient();
+    client.connectionTimeout = const Duration(seconds: 5);
+
+    // Try multiple IP detection services
+    final services = [
+      'https://api.ipify.org',
+      'https://ifconfig.me/ip',
+      'https://icanhazip.com',
+    ];
+
+    for (final service in services) {
+      try {
+        final request = await client.getUrl(Uri.parse(service));
+        final response = await request.close();
+        if (response.statusCode == 200) {
+          final ip = await response.transform(utf8.decoder).join();
+          final trimmedIp = ip.trim();
+
+          // Validate it looks like an IP
+          if (RegExp(r'^\d{1,3}\.\d{1,3}\.\d{1,3}\.\d{1,3}$').hasMatch(trimmedIp)) {
+            // Cache it for 5 minutes
+            await redisService.set('fh:config:server_ip', trimmedIp, expireSeconds: 300);
+            client.close();
+            return trimmedIp;
+          }
+        }
+      } catch (_) {
+        // Try next service
+        continue;
+      }
+    }
+    client.close();
+    throw Exception('Could not determine server public IP from any service');
   }
 }

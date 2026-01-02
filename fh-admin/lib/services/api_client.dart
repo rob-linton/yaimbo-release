@@ -169,6 +169,27 @@ class ApiClient {
     return post('/api/setup/complete');
   }
 
+  // Setup TLS methods (no auth required during setup)
+  Future<Map<String, dynamic>> getSetupServerIp() async {
+    return get('/api/setup/server-ip');
+  }
+
+  Future<Map<String, dynamic>> checkSetupDns(String domain) async {
+    return post('/api/setup/dns-check', {'domain': domain});
+  }
+
+  Future<Map<String, dynamic>> requestSetupTls({
+    required String domain,
+    required String email,
+    bool staging = true,
+  }) async {
+    return post('/api/setup/tls', {
+      'domain': domain,
+      'email': email,
+      'staging': staging,
+    });
+  }
+
   // Tenants
   Future<Map<String, dynamic>> listTenants() async {
     return get('/api/tenants');

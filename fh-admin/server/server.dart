@@ -66,7 +66,7 @@ Future<void> startServer(ServerConfig config) async {
   );
 
   // Create setup handlers (for first-run web setup)
-  final setupHandlers = SetupHandlers(initService: initService);
+  final setupHandlers = SetupHandlers(initService: initService, redisService: redisService);
 
   final quotaService = QuotaService(redisService: redisService);
 
@@ -179,6 +179,10 @@ Future<void> startServer(ServerConfig config) async {
   apiRouter.post('/api/setup/password', setupHandlers.setPassword);
   apiRouter.post('/api/setup/tenant', setupHandlers.createTenant);
   apiRouter.post('/api/setup/complete', setupHandlers.complete);
+  // TLS setup routes (no auth, only during setup)
+  apiRouter.get('/api/setup/server-ip', setupHandlers.getServerIp);
+  apiRouter.post('/api/setup/dns-check', setupHandlers.checkDns);
+  apiRouter.post('/api/setup/tls', setupHandlers.requestTlsCertificate);
 
   // WebSocket route for real-time metrics (auth handled in WebSocket handler)
   apiRouter.get('/api/ws/metrics', websocketHandlers.createHandler());

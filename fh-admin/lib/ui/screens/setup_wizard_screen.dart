@@ -41,6 +41,15 @@ class _SetupWizardScreenState extends ConsumerState<SetupWizardScreen> {
   String? _serverIp;
   bool _loadingServerIp = false;
 
+  // DNS check state
+  bool _checkingDns = false;
+  String? _dnsError;
+
+  // Certificate request state
+  bool _requestingCert = false;
+  String? _certError;
+  String? _certSuccess;
+
   @override
   void initState() {
     super.initState();
@@ -50,12 +59,24 @@ class _SetupWizardScreenState extends ConsumerState<SetupWizardScreen> {
     });
   }
 
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    // Check if password already set - skip to step 1
+    final setupStatus = ref.read(setupProvider);
+    if (setupStatus.hasPassword && _currentStep == 0) {
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (mounted) setState(() => _currentStep = 1);
+      });
+    }
+  }
+
   Future<void> _fetchServerIp() async {
     if (_loadingServerIp || !mounted) return;
     setState(() => _loadingServerIp = true);
     try {
       final api = ref.read(apiClientProvider);
-      final response = await api.getServerIp();
+      final response = await api.getSetupServerIp();
       if (mounted) {
         setState(() {
           _serverIp = response['server_ip'] as String?;
@@ -65,6 +86,71 @@ class _SetupWizardScreenState extends ConsumerState<SetupWizardScreen> {
     } catch (e) {
       if (mounted) {
         setState(() => _loadingServerIp = false);
+      }
+    }
+  }
+
+  Future<void> _checkDns() async {
+    if (_tlsDomain.isEmpty) return;
+    setState(() {
+      _checkingDns = true;
+      _dnsError = null;
+    });
+    try {
+      final api = ref.read(apiClientProvider);
+      final response = await api.checkSetupDns(_tlsDomain);
+      if (mounted) {
+        final isConfigured = response['dns_configured'] as bool? ?? false;
+        final resolvedIps = (response['resolved_ips'] as List<dynamic>?)?.cast<String>() ?? [];
+        setState(() {
+          _checkingDns = false;
+          _dnsVerified = isConfigured;
+          _dnsError = null;
+          if (!isConfigured) {
+            if (resolvedIps.isEmpty) {
+              _dnsError = 'No A record found for $_tlsDomain';
+            } else {
+              _dnsError = 'DNS resolves to ${resolvedIps.join(", ")} but should point to $_serverIp';
+            }
+          }
+        });
+      }
+    } catch (e) {
+      if (mounted) {
+        setState(() {
+          _checkingDns = false;
+          _dnsError = 'DNS check failed: $e';
+        });
+      }
+    }
+  }
+
+  Future<void> _requestCertificate() async {
+    if (_tlsDomain.isEmpty || _tlsEmail.isEmpty || !_dnsVerified) return;
+    setState(() {
+      _requestingCert = true;
+      _certError = null;
+      _certSuccess = null;
+    });
+    try {
+      final api = ref.read(apiClientProvider);
+      await api.requestSetupTls(
+        domain: _tlsDomain,
+        email: _tlsEmail,
+        staging: _tlsStaging,
+      );
+      if (mounted) {
+        setState(() {
+          _requestingCert = false;
+          _certSuccess = 'TLS configuration saved. Certificate will be requested when setup completes.';
+        });
+      }
+    } catch (e) {
+      if (mounted) {
+        setState(() {
+          _requestingCert = false;
+          _certError = 'Certificate request failed: $e';
+        });
       }
     }
   }
@@ -359,10 +445,10 @@ class _SetupWizardScreenState extends ConsumerState<SetupWizardScreen> {
           ),
           const SizedBox(height: 12),
           _buildDnsExplanationRow('Type', 'A', isDark),
-          _buildDnsExplanationRow('Name', 'your-domain.com', isDark),
+          _buildDnsExplanationRow('Name', _tlsDomain.isEmpty ? 'your-domain.com' : _tlsDomain, isDark),
           _buildDnsExplanationRow(
             'Value',
-            _loadingServerIp ? 'Loading...' : (_serverIp ?? 'Unable to detect'),
+            _loadingServerIp ? 'Loading...' : (_serverIp ?? '[Public IP address of this server]'),
             isDark,
           ),
           _buildDnsExplanationRow('TTL', '300 (5 minutes)', isDark),
@@ -391,6 +477,98 @@ class _SetupWizardScreenState extends ConsumerState<SetupWizardScreen> {
               ],
             ),
           ),
+          const SizedBox(height: 16),
+          // DNS Check Result
+          if (_dnsError != null) ...[
+            Container(
+              padding: const EdgeInsets.all(8),
+              decoration: BoxDecoration(
+                color: AppTheme.error.withAlpha(25),
+                borderRadius: BorderRadius.circular(4),
+              ),
+              child: Row(
+                children: [
+                  Icon(Icons.error_outline, size: 16, color: AppTheme.error),
+                  const SizedBox(width: 8),
+                  Expanded(
+                    child: Text(
+                      _dnsError!,
+                      style: TextStyle(fontSize: 12, color: AppTheme.error),
+                    ),
+                  ),
+                ],
+              ),
+            ),
+            const SizedBox(height: 8),
+          ],
+          if (_dnsVerified) ...[
+            Container(
+              padding: const EdgeInsets.all(8),
+              decoration: BoxDecoration(
+                color: AppTheme.success.withAlpha(25),
+                borderRadius: BorderRadius.circular(4),
+              ),
+              child: Row(
+                children: [
+                  Icon(Icons.check_circle, size: 16, color: AppTheme.success),
+                  const SizedBox(width: 8),
+                  Text(
+                    'DNS verified!',
+                    style: TextStyle(fontSize: 12, color: AppTheme.success),
+                  ),
+                ],
+              ),
+            ),
+            const SizedBox(height: 8),
+          ],
+          // Buttons
+          Row(
+            children: [
+              OutlinedButton.icon(
+                onPressed: _checkingDns || _tlsDomain.isEmpty ? null : _checkDns,
+                icon: _checkingDns
+                    ? const SizedBox(
+                        width: 16,
+                        height: 16,
+                        child: CircularProgressIndicator(strokeWidth: 2),
+                      )
+                    : const Icon(Icons.refresh, size: 18),
+                label: Text(_dnsVerified ? 'Re-check DNS' : 'Check DNS'),
+              ),
+              const SizedBox(width: 12),
+              FilledButton.icon(
+                onPressed: _requestingCert || !_dnsVerified || _tlsEmail.isEmpty
+                    ? null
+                    : _requestCertificate,
+                icon: _requestingCert
+                    ? const SizedBox(
+                        width: 16,
+                        height: 16,
+                        child: CircularProgressIndicator(
+                          strokeWidth: 2,
+                          color: Colors.white,
+                        ),
+                      )
+                    : const Icon(Icons.lock, size: 18),
+                label: const Text('Get Certificate'),
+              ),
+            ],
+          ),
+          // Certificate result messages
+          if (_certSuccess != null) ...[
+            const SizedBox(height: 8),
+            Text(
+              _certSuccess!,
+              style: TextStyle(color: AppTheme.success, fontSize: 12),
+            ),
+          ],
+          if (_certError != null) ...[
+            const SizedBox(height: 8),
+            Text(
+              _certError!,
+              style: TextStyle(color: AppTheme.error, fontSize: 12),
+            ),
+          ],
         ],
       ),
     );
@@ -649,11 +827,32 @@ class _SetupWizardScreenState extends ConsumerState<SetupWizardScreen> {
 
   Future<void> _handleStepContinue() async {
     if (_currentStep == 0) {
+      final setupNotifier = ref.read(setupProvider.notifier);
+      final setupStatus = ref.read(setupProvider);
+
+      // If password already set, skip to next step
+      if (setupStatus.hasPassword) {
+        // Just create tenant if requested (and validate tenant password)
+        if (_createDefaultTenant) {
+          if (_tenantPasswordController.text.isEmpty ||
+              _tenantPasswordController.text.length < 12) {
+            // Show validation error for tenant password
+            _formKey.currentState?.validate();
+            return;
+          }
+          final tenantCreated = await setupNotifier.createDefaultTenant(
+            _tenantPasswordController.text,
+          );
+          if (!tenantCreated) return;
+        }
+        if (mounted) setState(() => _currentStep = 1);
+        return;
+      }
+
       // Validate password form
       if (!_formKey.currentState!.validate()) return;
 
       // Set password and email
-      final setupNotifier = ref.read(setupProvider.notifier);
       final passwordSet = await setupNotifier.setPassword(
         _passwordController.text,
         _confirmPasswordController.text,
