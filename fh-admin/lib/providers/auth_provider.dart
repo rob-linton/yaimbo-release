@@ -63,9 +63,18 @@ final apiClientProvider = Provider<ApiClient>((ref) {
   // In production, backend serves Flutter web, so same origin works
   // In development, Flutter runs on port 3000, backend on port 8888
   final origin = html.window.location.origin;
+  final pathname = html.window.location.pathname ?? '';
+
+  // If served from /_admin/, include that in the base URL
+  // This handles the fh-client proxy case
+  String basePath = '';
+  if (pathname.startsWith('/_admin')) {
+    basePath = '/_admin';
+  }
+
   final baseUrl = origin.contains(':3000')
-      ? origin.replaceFirst(':3000', ':8888')
-      : origin;
+      ? '${origin.replaceFirst(':3000', ':8888')}$basePath'
+      : '$origin$basePath';
   return ApiClient(baseUrl: baseUrl);
 });
 
