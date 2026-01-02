@@ -591,6 +591,10 @@ Get TLS configuration.
   "expires_at": 1712534400,
   "issued_at": 1704758400,
   "issuer": "Let's Encrypt Authority X3",
+  "subject": "api.acme.com",
+  "serial_number": "03A1B2C3...",
+  "signature_algorithm": "sha256WithRSAEncryption",
+  "subject_alt_names": ["api.acme.com", "www.api.acme.com"],
   "error": null,
   "acme": {
     "email": "admin@acme.com",
@@ -598,6 +602,8 @@ Get TLS configuration.
   }
 }
 ```
+
+**Note:** `subject`, `serial_number`, `signature_algorithm`, and `subject_alt_names` are populated when a certificate is uploaded/issued. They may be null if certificate parsing failed or for older certificates.
 
 ### PUT /api/domains/:domain/tls
 

@@ -2362,7 +2362,11 @@ fh:
 ├── domain:{domain}:tls:chain                  # STRING: PEM certificate chain (optional)
 ├── domain:{domain}:tls:expires_at             # STRING: Unix timestamp
 ├── domain:{domain}:tls:issued_at              # STRING: Unix timestamp
-├── domain:{domain}:tls:issuer                 # STRING: Certificate issuer
+├── domain:{domain}:tls:issuer                 # STRING: Certificate issuer (CN or O)
+├── domain:{domain}:tls:subject                # STRING: Certificate subject (CN)
+├── domain:{domain}:tls:serial_number          # STRING: Certificate serial number
+├── domain:{domain}:tls:signature_algorithm    # STRING: Signature algorithm (e.g., sha256WithRSAEncryption)
+├── domain:{domain}:tls:subject_alt_names      # STRING: JSON array of SANs
 ├── domain:{domain}:tls:error                  # STRING: Last error message
 ├── domain:{domain}:tls:acme:email             # STRING: ACME contact email
 ├── domain:{domain}:tls:acme:staging           # STRING: "true" | "false"
