@@ -57,6 +57,15 @@ class RouteHandlers {
       final body = await request.readAsString();
       final json = jsonDecode(body) as Map<String, dynamic>;
 
+      // Validate path_prefix - reject reserved /_admin/ prefix
+      final pathPrefix = json['path_prefix'] as String? ?? '/';
+      if (pathPrefix.startsWith('/_admin')) {
+        return Response(400,
+          body: jsonEncode({'error': 'Reserved path prefix: /_admin is reserved for the admin console'}),
+          headers: {'content-type': 'application/json'},
+        );
+      }
+
       // Generate route ID
       final routeId = json['id'] as String? ?? _uuid.v4().substring(0, 8);
 
@@ -67,7 +76,7 @@ class RouteHandlers {
 
       final routeData = {
         'host': json['host'] ?? '*',
-        'path_prefix': json['path_prefix'] ?? '/',
+        'path_prefix': pathPrefix,
         'upstream': primaryUpstream,
         'upstreams': upstreams,
         if (json['health_check_path'] != null) 'health_check_path': json['health_check_path'],
@@ -129,6 +138,17 @@ class RouteHandlers {
       }
 
       final routeData = jsonDecode(existingJson) as Map<String, dynamic>;
+
+      // Validate path_prefix - reject reserved /_admin/ prefix
+      if (json.containsKey('path_prefix')) {
+        final pathPrefix = json['path_prefix'] as String? ?? '/';
+        if (pathPrefix.startsWith('/_admin')) {
+          return Response(400,
+            body: jsonEncode({'error': 'Reserved path prefix: /_admin is reserved for the admin console'}),
+            headers: {'content-type': 'application/json'},
+          );
+        }
+      }
 
       // Update route fields
       if (json.containsKey('host')) routeData['host'] = json['host'];

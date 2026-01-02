@@ -15,12 +15,38 @@ pub struct Config {
     #[serde(default)]
     pub loadbalancer: LoadBalancerConfig,
     #[serde(default)]
+    pub admin: AdminConfig,
+    #[serde(default)]
     pub routes: Vec<RouteConfig>,
+}
+
+/// Admin console configuration
+#[derive(Debug, Clone, Deserialize, Default)]
+pub struct AdminConfig {
+    /// URL of the fh-admin server (e.g., "http://fh-admin:8888")
+    /// If not set, FH_ADMIN_URL environment variable is used
+    #[serde(default)]
+    pub url: Option<String>,
 }
 
 #[derive(Debug, Clone, Deserialize)]
 pub struct ServerConfig {
+    /// Address for internal health checks (default: 0.0.0.0:8080)
     pub listen_address: String,
+    /// Address for HTTPS TLS termination (default: 0.0.0.0:443)
+    #[serde(default = "default_https_address")]
+    pub https_address: String,
+    /// Address for HTTP (ACME challenges + redirect to HTTPS) (default: 0.0.0.0:80)
+    #[serde(default = "default_http_address")]
+    pub http_address: String,
+}
+
+fn default_https_address() -> String {
+    "0.0.0.0:443".to_string()
+}
+
+fn default_http_address() -> String {
+    "0.0.0.0:80".to_string()
 }
 
 #[derive(Debug, Clone, Deserialize)]

@@ -157,4 +157,9 @@ impl DomainTlsConfig {
     pub fn redis_key_acme_staging(domain: &str) -> String {
         format!("fh:domain:{}:tls:acme:staging", domain)
     }
+
+    /// Redis key for error message
+    pub fn redis_key_error(domain: &str) -> String {
+        format!("fh:domain:{}:tls:error", domain)
+    }
 }

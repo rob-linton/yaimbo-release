@@ -38,6 +38,7 @@ use routes::{new_shared_routes, RouteResult, SharedRoutes};
 use state::{new_shared_state, ErrorLogEntry, RedisState, RequestMetrics, SharedState};
 use metrics::extract_client_ip;
 use waf::{RuleMatch, WafEngine, WafRequestContext, WafResult, WafResultCache};
+use tls::{CertStore, AcmeChallenges, start_tls_server, start_renewal_task};
 
 /// URL of the fh-admin server (from FH_ADMIN_URL env var)
 static ADMIN_URL: std::sync::OnceLock<Option<String>> = std::sync::OnceLock::new();
@@ -64,7 +65,9 @@ async fn main() -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
     // Load configuration
     let config = Config::load(Path::new(CONFIG_FILE))?;
     info!("Configuration loaded from: {}", CONFIG_FILE);
-    info!("  Listen address: {}", config.server.listen_address);
+    info!("  Health check address: {}", config.server.listen_address);
+    info!("  HTTP address: {}", config.server.http_address);
+    info!("  HTTPS address: {}", config.server.https_address);
     info!("  Tenant ID: {}", config.tenant.id);
     info!("  Redis: {}", config.redis.connection_string);
     info!("  Config file routes: {}", config.routes.len());
@@ -86,8 +89,12 @@ async fn main() -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
     // Start config file watcher
     watch_config(CONFIG_FILE.to_string(), shared_config.clone()).await?;
 
-    // Create dynamic routes manager
-    let shared_routes = new_shared_routes(&config);
+    // Initialize TLS components early (before routes, so routes can use cert_store for pub/sub)
+    let cert_store = Arc::new(CertStore::new().map_err(|e| format!("Failed to create cert store: {}", e))?);
+    let acme_challenges = Arc::new(AcmeChallenges::new());
+
+    // Create dynamic routes manager (with cert_store for TLS pub/sub handling)
+    let shared_routes = new_shared_routes(&config, Some(cert_store.clone()));
 
     // Log tenant mode
     if shared_routes.is_forced_tenant_mode() {
@@ -158,12 +165,67 @@ async fn main() -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
     // Create shared proxy client with connection pooling (ONCE for all requests)
     let proxy_client = Arc::new(proxy::ProxyClient::new(health_checker.clone()));
 
-    // Parse listen address
-    let addr: SocketAddr = config.server.listen_address.parse()?;
+    // Parse addresses
+    let health_addr: SocketAddr = config.server.listen_address.parse()?;
+    let http_addr: SocketAddr = config.server.http_address.parse()?;
+    let https_addr: SocketAddr = config.server.https_address.parse()?;
 
-    // Start TCP listener
-    let listener = TcpListener::bind(addr).await?;
-    info!("Listening on {}", addr);
+    // Load TLS certificates from Redis if available
+    if let Some(ref state) = redis_state {
+        match cert_store.load_from_redis(state.client()).await {
+            Ok(count) => {
+                if count > 0 {
+                    info!("Loaded {} TLS certificates from Redis", count);
+                }
+            }
+            Err(e) => {
+                warn!("Failed to load certificates from Redis: {}", e);
+            }
+        }
+    }
+
+    // Start TLS server (HTTP port 80 + HTTPS port 443)
+    // Clone state for TLS handler
+    let tls_config = shared_config.clone();
+    let tls_state = redis_state.clone();
+    let tls_routes = shared_routes.clone();
+    let tls_proxy_client = proxy_client.clone();
+
+    // Create request handler closure for TLS server
+    let tls_handler = move |req: Request<Incoming>, _is_https: bool, remote_addr: SocketAddr| {
+        let config = tls_config.clone();
+        let state = tls_state.clone();
+        let routes = tls_routes.clone();
+        let proxy_client = tls_proxy_client.clone();
+        async move { handle_request(req, config, state, routes, proxy_client, remote_addr).await }
+    };
+
+    // Start TLS server in background
+    if let Err(e) = start_tls_server(
+        cert_store.clone(),
+        acme_challenges.clone(),
+        http_addr,
+        https_addr,
+        tls_handler,
+    ).await {
+        error!("Failed to start TLS server: {}", e);
+        warn!("Continuing with internal health check server only");
+    } else {
+        info!("TLS server started on {} (HTTP) and {} (HTTPS)", http_addr, https_addr);
+
+        // Start certificate renewal background task (only if TLS server and Redis are running)
+        if let Some(ref state) = redis_state {
+            start_renewal_task(
+                state.client().clone(),
+                cert_store.clone(),
+                acme_challenges.clone(),
+            ).await;
+        }
+    }
+
+    // Start TCP listener for internal health checks (port 8080)
+    let listener = TcpListener::bind(health_addr).await?;
+    info!("Health check server listening on {}", health_addr);
 
     // Setup graceful shutdown handler
     let shutdown_state = redis_state.clone();

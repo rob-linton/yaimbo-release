@@ -377,11 +377,13 @@ pub struct DynamicRoutes {
     waf_cache: Arc<WafResultCache>,
     /// DoS protection engine (global, shared across all tenants)
     dos_engine: Arc<DosProtectionEngine>,
+    /// TLS certificate store for hot-reload (optional)
+    cert_store: Option<Arc<crate::tls::CertStore>>,
 }
 
 impl DynamicRoutes {
     /// Create a new dynamic routes manager
-    pub fn new(config: &Config) -> Self {
+    pub fn new(config: &Config, cert_store: Option<Arc<crate::tls::CertStore>>) -> Self {
         let fallback_routes = RouteTable::from_config(config);
 
         // Check if tenant ID is forced (not "default")
@@ -399,7 +401,13 @@ impl DynamicRoutes {
             lb_config: config.loadbalancer.clone(),
             waf_cache: Arc::new(WafResultCache::new()),
             dos_engine: Arc::new(DosProtectionEngine::new(100_000)), // Max 100K IP limiters
+            cert_store,
         }
+    }
+
+    /// Get the TLS certificate store (if set)
+    pub fn cert_store(&self) -> Option<&Arc<crate::tls::CertStore>> {
+        self.cert_store.as_ref()
     }
 
     /// Get the current route table (legacy method for backward compatibility)
@@ -1350,6 +1358,28 @@ impl DynamicRoutes {
                         }
                     }
 
+                    // TLS certificate updates (hot-reload)
+                    "tls_updated" | "tls_cert_updated" => {
+                        if let Some(domain) = &msg.domain {
+                            if let Some(cert_store) = &self.cert_store {
+                                info!("Reloading TLS certificate for domain {}", domain);
+                                if let Err(e) = cert_store.load_domain_cert(state.client(), domain).await {
+                                    error!("Failed to reload TLS certificate for {}: {}", domain, e);
+                                }
+                            } else {
+                                warn!("TLS update received but no cert store configured");
+                            }
+                        }
+                    }
+                    "tls_removed" => {
+                        if let Some(domain) = &msg.domain {
+                            if let Some(cert_store) = &self.cert_store {
+                                cert_store.remove(domain);
+                                info!("Removed TLS certificate for domain {}", domain);
+                            }
+                        }
+                    }
+
                     // DoS protection config updates
                     "dos_config_updated" => {
                         // Tenant-specific DoS config changed - invalidate that tenant's DoS config
@@ -1431,8 +1461,8 @@ impl DynamicRoutes {
 pub type SharedRoutes = Arc<DynamicRoutes>;
 
 /// Create shared dynamic routes
-pub fn new_shared_routes(config: &Config) -> SharedRoutes {
-    Arc::new(DynamicRoutes::new(config))
+pub fn new_shared_routes(config: &Config, cert_store: Option<Arc<crate::tls::CertStore>>) -> SharedRoutes {
+    Arc::new(DynamicRoutes::new(config, cert_store))
 }
 
 #[cfg(test)]

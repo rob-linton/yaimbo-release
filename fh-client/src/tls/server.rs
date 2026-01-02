@@ -9,7 +9,8 @@ use hyper::server::conn::http1;
 use hyper::service::service_fn;
 use hyper::{body::Incoming, Request, Response, StatusCode};
 use hyper_util::rt::TokioIo;
-use http_body_util::Full;
+use http_body_util::{Full, BodyExt};
+use http_body_util::combinators::BoxBody;
 use bytes::Bytes;
 use rustls::ServerConfig;
 use std::net::SocketAddr;
@@ -68,14 +69,22 @@ impl TlsServer {
 
 /// Start the TLS server (HTTP + HTTPS listeners)
 ///
+/// The request_handler receives: (request, is_https, remote_addr)
+/// - is_https: true for HTTPS connections, false for HTTP
+/// - remote_addr: the client's socket address
+///
 /// Returns handles to the spawned tasks
-pub async fn start_tls_server(
+pub async fn start_tls_server<F, Fut>(
     cert_store: Arc<CertStore>,
     acme_challenges: Arc<AcmeChallenges>,
     http_addr: SocketAddr,
     https_addr: SocketAddr,
-    request_handler: impl Fn(Request<Incoming>, bool) -> std::pin::Pin<Box<dyn std::future::Future<Output = Result<Response<Full<Bytes>>, hyper::Error>> + Send>> + Clone + Send + Sync + 'static,
-) -> Result<(), String> {
+    request_handler: F,
+) -> Result<(), String>
+where
+    F: Fn(Request<Incoming>, bool, SocketAddr) -> Fut + Clone + Send + Sync + 'static,
+    Fut: std::future::Future<Output = Result<Response<BoxBody<Bytes, hyper::Error>>, hyper::Error>> + Send,
+{
     let server = TlsServer::new(cert_store, acme_challenges.clone(), http_addr, https_addr);
 
     // Create TLS config
@@ -133,7 +142,7 @@ pub async fn start_tls_server(
     tokio::spawn(async move {
         loop {
             match https_listener.accept().await {
-                Ok((stream, addr)) => {
+                Ok((stream, remote_addr)) => {
                     let acceptor = tls_acceptor.clone();
                     let handler = handler.clone();
 
@@ -145,20 +154,21 @@ pub async fn start_tls_server(
                                 let service = service_fn(move |req: Request<Incoming>| {
                                     let handler = handler.clone();
                                     async move {
-                                        // Call the main request handler
-                                        handler(req, true).await
+                                        // Call the main request handler with is_https=true
+                                        handler(req, true, remote_addr).await
                                     }
                                 });
 
                                 if let Err(e) = http1::Builder::new()
                                     .serve_connection(io, service)
+                                    .with_upgrades()
                                     .await
                                 {
-                                    debug!("HTTPS connection error from {}: {}", addr, e);
+                                    debug!("HTTPS connection error from {}: {}", remote_addr, e);
                                 }
                             }
                             Err(e) => {
-                                debug!("TLS handshake failed from {}: {}", addr, e);
+                                debug!("TLS handshake failed from {}: {}", remote_addr, e);
                             }
                         }
                     });
@@ -181,7 +191,7 @@ async fn handle_http_request(
     req: Request<Incoming>,
     challenges: &AcmeChallenges,
     https_addr: SocketAddr,
-) -> Result<Response<Full<Bytes>>, hyper::Error> {
+) -> Result<Response<BoxBody<Bytes, hyper::Error>>, hyper::Error> {
     let path = req.uri().path();
 
     // ACME challenge
@@ -193,13 +203,13 @@ async fn handle_http_request(
             return Ok(Response::builder()
                 .status(StatusCode::OK)
                 .header("content-type", "text/plain")
-                .body(Full::new(Bytes::from(authorization)))
+                .body(Full::new(Bytes::from(authorization)).map_err(|never| match never {}).boxed())
                 .unwrap());
         } else {
             debug!("ACME challenge not found for token: {}", token);
             return Ok(Response::builder()
                 .status(StatusCode::NOT_FOUND)
-                .body(Full::new(Bytes::from("Challenge not found")))
+                .body(Full::new(Bytes::from("Challenge not found")).map_err(|never| match never {}).boxed())
                 .unwrap());
         }
     }
@@ -226,7 +236,7 @@ async fn handle_http_request(
     Ok(Response::builder()
         .status(StatusCode::MOVED_PERMANENTLY)
         .header("location", https_url)
-        .body(Full::new(Bytes::from("Redirecting to HTTPS...")))
+        .body(Full::new(Bytes::from("Redirecting to HTTPS...")).map_err(|never| match never {}).boxed())
         .unwrap())
 }
 
