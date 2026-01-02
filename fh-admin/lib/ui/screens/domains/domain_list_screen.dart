@@ -676,12 +676,12 @@ class _DomainStatusBadge extends StatelessWidget {
 
   (Color, String, IconData) _getStatusInfo() {
     if (domain.isVerified) {
-      return (AppTheme.success, 'Verified', Icons.check_circle);
+      return (AppTheme.success, 'Verified', Icons.verified);
     }
     if (domain.isPendingVerification) {
       return (AppTheme.warning, 'Pending', Icons.schedule);
     }
-    return (AppTheme.darkTextSecondary, 'Unverified', Icons.help_outline);
+    return (AppTheme.darkTextSecondary, 'Unverified', Icons.verified_outlined);
   }
 }
 
