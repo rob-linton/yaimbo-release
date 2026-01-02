@@ -298,10 +298,10 @@ class _DomainListScreenState extends ConsumerState<DomainListScreen> {
                   ),
                 ),
                 const SizedBox(
-                  width: 150,
+                  width: 120,
                   child: Text(
                     'Actions',
-                    textAlign: TextAlign.center,
+                    textAlign: TextAlign.right,
                     style: TextStyle(fontWeight: FontWeight.bold),
                   ),
                 ),
@@ -559,53 +559,77 @@ class _DomainRow extends StatelessWidget {
               ),
             ),
 
-          // Status
+          // Status - clickable to verify
           Expanded(
-            child: _DomainStatusBadge(domain: domain),
+            child: MouseRegion(
+              cursor: !domain.isVerified && !readOnly
+                  ? SystemMouseCursors.click
+                  : SystemMouseCursors.basic,
+              child: GestureDetector(
+                onTap: !domain.isVerified && !readOnly ? onVerify : null,
+                child: _DomainStatusBadge(domain: domain),
+              ),
+            ),
           ),
 
-          // TLS Status
+          // TLS Status - clickable to manage
           Expanded(
-            child: TlsStatusBadge(tlsConfig: domain.tlsConfig),
+            child: MouseRegion(
+              cursor: SystemMouseCursors.click,
+              child: GestureDetector(
+                onTap: onTlsManage,
+                child: TlsStatusBadge(tlsConfig: domain.tlsConfig),
+              ),
+            ),
           ),
 
-          // Actions
+          // Actions - fixed width icons for alignment
           SizedBox(
-            width: 150,
+            width: 120,
             child: Row(
-              mainAxisAlignment: MainAxisAlignment.center,
+              mainAxisAlignment: MainAxisAlignment.end,
               children: [
-                IconButton(
-                  icon: Icon(
-                    Icons.lock_outlined,
-                    size: 20,
-                    color: AppTheme.primary,
-                  ),
-                  onPressed: onTlsManage,
-                  tooltip: 'Manage TLS',
-                ),
-                if (!domain.isVerified)
-                  IconButton(
+                SizedBox(
+                  width: 40,
+                  child: IconButton(
                     icon: Icon(
-                      Icons.verified_outlined,
+                      Icons.lock_outlined,
+                      size: 20,
+                      color: AppTheme.primary,
+                    ),
+                    onPressed: onTlsManage,
+                    tooltip: 'Manage TLS',
+                  ),
+                ),
+                SizedBox(
+                  width: 40,
+                  child: domain.isVerified
+                      ? const SizedBox.shrink()
+                      : IconButton(
+                          icon: Icon(
+                            Icons.verified_outlined,
+                            size: 20,
+                            color: readOnly
+                                ? (isDark ? AppTheme.darkTextSecondary : AppTheme.lightTextSecondary).withAlpha(100)
+                                : AppTheme.warning,
+                          ),
+                          onPressed: readOnly ? null : onVerify,
+                          tooltip: readOnly ? 'View only' : 'Verify Domain',
+                        ),
+                ),
+                SizedBox(
+                  width: 40,
+                  child: IconButton(
+                    icon: Icon(
+                      Icons.delete_outline,
                       size: 20,
                       color: readOnly
                           ? (isDark ? AppTheme.darkTextSecondary : AppTheme.lightTextSecondary).withAlpha(100)
-                          : AppTheme.warning,
+                          : AppTheme.error,
                     ),
-                    onPressed: readOnly ? null : onVerify,
-                    tooltip: readOnly ? 'View only' : 'Verify Domain',
+                    onPressed: readOnly ? null : onDelete,
+                    tooltip: readOnly ? 'View only' : 'Delete',
                   ),
-                IconButton(
-                  icon: Icon(
-                    Icons.delete_outline,
-                    size: 20,
-                    color: readOnly
-                        ? (isDark ? AppTheme.darkTextSecondary : AppTheme.lightTextSecondary).withAlpha(100)
-                        : AppTheme.error,
-                  ),
-                  onPressed: readOnly ? null : onDelete,
-                  tooltip: readOnly ? 'View only' : 'Delete',
                 ),
               ],
             ),
