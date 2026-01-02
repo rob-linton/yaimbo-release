@@ -3,6 +3,7 @@ import 'dart:convert';
 import 'package:shelf/shelf.dart';
 
 import '../auth_service.dart';
+import '../middleware/auth_middleware.dart';
 
 class AuthHandlers {
   final AuthService authService;
@@ -148,22 +149,9 @@ class AuthHandlers {
   // Super Admin Profile Management
   // ============================================
 
-  /// Helper to check super admin access
-  Response? _checkSuperAdmin(Request request) {
-    final session = request.context['session'] as AuthSession?;
-    if (session == null || !session.isSuperAdmin) {
-      return Response(
-        403,
-        body: jsonEncode({'error': 'Super admin access required'}),
-        headers: {'content-type': 'application/json'},
-      );
-    }
-    return null;
-  }
-
   /// GET /api/admin/profile - Get super admin profile
   Future<Response> getAdminProfile(Request request) async {
-    final check = _checkSuperAdmin(request);
+    final check = checkSuperAdmin(request);
     if (check != null) return check;
 
     final email = await authService.getSuperAdminEmail();
@@ -178,7 +166,7 @@ class AuthHandlers {
 
   /// PUT /api/admin/profile - Update super admin profile
   Future<Response> updateAdminProfile(Request request) async {
-    final check = _checkSuperAdmin(request);
+    final check = checkSuperAdmin(request);
     if (check != null) return check;
 
     try {
@@ -205,7 +193,7 @@ class AuthHandlers {
 
   /// PUT /api/admin/password - Update super admin password
   Future<Response> updateAdminPassword(Request request) async {
-    final check = _checkSuperAdmin(request);
+    final check = checkSuperAdmin(request);
     if (check != null) return check;
 
     try {
