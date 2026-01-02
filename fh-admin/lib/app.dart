@@ -180,8 +180,26 @@ class FhAdminApp extends ConsumerWidget {
     final themeMode = ref.watch(themeModeProvider);
     final setupStatus = ref.watch(setupProvider);
 
+    // Show loading screen only during initial status check
+    // (before we know if setup is needed)
+    if (setupStatus.isLoading && !setupStatus.needsSetup && !setupStatus.hasPassword) {
+      return MaterialApp(
+        title: 'FrontHouse Admin',
+        debugShowCheckedModeBanner: false,
+        themeMode: themeMode,
+        theme: AppTheme.lightTheme,
+        darkTheme: AppTheme.darkTheme,
+        home: const Scaffold(
+          body: Center(
+            child: CircularProgressIndicator(),
+          ),
+        ),
+      );
+    }
+
     // Show setup screen if setup is needed
-    if (setupStatus.needsSetup && !setupStatus.isLoading) {
+    // Keep showing wizard even during isLoading to preserve widget state
+    if (setupStatus.needsSetup) {
       return MaterialApp(
         title: 'FrontHouse Admin',
         debugShowCheckedModeBanner: false,
@@ -189,6 +207,7 @@ class FhAdminApp extends ConsumerWidget {
         theme: AppTheme.lightTheme,
         darkTheme: AppTheme.darkTheme,
         home: SetupWizardScreen(
+          key: const ValueKey('setup_wizard'),
           onSetupComplete: () {
             // Refresh setup status after completion
             ref.read(setupProvider.notifier).checkStatus();
@@ -197,7 +216,7 @@ class FhAdminApp extends ConsumerWidget {
       );
     }
 
-    // Show loading screen while checking setup status
+    // Show loading screen while restoring session
     if (setupStatus.isLoading) {
       return MaterialApp(
         title: 'FrontHouse Admin',

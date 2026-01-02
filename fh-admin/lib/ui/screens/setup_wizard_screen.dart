@@ -467,10 +467,10 @@ class _SetupWizardScreenState extends ConsumerState<SetupWizardScreen> {
         if (!tenantCreated) return;
       }
 
-      setState(() => _currentStep = 1);
+      if (mounted) setState(() => _currentStep = 1);
     } else if (_currentStep == 1) {
       // TLS step - just proceed, actual TLS config happens after setup
-      setState(() => _currentStep = 2);
+      if (mounted) setState(() => _currentStep = 2);
     } else if (_currentStep == 2) {
       // Complete setup
       final setupNotifier = ref.read(setupProvider.notifier);
@@ -580,13 +580,6 @@ class _SetupWizardScreenState extends ConsumerState<SetupWizardScreen> {
                                 TextButton(
                                   onPressed: details.onStepCancel,
                                   child: const Text('Back'),
-                                ),
-                              ],
-                              if (_currentStep == 1 && !_configureTls) ...[
-                                const SizedBox(width: 12),
-                                TextButton(
-                                  onPressed: () => setState(() => _currentStep = 2),
-                                  child: const Text('Skip TLS'),
                                 ),
                               ],
                             ],
