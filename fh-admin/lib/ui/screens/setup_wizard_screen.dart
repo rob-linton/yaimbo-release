@@ -233,6 +233,167 @@ class _SetupWizardScreenState extends ConsumerState<SetupWizardScreen> {
     );
   }
 
+  Widget _buildPrerequisitesBox(bool isDark) {
+    return Container(
+      padding: const EdgeInsets.all(12),
+      decoration: BoxDecoration(
+        color: AppTheme.info.withAlpha(25),
+        borderRadius: BorderRadius.circular(8),
+        border: Border.all(color: AppTheme.info.withAlpha(50)),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Row(
+            children: [
+              Icon(Icons.checklist, color: AppTheme.info, size: 20),
+              const SizedBox(width: 8),
+              Text(
+                'Before You Begin',
+                style: TextStyle(
+                  fontWeight: FontWeight.w600,
+                  color: isDark ? AppTheme.darkText : AppTheme.lightText,
+                ),
+              ),
+            ],
+          ),
+          const SizedBox(height: 12),
+          _buildPrerequisiteItem('You need a domain name (e.g., proxy.example.com)', isDark),
+          _buildPrerequisiteItem('Access to your domain\'s DNS settings', isDark),
+          _buildPrerequisiteItem('A few minutes for DNS changes to propagate', isDark),
+        ],
+      ),
+    );
+  }
+
+  Widget _buildPrerequisiteItem(String text, bool isDark) {
+    return Padding(
+      padding: const EdgeInsets.only(bottom: 4),
+      child: Row(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Text(
+            '• ',
+            style: TextStyle(
+              color: isDark ? AppTheme.darkText : AppTheme.lightText,
+              fontSize: 13,
+            ),
+          ),
+          Expanded(
+            child: Text(
+              text,
+              style: TextStyle(
+                color: isDark ? AppTheme.darkText : AppTheme.lightText,
+                fontSize: 13,
+              ),
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+
+  Widget _buildDnsExplanationBox(bool isDark) {
+    return Container(
+      padding: const EdgeInsets.all(16),
+      decoration: BoxDecoration(
+        color: isDark ? AppTheme.darkSurface : AppTheme.lightSurface,
+        borderRadius: BorderRadius.circular(8),
+        border: Border.all(
+          color: isDark ? AppTheme.darkBorder : AppTheme.lightBorder,
+        ),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Row(
+            children: [
+              Icon(Icons.dns_rounded, color: AppTheme.primary, size: 20),
+              const SizedBox(width: 8),
+              Text(
+                'DNS Record Required',
+                style: TextStyle(
+                  fontWeight: FontWeight.w600,
+                  color: isDark ? AppTheme.darkText : AppTheme.lightText,
+                ),
+              ),
+            ],
+          ),
+          const SizedBox(height: 12),
+          Text(
+            'Add an A record in your DNS provider:',
+            style: TextStyle(
+              color: isDark ? AppTheme.darkTextSecondary : AppTheme.lightTextSecondary,
+              fontSize: 13,
+            ),
+          ),
+          const SizedBox(height: 12),
+          _buildDnsExplanationRow('Type', 'A', isDark),
+          _buildDnsExplanationRow('Name', 'your-domain.com', isDark),
+          _buildDnsExplanationRow('Value', 'Your server\'s IP (shown below)', isDark),
+          _buildDnsExplanationRow('TTL', '300 (5 minutes)', isDark),
+          const SizedBox(height: 12),
+          // Cloudflare tip
+          Container(
+            padding: const EdgeInsets.all(8),
+            decoration: BoxDecoration(
+              color: AppTheme.warning.withAlpha(15),
+              borderRadius: BorderRadius.circular(4),
+            ),
+            child: Row(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Icon(Icons.lightbulb_outline, size: 16, color: AppTheme.warning),
+                const SizedBox(width: 8),
+                Expanded(
+                  child: Text(
+                    'Cloudflare users: Set proxy status to "DNS only" (gray cloud) until certificate is issued',
+                    style: TextStyle(
+                      color: isDark ? AppTheme.darkText : AppTheme.lightText,
+                      fontSize: 12,
+                    ),
+                  ),
+                ),
+              ],
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+
+  Widget _buildDnsExplanationRow(String label, String value, bool isDark) {
+    return Padding(
+      padding: const EdgeInsets.symmetric(vertical: 2),
+      child: Row(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          SizedBox(
+            width: 50,
+            child: Text(
+              label,
+              style: TextStyle(
+                color: isDark ? AppTheme.darkTextSecondary : AppTheme.lightTextSecondary,
+                fontSize: 12,
+              ),
+            ),
+          ),
+          Expanded(
+            child: Text(
+              value,
+              style: TextStyle(
+                color: isDark ? AppTheme.darkText : AppTheme.lightText,
+                fontFamily: 'monospace',
+                fontSize: 12,
+                fontWeight: FontWeight.w500,
+              ),
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+
   Widget _buildTlsStep(BuildContext context, bool isDark) {
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
@@ -258,6 +419,14 @@ class _SetupWizardScreenState extends ConsumerState<SetupWizardScreen> {
         ),
 
         if (_configureTls) ...[
+          const SizedBox(height: 16),
+
+          // Prerequisites box
+          _buildPrerequisitesBox(isDark),
+          const SizedBox(height: 16),
+
+          // DNS explanation box
+          _buildDnsExplanationBox(isDark),
           const SizedBox(height: 24),
 
           // Domain input
