@@ -80,6 +80,12 @@ async fn main() -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
     info!("  Default health check interval: {}s", config.loadbalancer.default_health_check_interval);
     info!("  Max retries: {}", config.loadbalancer.max_retries);
 
+    // Log admin URL configuration (for /_admin/ proxy)
+    match get_admin_url() {
+        Some(url) => info!("Admin console URL: {}", url),
+        None => warn!("Admin console not configured (FH_ADMIN_URL not set)"),
+    }
+
     // Create health checker
     let health_checker = Arc::new(HealthChecker::new());
 
