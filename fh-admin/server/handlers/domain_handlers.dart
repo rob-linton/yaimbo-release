@@ -31,8 +31,8 @@ class DomainHandlers {
       // Super admin: scan all domain keys
       final domainKeys = await redisService.scan('fh:domain:*');
       for (final key in domainKeys) {
-        // Skip verification keys like fh:domain:example.com:verified_at
-        if (key.contains(':verified_at') || key.contains(':verify')) continue;
+        // Skip sub-keys like fh:domain:example.com:verified_at, :verify:*, :tls:*
+        if (key.contains(':verified_at') || key.contains(':verify') || key.contains(':tls:')) continue;
         final domain = key.replaceFirst('fh:domain:', '');
         final tenantId = await redisService.get(key);
         if (tenantId != null) {
