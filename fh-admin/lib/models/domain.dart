@@ -100,11 +100,21 @@ class DomainTlsConfig {
   });
 
   factory DomainTlsConfig.fromJson(Map<String, dynamic> json) {
+    // Handle nested 'acme' object from API or flat 'acme_email'/'acme_staging' keys
+    String? acmeEmail = json['acme_email'] as String?;
+    bool? acmeStaging = json['acme_staging'] as bool?;
+
+    final acme = json['acme'] as Map<String, dynamic>?;
+    if (acme != null) {
+      acmeEmail ??= acme['email'] as String?;
+      acmeStaging ??= acme['staging'] as bool?;
+    }
+
     return DomainTlsConfig(
       mode: TlsMode.fromString(json['mode'] as String?),
       status: TlsStatus.fromString(json['status'] as String?),
-      acmeEmail: json['acme_email'] as String?,
-      acmeStaging: json['acme_staging'] as bool?,
+      acmeEmail: acmeEmail,
+      acmeStaging: acmeStaging,
       expiresAt: json['expires_at'] as int?,
       issuedAt: json['issued_at'] as int?,
       issuer: json['issuer'] as String?,

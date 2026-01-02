@@ -904,6 +904,7 @@ class _TlsManagementDialogState extends ConsumerState<_TlsManagementDialog> {
   final _keyController = TextEditingController();
   final _chainController = TextEditingController();
   bool _staging = true;
+  bool _initializedFromConfig = false;
 
   @override
   void initState() {
@@ -939,9 +940,11 @@ class _TlsManagementDialogState extends ConsumerState<_TlsManagementDialog> {
     final tlsState = ref.watch(domainTlsProvider(widget.domain.name));
     final isDark = Theme.of(context).brightness == Brightness.dark;
 
-    // Update selected mode when config loads
-    if (tlsState.config != null && _selectedMode == TlsMode.off && tlsState.config!.mode != TlsMode.off) {
+    // Initialize from config once when it loads
+    if (tlsState.config != null && !_initializedFromConfig) {
+      _initializedFromConfig = true;
       WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (!mounted) return;
         setState(() {
           _selectedMode = tlsState.config!.mode;
           if (tlsState.config!.acmeEmail != null) {
