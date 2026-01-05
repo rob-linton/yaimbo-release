@@ -7,6 +7,9 @@ coreruleset/
 # Docker volumes and caches
 .docker/
 
+# Dart/Flutter cache
+.dart_tool/
+
 # Temporary files
 *.tmp
 *.log
