@@ -1,0 +1,7 @@
+#!/bin/bash
+exec 2>&1
+
+# Wait for Redis
+sleep 2
+
+exec /app/backend-go -port 8001 -name backend-1

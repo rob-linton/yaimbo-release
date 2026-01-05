@@ -1,0 +1,9 @@
+#!/bin/bash
+exec 2>&1
+
+# Start Redis with password if configured
+if [ -n "$REDIS_PASSWORD" ]; then
+    exec redis-server --dir /data --appendonly yes --requirepass "$REDIS_PASSWORD"
+else
+    exec redis-server --dir /data --appendonly yes
+fi

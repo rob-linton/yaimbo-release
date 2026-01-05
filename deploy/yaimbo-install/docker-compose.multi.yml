@@ -1,0 +1,91 @@
+# Yaimbo Multi-Container Setup
+# Separate containers for production deployments
+
+services:
+  redis:
+    image: redis:7-alpine
+    container_name: yaimbo-redis
+    command: redis-server --requirepass ${REDIS_PASSWORD} --appendonly yes
+    volumes:
+      - redis-data:/data
+    networks:
+      - yaimbo
+    restart: unless-stopped
+    healthcheck:
+      test: ["CMD", "redis-cli", "-a", "${REDIS_PASSWORD}", "ping"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+
+  admin:
+    image: yaimbo/admin:latest
+    container_name: yaimbo-admin
+    environment:
+      - REDIS_URL=redis://:${REDIS_PASSWORD}@redis:6379
+    networks:
+      - yaimbo
+    depends_on:
+      redis:
+        condition: service_healthy
+    restart: unless-stopped
+
+  proxy:
+    image: yaimbo/proxy:latest
+    container_name: yaimbo-proxy
+    ports:
+      - "80:80"
+      - "443:443"
+    environment:
+      - REDIS_URL=redis://:${REDIS_PASSWORD}@redis:6379
+      - RUST_LOG=${RUST_LOG:-info}
+    volumes:
+      - certs:/certs
+    networks:
+      - yaimbo
+    depends_on:
+      redis:
+        condition: service_healthy
+      admin:
+        condition: service_started
+    restart: unless-stopped
+    healthcheck:
+      test: ["CMD", "curl", "-sf", "http://localhost:8080/health"]
+      interval: 30s
+      timeout: 10s
+      retries: 3
+
+  backend-1:
+    image: yaimbo/backend:latest
+    container_name: yaimbo-backend-1
+    command: ["-port", "8001", "-name", "backend-1"]
+    networks:
+      - yaimbo
+    restart: unless-stopped
+    healthcheck:
+      test: ["CMD", "curl", "-sf", "http://localhost:8001/health"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+
+  backend-2:
+    image: yaimbo/backend:latest
+    container_name: yaimbo-backend-2
+    command: ["-port", "8002", "-name", "backend-2"]
+    networks:
+      - yaimbo
+    restart: unless-stopped
+    healthcheck:
+      test: ["CMD", "curl", "-sf", "http://localhost:8002/health"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+
+networks:
+  yaimbo:
+    driver: bridge
+
+volumes:
+  redis-data:
+    driver: local
+  certs:
+    driver: local

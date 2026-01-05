@@ -1,5 +1,5 @@
 #!/bin/bash
-# FrontHouse Build Script
+# FrontHouse / Yaimbo Build Script
 # Supports local builds and Docker multi-arch builds with optional push
 #
 # Examples:
@@ -7,6 +7,8 @@
 #   ./build.sh --platform=amd64         # Build Docker for amd64
 #   ./build.sh --platform=all --push    # Build multi-arch and push
 #   ./build.sh --local                  # Build native binaries
+#   ./build.sh --all-in-one             # Build all-in-one container
+#   ./build.sh --all-in-one --push      # Build and push all-in-one
 
 set -e
 
@@ -19,17 +21,19 @@ DIST_DIR="$DEPLOY_DIR/dist"
 MODE="docker"
 PLATFORM="arm64"
 PUSH=false
-REGISTRY="fronthouse"
+REGISTRY="yaimbo"
+ALL_IN_ONE=false
 
 usage() {
     echo "Usage: $0 [OPTIONS]"
     echo ""
     echo "Options:"
     echo "  --local              Build native binaries for local dev"
-    echo "  --docker             Build Docker images (default)"
+    echo "  --docker             Build individual Docker images (default)"
+    echo "  --all-in-one         Build all-in-one container with all services"
     echo "  --platform=ARCH      Target platform: arm64 (default), amd64, or all"
     echo "  --push               Push images to Docker Hub"
-    echo "  --registry=NAME      Docker Hub org/user (default: fronthouse)"
+    echo "  --registry=NAME      Docker Hub org/user (default: yaimbo)"
     echo "  -h, --help           Show this help"
     echo ""
     echo "Examples:"
@@ -37,6 +41,8 @@ usage() {
     echo "  $0 --platform=amd64               # Build Docker for amd64"
     echo "  $0 --platform=all --push          # Build multi-arch and push"
     echo "  $0 --local                        # Build native binaries"
+    echo "  $0 --all-in-one                   # Build all-in-one container"
+    echo "  $0 --all-in-one --platform=all --push  # Build and push multi-arch all-in-one"
 }
 
 # Parse arguments
@@ -44,6 +50,7 @@ while [[ $# -gt 0 ]]; do
     case $1 in
         --local) MODE="local"; shift ;;
         --docker) MODE="docker"; shift ;;
+        --all-in-one) ALL_IN_ONE=true; MODE="docker"; shift ;;
         --platform=*) PLATFORM="${1#*=}"; shift ;;
         --push) PUSH=true; shift ;;
         --registry=*) REGISTRY="${1#*=}"; shift ;;
@@ -53,9 +60,10 @@ while [[ $# -gt 0 ]]; do
 done
 
 echo "========================================"
-echo "FrontHouse Build"
+echo "Yaimbo Build"
 echo "========================================"
 echo "Mode: $MODE"
+$ALL_IN_ONE && echo "Target: all-in-one container"
 [[ -n "$PLATFORM" ]] && echo "Platform: $PLATFORM"
 $PUSH && echo "Push: enabled"
 echo ""
@@ -82,7 +90,7 @@ if [[ "$MODE" == "local" ]]; then
 
     echo ""
     echo "Building backend-go (Go)..."
-    cd "$PROJECT_ROOT/fh-test-backend"
+    cd "$PROJECT_ROOT/loadtest/backend-go"
     go build -o "$DIST_DIR/backend-go" .
 
     echo ""
@@ -106,9 +114,9 @@ elif [[ "$MODE" == "docker" ]]; then
     # For multi-arch or push, need buildx
     if [[ "$PLATFORM" == "all" ]] || $PUSH; then
         # Ensure buildx builder exists
-        docker buildx inspect fh-builder >/dev/null 2>&1 || \
-            docker buildx create --name fh-builder --use
-        docker buildx use fh-builder
+        docker buildx inspect yaimbo-builder >/dev/null 2>&1 || \
+            docker buildx create --name yaimbo-builder --use
+        docker buildx use yaimbo-builder
 
         BUILD_CMD="docker buildx build"
         if $PUSH; then
@@ -120,29 +128,43 @@ elif [[ "$MODE" == "docker" ]]; then
         BUILD_CMD="docker build"
     fi
 
-    echo "Building fh-client..."
-    $BUILD_CMD $PLATFORM_FLAG \
-        -f deploy/docker/fh-client/Dockerfile \
-        -t ${REGISTRY}/fh-client:latest \
-        .
+    if $ALL_IN_ONE; then
+        # Build all-in-one container
+        echo "Building all-in-one container..."
+        $BUILD_CMD $PLATFORM_FLAG \
+            -f deploy/docker/all-in-one/Dockerfile \
+            -t ${REGISTRY}/all-in-one:latest \
+            .
 
-    echo ""
-    echo "Building fh-admin..."
-    $BUILD_CMD $PLATFORM_FLAG \
-        -f deploy/docker/fh-admin/Dockerfile \
-        -t ${REGISTRY}/fh-admin:latest \
-        .
+        echo ""
+        echo "All-in-one container build complete!"
+        $PUSH && echo "Image pushed to Docker Hub: ${REGISTRY}/all-in-one:latest"
+    else
+        # Build individual containers
+        echo "Building fh-client..."
+        $BUILD_CMD $PLATFORM_FLAG \
+            -f deploy/docker/fh-client/Dockerfile \
+            -t ${REGISTRY}/proxy:latest \
+            .
 
-    echo ""
-    echo "Building backend-go..."
-    $BUILD_CMD $PLATFORM_FLAG \
-        -f deploy/docker/backend-go/Dockerfile \
-        -t ${REGISTRY}/backend-go:latest \
-        .
+        echo ""
+        echo "Building fh-admin..."
+        $BUILD_CMD $PLATFORM_FLAG \
+            -f deploy/docker/fh-admin/Dockerfile \
+            -t ${REGISTRY}/admin:latest \
+            .
 
-    echo ""
-    echo "Docker build complete!"
-    $PUSH && echo "Images pushed to Docker Hub: ${REGISTRY}/*"
+        echo ""
+        echo "Building backend-go..."
+        $BUILD_CMD $PLATFORM_FLAG \
+            -f deploy/docker/backend-go/Dockerfile \
+            -t ${REGISTRY}/backend:latest \
+            .
+
+        echo ""
+        echo "Docker build complete!"
+        $PUSH && echo "Images pushed to Docker Hub: ${REGISTRY}/*"
+    fi
 fi
 
 echo ""

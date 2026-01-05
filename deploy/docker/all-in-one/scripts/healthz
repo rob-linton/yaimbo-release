@@ -1,0 +1,46 @@
+#!/bin/bash
+# Yaimbo All-in-One Health Check
+# Checks all 5 services are running and responsive
+
+set -e
+
+REDIS_OK=false
+ADMIN_OK=false
+CLIENT_OK=false
+BACKEND1_OK=false
+BACKEND2_OK=false
+
+# Check Redis
+if redis-cli ${REDIS_PASSWORD:+-a "$REDIS_PASSWORD"} ping 2>/dev/null | grep -q PONG; then
+    REDIS_OK=true
+fi
+
+# Check fh-admin-server (port 8888)
+if curl -sf http://127.0.0.1:8888/api/status >/dev/null 2>&1; then
+    ADMIN_OK=true
+fi
+
+# Check fh-client (port 8080 for health, or 80)
+if curl -sf http://127.0.0.1:8080/health >/dev/null 2>&1 || \
+   curl -sf http://127.0.0.1:80/health >/dev/null 2>&1; then
+    CLIENT_OK=true
+fi
+
+# Check backend-1 (port 8001)
+if curl -sf http://127.0.0.1:8001/health >/dev/null 2>&1; then
+    BACKEND1_OK=true
+fi
+
+# Check backend-2 (port 8002)
+if curl -sf http://127.0.0.1:8002/health >/dev/null 2>&1; then
+    BACKEND2_OK=true
+fi
+
+# All services must be OK
+if $REDIS_OK && $ADMIN_OK && $CLIENT_OK && $BACKEND1_OK && $BACKEND2_OK; then
+    echo "All services healthy"
+    exit 0
+else
+    echo "Service status: Redis=$REDIS_OK Admin=$ADMIN_OK Client=$CLIENT_OK Backend1=$BACKEND1_OK Backend2=$BACKEND2_OK"
+    exit 1
+fi

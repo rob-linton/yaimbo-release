@@ -103,30 +103,40 @@ where
         .map_err(|e| format!("Failed to bind HTTPS on {}: {}", https_addr, e))?;
     info!("HTTPS listener started on {}", https_addr);
 
-    // Spawn HTTP handler (ACME challenges + redirect)
+    // Spawn HTTP handler (ACME challenges + admin proxy + redirect)
     let acme_challenges_http = acme_challenges.clone();
     let https_addr_for_redirect = https_addr;
+    let http_handler = request_handler.clone();
     tokio::spawn(async move {
         loop {
             match http_listener.accept().await {
-                Ok((stream, addr)) => {
+                Ok((stream, remote_addr)) => {
                     let challenges = acme_challenges_http.clone();
                     let redirect_addr = https_addr_for_redirect;
+                    let handler = http_handler.clone();
 
                     tokio::spawn(async move {
                         let io = TokioIo::new(stream);
                         let service = service_fn(move |req: Request<Incoming>| {
                             let challenges = challenges.clone();
+                            let handler = handler.clone();
                             async move {
+                                // Check if this is an admin request - pass to main handler
+                                let path = req.uri().path();
+                                if path.starts_with("/_admin") {
+                                    return handler(req, false, remote_addr).await;
+                                }
+                                // Otherwise use HTTP-specific handler (ACME + redirect)
                                 handle_http_request(req, &challenges, redirect_addr).await
                             }
                         });
 
                         if let Err(e) = http1::Builder::new()
                             .serve_connection(io, service)
+                            .with_upgrades()  // Support WebSocket upgrades for admin
                             .await
                         {
-                            debug!("HTTP connection error from {}: {}", addr, e);
+                            debug!("HTTP connection error from {}: {}", remote_addr, e);
                         }
                     });
                 }

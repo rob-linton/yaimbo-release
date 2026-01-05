@@ -349,6 +349,7 @@ fn dos_response(status: u16, reason: &str, retry_after_secs: u64) -> Response<Bo
 /// Handle requests to the admin console (/_admin/*)
 ///
 /// This proxies requests to the fh-admin server, stripping the /_admin prefix.
+/// Supports both HTTP and WebSocket connections.
 async fn handle_admin_request(
     req: Request<Incoming>,
     path: &str,
@@ -373,7 +374,68 @@ async fn handle_admin_request(
 
     debug!("Proxying admin request: {} -> {}", path, upstream_url);
 
-    // Create HTTP client and forward request
+    // Check if this is a WebSocket upgrade request
+    if websocket::is_websocket_upgrade(&req) {
+        debug!("Admin WebSocket upgrade request: {}", path);
+
+        // Extract Sec-WebSocket-Key for the handshake response
+        let sec_key = match req.headers().get("sec-websocket-key") {
+            Some(key) => match key.to_str() {
+                Ok(s) => s.to_string(),
+                Err(_) => {
+                    return Ok(proxy::error_response(
+                        StatusCode::BAD_REQUEST,
+                        "Invalid Sec-WebSocket-Key header",
+                    ));
+                }
+            },
+            None => {
+                return Ok(proxy::error_response(
+                    StatusCode::BAD_REQUEST,
+                    "Missing Sec-WebSocket-Key header",
+                ));
+            }
+        };
+
+        // Extract path/query for upstream URL
+        let path_and_query = admin_path.to_string();
+        let upstream_url_clone = admin_url.to_string();
+
+        // Get the upgrade future BEFORE moving req
+        let on_upgrade = hyper::upgrade::on(req);
+
+        // Compute the Sec-WebSocket-Accept header value
+        let accept_key = derive_accept_key(sec_key.as_bytes());
+
+        // Build proper WebSocket upgrade response
+        let ws_response = Response::builder()
+            .status(StatusCode::SWITCHING_PROTOCOLS)
+            .header("Upgrade", "websocket")
+            .header("Connection", "Upgrade")
+            .header("Sec-WebSocket-Accept", accept_key)
+            .body(Empty::<Bytes>::new().map_err(|never| match never {}).boxed())
+            .unwrap();
+
+        // Spawn task to handle the WebSocket connection after upgrade completes
+        tokio::spawn(async move {
+            let result = match on_upgrade.await {
+                Ok(upgraded) => {
+                    websocket::handle_websocket_upgraded(upgraded, &upstream_url_clone, &path_and_query).await
+                }
+                Err(e) => {
+                    Err(format!("Admin WebSocket upgrade failed: {}", e).into())
+                }
+            };
+
+            if let Err(e) = result {
+                debug!("Admin WebSocket connection ended: {}", e);
+            }
+        });
+
+        return Ok(ws_response);
+    }
+
+    // Regular HTTP request - create HTTP client and forward request
     let https = hyper_rustls::HttpsConnectorBuilder::new()
         .with_native_roots()
         .expect("no native root CA certs found")

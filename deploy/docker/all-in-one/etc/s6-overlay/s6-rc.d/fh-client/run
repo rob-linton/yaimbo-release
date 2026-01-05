@@ -1,0 +1,16 @@
+#!/bin/bash
+exec 2>&1
+
+# Wait for Redis and fh-admin-server
+sleep 5
+
+cd /app
+
+# Generate config file
+/app/generate-config.sh
+
+# Set admin console URL for /_admin/ proxying
+export FH_ADMIN_URL="http://127.0.0.1:8888"
+
+# Start fh-client with the generated config
+exec /app/fh-client
