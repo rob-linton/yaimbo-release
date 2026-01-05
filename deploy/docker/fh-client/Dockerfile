@@ -1,6 +1,8 @@
 # fh-client Dockerfile (multi-stage build)
 # Works on any host OS with Docker (macOS, Linux, etc.)
 
+ARG VERSION=dev
+
 # Stage 1: Build
 FROM rust:1.85-slim-bookworm AS builder
 WORKDIR /build
@@ -56,6 +58,16 @@ RUN printf '%s\n' \
 
 # Switch to non-root user
 USER fh
+
+# Re-declare VERSION arg for this stage
+ARG VERSION=dev
+
+# OCI standard labels
+LABEL org.opencontainers.image.title="Yaimbo Proxy" \
+      org.opencontainers.image.description="High-performance reverse proxy with load balancing and WAF" \
+      org.opencontainers.image.version="${VERSION}" \
+      org.opencontainers.image.source="https://github.com/rob-linton/yaimbo-release" \
+      org.opencontainers.image.vendor="Yaimbo"
 
 # Expose ports:
 # 80   - HTTP (ACME challenges + redirect to HTTPS)

@@ -1,0 +1,266 @@
+name: Release
+
+on:
+  push:
+    tags:
+      - 'v*'
+
+env:
+  REGISTRY: yaimbo
+
+jobs:
+  # First: Validate version and run tests
+  validate:
+    runs-on: ubuntu-latest
+    outputs:
+      version: ${{ steps.version.outputs.VERSION }}
+      build_date: ${{ steps.version.outputs.BUILD_DATE }}
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Extract and validate version
+        id: version
+        run: |
+          TAG_VERSION=${GITHUB_REF#refs/tags/v}
+          FILE_VERSION=$(cat VERSION)
+
+          echo "Tag version: $TAG_VERSION"
+          echo "VERSION file: $FILE_VERSION"
+
+          if [ "$TAG_VERSION" != "$FILE_VERSION" ]; then
+            echo "ERROR: Tag version ($TAG_VERSION) does not match VERSION file ($FILE_VERSION)"
+            echo "Please run: ./scripts/release.sh $TAG_VERSION"
+            exit 1
+          fi
+
+          echo "VERSION=$TAG_VERSION" >> $GITHUB_OUTPUT
+          echo "BUILD_DATE=$(date -u +'%Y-%m-%dT%H:%M:%SZ')" >> $GITHUB_OUTPUT
+
+      - name: Set up Docker Buildx
+        uses: docker/setup-buildx-action@v3
+
+      - name: Build all-in-one image (smoke test)
+        uses: docker/build-push-action@v5
+        with:
+          context: .
+          file: deploy/docker/all-in-one/Dockerfile
+          platforms: linux/amd64
+          tags: yaimbo/all-in-one:test
+          load: true
+          cache-from: type=gha
+          cache-to: type=gha,mode=max
+
+      - name: Start container for testing
+        run: |
+          docker run -d --name yaimbo-test \
+            -p 80:80 -p 443:443 \
+            -e REDIS_PASSWORD=testpass123 \
+            -e RUST_LOG=info \
+            yaimbo/all-in-one:test
+
+          echo "Waiting for services to start..."
+          sleep 10
+
+          # Wait for all services with timeout
+          for i in {1..60}; do
+            if docker exec yaimbo-test /app/healthz 2>/dev/null; then
+              echo "All services ready!"
+              break
+            fi
+            echo "Waiting for services... ($i/60)"
+            sleep 2
+          done
+
+      - name: Test endpoints
+        run: |
+          echo "Testing proxy health..."
+          curl -sf http://localhost:80/health || {
+            echo "Proxy health check failed"
+            exit 1
+          }
+
+          echo "Testing backend-1..."
+          docker exec yaimbo-test curl -sf http://127.0.0.1:8001/health || {
+            echo "Backend-1 check failed"
+            exit 1
+          }
+
+          echo "Testing backend-2..."
+          docker exec yaimbo-test curl -sf http://127.0.0.1:8002/health || {
+            echo "Backend-2 check failed"
+            exit 1
+          }
+
+          echo "All endpoint tests passed!"
+
+      - name: Container logs
+        if: always()
+        run: |
+          echo "=== Container Logs ==="
+          docker logs yaimbo-test 2>&1 | tail -200
+
+      - name: Health check details
+        if: failure()
+        run: |
+          echo "=== Health Check Details ==="
+          docker exec yaimbo-test /app/healthz || true
+          echo "=== Process List ==="
+          docker exec yaimbo-test ps aux || true
+          echo "=== Redis Status ==="
+          docker exec yaimbo-test redis-cli -a testpass123 ping || true
+
+      - name: Stop container
+        if: always()
+        run: docker rm -f yaimbo-test || true
+
+  # Build and push all images
+  release:
+    needs: validate
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      # Required for multi-arch builds (arm64 on amd64 runner)
+      - name: Set up QEMU
+        uses: docker/setup-qemu-action@v3
+
+      - name: Set up Docker Buildx
+        uses: docker/setup-buildx-action@v3
+
+      - name: Login to Docker Hub
+        uses: docker/login-action@v3
+        with:
+          username: ${{ secrets.DOCKERHUB_USERNAME }}
+          password: ${{ secrets.DOCKERHUB_TOKEN }}
+
+      # Build and push all 4 images in parallel
+      - name: Build and push all-in-one
+        uses: docker/build-push-action@v5
+        with:
+          context: .
+          file: deploy/docker/all-in-one/Dockerfile
+          platforms: linux/amd64,linux/arm64
+          push: true
+          tags: |
+            ${{ env.REGISTRY }}/all-in-one:latest
+            ${{ env.REGISTRY }}/all-in-one:${{ needs.validate.outputs.version }}
+          build-args: |
+            VERSION=${{ needs.validate.outputs.version }}
+            BUILD_DATE=${{ needs.validate.outputs.build_date }}
+            GIT_SHA=${{ github.sha }}
+          labels: |
+            org.opencontainers.image.title=Yaimbo All-in-One
+            org.opencontainers.image.description=Complete Yaimbo reverse proxy with admin dashboard
+            org.opencontainers.image.version=${{ needs.validate.outputs.version }}
+            org.opencontainers.image.created=${{ needs.validate.outputs.build_date }}
+            org.opencontainers.image.revision=${{ github.sha }}
+            org.opencontainers.image.source=https://github.com/${{ github.repository }}
+            org.opencontainers.image.vendor=Yaimbo
+          cache-from: type=gha
+          cache-to: type=gha,mode=max
+
+      - name: Build and push proxy
+        uses: docker/build-push-action@v5
+        with:
+          context: .
+          file: deploy/docker/fh-client/Dockerfile
+          platforms: linux/amd64,linux/arm64
+          push: true
+          tags: |
+            ${{ env.REGISTRY }}/proxy:latest
+            ${{ env.REGISTRY }}/proxy:${{ needs.validate.outputs.version }}
+          build-args: |
+            VERSION=${{ needs.validate.outputs.version }}
+            BUILD_DATE=${{ needs.validate.outputs.build_date }}
+            GIT_SHA=${{ github.sha }}
+          labels: |
+            org.opencontainers.image.title=Yaimbo Proxy
+            org.opencontainers.image.description=High-performance reverse proxy with load balancing
+            org.opencontainers.image.version=${{ needs.validate.outputs.version }}
+            org.opencontainers.image.created=${{ needs.validate.outputs.build_date }}
+            org.opencontainers.image.revision=${{ github.sha }}
+            org.opencontainers.image.source=https://github.com/${{ github.repository }}
+            org.opencontainers.image.vendor=Yaimbo
+          cache-from: type=gha
+          cache-to: type=gha,mode=max
+
+      - name: Build and push admin
+        uses: docker/build-push-action@v5
+        with:
+          context: .
+          file: deploy/docker/fh-admin/Dockerfile
+          platforms: linux/amd64,linux/arm64
+          push: true
+          tags: |
+            ${{ env.REGISTRY }}/admin:latest
+            ${{ env.REGISTRY }}/admin:${{ needs.validate.outputs.version }}
+          build-args: |
+            VERSION=${{ needs.validate.outputs.version }}
+            BUILD_DATE=${{ needs.validate.outputs.build_date }}
+            GIT_SHA=${{ github.sha }}
+          labels: |
+            org.opencontainers.image.title=Yaimbo Admin
+            org.opencontainers.image.description=Admin dashboard for managing Yaimbo reverse proxy
+            org.opencontainers.image.version=${{ needs.validate.outputs.version }}
+            org.opencontainers.image.created=${{ needs.validate.outputs.build_date }}
+            org.opencontainers.image.revision=${{ github.sha }}
+            org.opencontainers.image.source=https://github.com/${{ github.repository }}
+            org.opencontainers.image.vendor=Yaimbo
+          cache-from: type=gha
+          cache-to: type=gha,mode=max
+
+      - name: Build and push backend
+        uses: docker/build-push-action@v5
+        with:
+          context: .
+          file: deploy/docker/backend-go/Dockerfile
+          platforms: linux/amd64,linux/arm64
+          push: true
+          tags: |
+            ${{ env.REGISTRY }}/backend:latest
+            ${{ env.REGISTRY }}/backend:${{ needs.validate.outputs.version }}
+          build-args: |
+            VERSION=${{ needs.validate.outputs.version }}
+            BUILD_DATE=${{ needs.validate.outputs.build_date }}
+            GIT_SHA=${{ github.sha }}
+          labels: |
+            org.opencontainers.image.title=Yaimbo Backend
+            org.opencontainers.image.description=Test backend server for Yaimbo deployments
+            org.opencontainers.image.version=${{ needs.validate.outputs.version }}
+            org.opencontainers.image.created=${{ needs.validate.outputs.build_date }}
+            org.opencontainers.image.revision=${{ github.sha }}
+            org.opencontainers.image.source=https://github.com/${{ github.repository }}
+            org.opencontainers.image.vendor=Yaimbo
+          cache-from: type=gha
+          cache-to: type=gha,mode=max
+
+      - name: Create GitHub Release
+        uses: softprops/action-gh-release@v1
+        with:
+          generate_release_notes: true
+          body: |
+            ## Docker Images
+
+            This release publishes the following Docker images:
+
+            | Image | Tags |
+            |-------|------|
+            | `yaimbo/all-in-one` | `latest`, `${{ needs.validate.outputs.version }}` |
+            | `yaimbo/proxy` | `latest`, `${{ needs.validate.outputs.version }}` |
+            | `yaimbo/admin` | `latest`, `${{ needs.validate.outputs.version }}` |
+            | `yaimbo/backend` | `latest`, `${{ needs.validate.outputs.version }}` |
+
+            ### Quick Start
+
+            ```bash
+            # All-in-one (recommended for getting started)
+            docker run -d -p 80:80 -p 443:443 yaimbo/all-in-one:${{ needs.validate.outputs.version }}
+
+            # Or use docker-compose
+            curl -O https://raw.githubusercontent.com/${{ github.repository }}/main/deploy/yaimbo-install/docker-compose.yml
+            docker compose up -d
+            ```

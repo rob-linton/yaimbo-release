@@ -1,6 +1,8 @@
 # fh-admin Dockerfile (multi-stage build)
 # Works on any host OS with Docker (macOS, Linux, etc.)
 
+ARG VERSION=dev
+
 # Stage 1: Flutter web build + Dart server compile
 FROM debian:bookworm-slim AS builder
 
@@ -45,12 +47,23 @@ COPY --from=builder /build/build/web /app/web
 # Switch to non-root user
 USER fh
 
+# Re-declare VERSION arg for this stage
+ARG VERSION=dev
+
+# OCI standard labels
+LABEL org.opencontainers.image.title="Yaimbo Admin" \
+      org.opencontainers.image.description="Admin dashboard for managing Yaimbo reverse proxy" \
+      org.opencontainers.image.version="${VERSION}" \
+      org.opencontainers.image.source="https://github.com/rob-linton/yaimbo-release" \
+      org.opencontainers.image.vendor="Yaimbo"
+
 # Internal port only (not exposed externally)
 # fh-client proxies /_admin/* requests here
 EXPOSE 8888
 
 # Environment variables (Redis URL passed at runtime)
 ENV PORT=8888
+ENV FH_VERSION=${VERSION}
 
 # Health check
 HEALTHCHECK --interval=10s --timeout=3s --start-period=10s --retries=3 \

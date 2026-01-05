@@ -2,6 +2,7 @@
 # Multi-stage build for 5 services: Redis, fh-admin, fh-client, backend-1, backend-2
 # Uses s6-overlay for process management
 
+ARG VERSION=dev
 ARG TARGETARCH
 
 # =============================================================================
@@ -102,11 +103,22 @@ COPY deploy/docker/all-in-one/scripts/healthz /app/healthz
 COPY deploy/docker/all-in-one/scripts/generate-config.sh /app/generate-config.sh
 RUN chmod +x /app/healthz /app/generate-config.sh
 
+# Re-declare VERSION arg for this stage (ARGs don't persist across stages)
+ARG VERSION=dev
+
 # Environment variables
 ENV S6_KEEP_ENV=1
 ENV S6_BEHAVIOUR_IF_STAGE2_FAILS=2
 ENV REDIS_PASSWORD=""
 ENV RUST_LOG=info
+ENV FH_VERSION=${VERSION}
+
+# OCI standard labels
+LABEL org.opencontainers.image.title="Yaimbo All-in-One" \
+      org.opencontainers.image.description="Complete Yaimbo reverse proxy with admin dashboard, Redis, and test backends" \
+      org.opencontainers.image.version="${VERSION}" \
+      org.opencontainers.image.source="https://github.com/rob-linton/yaimbo-release" \
+      org.opencontainers.image.vendor="Yaimbo"
 
 # Exposed ports
 # 80/443: fh-client (HTTP/HTTPS proxy)

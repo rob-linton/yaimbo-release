@@ -50,6 +50,10 @@ class ServerConfig {
   });
 }
 
+/// Version from FH_VERSION environment variable (set during Docker build)
+/// Falls back to 'dev' for local development
+final String appVersion = Platform.environment['FH_VERSION'] ?? 'dev';
+
 Future<void> startServer(ServerConfig config) async {
   // Initialize services
   final redisService = RedisService(config.redisUrl);
@@ -167,7 +171,7 @@ Future<void> startServer(ServerConfig config) async {
   // Health/status routes (no auth required)
   Future<Response> healthHandler(Request request) async {
     return Response.ok(
-      '{"status":"ok","redis":${redisService.isConnected}}',
+      '{"status":"ok","version":"$appVersion","redis":${redisService.isConnected}}',
       headers: {'content-type': 'application/json'},
     );
   }
@@ -437,7 +441,7 @@ Future<void> startServer(ServerConfig config) async {
   );
 
   // ignore: avoid_print
-  print('Server running on http://localhost:${server.port}');
+  print('fh-admin $appVersion running on http://localhost:${server.port}');
 
   // Start background services
   autoUpgradeService.start();

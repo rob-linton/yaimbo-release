@@ -52,15 +52,25 @@ fn get_admin_url() -> Option<&'static str> {
 
 const CONFIG_FILE: &str = "fh-client.config";
 
+/// Version from Cargo.toml (updated by scripts/release.sh)
+const VERSION: &str = env!("CARGO_PKG_VERSION");
+
 #[tokio::main]
 async fn main() -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
+    // Handle --version flag before anything else
+    let args: Vec<String> = std::env::args().collect();
+    if args.iter().any(|arg| arg == "--version" || arg == "-V") {
+        println!("fh-client {}", VERSION);
+        return Ok(());
+    }
+
     // Initialize logging
     let subscriber = FmtSubscriber::builder()
         .with_max_level(Level::INFO)
         .finish();
     tracing::subscriber::set_global_default(subscriber)?;
 
-    info!("=== fh-client Reverse Proxy ===");
+    info!("=== fh-client {} ===", VERSION);
 
     // Load configuration
     let config = Config::load(Path::new(CONFIG_FILE))?;

@@ -1,13 +1,17 @@
 # backend-go Dockerfile (multi-stage build)
-# Note: Named "backend-go" for docker-compose compatibility, but builds Dart
+# Go test backend server for Yaimbo deployments
 # Works on any host OS with Docker (macOS, Linux, etc.)
 
+ARG VERSION=dev
+
 # Stage 1: Build
-FROM dart:stable AS builder
+FROM golang:1.22-bookworm AS builder
 
 WORKDIR /build
-COPY fh-test-backend/ .
-RUN dart pub get && dart compile exe bin/server.dart -o backend-server
+COPY loadtest/backend-go/ .
+
+RUN go mod download && \
+    CGO_ENABLED=0 go build -ldflags="-s -w" -o backend-go .
 
 # Stage 2: Runtime
 FROM debian:bookworm-slim
@@ -24,11 +28,28 @@ RUN groupadd -r fh && useradd -r -g fh fh
 WORKDIR /app
 
 # Copy binary from builder
-COPY --from=builder /build/backend-server /app/backend-server
+COPY --from=builder /build/backend-go /app/backend-go
+
+# Make binary executable
+RUN chmod +x /app/backend-go
 
 # Switch to non-root user
 USER fh
 
+# Re-declare VERSION arg for this stage
+ARG VERSION=dev
+
+# OCI standard labels
+LABEL org.opencontainers.image.title="Yaimbo Backend" \
+      org.opencontainers.image.description="Test backend server for Yaimbo deployments" \
+      org.opencontainers.image.version="${VERSION}" \
+      org.opencontainers.image.source="https://github.com/rob-linton/yaimbo-release" \
+      org.opencontainers.image.vendor="Yaimbo"
+
 EXPOSE 8001
 
-ENTRYPOINT ["/app/backend-server"]
+# Health check
+HEALTHCHECK --interval=10s --timeout=3s --start-period=5s --retries=3 \
+    CMD curl -sf http://localhost:8001/health || exit 1
+
+ENTRYPOINT ["/app/backend-go"]
