@@ -8,7 +8,7 @@ use std::sync::Arc;
 
 // Import WAF modules from lib crate
 use fh_client::waf::{
-    CompiledRule, CompiledWafConfig, RuleAction, Severity, Transformation,
+    CompiledRule, CompiledWafConfig, PerformanceTier, RuleAction, Severity, Transformation,
     WafEngine, WafMode, WafOperator, WafRequestContext, WafVariable,
     WafResultCache,
     transformations::apply_transformations,
@@ -113,12 +113,19 @@ fn create_test_config(rules: Vec<Arc<CompiledRule>>) -> CompiledWafConfig {
     CompiledWafConfig {
         phase1_rules: rules,
         phase2_rules: Vec::new(),
+        phase3_rules: Vec::new(),
+        phase4_rules: Vec::new(),
+        phase3_enabled: false,
+        phase4_enabled: false,
         paranoia_level: 4,
         anomaly_threshold: 10,
         mode: WafMode::Block,
+        performance_tier: PerformanceTier::Comprehensive,
         exclusions: HashSet::new(),
+        inclusions: HashSet::new(),
         path_whitelist: Vec::new(),
         enabled_categories: categories,
+        applied_preset: None,
     }
 }
 
@@ -279,6 +286,7 @@ fn bench_cache_operations(c: &mut Criterion) {
             &format!("/api/endpoint{}", i),
             Some("param=value"),
             None,
+            0, // generation
         );
         cache.put(sig, fh_client::waf::WafResult::Allow, 0);
     }
@@ -290,6 +298,7 @@ fn bench_cache_operations(c: &mut Criterion) {
         "/api/endpoint50",
         Some("param=value"),
         None,
+        0, // generation
     );
 
     c.bench_function("cache_hit", |b| {
@@ -307,6 +316,7 @@ fn bench_cache_operations(c: &mut Criterion) {
                 "/api/nonexistent",
                 Some("q=some_value"),
                 None,
+                0, // generation
             );
             black_box(cache.get(sig))
         })
@@ -321,6 +331,7 @@ fn bench_cache_operations(c: &mut Criterion) {
                 "/api/users/profile",
                 Some("id=12345&format=json"),
                 None,
+                0, // generation
             ))
         })
     });
