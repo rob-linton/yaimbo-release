@@ -61,39 +61,33 @@ class _TlsHealthCardState extends ConsumerState<TlsHealthCard> {
                       size: 18,
                     ),
                     const SizedBox(width: 8),
-                    Text(
-                      'TLS Certificates',
-                      style: TextStyle(
-                        color: isDark ? Colors.white70 : AppTheme.lightTextSecondary,
-                        fontSize: 12,
-                        fontWeight: FontWeight.w500,
+                    Flexible(
+                      child: Text(
+                        'TLS Certificates',
+                        style: TextStyle(
+                          color: isDark ? Colors.white70 : AppTheme.lightTextSecondary,
+                          fontSize: 12,
+                          fontWeight: FontWeight.w500,
+                        ),
+                        overflow: TextOverflow.ellipsis,
                       ),
                     ),
                     const Spacer(),
-                    InkWell(
-                      onTap: () => context.go('/domains'),
-                      borderRadius: BorderRadius.circular(4),
-                      child: Padding(
+                    TextButton(
+                      onPressed: () => context.go('/domains'),
+                      style: TextButton.styleFrom(
                         padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
-                        child: Row(
-                          mainAxisSize: MainAxisSize.min,
-                          children: [
-                            Text(
-                              'Manage',
-                              style: TextStyle(
-                                color: AppTheme.primary,
-                                fontSize: 11,
-                                fontWeight: FontWeight.w500,
-                              ),
-                            ),
-                            const SizedBox(width: 2),
-                            Icon(
-                              Icons.arrow_forward,
-                              color: AppTheme.primary,
-                              size: 12,
-                            ),
-                          ],
-                        ),
+                        minimumSize: Size.zero,
+                        tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                        textStyle: const TextStyle(fontSize: 11, fontWeight: FontWeight.w500),
+                      ),
+                      child: Row(
+                        mainAxisSize: MainAxisSize.min,
+                        children: [
+                          const Text('Manage'),
+                          const SizedBox(width: 2),
+                          const Icon(Icons.arrow_forward, size: 12),
+                        ],
                       ),
                     ),
                   ],
