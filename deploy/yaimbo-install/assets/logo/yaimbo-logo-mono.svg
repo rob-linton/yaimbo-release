@@ -1,0 +1,22 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 200 200" width="200" height="200">
+  <!-- Monochrome - uses currentColor -->
+
+  <!-- Y shape - three identical legs -->
+  <g stroke="currentColor" stroke-width="12" stroke-linecap="round" fill="none">
+    <!-- Bottom leg (stem) -->
+    <line x1="100" y1="100" x2="100" y2="170"/>
+    <!-- Top-left leg -->
+    <line x1="100" y1="100" x2="39" y2="50"/>
+    <!-- Top-right leg -->
+    <line x1="100" y1="100" x2="161" y2="50"/>
+  </g>
+
+  <!-- Center hub -->
+  <circle cx="100" cy="100" r="20" fill="currentColor"/>
+  <circle cx="100" cy="100" r="10" fill="#fff"/>
+
+  <!-- Dots at leg ends -->
+  <circle cx="100" cy="170" r="10" fill="currentColor"/>
+  <circle cx="39" cy="50" r="10" fill="currentColor"/>
+  <circle cx="161" cy="50" r="10" fill="currentColor"/>
+</svg>
