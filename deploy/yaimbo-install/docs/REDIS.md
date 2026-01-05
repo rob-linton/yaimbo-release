@@ -1151,8 +1151,7 @@ Fields:
 
 **Operations:**
 ```bash
-# Initialize signatures (use init-bot-signatures.sh)
-./fh-admin/scripts/init-bot-signatures.sh redis://127.0.0.1:6379
+# Bot signatures are automatically seeded during fh-admin setup wizard
 
 # List all signature categories
 redis-cli KEYS "fh:bot_signatures:*"

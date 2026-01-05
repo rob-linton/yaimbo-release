@@ -278,26 +278,11 @@ class _BotProtectionScreenState extends ConsumerState<BotProtectionScreen> {
                 ),
                 const SizedBox(height: 8),
                 Text(
-                  'Run the init-bot-signatures.sh script to populate the signature database.',
+                  'Bot signatures are seeded during initial setup. If this message persists, please re-run the setup wizard.',
                   style: TextStyle(
                     color: isDark ? AppTheme.darkTextSecondary : AppTheme.lightTextSecondary,
                   ),
                   textAlign: TextAlign.center,
-                ),
-                const SizedBox(height: 16),
-                Container(
-                  padding: const EdgeInsets.all(12),
-                  decoration: BoxDecoration(
-                    color: isDark ? Colors.white10 : Colors.grey[100],
-                    borderRadius: BorderRadius.circular(8),
-                  ),
-                  child: Text(
-                    './fh-admin/scripts/init-bot-signatures.sh',
-                    style: TextStyle(
-                      fontFamily: 'monospace',
-                      color: AppTheme.primary,
-                    ),
-                  ),
                 ),
               ],
             ),
