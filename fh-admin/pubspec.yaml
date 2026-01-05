@@ -1,5 +1,5 @@
 name: fh_admin
-description: FrontHouse Admin Dashboard - Multi-tenant SaaS admin for fh-client
+description: Yaimbo Admin Dashboard - Multi-tenant reverse proxy management
 publish_to: 'none'
 version: 1.0.0+1
 
@@ -39,6 +39,9 @@ dependencies:
   # Icons
   cupertino_icons: ^1.0.8
 
+  # SVG Support
+  flutter_svg: ^2.0.10+1
+
 dev_dependencies:
   flutter_test:
     sdk: flutter
@@ -62,3 +65,5 @@ dev_dependencies:
 
 flutter:
   uses-material-design: true
+  assets:
+    - assets/

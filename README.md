@@ -1,8 +1,12 @@
-# FrontHouse {fh}
+<p align="center">
+  <img src="deploy/yaimbo-install/assets/logo/yaimbo-logo-dark.svg" alt="Yaimbo" width="120" height="120">
+</p>
+
+# Yaimbo (FrontHouse)
 
 A high-performance, multi-tenant reverse proxy system with a modern admin dashboard.
 
-FrontHouse consists of two components that work together:
+Yaimbo consists of two components that work together:
 
 | Component | Description | Technology |
 |-----------|-------------|------------|

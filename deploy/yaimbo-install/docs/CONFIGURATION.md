@@ -1,3 +1,7 @@
+<p align="center">
+  <img src="../assets/logo/yaimbo-logo-dark.svg" alt="Yaimbo" width="80" height="80">
+</p>
+
 # Yaimbo Configuration Guide
 
 This guide covers advanced configuration options for Yaimbo.

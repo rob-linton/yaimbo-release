@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:flutter_svg/flutter_svg.dart';
 
 import '../../providers/setup_provider.dart';
 import '../theme/app_theme.dart';
@@ -76,14 +77,14 @@ class _SetupScreenState extends ConsumerState<SetupScreen> {
               crossAxisAlignment: CrossAxisAlignment.stretch,
               children: [
                 // Logo/Title
-                Icon(
-                  Icons.rocket_launch_rounded,
-                  size: 64,
-                  color: AppTheme.primary,
+                SvgPicture.asset(
+                  isDark ? 'assets/yaimbo-logo-dark.svg' : 'assets/yaimbo-logo-light.svg',
+                  width: 80,
+                  height: 80,
                 ),
                 const SizedBox(height: 16),
                 Text(
-                  'Welcome to FrontHouse',
+                  'Welcome to Yaimbo',
                   style: Theme.of(context).textTheme.displaySmall?.copyWith(
                         fontWeight: FontWeight.bold,
                       ),

@@ -1,3 +1,7 @@
+<p align="center">
+  <img src="assets/logo/yaimbo-logo-dark.svg" alt="Yaimbo" width="120" height="120">
+</p>
+
 # Yaimbo
 
 A high-performance, multi-tenant Web Application Firewall (WAF) and reverse proxy with a modern admin dashboard.

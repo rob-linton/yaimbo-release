@@ -57,7 +57,7 @@ void main(List<String> arguments) async {
   }
 
   if (args['help'] as bool) {
-    print('FrontHouse Admin Server');
+    print('Yaimbo Admin Server');
     print('');
     print('Usage: dart run bin/server.dart [options]');
     print('');
@@ -77,7 +77,7 @@ void main(List<String> arguments) async {
     autoOpen: args['open'] as bool,
   );
 
-  print('=== FrontHouse Admin Server ===');
+  print('=== Yaimbo Admin Server ===');
   print('Redis: ${config.redisUrl}');
   print('Port: ${config.port}');
   print('Dev mode: ${config.devMode}');

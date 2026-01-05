@@ -247,9 +247,9 @@ class Domain {
   DateTime? get createdAtDateTime =>
       createdAt != null ? DateTime.fromMillisecondsSinceEpoch(createdAt! * 1000) : null;
 
-  String get cnameTarget => 'fh-verify-${verificationToken ?? 'unknown'}.fronthouse.example.com';
+  String get cnameTarget => 'yaimbo-verify-${verificationToken ?? 'unknown'}.yaimbo.example.com';
 
-  String get cnameRecord => '_fh-verify.$name';
+  String get cnameRecord => '_yaimbo-verify.$name';
 
   bool get isPendingVerification =>
       verificationStatus == 'pending' && !isVerified;

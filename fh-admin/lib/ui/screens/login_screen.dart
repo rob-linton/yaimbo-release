@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:flutter_svg/flutter_svg.dart';
 import 'package:go_router/go_router.dart';
 
 import '../../providers/auth_provider.dart';
@@ -71,14 +72,14 @@ class _LoginScreenState extends ConsumerState<LoginScreen> {
               crossAxisAlignment: CrossAxisAlignment.stretch,
               children: [
                 // Logo/Title
-                Icon(
-                  Icons.dashboard_rounded,
-                  size: 64,
-                  color: AppTheme.primary,
+                SvgPicture.asset(
+                  isDark ? 'assets/yaimbo-logo-dark.svg' : 'assets/yaimbo-logo-light.svg',
+                  width: 80,
+                  height: 80,
                 ),
                 const SizedBox(height: 16),
                 Text(
-                  'FrontHouse',
+                  'Yaimbo',
                   style: Theme.of(context).textTheme.displaySmall?.copyWith(
                         fontWeight: FontWeight.bold,
                       ),

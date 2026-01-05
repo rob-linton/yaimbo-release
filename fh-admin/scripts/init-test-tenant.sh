@@ -203,7 +203,7 @@ init_demo_tenant() {
 # =============================================================================
 
 echo "=============================================="
-echo "FrontHouse Redis Initialization"
+echo "Yaimbo Redis Initialization"
 echo "=============================================="
 echo ""
 

@@ -184,7 +184,7 @@ class FhAdminApp extends ConsumerWidget {
     // (before we know if setup is needed)
     if (setupStatus.isLoading && !setupStatus.needsSetup && !setupStatus.hasPassword) {
       return MaterialApp(
-        title: 'FrontHouse Admin',
+        title: 'Yaimbo',
         debugShowCheckedModeBanner: false,
         themeMode: themeMode,
         theme: AppTheme.lightTheme,
@@ -201,7 +201,7 @@ class FhAdminApp extends ConsumerWidget {
     // Keep showing wizard even during isLoading to preserve widget state
     if (setupStatus.needsSetup) {
       return MaterialApp(
-        title: 'FrontHouse Admin',
+        title: 'Yaimbo',
         debugShowCheckedModeBanner: false,
         themeMode: themeMode,
         theme: AppTheme.lightTheme,
@@ -219,7 +219,7 @@ class FhAdminApp extends ConsumerWidget {
     // Show loading screen while restoring session
     if (setupStatus.isLoading) {
       return MaterialApp(
-        title: 'FrontHouse Admin',
+        title: 'Yaimbo',
         debugShowCheckedModeBanner: false,
         themeMode: themeMode,
         theme: AppTheme.lightTheme,
@@ -234,7 +234,7 @@ class FhAdminApp extends ConsumerWidget {
 
     // Normal app with router
     return MaterialApp.router(
-      title: 'FrontHouse Admin',
+      title: 'Yaimbo',
       debugShowCheckedModeBanner: false,
       themeMode: themeMode,
       theme: AppTheme.lightTheme,

@@ -214,7 +214,7 @@ class DomainHandlers {
     if (accessCheck != null) return accessCheck;
 
     // Generate verification token
-    final token = 'fh-verify-${DateTime.now().millisecondsSinceEpoch.toRadixString(36)}';
+    final token = 'yaimbo-verify-${DateTime.now().millisecondsSinceEpoch.toRadixString(36)}';
 
     // Store pending verification
     await redisService.set('fh:domain:$domain:verify:token', token, expireSeconds: 86400);
@@ -223,9 +223,9 @@ class DomainHandlers {
       jsonEncode({
         'domain': domain,
         'verification_token': token,
-        'cname_record': '_fh-verify.$domain',
-        'cname_target': '$token.fronthouse.example.com',
-        'instructions': 'Add a CNAME record: _fh-verify.$domain -> $token.fronthouse.example.com',
+        'cname_record': '_yaimbo-verify.$domain',
+        'cname_target': '$token.yaimbo.example.com',
+        'instructions': 'Add a CNAME record: _yaimbo-verify.$domain -> $token.yaimbo.example.com',
       }),
       headers: {'content-type': 'application/json'},
     );
@@ -264,8 +264,8 @@ class DomainHandlers {
     }
 
     // Query Google DNS-over-HTTPS for CNAME record
-    final cnameRecord = '_fh-verify.$domain';
-    final expectedTarget = '$pendingToken.fronthouse.example.com';
+    final cnameRecord = '_yaimbo-verify.$domain';
+    final expectedTarget = '$pendingToken.yaimbo.example.com';
 
     try {
       final dnsResponse = await http.get(

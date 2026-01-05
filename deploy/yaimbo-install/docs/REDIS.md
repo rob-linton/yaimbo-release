@@ -1,6 +1,10 @@
-# Redis Data Model
+<p align="center">
+  <img src="../assets/logo/yaimbo-logo-dark.svg" alt="Yaimbo" width="80" height="80">
+</p>
 
-This document describes the complete Redis data model used by fh-client for configuration, routing, and metrics.
+# Yaimbo Redis Data Model
+
+This document describes the complete Redis data model used by Yaimbo for configuration, routing, and metrics.
 
 ---
 

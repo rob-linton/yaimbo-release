@@ -188,8 +188,8 @@ class DomainVerificationState {
     );
   }
 
-  String get cnameRecord => '_fh-verify.$domainName';
-  String get cnameTarget => 'fh-verify-${verificationToken ?? 'unknown'}.fronthouse.example.com';
+  String get cnameRecord => '_yaimbo-verify.$domainName';
+  String get cnameTarget => 'yaimbo-verify-${verificationToken ?? 'unknown'}.yaimbo.example.com';
 
   bool get isVerified => status == 'verified';
   bool get isPending => status == 'pending' || status == 'checking';

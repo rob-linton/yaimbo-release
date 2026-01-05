@@ -45,7 +45,7 @@ elif [[ "$REDIS_URL" =~ redis://([^:]+) ]]; then
 fi
 
 echo "=============================================="
-echo "FrontHouse Redis Initialization"
+echo "Yaimbo Redis Initialization"
 echo "=============================================="
 echo "Redis: $REDIS_HOST:$REDIS_PORT"
 if [ -n "$REDIS_AUTH" ]; then

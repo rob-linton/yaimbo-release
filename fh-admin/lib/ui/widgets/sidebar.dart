@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:flutter_svg/flutter_svg.dart';
 import 'package:go_router/go_router.dart';
 
 import '../../providers/auth_provider.dart';
@@ -140,16 +141,16 @@ class _SidebarState extends ConsumerState<Sidebar> {
             ),
             child: Row(
               children: [
-                Icon(
-                  Icons.dashboard_rounded,
-                  color: AppTheme.primary,
-                  size: 28,
+                SvgPicture.asset(
+                  isDark ? 'assets/yaimbo-logo-dark.svg' : 'assets/yaimbo-logo-light.svg',
+                  width: 28,
+                  height: 28,
                 ),
                 if (!widget.isCollapsed) ...[
                   const SizedBox(width: 12),
                   Expanded(
                     child: Text(
-                      'FrontHouse',
+                      'Yaimbo',
                       style: Theme.of(context).textTheme.titleLarge?.copyWith(
                             fontWeight: FontWeight.bold,
                           ),

@@ -1,6 +1,10 @@
-# fh-admin REST API Reference
+<p align="center">
+  <img src="../assets/logo/yaimbo-logo-dark.svg" alt="Yaimbo" width="80" height="80">
+</p>
 
-This document provides a comprehensive reference for all REST API endpoints in the fh-admin server.
+# Yaimbo REST API Reference
+
+This document provides a comprehensive reference for all REST API endpoints in the Yaimbo admin server.
 
 ## Table of Contents
 

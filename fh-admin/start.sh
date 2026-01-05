@@ -62,7 +62,7 @@ while [[ $# -gt 0 ]]; do
   esac
 done
 
-echo -e "${GREEN}FrontHouse Admin Dashboard${NC}"
+echo -e "${GREEN}Yaimbo Admin Dashboard${NC}"
 echo "================================"
 
 # Check dependencies
