@@ -1,6 +1,8 @@
 # Yaimbo All-in-One Container
 # Single container with all services for easy deployment
 
+name: yaimbo
+
 services:
   yaimbo:
     image: yaimbo/all-in-one:latest
