@@ -1,6 +1,6 @@
 #!/bin/bash
 # Release script for Yaimbo
-# Usage: ./scripts/release.sh 1.2.3
+# Usage: ./deploy/scripts/release.sh 1.2.3
 #
 # This script:
 # 1. Validates semver format
@@ -16,7 +16,7 @@ set -e
 
 VERSION=$1
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
-ROOT_DIR="$(dirname "$SCRIPT_DIR")"
+ROOT_DIR="$(dirname "$(dirname "$SCRIPT_DIR")")"
 
 # Colors for output
 RED='\033[0;31m'
@@ -103,7 +103,7 @@ echo "Updating fh-admin/lib/version.dart..."
 if [ -d "fh-admin/lib" ]; then
     cat > fh-admin/lib/version.dart << EOF
 // Auto-generated version file. Do not edit manually.
-// Updated by scripts/release.sh
+// Updated by deploy/scripts/release.sh
 
 const String appVersion = '$VERSION';
 EOF

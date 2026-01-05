@@ -52,7 +52,7 @@ fn get_admin_url() -> Option<&'static str> {
 
 const CONFIG_FILE: &str = "fh-client.config";
 
-/// Version from Cargo.toml (updated by scripts/release.sh)
+/// Version from Cargo.toml (updated by deploy/scripts/release.sh)
 const VERSION: &str = env!("CARGO_PKG_VERSION");
 
 #[tokio::main]

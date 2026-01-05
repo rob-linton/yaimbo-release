@@ -31,7 +31,7 @@ jobs:
 
           if [ "$TAG_VERSION" != "$FILE_VERSION" ]; then
             echo "ERROR: Tag version ($TAG_VERSION) does not match VERSION file ($FILE_VERSION)"
-            echo "Please run: ./scripts/release.sh $TAG_VERSION"
+            echo "Please run: ./deploy/scripts/release.sh $TAG_VERSION"
             exit 1
           fi
 

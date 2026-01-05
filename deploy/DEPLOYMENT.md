@@ -6,7 +6,7 @@ This guide is for **developers** releasing new versions to Docker Hub. For end-u
 
 ```bash
 # 1. Run the release script with new version
-./scripts/release.sh 1.2.3
+./deploy/scripts/release.sh 1.2.3
 
 # 2. Push to trigger CI/CD
 git push origin main --tags
@@ -16,7 +16,7 @@ That's it. CI/CD handles the rest automatically.
 
 ## What the Release Script Does
 
-`scripts/release.sh X.Y.Z` performs these steps:
+`deploy/scripts/release.sh X.Y.Z` performs these steps:
 
 1. Validates semver format (X.Y.Z)
 2. Updates version in 4 files:
@@ -103,7 +103,7 @@ Check GitHub Actions logs. Common issues:
 The CI validates that the git tag matches the `VERSION` file. If you get this error:
 ```bash
 # Fix by re-running release script
-./scripts/release.sh X.Y.Z
+./deploy/scripts/release.sh X.Y.Z
 git push origin main --tags --force
 ```
 
@@ -124,6 +124,6 @@ docker buildx inspect --bootstrap
 | File | Purpose |
 |------|---------|
 | `VERSION` | Single source of truth for version |
-| `scripts/release.sh` | Release automation script |
+| `deploy/scripts/release.sh` | Release automation script |
 | `deploy/scripts/build.sh` | Build orchestration |
 | `.github/workflows/release.yml` | CI/CD pipeline |
