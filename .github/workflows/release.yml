@@ -1,9 +1,21 @@
 name: Release
 
+# DISABLED: Takes ~1 hour to build. Use manual build instead.
+# See deploy/DEPLOYMENT.md for manual release instructions.
+#
+# To re-enable automatic releases, uncomment the 'push' trigger below:
+# on:
+#   push:
+#     tags:
+#       - 'v*'
+
 on:
-  push:
-    tags:
-      - 'v*'
+  workflow_dispatch:
+    inputs:
+      version:
+        description: 'Version to release (e.g., 1.2.3)'
+        required: true
+        type: string
 
 env:
   REGISTRY: yaimbo
