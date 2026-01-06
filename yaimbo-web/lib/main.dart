@@ -66,8 +66,8 @@ class _YaimboWebAppState extends ConsumerState<YaimboWebApp> {
 
   ThemeData _buildLightTheme() {
     // Yaimbo brand colors - matching fh-admin theme
-    const primaryColor = Color(0xFFFF8C00); // Yaimbo amber
-    const primaryLight = Color(0xFFFFCC80);
+    const primaryColor = Color(0xFF8B5CF6); // Yaimbo purple
+    const primaryLight = Color(0xFFA78BFA);
     const lightBg = Color(0xFFF8FAFC);
     const lightSurface = Color(0xFFFFFFFF);
     const lightBorder = Color(0xFFE2E8F0);
@@ -147,8 +147,8 @@ class _YaimboWebAppState extends ConsumerState<YaimboWebApp> {
 
   ThemeData _buildDarkTheme() {
     // Yaimbo brand colors - matching fh-admin theme
-    const primaryColor = Color(0xFFFF8C00); // Yaimbo amber
-    const primaryLight = Color(0xFFFFCC80);
+    const primaryColor = Color(0xFF8B5CF6); // Yaimbo purple
+    const primaryLight = Color(0xFFA78BFA);
     const darkBg = Color(0xFF1A1A2E);
     const darkSurface = Color(0xFF1E293B);
     const darkCard = Color(0xFF334155);

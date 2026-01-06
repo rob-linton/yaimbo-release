@@ -2,10 +2,10 @@ import 'package:flutter/material.dart';
 import 'package:google_fonts/google_fonts.dart';
 
 class AppTheme {
-  // Colors - Yaimbo amber/orange theme
-  static const Color primary = Color(0xFFFF8C00); // Yaimbo amber
-  static const Color primaryLight = Color(0xFFFFCC80);
-  static const Color primaryDark = Color(0xFFE67E00);
+  // Colors - Yaimbo purple theme
+  static const Color primary = Color(0xFF8B5CF6); // Yaimbo purple
+  static const Color primaryLight = Color(0xFFA78BFA);
+  static const Color primaryDark = Color(0xFF7C3AED);
   static const Color accent = Color(0xFFFF3333); // Yaimbo red (logo dots)
 
   static const Color success = Color(0xFF10B981);
