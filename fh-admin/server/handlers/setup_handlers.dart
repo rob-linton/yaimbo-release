@@ -287,7 +287,12 @@ class SetupHandlers {
   /// GET /api/setup/tls/status - Get TLS certificate status during setup
   Future<Response> getTlsStatus(Request request) async {
     final domain = request.url.queryParameters['domain'];
+    // ignore: avoid_print
+    print('[TLS Status] GET /api/setup/tls/status called with domain=$domain');
+
     if (domain == null || domain.isEmpty) {
+      // ignore: avoid_print
+      print('[TLS Status] ERROR: domain query parameter missing or empty');
       return Response(
         400,
         body: jsonEncode({'error': 'domain query parameter required'}),
@@ -295,15 +300,17 @@ class SetupHandlers {
       );
     }
 
-    final status = await redisService.get('fh:domain:$domain:tls:status');
+    final statusKey = 'fh:domain:$domain:tls:status';
+    final status = await redisService.get(statusKey);
     final error = await redisService.get('fh:domain:$domain:tls:error');
     final mode = await redisService.get('fh:domain:$domain:tls:mode');
     final expiresAt = await redisService.get('fh:domain:$domain:tls:expires_at');
     final issuedAt = await redisService.get('fh:domain:$domain:tls:issued_at');
 
-    // Debug logging
     // ignore: avoid_print
-    print('[TLS Status] domain=$domain, status=$status, mode=$mode, error=$error');
+    print('[TLS Status] Redis key "$statusKey" = "$status"');
+    // ignore: avoid_print
+    print('[TLS Status] Full response: domain=$domain, status=${status ?? 'not_configured'}, mode=${mode ?? 'off'}, error=$error');
 
     return Response.ok(
       jsonEncode({
@@ -320,8 +327,13 @@ class SetupHandlers {
 
   /// POST /api/setup/tls - Request ACME certificate during setup
   Future<Response> requestTlsCertificate(Request request) async {
+    // ignore: avoid_print
+    print('[TLS Setup] POST /api/setup/tls called');
+
     // Check if setup is already complete
     if (await initService.isInitialized()) {
+      // ignore: avoid_print
+      print('[TLS Setup] ERROR: Setup already complete, rejecting request');
       return Response(
         403,
         body: jsonEncode({'error': 'Setup already complete'}),
@@ -336,7 +348,12 @@ class SetupHandlers {
       final email = data['email'] as String?;
       final staging = data['staging'] as bool? ?? true;
 
+      // ignore: avoid_print
+      print('[TLS Setup] Request data: domain=$domain, email=$email, staging=$staging');
+
       if (domain == null || domain.isEmpty) {
+        // ignore: avoid_print
+        print('[TLS Setup] ERROR: Domain required but missing');
         return Response(
           400,
           body: jsonEncode({'error': 'Domain required'}),
@@ -345,6 +362,8 @@ class SetupHandlers {
       }
 
       if (email == null || email.isEmpty) {
+        // ignore: avoid_print
+        print('[TLS Setup] ERROR: Email required but missing');
         return Response(
           400,
           body: jsonEncode({'error': 'Email required'}),
@@ -353,10 +372,14 @@ class SetupHandlers {
       }
 
       // Check if certificate is already active - don't overwrite!
-      final existingStatus = await redisService.get('fh:domain:$domain:tls:status');
+      final statusKey = 'fh:domain:$domain:tls:status';
+      final existingStatus = await redisService.get(statusKey);
+      // ignore: avoid_print
+      print('[TLS Setup] Checking existing status: key="$statusKey", value="$existingStatus"');
+
       if (existingStatus == 'active') {
         // ignore: avoid_print
-        print('[TLS Setup] Certificate already active for $domain, skipping request');
+        print('[TLS Setup] Certificate already active for $domain, returning immediately');
         return Response.ok(
           jsonEncode({
             'success': true,
@@ -369,7 +392,8 @@ class SetupHandlers {
       }
 
       // Store TLS configuration for the domain
-      // The domain will be created as part of default tenant setup
+      // ignore: avoid_print
+      print('[TLS Setup] Setting status to "pending" for $domain');
       await redisService.set('fh:domain:$domain:tls:mode', 'acme');
       await redisService.set('fh:domain:$domain:tls:status', 'pending');
       await redisService.set('fh:domain:$domain:tls:acme:email', email);
@@ -378,6 +402,9 @@ class SetupHandlers {
       // Store the domain for setup (will be associated with default tenant on complete)
       await redisService.set('fh:setup:tls:domain', domain);
       await redisService.set('fh:setup:tls:email', email);
+
+      // ignore: avoid_print
+      print('[TLS Setup] TLS config saved for $domain, status set to pending');
 
       return Response.ok(
         jsonEncode({
