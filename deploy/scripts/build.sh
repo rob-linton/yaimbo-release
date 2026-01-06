@@ -20,6 +20,7 @@ DIST_DIR="$DEPLOY_DIR/dist"
 MODE="docker"
 PLATFORM="arm64"
 PUSH=false
+NO_CACHE=false
 REGISTRY="yaimbo"
 ALL_IN_ONE=true   # Default to all-in-one build
 BUILD_ALL=false
@@ -38,6 +39,7 @@ usage() {
     echo "  --platform=ARCH      Target platform: arm64 (default), amd64, or all"
     echo "  --version=X.Y.Z      Version tag for images (default: from VERSION file)"
     echo "  --push               Push images to Docker Hub"
+    echo "  --no-cache           Build without using Docker layer cache"
     echo "  --registry=NAME      Docker Hub org/user (default: yaimbo)"
     echo "  -h, --help           Show this help"
     echo ""
@@ -60,6 +62,7 @@ while [[ $# -gt 0 ]]; do
         --platform=*) PLATFORM="${1#*=}"; shift ;;
         --version=*) VERSION="${1#*=}"; shift ;;
         --push) PUSH=true; shift ;;
+        --no-cache) NO_CACHE=true; shift ;;
         --registry=*) REGISTRY="${1#*=}"; shift ;;
         -h|--help) usage; exit 0 ;;
         *) echo "Unknown option: $1"; usage; exit 1 ;;
@@ -89,6 +92,7 @@ else
 fi
 [[ -n "$PLATFORM" ]] && echo "Platform: $PLATFORM"
 $PUSH && echo "Push: enabled"
+$NO_CACHE && echo "No-cache: enabled"
 echo ""
 
 cd "$PROJECT_ROOT"
@@ -153,6 +157,7 @@ elif [[ "$MODE" == "docker" ]]; then
 
     # Build args for version
     BUILD_ARGS="--build-arg VERSION=$VERSION"
+    $NO_CACHE && BUILD_ARGS="$BUILD_ARGS --no-cache"
 
     # Function to build individual images
     build_individual() {
