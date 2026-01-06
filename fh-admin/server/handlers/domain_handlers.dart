@@ -7,16 +7,19 @@ import '../auth_service.dart';
 import '../redis_service.dart';
 import '../middleware/auth_middleware.dart';
 import '../services/quota_service.dart';
+import '../services/license_service.dart';
 
 class DomainHandlers {
   final RedisService redisService;
   final AuthService authService;
   final QuotaService quotaService;
+  final LicenseService? licenseService;
 
   DomainHandlers({
     required this.redisService,
     required this.authService,
     required this.quotaService,
+    this.licenseService,
   });
 
   /// GET /api/domains - List all domains
@@ -136,7 +139,13 @@ class DomainHandlers {
         return Response(400, body: jsonEncode({'error': 'Tenant does not exist: $tenantId'}));
       }
 
-      // Check quota before creating
+      // Check license global domain quota first
+      if (licenseService != null) {
+        final licenseCheck = await licenseService!.checkGlobalDomainQuota();
+        if (licenseCheck != null) return licenseCheck;
+      }
+
+      // Check per-tenant quota before creating
       final quotaCheck = await quotaService.checkDomainQuota(tenantId);
       if (quotaCheck != null) return quotaCheck;
 
@@ -149,6 +158,9 @@ class DomainHandlers {
       // Register domain
       await redisService.set('fh:domain:$domain', tenantId);
       await redisService.sadd('fh:tenant:$tenantId:domains', domain);
+
+      // Increment global domain counter
+      await redisService.incr('fh:metrics:total:domains');
 
       return Response.ok(
         jsonEncode({'domain': domain, 'tenant_id': tenantId, 'created': true}),
@@ -202,6 +214,9 @@ class DomainHandlers {
     // Delete domain keys
     await redisService.del('fh:domain:$domain');
     await redisService.del('fh:domain:$domain:verified_at');
+
+    // Decrement global domain counter
+    await redisService.incrby('fh:metrics:total:domains', -1);
 
     return Response.ok(
       jsonEncode({'deleted': true}),

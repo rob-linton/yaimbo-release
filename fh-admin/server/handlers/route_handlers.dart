@@ -7,17 +7,20 @@ import '../auth_service.dart';
 import '../redis_service.dart';
 import '../middleware/auth_middleware.dart';
 import '../services/quota_service.dart';
+import '../services/license_service.dart';
 
 class RouteHandlers {
   final RedisService redisService;
   final AuthService authService;
   final QuotaService quotaService;
+  final LicenseService? licenseService;
   final _uuid = const Uuid();
 
   RouteHandlers({
     required this.redisService,
     required this.authService,
     required this.quotaService,
+    this.licenseService,
   });
 
   /// GET `/api/tenants/{id}/routes` - List routes
@@ -48,6 +51,12 @@ class RouteHandlers {
     if (accessCheck != null) return accessCheck;
     final writeCheck = checkWriteAccess(request);
     if (writeCheck != null) return writeCheck;
+
+    // Check license allows writes
+    if (licenseService != null) {
+      final licenseCheck = await licenseService!.checkLicenseForWrites();
+      if (licenseCheck != null) return licenseCheck;
+    }
 
     // Check quota before creating
     final quotaCheck = await quotaService.checkRouteQuota(id);

@@ -24,7 +24,11 @@ import 'handlers/dos_handlers.dart';
 import 'handlers/setup_handlers.dart';
 import 'handlers/tls_handlers.dart';
 import 'handlers/dns_handlers.dart';
+import 'handlers/license_handlers.dart';
 import 'middleware/cors_middleware.dart';
+import 'services/license_service.dart';
+import 'services/email_service.dart';
+import 'services/license_scheduler.dart';
 import 'services/initialization_service.dart';
 import 'middleware/auth_middleware.dart';
 import 'redis_service.dart';
@@ -74,8 +78,24 @@ Future<void> startServer(ServerConfig config) async {
 
   final quotaService = QuotaService(redisService: redisService);
 
+  // Create license service first (needed by multiple handlers)
+  final licenseService = LicenseService(redisService: redisService);
+
+  // Create email service for notifications
+  final emailService = EmailService(redisService: redisService);
+
+  // Create license scheduler for background expiry checks
+  final licenseScheduler = LicenseScheduler(
+    redisService: redisService,
+    licenseService: licenseService,
+    emailService: emailService,
+  );
+
   // Create handlers
-  final authHandlers = AuthHandlers(authService: authService);
+  final authHandlers = AuthHandlers(
+    authService: authService,
+    licenseService: licenseService,
+  );
   final tenantHandlers = TenantHandlers(
     redisService: redisService,
     authService: authService,
@@ -84,11 +104,13 @@ Future<void> startServer(ServerConfig config) async {
     redisService: redisService,
     authService: authService,
     quotaService: quotaService,
+    licenseService: licenseService,
   );
   final routeHandlers = RouteHandlers(
     redisService: redisService,
     authService: authService,
     quotaService: quotaService,
+    licenseService: licenseService,
   );
   final configHandlers = ConfigHandlers(
     redisService: redisService,
@@ -138,6 +160,10 @@ Future<void> startServer(ServerConfig config) async {
   final dnsHandlers = DnsHandlers(
     redisService: redisService,
     authService: authService,
+  );
+  final licenseHandlers = LicenseHandlers(
+    redisService: redisService,
+    licenseService: licenseService,
   );
 
   // Initialize GeoIP state (reset stale loading states from crashed sessions)
@@ -257,6 +283,15 @@ Future<void> startServer(ServerConfig config) async {
   protectedRouter.get('/api/admin/profile', authHandlers.getAdminProfile);
   protectedRouter.put('/api/admin/profile', authHandlers.updateAdminProfile);
   protectedRouter.put('/api/admin/password', authHandlers.updateAdminPassword);
+
+  // License routes (super-admin only)
+  protectedRouter.get('/api/admin/license', licenseHandlers.getLicense);
+  protectedRouter.put('/api/admin/license', licenseHandlers.uploadLicense);
+  protectedRouter.delete('/api/admin/license', licenseHandlers.removeLicense);
+  protectedRouter.get('/api/admin/license/trial', licenseHandlers.getTrialStatus);
+  protectedRouter.get('/api/admin/license/public-key', licenseHandlers.getPublicKeyEndpoint);
+  protectedRouter.get('/api/admin/phone-home', licenseHandlers.getPhoneHomeSettings);
+  protectedRouter.put('/api/admin/phone-home', licenseHandlers.updatePhoneHomeSettings);
 
   // GeoIP routes (super-admin only)
   protectedRouter.get('/api/geoip/settings', geoipHandlers.getSettings);
@@ -446,6 +481,7 @@ Future<void> startServer(ServerConfig config) async {
 
   // Start background services
   autoUpgradeService.start();
+  licenseScheduler.start();
 
   if (config.autoOpen) {
     final url = 'http://localhost:${server.port}';
@@ -463,6 +499,7 @@ Future<void> startServer(ServerConfig config) async {
     // ignore: avoid_print
     print('\nShutting down...');
     autoUpgradeService.stop();
+    licenseScheduler.stop();
     metricsStreamService.dispose();
     await redisService.close();
     await server.close();

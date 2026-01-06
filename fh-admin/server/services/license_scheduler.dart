@@ -1,0 +1,137 @@
+import 'dart:async';
+
+import '../redis_service.dart';
+import 'license_service.dart';
+import 'email_service.dart';
+
+/// Background service that checks license expiry and sends notifications
+class LicenseScheduler {
+  final RedisService redisService;
+  final LicenseService licenseService;
+  final EmailService emailService;
+
+  Timer? _timer;
+  bool _running = false;
+
+  /// Check interval (default: 1 hour)
+  static const checkInterval = Duration(hours: 1);
+
+  /// Days before expiry to send warnings
+  static const warningDays = [14, 7, 3, 1];
+
+  LicenseScheduler({
+    required this.redisService,
+    required this.licenseService,
+    required this.emailService,
+  });
+
+  /// Start the background scheduler
+  void start() {
+    if (_running) return;
+    _running = true;
+
+    // Run check immediately on start
+    _runCheck();
+
+    // Schedule periodic checks
+    _timer = Timer.periodic(checkInterval, (_) => _runCheck());
+
+    // ignore: avoid_print
+    print('License scheduler started (check interval: ${checkInterval.inHours}h)');
+  }
+
+  /// Stop the background scheduler
+  void stop() {
+    _timer?.cancel();
+    _timer = null;
+    _running = false;
+    // ignore: avoid_print
+    print('License scheduler stopped');
+  }
+
+  /// Run a license expiry check
+  Future<void> _runCheck() async {
+    try {
+      // Get license status
+      final status = await licenseService.getLicenseStatus();
+
+      // Get admin email for notifications
+      final adminEmail = await redisService.get('fh:admin:email');
+      if (adminEmail == null || adminEmail.isEmpty) {
+        // No email configured - skip notifications
+        return;
+      }
+
+      // Handle different statuses
+      switch (status) {
+        case LicenseStatus.active:
+          // Check if license is expiring soon
+          await _checkExpiryWarnings(adminEmail);
+          break;
+
+        case LicenseStatus.expired:
+          // License just expired - send notification
+          await emailService.sendLicenseExpiredNotification(
+            recipientEmail: adminEmail,
+          );
+          break;
+
+        case LicenseStatus.trial:
+          // Check trial expiry warnings
+          await _checkTrialWarnings(adminEmail);
+          break;
+
+        default:
+          // No action needed for other statuses
+          break;
+      }
+    } catch (e) {
+      // Log error but don't crash scheduler
+      // ignore: avoid_print
+      print('License scheduler error: $e');
+    }
+  }
+
+  /// Check and send license expiry warnings
+  Future<void> _checkExpiryWarnings(String adminEmail) async {
+    final licenseKey = await licenseService.getLicenseKey();
+    if (licenseKey == null) return;
+
+    final payload = licenseService.parseLicensePayload(licenseKey);
+    if (payload == null || payload.isExpired) return;
+
+    final daysUntilExpiry = payload.daysUntilExpiry;
+
+    // Send warning if we're at one of the warning thresholds
+    for (final days in warningDays) {
+      if (daysUntilExpiry == days) {
+        await emailService.sendLicenseExpiryWarning(
+          recipientEmail: adminEmail,
+          daysRemaining: days,
+        );
+        break;
+      }
+    }
+  }
+
+  /// Check and send trial expiry warnings
+  Future<void> _checkTrialWarnings(String adminEmail) async {
+    final trialDays = await licenseService.getTrialDaysRemaining();
+
+    // Send warning if we're at one of the warning thresholds
+    for (final days in warningDays) {
+      if (trialDays == days) {
+        await emailService.sendLicenseExpiryWarning(
+          recipientEmail: adminEmail,
+          daysRemaining: days,
+        );
+        break;
+      }
+    }
+  }
+
+  /// Force an immediate check (for testing)
+  Future<void> runCheckNow() async {
+    await _runCheck();
+  }
+}

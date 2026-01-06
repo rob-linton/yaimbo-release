@@ -1,0 +1,35 @@
+name: yaimbo_portal_server
+description: Yaimbo License Portal Backend Server
+version: 1.0.0
+publish_to: none
+
+environment:
+  sdk: ^3.0.0
+
+dependencies:
+  shelf: ^1.4.0
+  shelf_router: ^1.1.0
+  shelf_cors_headers: ^0.1.0
+
+  # Cryptography for Ed25519 license signing
+  cryptography: ^2.7.0
+
+  # Database
+  postgres: ^3.0.0
+
+  # Auth
+  dart_jsonwebtoken: ^2.14.1
+  dbcrypt: ^2.0.0
+
+  # HTTP client for Stripe
+  http: ^1.2.0
+  crypto: ^3.0.3
+
+  # Utils
+  uuid: ^4.0.0
+  dotenv: ^4.2.0
+  args: ^2.6.0
+
+dev_dependencies:
+  test: ^1.24.0
+  lints: ^5.0.0

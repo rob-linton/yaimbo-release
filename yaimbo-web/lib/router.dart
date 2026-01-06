@@ -1,0 +1,177 @@
+import 'package:flutter/material.dart';
+import 'package:go_router/go_router.dart';
+import 'package:flutter_riverpod/flutter_riverpod.dart';
+
+import 'ui/public/home_screen.dart';
+import 'ui/public/features_screen.dart';
+import 'ui/public/pricing_screen.dart';
+import 'ui/public/docs_screen.dart';
+import 'ui/auth/login_screen.dart';
+import 'ui/auth/register_screen.dart';
+import 'ui/customer/dashboard_screen.dart';
+import 'ui/customer/licenses_screen.dart';
+import 'ui/dev/dev_overview_screen.dart';
+import 'ui/dev/dev_licenses_screen.dart';
+import 'ui/dev/dev_customers_screen.dart';
+import 'ui/dev/dev_analytics_screen.dart';
+import 'ui/dev/dev_generate_screen.dart';
+import 'providers/auth_provider.dart';
+
+/// Router provider for the application
+final routerProvider = Provider<GoRouter>((ref) {
+  final authState = ref.watch(authStateProvider);
+
+  return GoRouter(
+    initialLocation: '/',
+    debugLogDiagnostics: true,
+    redirect: (context, state) {
+      final isLoggedIn = authState.isAuthenticated;
+      final isDeveloper = authState.isDeveloper;
+      final isAuthRoute =
+          state.matchedLocation == '/login' ||
+          state.matchedLocation == '/register';
+      final isProtectedRoute = state.matchedLocation.startsWith('/portal');
+      final isDevRoute = state.matchedLocation.startsWith('/dev');
+
+      // Redirect to login if trying to access protected route while not logged in
+      if ((isProtectedRoute || isDevRoute) && !isLoggedIn) {
+        return '/login?redirect=${state.matchedLocation}';
+      }
+
+      // Redirect to portal if trying to access dev routes without developer access
+      if (isDevRoute && isLoggedIn && !isDeveloper) {
+        return '/portal';
+      }
+
+      // Redirect to portal if logged in and trying to access auth routes
+      if (isAuthRoute && isLoggedIn) {
+        return '/portal';
+      }
+
+      return null;
+    },
+    routes: [
+      // Public routes
+      GoRoute(
+        path: '/',
+        name: 'home',
+        builder: (context, state) => const HomeScreen(),
+      ),
+      GoRoute(
+        path: '/features',
+        name: 'features',
+        builder: (context, state) => const FeaturesScreen(),
+      ),
+      GoRoute(
+        path: '/pricing',
+        name: 'pricing',
+        builder: (context, state) => const PricingScreen(),
+      ),
+      GoRoute(
+        path: '/docs',
+        name: 'docs',
+        builder: (context, state) => const DocsScreen(),
+      ),
+
+      // Auth routes
+      GoRoute(
+        path: '/login',
+        name: 'login',
+        builder: (context, state) => const LoginScreen(),
+      ),
+      GoRoute(
+        path: '/register',
+        name: 'register',
+        builder: (context, state) => const RegisterScreen(),
+      ),
+
+      // Customer portal routes (protected)
+      GoRoute(
+        path: '/portal',
+        name: 'portal',
+        builder: (context, state) => const CustomerDashboardScreen(),
+        routes: [
+          GoRoute(
+            path: 'licenses',
+            name: 'licenses',
+            builder: (context, state) => const LicensesScreen(),
+          ),
+          GoRoute(
+            path: 'licenses/:id',
+            name: 'license-details',
+            builder: (context, state) {
+              final id = state.pathParameters['id']!;
+              return LicenseDetailsScreen(licenseId: id);
+            },
+          ),
+        ],
+      ),
+
+      // Developer dashboard routes (protected, developer only)
+      GoRoute(
+        path: '/dev',
+        name: 'dev',
+        builder: (context, state) => const DevOverviewScreen(),
+        routes: [
+          GoRoute(
+            path: 'licenses',
+            name: 'dev-licenses',
+            builder: (context, state) => const DevLicensesScreen(),
+          ),
+          GoRoute(
+            path: 'customers',
+            name: 'dev-customers',
+            builder: (context, state) => const DevCustomersScreen(),
+          ),
+          GoRoute(
+            path: 'analytics',
+            name: 'dev-analytics',
+            builder: (context, state) => const DevAnalyticsScreen(),
+          ),
+          GoRoute(
+            path: 'generate',
+            name: 'dev-generate',
+            builder: (context, state) => const DevGenerateScreen(),
+          ),
+        ],
+      ),
+    ],
+    errorBuilder: (context, state) => Scaffold(
+      body: Center(
+        child: Column(
+          mainAxisAlignment: MainAxisAlignment.center,
+          children: [
+            const Icon(Icons.error_outline, size: 64, color: Colors.red),
+            const SizedBox(height: 16),
+            Text(
+              'Page not found',
+              style: Theme.of(context).textTheme.headlineMedium,
+            ),
+            const SizedBox(height: 8),
+            Text('The page "${state.matchedLocation}" does not exist.'),
+            const SizedBox(height: 24),
+            ElevatedButton(
+              onPressed: () => context.go('/'),
+              child: const Text('Go Home'),
+            ),
+          ],
+        ),
+      ),
+    ),
+  );
+});
+
+/// License details screen placeholder
+class LicenseDetailsScreen extends StatelessWidget {
+  final String licenseId;
+
+  const LicenseDetailsScreen({super.key, required this.licenseId});
+
+  @override
+  Widget build(BuildContext context) {
+    return Scaffold(
+      appBar: AppBar(title: Text('License $licenseId')),
+      body: Center(child: Text('License details for $licenseId')),
+    );
+  }
+}

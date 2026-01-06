@@ -25,6 +25,7 @@ This document describes the complete Redis data model used by Yaimbo for configu
    - [Routes](#routes)
    - [Subscription Plans](#subscription-plans)
    - [GeoIP Database](#geoip-database)
+   - [License Keys](#license-keys)
    - [Pub/Sub Channels](#pubsub-channels)
 3. [Business Rules](#business-rules)
 4. [Global IP Whitelist](#global-ip-whitelist)
@@ -786,6 +787,102 @@ redis-cli DEL fh:tenant:acme:routes
 
 ---
 
+### License Keys
+
+License keys control Yaimbo's feature availability and domain limits. The system supports a 30-day trial, auto-fetch from portal, and graceful degradation.
+
+#### License Status Values
+
+| Status | Description | Admin Impact | Site Impact |
+|--------|-------------|--------------|-------------|
+| `trial` | Within 30-day trial | Full access | None |
+| `active` | Valid license | Full access | None |
+| `expired` | Expired, within 14-day grace | Can't add domains/routes | None |
+| `expiredNoGrace` | Expired, past grace period | Read-only | `X-Yaimbo-License: expired` header |
+| `exceeded` | Domain limit exceeded | Can't add new domains | None |
+| `unlicensed` | No license after trial | Read-only | `X-Yaimbo-License: unlicensed` header |
+| `released` | License released from instance | Read-only | `X-Yaimbo-License: released` header |
+
+#### `fh:license:status` (String)
+
+Current license status. Read by fh-client for header injection.
+
+```
+Type: STRING
+Values: trial|active|expired|expiredNoGrace|exceeded|unlicensed|released
+Default: trial (for first 30 days)
+```
+
+**Operations:**
+```bash
+# Check current status
+redis-cli GET fh:license:status
+
+# Set status (typically done by fh-admin LicenseService)
+redis-cli SET fh:license:status "active"
+```
+
+#### `fh:license:key` (String)
+
+The raw license key (Ed25519 signed).
+
+```
+Type: STRING
+Value: base64(JSON payload).base64(Ed25519 signature)
+```
+
+#### `fh:license:expires_at` (String)
+
+License expiration timestamp.
+
+```
+Type: STRING
+Value: Unix timestamp
+```
+
+#### `fh:license:max_domains` (String)
+
+Maximum number of domains allowed by the license.
+
+```
+Type: STRING
+Value: Integer as string
+```
+
+#### Email Notification Tracking
+
+To prevent duplicate emails, sent timestamps are stored:
+
+```
+fh:license:email_sent:14      # 14-day warning sent
+fh:license:email_sent:7       # 7-day warning sent
+fh:license:email_sent:3       # 3-day warning sent
+fh:license:email_sent:1       # 1-day warning sent
+fh:license:email_sent:expired # Expiry notification sent
+```
+
+**Operations:**
+```bash
+# Check if 14-day warning was sent
+redis-cli GET fh:license:email_sent:14
+
+# Clear all sent flags (after license renewal)
+redis-cli DEL fh:license:email_sent:14 fh:license:email_sent:7 \
+  fh:license:email_sent:3 fh:license:email_sent:1 fh:license:email_sent:expired
+```
+
+#### License Update Notification
+
+When the license status changes, publish to notify fh-client:
+
+```bash
+redis-cli PUBLISH fh:routes:updates '{"action":"license_updated"}'
+```
+
+fh-client will reload `fh:license:status` and update header injection behavior.
+
+---
+
 ### Pub/Sub Channels
 
 #### `fh:routes:updates` (Channel)
@@ -829,6 +926,7 @@ Default channel: fh:routes:updates (configurable via routes_channel)
 | `tls_cert_updated` | `domain` | Reload TLS certificate for domain |
 | `tls_removed` | `domain` | Remove TLS certificate from in-memory store |
 | `tls_acme_request` | `domain`, `email` | Request new ACME/Let's Encrypt certificate |
+| `license_updated` | - | Reload license status from Redis (for header injection) |
 | `reload` | `tenant_id` | (Legacy) Reload routes for specific tenant |
 | `reload_all` | - | Reload domain registry + clear all tenant caches |
 
@@ -2391,6 +2489,32 @@ fh:
 │ # First-Run Setup State
 ├── initialized                                # STRING: "true" when first-run setup complete
 ├── initialized:timestamp                      # STRING: Unix timestamp of setup completion
+│
+│ # Instance Identification
+├── instance:id                                # STRING: Instance UUID (generated during setup, immutable)
+│
+│ # License Keys (Yaimbo License System)
+├── license:
+│   ├── key                                    # STRING: Raw license key (Ed25519 signed)
+│   ├── id                                     # STRING: License ID (for auto-fetch from portal)
+│   ├── mode                                   # STRING: "auto" | "manual" (activation method)
+│   ├── portal_url                             # STRING: Portal API URL (default: https://portal.yaimbo.example.com)
+│   ├── last_fetch                             # STRING: Unix timestamp of last portal fetch
+│   ├── status                                 # STRING: trial|active|expired|expiredNoGrace|exceeded|unlicensed|released
+│   ├── max_domains                            # STRING: Domain limit from license
+│   ├── expires_at                             # STRING: Unix timestamp
+│   ├── issued_at                              # STRING: Unix timestamp
+│   ├── customer                               # STRING: Customer name
+│   ├── email                                  # STRING: Customer email
+│   ├── license_id                             # STRING: UUID for tracking
+│   ├── validated_at                           # STRING: Last validation timestamp
+│   ├── public_key                             # STRING: Ed25519 public key (set during setup)
+│   ├── bound_at                               # STRING: Unix timestamp when bound to this instance
+│   ├── email_sent:14                          # STRING: Unix timestamp when 14-day warning sent
+│   ├── email_sent:7                           # STRING: Unix timestamp when 7-day warning sent
+│   ├── email_sent:3                           # STRING: Unix timestamp when 3-day warning sent
+│   ├── email_sent:1                           # STRING: Unix timestamp when 1-day warning sent
+│   └── email_sent:expired                     # STRING: Unix timestamp when expiry email sent
 │
 ├── metrics:
 │   ├── total:

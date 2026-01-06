@@ -15,6 +15,7 @@ use crate::blockrules::BlockRuleSet;
 use crate::bot_protection::{BotCategory, BotCheckResult, BotProtectionConfig, WhitelistEntry};
 use crate::config::{Config, LoadBalancerConfig, UpstreamConfig};
 use crate::dos_protection::{DosConfig, DosDecision, DosProtectionEngine};
+use crate::license::LicenseStatusHolder;
 use crate::loadbalancer::LoadBalancer;
 use crate::state::SharedState;
 use crate::waf::{self, CompiledWafConfig, WafResultCache};
@@ -381,6 +382,8 @@ pub struct DynamicRoutes {
     cert_store: Option<Arc<crate::tls::CertStore>>,
     /// ACME challenges for certificate requests (optional)
     acme_challenges: Option<Arc<crate::tls::AcmeChallenges>>,
+    /// License status for header injection (expired/unlicensed notifications)
+    license_status: Arc<LicenseStatusHolder>,
 }
 
 impl DynamicRoutes {
@@ -409,12 +412,32 @@ impl DynamicRoutes {
             dos_engine: Arc::new(DosProtectionEngine::new(100_000)), // Max 100K IP limiters
             cert_store,
             acme_challenges,
+            license_status: Arc::new(LicenseStatusHolder::new()),
         }
     }
 
     /// Get the TLS certificate store (if set)
     pub fn cert_store(&self) -> Option<&Arc<crate::tls::CertStore>> {
         self.cert_store.as_ref()
+    }
+
+    /// Load license status from Redis
+    pub async fn load_license_status(
+        &self,
+        state: &SharedState,
+    ) -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
+        self.license_status.load_from_redis(state.client()).await
+    }
+
+    /// Get the license header value if it should be injected (expired/unlicensed)
+    /// Returns None if no header should be added (trial, active, or within grace period)
+    pub fn get_license_header(&self) -> Option<&'static str> {
+        self.license_status.get_header_value()
+    }
+
+    /// Check if license header should be injected
+    pub fn should_inject_license_header(&self) -> bool {
+        self.license_status.should_inject_header()
     }
 
     /// Get the current route table (legacy method for backward compatibility)
@@ -1459,6 +1482,14 @@ impl DynamicRoutes {
                         }
                     }
 
+                    // License status updates (for header injection)
+                    "license_updated" => {
+                        info!("Reloading license status");
+                        if let Err(e) = self.license_status.load_from_redis(state.client()).await {
+                            error!("Failed to reload license status: {}", e);
+                        }
+                    }
+
                     _ => {
                         warn!("Unknown action: {}", msg.action);
                     }
@@ -1482,7 +1513,7 @@ impl DynamicRoutes {
                 if !state.is_connected() {
                     info!("Redis disconnected, attempting to reconnect...");
 
-                    // Reload domain registry and global DoS defaults - routes will be lazy-loaded on next request
+                    // Reload domain registry, DoS defaults, and license status - routes will be lazy-loaded on next request
                     match self.load_domain_registry(&state).await {
                         Ok(_) => {
                             info!("Successfully reconnected to Redis");
@@ -1491,6 +1522,10 @@ impl DynamicRoutes {
                             // Reload global DoS defaults
                             if let Err(e) = self.load_global_dos_defaults(&state).await {
                                 warn!("Failed to reload global DoS defaults: {}", e);
+                            }
+                            // Reload license status
+                            if let Err(e) = self.license_status.load_from_redis(state.client()).await {
+                                warn!("Failed to reload license status: {}", e);
                             }
                             state.set_connected();
                             backoff = Duration::from_secs(1);

@@ -1,0 +1,345 @@
+import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
+import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:go_router/go_router.dart';
+import '../../providers/developer_provider.dart';
+
+/// Developer screen for generating licenses manually
+class DevGenerateScreen extends ConsumerStatefulWidget {
+  final String? prefilledEmail;
+
+  const DevGenerateScreen({super.key, this.prefilledEmail});
+
+  @override
+  ConsumerState<DevGenerateScreen> createState() => _DevGenerateScreenState();
+}
+
+class _DevGenerateScreenState extends ConsumerState<DevGenerateScreen> {
+  final _formKey = GlobalKey<FormState>();
+  final _emailController = TextEditingController();
+  final _domainsController = TextEditingController(text: '10');
+  final _daysController = TextEditingController();
+
+  String _selectedType = 'yearly';
+  bool _sendEmail = true;
+  bool _isGenerating = false;
+  Map<String, dynamic>? _generatedLicense;
+
+  @override
+  void initState() {
+    super.initState();
+    if (widget.prefilledEmail != null) {
+      _emailController.text = widget.prefilledEmail!;
+    }
+  }
+
+  @override
+  void dispose() {
+    _emailController.dispose();
+    _domainsController.dispose();
+    _daysController.dispose();
+    super.dispose();
+  }
+
+  Future<void> _generateLicense() async {
+    if (!_formKey.currentState!.validate()) return;
+
+    setState(() {
+      _isGenerating = true;
+      _generatedLicense = null;
+    });
+
+    final result = await ref.read(developerStateProvider.notifier).generateLicense(
+      email: _emailController.text.trim(),
+      maxDomains: int.parse(_domainsController.text),
+      type: _selectedType,
+      expiresInDays: _daysController.text.isNotEmpty ? int.tryParse(_daysController.text) : null,
+      sendEmail: _sendEmail,
+    );
+
+    setState(() {
+      _isGenerating = false;
+      _generatedLicense = result;
+    });
+
+    if (result != null && mounted) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text(_sendEmail ? 'License generated and emailed!' : 'License generated!'),
+          backgroundColor: Colors.green,
+        ),
+      );
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final state = ref.watch(developerStateProvider);
+
+    return Scaffold(
+      appBar: AppBar(
+        title: const Text('Generate License'),
+        leading: IconButton(
+          icon: const Icon(Icons.arrow_back),
+          onPressed: () => context.go('/dev/licenses'),
+        ),
+      ),
+      body: SingleChildScrollView(
+        padding: const EdgeInsets.all(24),
+        child: Form(
+          key: _formKey,
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Text(
+                'Generate New License',
+                style: Theme.of(context).textTheme.headlineSmall,
+              ),
+              const SizedBox(height: 8),
+              Text(
+                'Create a license for a customer manually. The customer will be created if they don\'t exist.',
+                style: TextStyle(color: Colors.grey[600]),
+              ),
+              const SizedBox(height: 24),
+
+              // Customer email
+              TextFormField(
+                controller: _emailController,
+                decoration: const InputDecoration(
+                  labelText: 'Customer Email',
+                  hintText: 'customer@example.com',
+                  prefixIcon: Icon(Icons.email),
+                  border: OutlineInputBorder(),
+                ),
+                keyboardType: TextInputType.emailAddress,
+                validator: (value) {
+                  if (value == null || value.isEmpty) {
+                    return 'Email is required';
+                  }
+                  if (!RegExp(r'^[\w\.\-\+]+@[\w\.\-]+\.\w{2,}$').hasMatch(value)) {
+                    return 'Please enter a valid email';
+                  }
+                  return null;
+                },
+              ),
+              const SizedBox(height: 16),
+
+              // Max domains
+              TextFormField(
+                controller: _domainsController,
+                decoration: const InputDecoration(
+                  labelText: 'Max Domains',
+                  hintText: '10',
+                  prefixIcon: Icon(Icons.domain),
+                  border: OutlineInputBorder(),
+                ),
+                keyboardType: TextInputType.number,
+                inputFormatters: [FilteringTextInputFormatter.digitsOnly],
+                validator: (value) {
+                  if (value == null || value.isEmpty) {
+                    return 'Max domains is required';
+                  }
+                  final num = int.tryParse(value);
+                  if (num == null || num < 1) {
+                    return 'Must be at least 1';
+                  }
+                  return null;
+                },
+              ),
+              const SizedBox(height: 16),
+
+              // License type
+              DropdownButtonFormField<String>(
+                value: _selectedType,
+                decoration: const InputDecoration(
+                  labelText: 'License Type',
+                  prefixIcon: Icon(Icons.category),
+                  border: OutlineInputBorder(),
+                ),
+                items: const [
+                  DropdownMenuItem(value: 'trial', child: Text('Trial (14 days)')),
+                  DropdownMenuItem(value: 'monthly', child: Text('Monthly (30 days)')),
+                  DropdownMenuItem(value: 'yearly', child: Text('Yearly (365 days)')),
+                ],
+                onChanged: (value) {
+                  setState(() => _selectedType = value!);
+                },
+              ),
+              const SizedBox(height: 16),
+
+              // Custom expiry (optional)
+              TextFormField(
+                controller: _daysController,
+                decoration: const InputDecoration(
+                  labelText: 'Custom Expiry (days)',
+                  hintText: 'Leave empty for default',
+                  prefixIcon: Icon(Icons.calendar_today),
+                  border: OutlineInputBorder(),
+                  helperText: 'Override the default expiry based on license type',
+                ),
+                keyboardType: TextInputType.number,
+                inputFormatters: [FilteringTextInputFormatter.digitsOnly],
+                validator: (value) {
+                  if (value != null && value.isNotEmpty) {
+                    final num = int.tryParse(value);
+                    if (num == null || num < 1) {
+                      return 'Must be at least 1 day';
+                    }
+                  }
+                  return null;
+                },
+              ),
+              const SizedBox(height: 16),
+
+              // Send email checkbox
+              CheckboxListTile(
+                value: _sendEmail,
+                onChanged: (value) {
+                  setState(() => _sendEmail = value ?? true);
+                },
+                title: const Text('Send license email to customer'),
+                subtitle: const Text('Email will contain the license key and activation instructions'),
+                controlAffinity: ListTileControlAffinity.leading,
+                contentPadding: EdgeInsets.zero,
+              ),
+              const SizedBox(height: 24),
+
+              // Error message
+              if (state.error != null)
+                Container(
+                  padding: const EdgeInsets.all(12),
+                  margin: const EdgeInsets.only(bottom: 16),
+                  decoration: BoxDecoration(
+                    color: Colors.red[50],
+                    borderRadius: BorderRadius.circular(8),
+                    border: Border.all(color: Colors.red[200]!),
+                  ),
+                  child: Row(
+                    children: [
+                      Icon(Icons.error, color: Colors.red[700]),
+                      const SizedBox(width: 8),
+                      Expanded(
+                        child: Text(state.error!, style: TextStyle(color: Colors.red[700])),
+                      ),
+                    ],
+                  ),
+                ),
+
+              // Generate button
+              SizedBox(
+                width: double.infinity,
+                height: 48,
+                child: ElevatedButton.icon(
+                  icon: _isGenerating
+                      ? const SizedBox(
+                          width: 20,
+                          height: 20,
+                          child: CircularProgressIndicator(strokeWidth: 2, color: Colors.white),
+                        )
+                      : const Icon(Icons.vpn_key),
+                  label: Text(_isGenerating ? 'Generating...' : 'Generate License'),
+                  onPressed: _isGenerating ? null : _generateLicense,
+                ),
+              ),
+
+              // Generated license result
+              if (_generatedLicense != null) ...[
+                const SizedBox(height: 32),
+                const Divider(),
+                const SizedBox(height: 16),
+                Text(
+                  'License Generated Successfully',
+                  style: Theme.of(context).textTheme.titleLarge?.copyWith(color: Colors.green),
+                ),
+                const SizedBox(height: 16),
+                Card(
+                  child: Padding(
+                    padding: const EdgeInsets.all(16),
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        _buildResultRow('License ID', _generatedLicense!['license']?['id'] ?? 'N/A'),
+                        _buildResultRow('Email Sent', _generatedLicense!['email_sent'] == true ? 'Yes' : 'No'),
+                        const SizedBox(height: 16),
+                        const Text('License Key:', style: TextStyle(fontWeight: FontWeight.bold)),
+                        const SizedBox(height: 8),
+                        Container(
+                          width: double.infinity,
+                          padding: const EdgeInsets.all(12),
+                          decoration: BoxDecoration(
+                            color: Colors.grey[100],
+                            borderRadius: BorderRadius.circular(8),
+                            border: Border.all(color: Colors.grey[300]!),
+                          ),
+                          child: SelectableText(
+                            _generatedLicense!['license']?['license_key'] ?? 'N/A',
+                            style: const TextStyle(fontFamily: 'monospace', fontSize: 11),
+                          ),
+                        ),
+                        const SizedBox(height: 12),
+                        SizedBox(
+                          width: double.infinity,
+                          child: OutlinedButton.icon(
+                            icon: const Icon(Icons.copy),
+                            label: const Text('Copy License Key'),
+                            onPressed: () {
+                              final key = _generatedLicense!['license']?['license_key'];
+                              if (key != null) {
+                                Clipboard.setData(ClipboardData(text: key));
+                                ScaffoldMessenger.of(context).showSnackBar(
+                                  const SnackBar(content: Text('License key copied to clipboard')),
+                                );
+                              }
+                            },
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
+                ),
+                const SizedBox(height: 16),
+                Row(
+                  children: [
+                    Expanded(
+                      child: OutlinedButton(
+                        onPressed: () {
+                          setState(() {
+                            _generatedLicense = null;
+                            _emailController.clear();
+                          });
+                        },
+                        child: const Text('Generate Another'),
+                      ),
+                    ),
+                    const SizedBox(width: 16),
+                    Expanded(
+                      child: ElevatedButton(
+                        onPressed: () => context.go('/dev/licenses'),
+                        child: const Text('View All Licenses'),
+                      ),
+                    ),
+                  ],
+                ),
+              ],
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+
+  Widget _buildResultRow(String label, String value) {
+    return Padding(
+      padding: const EdgeInsets.symmetric(vertical: 4),
+      child: Row(
+        children: [
+          SizedBox(
+            width: 100,
+            child: Text(label, style: TextStyle(color: Colors.grey[600])),
+          ),
+          Expanded(child: Text(value)),
+        ],
+      ),
+    );
+  }
+}

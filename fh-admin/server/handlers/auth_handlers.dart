@@ -4,11 +4,13 @@ import 'package:shelf/shelf.dart';
 
 import '../auth_service.dart';
 import '../middleware/auth_middleware.dart';
+import '../services/license_service.dart';
 
 class AuthHandlers {
   final AuthService authService;
+  final LicenseService? licenseService;
 
-  AuthHandlers({required this.authService});
+  AuthHandlers({required this.authService, this.licenseService});
 
   /// POST /api/auth/login
   /// Body options:
@@ -132,15 +134,36 @@ class AuthHandlers {
       );
     }
 
+    // Build response with session info
+    final responseData = <String, dynamic>{
+      'tenant_id': session.tenantId,
+      'is_super_admin': session.isSuperAdmin,
+      'role': session.role.name,
+      if (session.userId != null) 'user_id': session.userId,
+      if (session.username != null) 'username': session.username,
+      'expires_at': session.expiresAt.toIso8601String(),
+    };
+
+    // Add license info if service is available
+    if (licenseService != null) {
+      try {
+        final status = await licenseService!.getLicenseStatus();
+        final trialDays = await licenseService!.getTrialDaysRemaining();
+
+        responseData['license'] = {
+          'status': status.name,
+          'trial_days_remaining': trialDays,
+          'is_trial': status == LicenseStatus.trial,
+          'can_write': status == LicenseStatus.trial ||
+              status == LicenseStatus.active,
+        };
+      } catch (_) {
+        // License service error - don't block auth
+      }
+    }
+
     return Response.ok(
-      jsonEncode({
-        'tenant_id': session.tenantId,
-        'is_super_admin': session.isSuperAdmin,
-        'role': session.role.name,
-        if (session.userId != null) 'user_id': session.userId,
-        if (session.username != null) 'username': session.username,
-        'expires_at': session.expiresAt.toIso8601String(),
-      }),
+      jsonEncode(responseData),
       headers: {'content-type': 'application/json'},
     );
   }

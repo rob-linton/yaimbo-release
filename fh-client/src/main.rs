@@ -4,6 +4,7 @@ mod config;
 mod dos_protection;
 mod geo;
 mod health;
+mod license;
 mod loadbalancer;
 mod metrics;
 mod proxy;
@@ -142,6 +143,11 @@ async fn main() -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
                 // Load global DoS defaults (used before tenant lazy-load)
                 if let Err(e) = shared_routes.load_global_dos_defaults(&state).await {
                     warn!("Failed to load global DoS defaults: {}", e);
+                }
+
+                // Load license status (for header injection on expired/unlicensed)
+                if let Err(e) = shared_routes.load_license_status(&state).await {
+                    warn!("Failed to load license status: {}", e);
                 }
 
                 // Start pub/sub subscription for route updates
@@ -1172,7 +1178,7 @@ async fn handle_request(
 
     // Check if this is a WebSocket upgrade request
     // Returns: (response, is_error, error_msg, upstream_url, bytes_in, bytes_out)
-    let (response, is_error, error_msg, upstream_url, bytes_in, bytes_out) = if websocket::is_websocket_upgrade(&req) {
+    let (mut response, is_error, error_msg, upstream_url, bytes_in, bytes_out) = if websocket::is_websocket_upgrade(&req) {
         // For WebSocket, select a healthy upstream (prefers Healthy over Suspected, never Dead)
         let upstream = match route.load_balancer.select_for_websocket() {
             Some(u) => u,
@@ -1439,6 +1445,14 @@ async fn handle_request(
     // Track connection end (fire-and-forget gauge)
     if let Some(ref state) = state {
         state.try_decrement_connections(&tenant_id);
+    }
+
+    // Inject license header if license is expired/unlicensed (beyond grace period)
+    if let Some(header_value) = shared_routes.get_license_header() {
+        response.headers_mut().insert(
+            "X-Yaimbo-License",
+            hyper::header::HeaderValue::from_static(header_value),
+        );
     }
 
     Ok(response)

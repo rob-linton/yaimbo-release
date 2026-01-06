@@ -1,0 +1,244 @@
+/// Yaimbo License Portal Backend Server
+///
+/// Usage: dart run bin/server.dart [options]
+///   -p, --port          Port to listen on (default: 8080)
+///   -h, --host          Host to bind to (default: 0.0.0.0)
+///       --dev           Enable development mode with CORS
+///       --db-url        PostgreSQL connection URL
+
+import 'dart:convert';
+import 'dart:io';
+
+import 'package:args/args.dart';
+import 'package:shelf/shelf.dart';
+import 'package:shelf/shelf_io.dart' as shelf_io;
+import 'package:shelf_router/shelf_router.dart';
+
+import '../handlers/license_handlers.dart';
+import '../handlers/health_handlers.dart';
+import '../handlers/auth_handlers.dart';
+import '../handlers/webhook_handlers.dart';
+import '../handlers/developer_handlers.dart';
+import '../handlers/phonehome_handlers.dart';
+import '../services/license_generation_service.dart';
+import '../services/database_service.dart';
+import '../services/stripe_service.dart';
+import '../services/email_service.dart';
+import '../middleware/cors_middleware.dart';
+
+Future<void> main(List<String> args) async {
+  final parser = ArgParser()
+    ..addOption('port', abbr: 'p', defaultsTo: '8080')
+    ..addOption('host', abbr: 'h', defaultsTo: '0.0.0.0')
+    ..addOption('db-url', defaultsTo: Platform.environment['DATABASE_URL'])
+    ..addFlag('dev', defaultsTo: false);
+
+  final results = parser.parse(args);
+  final port = int.parse(results['port'] as String);
+  final host = results['host'] as String;
+  final isDev = results['dev'] as bool;
+  final dbUrl = results['db-url'] as String?;
+
+  // Load keys from environment
+  final privateKey = Platform.environment['YAIMBO_LICENSE_PRIVATE_KEY'];
+  final publicKey = Platform.environment['YAIMBO_LICENSE_PUBLIC_KEY'];
+  final jwtSecret = Platform.environment['JWT_SECRET'] ?? 'dev-secret-change-in-prod';
+
+  if (privateKey == null || publicKey == null) {
+    print('ERROR: Missing license signing keys.');
+    print('Set YAIMBO_LICENSE_PRIVATE_KEY and YAIMBO_LICENSE_PUBLIC_KEY environment variables.');
+    print('Run "dart run bin/generate_keypair.dart" to generate a new keypair.');
+    exit(1);
+  }
+
+  // Initialize services
+  final licenseService = LicenseGenerationService(
+    privateKey: privateKey,
+    publicKey: publicKey,
+  );
+
+  // Database service (optional - can run without DB for testing)
+  DatabaseService? db;
+  if (dbUrl != null && dbUrl.isNotEmpty) {
+    try {
+      db = await DatabaseService.connectFromUrl(dbUrl);
+      await db.initSchema();
+      print('Connected to PostgreSQL database');
+    } catch (e) {
+      print('WARNING: Failed to connect to database: $e');
+      print('Running without database support');
+    }
+  } else {
+    print('WARNING: No DATABASE_URL set, running without database support');
+  }
+
+  // Stripe service (optional)
+  StripeService? stripe;
+  final stripeSecretKey = Platform.environment['STRIPE_SECRET_KEY'];
+  final stripeWebhookSecret = Platform.environment['STRIPE_WEBHOOK_SECRET'];
+  final stripePublishableKey = Platform.environment['STRIPE_PUBLISHABLE_KEY'];
+
+  if (stripeSecretKey != null && stripeWebhookSecret != null && stripePublishableKey != null) {
+    stripe = StripeService(
+      secretKey: stripeSecretKey,
+      webhookSecret: stripeWebhookSecret,
+      publishableKey: stripePublishableKey,
+    );
+    print('Stripe integration enabled');
+  } else {
+    print('WARNING: Stripe credentials not set, payment processing disabled');
+  }
+
+  // Email service
+  final emailService = EmailService(
+    devMode: isDev,
+    smtpConfig: !isDev ? SmtpConfig.fromEnv() : null,
+  );
+
+  // Create router
+  final router = Router();
+
+  // Health check endpoints
+  final healthHandlers = HealthHandlers();
+  router.get('/health', healthHandlers.health);
+  router.get('/api/status', healthHandlers.status);
+
+  // Public key endpoint
+  router.get('/api/public-key', (Request request) {
+    return Response.ok(
+      '{"public_key": "$publicKey"}',
+      headers: {'content-type': 'application/json'},
+    );
+  });
+
+  // Stripe publishable key endpoint
+  if (stripe != null) {
+    final stripeService = stripe; // Shadow for closure
+    router.get('/api/stripe/config', (Request request) {
+      return Response.ok(
+        '{"publishable_key": "${stripeService.getPublishableKey()}"}',
+        headers: {'content-type': 'application/json'},
+      );
+    });
+  }
+
+  // Auth endpoints (require database)
+  if (db != null) {
+    final authHandlers = AuthHandlers(
+      db: db,
+      jwtSecret: jwtSecret,
+    );
+    router.post('/api/auth/register', authHandlers.register);
+    router.post('/api/auth/login', authHandlers.login);
+    router.get('/api/auth/me', authHandlers.me);
+    router.post('/api/auth/refresh', authHandlers.refresh);
+
+    // License API endpoints (require database)
+    final licenseHandlers = LicenseHandlers(
+      licenseService: licenseService,
+      db: db,
+    );
+    router.get('/api/licenses/<id>/download', licenseHandlers.download);
+    router.get('/api/licenses/<id>/status', licenseHandlers.status);
+    router.post('/api/licenses/<id>/activate', licenseHandlers.activate);
+    router.post('/api/licenses/<id>/release', licenseHandlers.release);
+    router.post('/api/licenses/verify', licenseHandlers.verify);
+
+    // Webhook endpoints (require database and Stripe)
+    if (stripe != null) {
+      final webhookHandlers = WebhookHandlers(
+        stripe: stripe,
+        licenseService: licenseService,
+        db: db,
+        email: emailService,
+      );
+      router.post('/api/webhooks/stripe', webhookHandlers.stripeWebhook);
+    }
+
+    // Developer dashboard endpoints
+    final developerHandlers = DeveloperHandlers(
+      db: db,
+      licenseService: licenseService,
+      emailService: emailService,
+    );
+    router.get('/api/dev/overview', developerHandlers.overview);
+    router.get('/api/dev/licenses', developerHandlers.listLicenses);
+    router.get('/api/dev/licenses/<id>', developerHandlers.getLicense);
+    router.post('/api/dev/licenses', developerHandlers.generateLicense);
+    router.delete('/api/dev/licenses/<id>', developerHandlers.revokeLicense);
+    router.post('/api/dev/licenses/<id>/release', developerHandlers.forceReleaseLicense);
+    router.get('/api/dev/customers', developerHandlers.listCustomers);
+    router.get('/api/dev/customers/<id>', developerHandlers.getCustomer);
+    router.get('/api/dev/analytics', developerHandlers.getAnalytics);
+    router.get('/api/dev/analytics/<licenseId>', developerHandlers.getLicenseAnalytics);
+
+    // Phone-home endpoints
+    final phoneHomeHandlers = PhoneHomeHandlers(
+      db: db,
+      licenseService: licenseService,
+    );
+    router.post('/api/phone-home', phoneHomeHandlers.receiveReport);
+    router.get('/api/phone-home/status', phoneHomeHandlers.status);
+  } else {
+    // Limited endpoints when no database
+    router.post('/api/licenses/verify', (Request request) async {
+      try {
+        final body = await request.readAsString();
+        final data = jsonDecode(body) as Map<String, dynamic>;
+        final licenseKey = data['license_key'] as String?;
+
+        if (licenseKey == null || licenseKey.isEmpty) {
+          return Response(400,
+            body: '{"error": "license_key is required"}',
+            headers: {'content-type': 'application/json'},
+          );
+        }
+
+        final result = await licenseService.validateLicense(licenseKey);
+        return Response.ok(
+          jsonEncode(result.toJson()),
+          headers: {'content-type': 'application/json'},
+        );
+      } catch (e) {
+        return Response(400,
+          body: '{"error": "Invalid request: $e"}',
+          headers: {'content-type': 'application/json'},
+        );
+      }
+    });
+  }
+
+  // Build pipeline
+  var handler = const Pipeline()
+      .addMiddleware(logRequests())
+      .addHandler(router.call);
+
+  if (isDev) {
+    handler = const Pipeline()
+        .addMiddleware(corsMiddleware())
+        .addMiddleware(logRequests())
+        .addHandler(router.call);
+  } else if (db != null) {
+    // Add auth middleware in production with database
+    handler = const Pipeline()
+        .addMiddleware(authMiddleware(jwtSecret))
+        .addMiddleware(logRequests())
+        .addHandler(router.call);
+  }
+
+  // Start server
+  final server = await shelf_io.serve(handler, host, port);
+  print('Yaimbo License Portal Server running on http://${server.address.host}:${server.port}');
+
+  if (isDev) {
+    print('Development mode enabled (CORS allowed)');
+  }
+
+  // Handle shutdown
+  ProcessSignal.sigint.watch().listen((_) async {
+    print('\nShutting down...');
+    await server.close();
+    await db?.close();
+    exit(0);
+  });
+}

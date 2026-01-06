@@ -1,0 +1,664 @@
+import 'package:postgres/postgres.dart';
+import 'package:uuid/uuid.dart';
+
+import '../models/customer.dart';
+import '../models/license.dart';
+import '../models/instance_report.dart';
+
+/// Database service for PostgreSQL operations
+class DatabaseService {
+  final Connection _connection;
+  final _uuid = const Uuid();
+
+  DatabaseService._(this._connection);
+
+  /// Connect to PostgreSQL database
+  static Future<DatabaseService> connect({
+    required String host,
+    required int port,
+    required String database,
+    required String username,
+    required String password,
+  }) async {
+    final connection = await Connection.open(
+      Endpoint(
+        host: host,
+        port: port,
+        database: database,
+        username: username,
+        password: password,
+      ),
+      settings: const ConnectionSettings(sslMode: SslMode.disable),
+    );
+    return DatabaseService._(connection);
+  }
+
+  /// Connect using connection string
+  static Future<DatabaseService> connectFromUrl(String url) async {
+    final uri = Uri.parse(url);
+    return connect(
+      host: uri.host,
+      port: uri.port,
+      database: uri.pathSegments.first,
+      username: uri.userInfo.split(':').first,
+      password: uri.userInfo.split(':').last,
+    );
+  }
+
+  /// Close database connection
+  Future<void> close() async {
+    await _connection.close();
+  }
+
+  /// Initialize database schema
+  Future<void> initSchema() async {
+    await _connection.execute('''
+      CREATE TABLE IF NOT EXISTS customers (
+        id UUID PRIMARY KEY,
+        email VARCHAR(255) UNIQUE NOT NULL,
+        password_hash VARCHAR(255),
+        stripe_customer_id VARCHAR(255),
+        created_at TIMESTAMP NOT NULL DEFAULT NOW(),
+        is_developer BOOLEAN DEFAULT FALSE
+      );
+
+      CREATE TABLE IF NOT EXISTS licenses (
+        id UUID PRIMARY KEY,
+        customer_id UUID NOT NULL REFERENCES customers(id),
+        license_key TEXT NOT NULL,
+        max_domains INT NOT NULL,
+        issued_at TIMESTAMP NOT NULL,
+        expires_at TIMESTAMP NOT NULL,
+        type VARCHAR(50) NOT NULL,
+        status VARCHAR(50) NOT NULL DEFAULT 'active',
+        stripe_subscription_id VARCHAR(255),
+        bound_instance_id VARCHAR(255),
+        bound_at TIMESTAMP
+      );
+
+      CREATE TABLE IF NOT EXISTS instance_reports (
+        id UUID PRIMARY KEY,
+        license_id UUID NOT NULL REFERENCES licenses(id),
+        instance_id VARCHAR(255) NOT NULL,
+        reported_at TIMESTAMP NOT NULL,
+        domain_count INT NOT NULL,
+        total_requests BIGINT NOT NULL,
+        total_bytes_in BIGINT NOT NULL,
+        total_bytes_out BIGINT NOT NULL,
+        domains JSONB
+      );
+
+      CREATE INDEX IF NOT EXISTS idx_licenses_customer_id ON licenses(customer_id);
+      CREATE INDEX IF NOT EXISTS idx_licenses_bound_instance_id ON licenses(bound_instance_id);
+      CREATE INDEX IF NOT EXISTS idx_instance_reports_license_id ON instance_reports(license_id);
+      CREATE INDEX IF NOT EXISTS idx_instance_reports_reported_at ON instance_reports(reported_at);
+    ''');
+  }
+
+  // ============== Customer Operations ==============
+
+  /// Create a new customer
+  Future<Customer> createCustomer({
+    required String email,
+    String? passwordHash,
+    String? stripeCustomerId,
+    bool isDeveloper = false,
+  }) async {
+    final id = _uuid.v4();
+    final now = DateTime.now();
+
+    await _connection.execute(
+      Sql.named('''
+        INSERT INTO customers (id, email, password_hash, stripe_customer_id, created_at, is_developer)
+        VALUES (@id, @email, @password_hash, @stripe_customer_id, @created_at, @is_developer)
+      '''),
+      parameters: {
+        'id': id,
+        'email': email,
+        'password_hash': passwordHash,
+        'stripe_customer_id': stripeCustomerId,
+        'created_at': now,
+        'is_developer': isDeveloper,
+      },
+    );
+
+    return Customer(
+      id: id,
+      email: email,
+      stripeCustomerId: stripeCustomerId,
+      createdAt: now,
+      isDeveloper: isDeveloper,
+      passwordHash: passwordHash,
+    );
+  }
+
+  /// Get customer by ID
+  Future<Customer?> getCustomerById(String id) async {
+    final result = await _connection.execute(
+      Sql.named('SELECT * FROM customers WHERE id = @id'),
+      parameters: {'id': id},
+    );
+
+    if (result.isEmpty) return null;
+    return _customerFromRow(result.first);
+  }
+
+  /// Get customer by email
+  Future<Customer?> getCustomerByEmail(String email) async {
+    final result = await _connection.execute(
+      Sql.named('SELECT * FROM customers WHERE email = @email'),
+      parameters: {'email': email},
+    );
+
+    if (result.isEmpty) return null;
+    return _customerFromRow(result.first);
+  }
+
+  /// Update customer Stripe ID
+  Future<void> updateCustomerStripeId(String customerId, String stripeCustomerId) async {
+    await _connection.execute(
+      Sql.named('''
+        UPDATE customers SET stripe_customer_id = @stripe_id WHERE id = @id
+      '''),
+      parameters: {'id': customerId, 'stripe_id': stripeCustomerId},
+    );
+  }
+
+  Customer _customerFromRow(ResultRow row) {
+    final map = row.toColumnMap();
+    return Customer(
+      id: map['id'] as String,
+      email: map['email'] as String,
+      stripeCustomerId: map['stripe_customer_id'] as String?,
+      createdAt: map['created_at'] as DateTime,
+      isDeveloper: map['is_developer'] as bool? ?? false,
+      passwordHash: map['password_hash'] as String?,
+    );
+  }
+
+  // ============== License Operations ==============
+
+  /// Create a new license
+  Future<License> createLicense({
+    required String customerId,
+    required String licenseKey,
+    required int maxDomains,
+    required DateTime expiresAt,
+    required String type,
+    String? stripeSubscriptionId,
+  }) async {
+    final id = _uuid.v4();
+    final now = DateTime.now();
+
+    await _connection.execute(
+      Sql.named('''
+        INSERT INTO licenses (id, customer_id, license_key, max_domains, issued_at, expires_at, type, status, stripe_subscription_id)
+        VALUES (@id, @customer_id, @license_key, @max_domains, @issued_at, @expires_at, @type, @status, @stripe_subscription_id)
+      '''),
+      parameters: {
+        'id': id,
+        'customer_id': customerId,
+        'license_key': licenseKey,
+        'max_domains': maxDomains,
+        'issued_at': now,
+        'expires_at': expiresAt,
+        'type': type,
+        'status': LicenseStatus.active.name,
+        'stripe_subscription_id': stripeSubscriptionId,
+      },
+    );
+
+    return License(
+      id: id,
+      customerId: customerId,
+      licenseKey: licenseKey,
+      maxDomains: maxDomains,
+      issuedAt: now,
+      expiresAt: expiresAt,
+      type: type,
+      status: LicenseStatus.active,
+      stripeSubscriptionId: stripeSubscriptionId,
+    );
+  }
+
+  /// Get license by ID
+  Future<License?> getLicenseById(String id) async {
+    final result = await _connection.execute(
+      Sql.named('SELECT * FROM licenses WHERE id = @id'),
+      parameters: {'id': id},
+    );
+
+    if (result.isEmpty) return null;
+    return _licenseFromRow(result.first);
+  }
+
+  /// Get all licenses for a customer
+  Future<List<License>> getLicensesByCustomerId(String customerId) async {
+    final result = await _connection.execute(
+      Sql.named('SELECT * FROM licenses WHERE customer_id = @customer_id ORDER BY issued_at DESC'),
+      parameters: {'customer_id': customerId},
+    );
+
+    return result.map(_licenseFromRow).toList();
+  }
+
+  /// Bind license to instance
+  Future<void> bindLicenseToInstance(String licenseId, String instanceId) async {
+    await _connection.execute(
+      Sql.named('''
+        UPDATE licenses
+        SET bound_instance_id = @instance_id, bound_at = @bound_at
+        WHERE id = @id
+      '''),
+      parameters: {
+        'id': licenseId,
+        'instance_id': instanceId,
+        'bound_at': DateTime.now(),
+      },
+    );
+  }
+
+  /// Release license from instance
+  Future<void> releaseLicenseBinding(String licenseId) async {
+    await _connection.execute(
+      Sql.named('''
+        UPDATE licenses
+        SET bound_instance_id = NULL, bound_at = NULL
+        WHERE id = @id
+      '''),
+      parameters: {'id': licenseId},
+    );
+  }
+
+  /// Update license status
+  Future<void> updateLicenseStatus(String licenseId, LicenseStatus status) async {
+    await _connection.execute(
+      Sql.named('UPDATE licenses SET status = @status WHERE id = @id'),
+      parameters: {'id': licenseId, 'status': status.name},
+    );
+  }
+
+  /// Extend license expiry (for renewals)
+  Future<void> extendLicenseExpiry(String licenseId, DateTime newExpiresAt) async {
+    await _connection.execute(
+      Sql.named('UPDATE licenses SET expires_at = @expires_at WHERE id = @id'),
+      parameters: {'id': licenseId, 'expires_at': newExpiresAt},
+    );
+  }
+
+  /// Get all licenses (for developer dashboard)
+  Future<List<License>> getAllLicenses({int limit = 100, int offset = 0}) async {
+    final result = await _connection.execute(
+      Sql.named('''
+        SELECT * FROM licenses
+        ORDER BY issued_at DESC
+        LIMIT @limit OFFSET @offset
+      '''),
+      parameters: {'limit': limit, 'offset': offset},
+    );
+
+    return result.map(_licenseFromRow).toList();
+  }
+
+  License _licenseFromRow(ResultRow row) {
+    final map = row.toColumnMap();
+    return License(
+      id: map['id'] as String,
+      customerId: map['customer_id'] as String,
+      licenseKey: map['license_key'] as String,
+      maxDomains: map['max_domains'] as int,
+      issuedAt: map['issued_at'] as DateTime,
+      expiresAt: map['expires_at'] as DateTime,
+      type: map['type'] as String,
+      status: LicenseStatus.values.firstWhere(
+        (s) => s.name == map['status'],
+        orElse: () => LicenseStatus.active,
+      ),
+      stripeSubscriptionId: map['stripe_subscription_id'] as String?,
+      boundInstanceId: map['bound_instance_id'] as String?,
+      boundAt: map['bound_at'] as DateTime?,
+    );
+  }
+
+  // ============== Instance Report Operations ==============
+
+  /// Store phone-home report
+  Future<InstanceReport> createInstanceReport({
+    required String licenseId,
+    required String instanceId,
+    required int domainCount,
+    required int totalRequests,
+    required int totalBytesIn,
+    required int totalBytesOut,
+    List<DomainMetrics>? domains,
+  }) async {
+    final id = _uuid.v4();
+    final now = DateTime.now();
+
+    await _connection.execute(
+      Sql.named('''
+        INSERT INTO instance_reports (id, license_id, instance_id, reported_at, domain_count, total_requests, total_bytes_in, total_bytes_out, domains)
+        VALUES (@id, @license_id, @instance_id, @reported_at, @domain_count, @total_requests, @total_bytes_in, @total_bytes_out, @domains::jsonb)
+      '''),
+      parameters: {
+        'id': id,
+        'license_id': licenseId,
+        'instance_id': instanceId,
+        'reported_at': now,
+        'domain_count': domainCount,
+        'total_requests': totalRequests,
+        'total_bytes_in': totalBytesIn,
+        'total_bytes_out': totalBytesOut,
+        'domains': domains?.map((d) => d.toJson()).toList(),
+      },
+    );
+
+    return InstanceReport(
+      id: id,
+      licenseId: licenseId,
+      instanceId: instanceId,
+      reportedAt: now,
+      domainCount: domainCount,
+      totalRequests: totalRequests,
+      totalBytesIn: totalBytesIn,
+      totalBytesOut: totalBytesOut,
+      domains: domains,
+    );
+  }
+
+  /// Get latest report for a license
+  Future<InstanceReport?> getLatestReport(String licenseId) async {
+    final result = await _connection.execute(
+      Sql.named('''
+        SELECT * FROM instance_reports
+        WHERE license_id = @license_id
+        ORDER BY reported_at DESC
+        LIMIT 1
+      '''),
+      parameters: {'license_id': licenseId},
+    );
+
+    if (result.isEmpty) return null;
+    return _reportFromRow(result.first);
+  }
+
+  /// Get reports for analytics
+  Future<List<InstanceReport>> getReports({
+    String? licenseId,
+    DateTime? since,
+    int limit = 100,
+  }) async {
+    var query = 'SELECT * FROM instance_reports WHERE 1=1';
+    final params = <String, dynamic>{'limit': limit};
+
+    if (licenseId != null) {
+      query += ' AND license_id = @license_id';
+      params['license_id'] = licenseId;
+    }
+
+    if (since != null) {
+      query += ' AND reported_at >= @since';
+      params['since'] = since;
+    }
+
+    query += ' ORDER BY reported_at DESC LIMIT @limit';
+
+    final result = await _connection.execute(
+      Sql.named(query),
+      parameters: params,
+    );
+
+    return result.map(_reportFromRow).toList();
+  }
+
+  InstanceReport _reportFromRow(ResultRow row) {
+    final map = row.toColumnMap();
+    final domainsJson = map['domains'] as List<dynamic>?;
+
+    return InstanceReport(
+      id: map['id'] as String,
+      licenseId: map['license_id'] as String,
+      instanceId: map['instance_id'] as String,
+      reportedAt: map['reported_at'] as DateTime,
+      domainCount: map['domain_count'] as int,
+      totalRequests: map['total_requests'] as int,
+      totalBytesIn: map['total_bytes_in'] as int,
+      totalBytesOut: map['total_bytes_out'] as int,
+      domains: domainsJson
+          ?.map((d) => DomainMetrics.fromJson(d as Map<String, dynamic>))
+          .toList(),
+    );
+  }
+
+  // ============== Analytics ==============
+
+  /// Get aggregated analytics for developer dashboard
+  Future<Map<String, dynamic>> getAnalytics() async {
+    final result = await _connection.execute('''
+      SELECT
+        COUNT(*) FILTER (WHERE status = 'active') as active_licenses,
+        COUNT(*) FILTER (WHERE status = 'expired') as expired_licenses,
+        COUNT(*) FILTER (WHERE type = 'trial') as trial_licenses,
+        SUM(max_domains) as total_domains_licensed,
+        COUNT(DISTINCT customer_id) as total_customers
+      FROM licenses
+    ''');
+
+    if (result.isEmpty) {
+      return {
+        'active_licenses': 0,
+        'expired_licenses': 0,
+        'trial_licenses': 0,
+        'total_domains_licensed': 0,
+        'total_customers': 0,
+      };
+    }
+
+    final row = result.first.toColumnMap();
+    return {
+      'active_licenses': row['active_licenses'] ?? 0,
+      'expired_licenses': row['expired_licenses'] ?? 0,
+      'trial_licenses': row['trial_licenses'] ?? 0,
+      'total_domains_licensed': row['total_domains_licensed'] ?? 0,
+      'total_customers': row['total_customers'] ?? 0,
+    };
+  }
+
+  // ============== Developer Operations ==============
+
+  /// Get all customers (for developer dashboard)
+  Future<List<Customer>> getAllCustomers({int limit = 100, int offset = 0}) async {
+    final result = await _connection.execute(
+      Sql.named('''
+        SELECT * FROM customers
+        ORDER BY created_at DESC
+        LIMIT @limit OFFSET @offset
+      '''),
+      parameters: {'limit': limit, 'offset': offset},
+    );
+
+    return result.map(_customerFromRow).toList();
+  }
+
+  /// Get total customer count
+  Future<int> getCustomerCount() async {
+    final result = await _connection.execute('SELECT COUNT(*) as count FROM customers');
+    if (result.isEmpty) return 0;
+    return result.first.toColumnMap()['count'] as int;
+  }
+
+  /// Get total license count
+  Future<int> getLicenseCount() async {
+    final result = await _connection.execute('SELECT COUNT(*) as count FROM licenses');
+    if (result.isEmpty) return 0;
+    return result.first.toColumnMap()['count'] as int;
+  }
+
+  /// Search licenses by customer email or license ID
+  Future<List<Map<String, dynamic>>> searchLicensesWithCustomer({
+    String? query,
+    String? status,
+    int limit = 50,
+    int offset = 0,
+  }) async {
+    var sql = '''
+      SELECT l.*, c.email as customer_email
+      FROM licenses l
+      JOIN customers c ON l.customer_id = c.id
+      WHERE 1=1
+    ''';
+    final params = <String, dynamic>{'limit': limit, 'offset': offset};
+
+    if (query != null && query.isNotEmpty) {
+      sql += ' AND (c.email ILIKE @query OR l.id::text ILIKE @query)';
+      params['query'] = '%$query%';
+    }
+
+    if (status != null && status.isNotEmpty) {
+      sql += ' AND l.status = @status';
+      params['status'] = status;
+    }
+
+    sql += ' ORDER BY l.issued_at DESC LIMIT @limit OFFSET @offset';
+
+    final result = await _connection.execute(
+      Sql.named(sql),
+      parameters: params,
+    );
+
+    return result.map((row) {
+      final map = row.toColumnMap();
+      return {
+        'id': map['id'],
+        'customer_id': map['customer_id'],
+        'customer_email': map['customer_email'],
+        'license_key': map['license_key'],
+        'max_domains': map['max_domains'],
+        'issued_at': (map['issued_at'] as DateTime).toIso8601String(),
+        'expires_at': (map['expires_at'] as DateTime).toIso8601String(),
+        'type': map['type'],
+        'status': map['status'],
+        'bound_instance_id': map['bound_instance_id'],
+        'bound_at': (map['bound_at'] as DateTime?)?.toIso8601String(),
+      };
+    }).toList();
+  }
+
+  /// Get usage analytics from phone-home reports
+  Future<Map<String, dynamic>> getUsageAnalytics({DateTime? since}) async {
+    final params = <String, dynamic>{};
+    var whereClause = '';
+
+    if (since != null) {
+      whereClause = 'WHERE reported_at >= @since';
+      params['since'] = since;
+    }
+
+    // Get aggregated usage data
+    final usageResult = await _connection.execute(
+      Sql.named('''
+        SELECT
+          COUNT(DISTINCT instance_id) as active_instances,
+          SUM(domain_count) as domains_in_use,
+          SUM(total_requests) as total_requests,
+          SUM(total_bytes_in) as total_bytes_in,
+          SUM(total_bytes_out) as total_bytes_out
+        FROM (
+          SELECT DISTINCT ON (instance_id)
+            instance_id, domain_count, total_requests, total_bytes_in, total_bytes_out
+          FROM instance_reports
+          $whereClause
+          ORDER BY instance_id, reported_at DESC
+        ) latest_reports
+      '''),
+      parameters: params,
+    );
+
+    if (usageResult.isEmpty) {
+      return {
+        'active_instances': 0,
+        'domains_in_use': 0,
+        'total_requests': 0,
+        'total_bytes_in': 0,
+        'total_bytes_out': 0,
+      };
+    }
+
+    final row = usageResult.first.toColumnMap();
+    return {
+      'active_instances': row['active_instances'] ?? 0,
+      'domains_in_use': row['domains_in_use'] ?? 0,
+      'total_requests': row['total_requests'] ?? 0,
+      'total_bytes_in': row['total_bytes_in'] ?? 0,
+      'total_bytes_out': row['total_bytes_out'] ?? 0,
+    };
+  }
+
+  /// Get license with customer info
+  Future<Map<String, dynamic>?> getLicenseWithCustomer(String licenseId) async {
+    final result = await _connection.execute(
+      Sql.named('''
+        SELECT l.*, c.email as customer_email
+        FROM licenses l
+        JOIN customers c ON l.customer_id = c.id
+        WHERE l.id = @id
+      '''),
+      parameters: {'id': licenseId},
+    );
+
+    if (result.isEmpty) return null;
+
+    final map = result.first.toColumnMap();
+    return {
+      'id': map['id'],
+      'customer_id': map['customer_id'],
+      'customer_email': map['customer_email'],
+      'license_key': map['license_key'],
+      'max_domains': map['max_domains'],
+      'issued_at': (map['issued_at'] as DateTime).toIso8601String(),
+      'expires_at': (map['expires_at'] as DateTime).toIso8601String(),
+      'type': map['type'],
+      'status': map['status'],
+      'bound_instance_id': map['bound_instance_id'],
+      'bound_at': (map['bound_at'] as DateTime?)?.toIso8601String(),
+    };
+  }
+
+  /// Revoke a license
+  Future<void> revokeLicense(String licenseId) async {
+    await _connection.execute(
+      Sql.named('UPDATE licenses SET status = @status WHERE id = @id'),
+      parameters: {'id': licenseId, 'status': LicenseStatus.revoked.name},
+    );
+  }
+
+  /// Get expiring licenses (within days)
+  Future<List<Map<String, dynamic>>> getExpiringLicenses(int days) async {
+    final expiryDate = DateTime.now().add(Duration(days: days));
+
+    final result = await _connection.execute(
+      Sql.named('''
+        SELECT l.*, c.email as customer_email
+        FROM licenses l
+        JOIN customers c ON l.customer_id = c.id
+        WHERE l.status = 'active'
+        AND l.expires_at <= @expiry_date
+        AND l.expires_at > NOW()
+        ORDER BY l.expires_at ASC
+      '''),
+      parameters: {'expiry_date': expiryDate},
+    );
+
+    return result.map((row) {
+      final map = row.toColumnMap();
+      return {
+        'id': map['id'],
+        'customer_id': map['customer_id'],
+        'customer_email': map['customer_email'],
+        'max_domains': map['max_domains'],
+        'expires_at': (map['expires_at'] as DateTime).toIso8601String(),
+        'type': map['type'],
+      };
+    }).toList();
+  }
+}
