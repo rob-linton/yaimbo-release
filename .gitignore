@@ -4,3 +4,4 @@ loadtest/results/
 loadtest/backend-go/backend-go
 honeypot-data/
 PLAN.md
+*.log

@@ -1,0 +1,31 @@
+# Yaimbo All-in-One Container
+# Single container with all services for easy deployment
+
+name: yaimbo
+
+services:
+  yaimbo:
+    image: yaimbo/all-in-one:latest
+    container_name: yaimbo
+    ports:
+      - "80:80"
+      - "443:443"
+    volumes:
+      - data:/data
+      - certs:/certs
+    environment:
+      - REDIS_PASSWORD=${REDIS_PASSWORD}
+      - RUST_LOG=${RUST_LOG:-info}
+    restart: unless-stopped
+    healthcheck:
+      test: ["CMD", "/app/healthz"]
+      interval: 30s
+      timeout: 10s
+      start_period: 60s
+      retries: 3
+
+volumes:
+  data:
+    driver: local
+  certs:
+    driver: local
