@@ -191,7 +191,7 @@ class ApiClient {
   }
 
   Future<Map<String, dynamic>> getSetupTlsStatus(String domain) async {
-    return get('/api/setup/tls/status?domain=$domain');
+    return get('/api/setup/tls/status?domain=${Uri.encodeQueryComponent(domain)}');
   }
 
   // Tenants
