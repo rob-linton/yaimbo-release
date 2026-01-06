@@ -564,7 +564,11 @@ async fn handle_request(
 
     // Capture request metadata for metrics
     let method = req.method().to_string();
-    let path = req.uri().path().to_string();
+    // Use path_and_query() to preserve query string when proxying to admin backend
+    let path = req.uri().path_and_query()
+        .map(|pq| pq.as_str())
+        .unwrap_or("/")
+        .to_string();
 
     // Extract host from request
     let host = req
