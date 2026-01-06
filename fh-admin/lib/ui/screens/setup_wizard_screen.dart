@@ -36,7 +36,6 @@ class _SetupWizardScreenState extends ConsumerState<SetupWizardScreen> {
   // Step 2: TLS Configuration
   bool _configureTls = false;
   String _tlsDomain = '';
-  String _tlsEmail = '';
   bool _tlsStaging = true;
   bool _dnsVerified = false;
   String? _serverIp;
@@ -128,7 +127,7 @@ class _SetupWizardScreenState extends ConsumerState<SetupWizardScreen> {
   }
 
   Future<void> _requestCertificate() async {
-    if (_tlsDomain.isEmpty || _tlsEmail.isEmpty || !_dnsVerified) return;
+    if (_tlsDomain.isEmpty || _adminEmailController.text.isEmpty || !_dnsVerified) return;
     setState(() {
       _requestingCert = true;
       _certError = null;
@@ -162,7 +161,7 @@ class _SetupWizardScreenState extends ConsumerState<SetupWizardScreen> {
       debugPrint('[TLS Setup] Requesting certificate for $_tlsDomain (staging: $_tlsStaging)');
       final response = await api.requestSetupTls(
         domain: _tlsDomain,
-        email: _tlsEmail,
+        email: _adminEmailController.text,
         staging: _tlsStaging,
       );
 
@@ -637,7 +636,7 @@ class _SetupWizardScreenState extends ConsumerState<SetupWizardScreen> {
               ),
               const SizedBox(width: 12),
               FilledButton.icon(
-                onPressed: _requestingCert || !_dnsVerified || _tlsEmail.isEmpty
+                onPressed: _requestingCert || !_dnsVerified || _adminEmailController.text.isEmpty
                     ? null
                     : _requestCertificate,
                 icon: _requestingCert
@@ -816,15 +815,45 @@ class _SetupWizardScreenState extends ConsumerState<SetupWizardScreen> {
           ),
           const SizedBox(height: 16),
 
-          // Email input
-          TextFormField(
-            initialValue: _tlsEmail,
-            decoration: const InputDecoration(
-              labelText: 'Email Address',
-              hintText: 'For certificate expiry notifications',
-              prefixIcon: Icon(Icons.email),
+          // Email display (uses admin email from Step 1)
+          Container(
+            padding: const EdgeInsets.all(12),
+            decoration: BoxDecoration(
+              color: isDark ? AppTheme.darkSurface : AppTheme.lightSurface,
+              borderRadius: BorderRadius.circular(8),
+              border: Border.all(
+                color: isDark ? AppTheme.darkBorder : AppTheme.lightBorder,
+              ),
             ),
-            onChanged: (v) => setState(() => _tlsEmail = v),
+            child: Row(
+              children: [
+                Icon(Icons.email, color: isDark ? AppTheme.darkTextSecondary : AppTheme.lightTextSecondary),
+                const SizedBox(width: 12),
+                Expanded(
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Text(
+                        'Email for Certificate Notifications',
+                        style: TextStyle(
+                          color: isDark ? AppTheme.darkTextSecondary : AppTheme.lightTextSecondary,
+                          fontSize: 12,
+                        ),
+                      ),
+                      const SizedBox(height: 4),
+                      Text(
+                        _adminEmailController.text,
+                        style: TextStyle(
+                          color: isDark ? AppTheme.darkText : AppTheme.lightText,
+                          fontWeight: FontWeight.w500,
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+                Icon(Icons.lock_outline, size: 16, color: isDark ? AppTheme.darkTextSecondary : AppTheme.lightTextSecondary),
+              ],
+            ),
           ),
           const SizedBox(height: 16),
 
@@ -1005,8 +1034,8 @@ class _SetupWizardScreenState extends ConsumerState<SetupWizardScreen> {
           setState(() => _certError = 'Please enter a domain name');
           return;
         }
-        if (_tlsEmail.isEmpty) {
-          setState(() => _certError = 'Please enter an email address');
+        if (_adminEmailController.text.isEmpty) {
+          setState(() => _certError = 'Please enter an email address in Step 1');
           return;
         }
         if (!_dnsVerified) {

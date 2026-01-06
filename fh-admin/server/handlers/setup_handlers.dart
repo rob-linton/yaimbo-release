@@ -429,8 +429,14 @@ class SetupHandlers {
       await redisService.set('fh:setup:tls:domain', domain);
       await redisService.set('fh:setup:tls:email', email);
 
+      // Notify fh-client to request the certificate immediately
+      await redisService.publish('fh:routes:updates', jsonEncode({
+        'action': 'tls_acme_request',
+        'domain': domain,
+      }));
+
       // ignore: avoid_print
-      print('[TLS Setup] TLS config saved for $domain, status set to pending');
+      print('[TLS Setup] TLS config saved for $domain, published tls_acme_request');
 
       return Response.ok(
         jsonEncode({
