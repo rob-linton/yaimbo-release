@@ -4,6 +4,7 @@ import 'package:flutter_svg/flutter_svg.dart';
 import 'package:go_router/go_router.dart';
 
 import '../../providers/auth_provider.dart';
+import '../../version.dart';
 import '../theme/app_theme.dart';
 import 'profile_dialog.dart';
 
@@ -327,6 +328,20 @@ class _SidebarState extends ConsumerState<Sidebar> {
                     onPressed: widget.onToggle,
                     tooltip: 'Expand',
                   ),
+
+                // Version display
+                Padding(
+                  padding: const EdgeInsets.only(top: 8),
+                  child: Text(
+                    widget.isCollapsed ? 'v$appVersion' : 'Yaimbo v$appVersion',
+                    style: Theme.of(context).textTheme.bodySmall?.copyWith(
+                          color: isDark
+                              ? AppTheme.darkTextSecondary.withAlpha(150)
+                              : AppTheme.lightTextSecondary.withAlpha(150),
+                          fontSize: 11,
+                        ),
+                  ),
+                ),
               ],
             ),
           ),
