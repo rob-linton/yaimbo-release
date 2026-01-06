@@ -199,6 +199,18 @@ async fn renew_certificate(
         .await
 }
 
+/// Request certificate immediately (called via pub/sub tls_acme_request)
+pub async fn request_certificate_now(
+    redis: &RedisClient,
+    cert_store: &CertStore,
+    acme_challenges: &Arc<super::AcmeChallenges>,
+    domain: &str,
+    email: &str,
+    staging: bool,
+) -> Result<(), String> {
+    renew_certificate(redis, cert_store, acme_challenges, domain, email, staging).await
+}
+
 /// ACME client wrapper that uses shared challenges
 struct AcmeClientWithSharedChallenges {
     challenges: Arc<super::AcmeChallenges>,

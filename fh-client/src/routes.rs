@@ -379,11 +379,17 @@ pub struct DynamicRoutes {
     dos_engine: Arc<DosProtectionEngine>,
     /// TLS certificate store for hot-reload (optional)
     cert_store: Option<Arc<crate::tls::CertStore>>,
+    /// ACME challenges for certificate requests (optional)
+    acme_challenges: Option<Arc<crate::tls::AcmeChallenges>>,
 }
 
 impl DynamicRoutes {
     /// Create a new dynamic routes manager
-    pub fn new(config: &Config, cert_store: Option<Arc<crate::tls::CertStore>>) -> Self {
+    pub fn new(
+        config: &Config,
+        cert_store: Option<Arc<crate::tls::CertStore>>,
+        acme_challenges: Option<Arc<crate::tls::AcmeChallenges>>,
+    ) -> Self {
         let fallback_routes = RouteTable::from_config(config);
 
         // Check if tenant ID is forced (not "default")
@@ -402,6 +408,7 @@ impl DynamicRoutes {
             waf_cache: Arc::new(WafResultCache::new()),
             dos_engine: Arc::new(DosProtectionEngine::new(100_000)), // Max 100K IP limiters
             cert_store,
+            acme_challenges,
         }
     }
 
@@ -1379,6 +1386,52 @@ impl DynamicRoutes {
                             }
                         }
                     }
+                    "tls_acme_request" => {
+                        if let Some(domain) = &msg.domain {
+                            if let (Some(cert_store), Some(acme_challenges)) = (&self.cert_store, &self.acme_challenges) {
+                                info!("Processing ACME certificate request for domain {}", domain);
+
+                                // Read ACME config from Redis
+                                let email_key = crate::tls::DomainTlsConfig::redis_key_acme_email(domain);
+                                let staging_key = crate::tls::DomainTlsConfig::redis_key_acme_staging(domain);
+
+                                let email: Result<Option<String>, _> = state.client().get(&email_key).await;
+                                let staging: Result<Option<String>, _> = state.client().get(&staging_key).await;
+
+                                if let Ok(Some(email)) = email {
+                                    let is_staging = matches!(staging, Ok(Some(ref s)) if s == "true");
+
+                                    // Spawn async task to handle certificate request
+                                    let domain = domain.clone();
+                                    let redis = state.client().clone();
+                                    let cert_store = cert_store.clone();
+                                    let acme_challenges = acme_challenges.clone();
+
+                                    tokio::spawn(async move {
+                                        match crate::tls::request_certificate_now(
+                                            &redis,
+                                            &cert_store,
+                                            &acme_challenges,
+                                            &domain,
+                                            &email,
+                                            is_staging,
+                                        ).await {
+                                            Ok(()) => {
+                                                info!("ACME certificate obtained for {}", domain);
+                                            }
+                                            Err(e) => {
+                                                error!("Failed to obtain ACME certificate for {}: {}", domain, e);
+                                            }
+                                        }
+                                    });
+                                } else {
+                                    error!("ACME request for {} but no email configured", domain);
+                                }
+                            } else {
+                                warn!("ACME request received but ACME not configured");
+                            }
+                        }
+                    }
 
                     // DoS protection config updates
                     "dos_config_updated" => {
@@ -1461,8 +1514,12 @@ impl DynamicRoutes {
 pub type SharedRoutes = Arc<DynamicRoutes>;
 
 /// Create shared dynamic routes
-pub fn new_shared_routes(config: &Config, cert_store: Option<Arc<crate::tls::CertStore>>) -> SharedRoutes {
-    Arc::new(DynamicRoutes::new(config, cert_store))
+pub fn new_shared_routes(
+    config: &Config,
+    cert_store: Option<Arc<crate::tls::CertStore>>,
+    acme_challenges: Option<Arc<crate::tls::AcmeChallenges>>,
+) -> SharedRoutes {
+    Arc::new(DynamicRoutes::new(config, cert_store, acme_challenges))
 }
 
 #[cfg(test)]

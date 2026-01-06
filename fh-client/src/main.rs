@@ -109,8 +109,8 @@ async fn main() -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
     let cert_store = Arc::new(CertStore::new().map_err(|e| format!("Failed to create cert store: {}", e))?);
     let acme_challenges = Arc::new(AcmeChallenges::new());
 
-    // Create dynamic routes manager (with cert_store for TLS pub/sub handling)
-    let shared_routes = new_shared_routes(&config, Some(cert_store.clone()));
+    // Create dynamic routes manager (with cert_store and acme_challenges for TLS pub/sub handling)
+    let shared_routes = new_shared_routes(&config, Some(cert_store.clone()), Some(acme_challenges.clone()));
 
     // Log tenant mode
     if shared_routes.is_forced_tenant_mode() {

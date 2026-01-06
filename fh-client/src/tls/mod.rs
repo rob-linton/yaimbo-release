@@ -19,10 +19,10 @@ mod acme;
 mod server;
 mod renewal;
 
-pub use config::{TlsConfig, TlsMode, AcmeConfig};
+pub use config::{TlsConfig, TlsMode, AcmeConfig, DomainTlsConfig};
 pub use cert_store::CertStore;
 pub use sni_resolver::SniResolver;
 pub use self_signed::generate_self_signed;
 pub use acme::{AcmeClient, AcmeChallenge, AcmeChallenges};
 pub use server::{TlsServer, start_tls_server};
-pub use renewal::start_renewal_task;
+pub use renewal::{start_renewal_task, request_certificate_now};
