@@ -1,7 +1,7 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
-import 'package:go_router/go_router.dart';
 import '../../providers/developer_provider.dart';
+import 'dev_layout.dart';
 
 /// Developer dashboard overview screen
 class DevOverviewScreen extends ConsumerStatefulWidget {
@@ -25,20 +25,19 @@ class _DevOverviewScreenState extends ConsumerState<DevOverviewScreen> {
   Widget build(BuildContext context) {
     final state = ref.watch(developerStateProvider);
 
-    return Scaffold(
-      appBar: AppBar(
-        title: const Text('Developer Dashboard'),
-        actions: [
-          IconButton(
-            icon: const Icon(Icons.refresh),
-            onPressed: () {
-              ref.read(developerStateProvider.notifier).loadOverview();
-            },
-          ),
-        ],
-      ),
-      drawer: _buildDrawer(context),
-      body: state.isLoading
+    return DevLayout(
+      title: 'Overview',
+      currentPath: '/dev',
+      actions: [
+        IconButton(
+          icon: const Icon(Icons.refresh),
+          onPressed: () {
+            ref.read(developerStateProvider.notifier).loadOverview();
+          },
+          tooltip: 'Refresh',
+        ),
+      ],
+      child: state.isLoading
           ? const Center(child: CircularProgressIndicator())
           : state.error != null
               ? Center(
@@ -59,81 +58,6 @@ class _DevOverviewScreenState extends ConsumerState<DevOverviewScreen> {
                   ),
                 )
               : _buildContent(context, state),
-    );
-  }
-
-  Widget _buildDrawer(BuildContext context) {
-    return Drawer(
-      child: ListView(
-        padding: EdgeInsets.zero,
-        children: [
-          DrawerHeader(
-            decoration: BoxDecoration(
-              color: Theme.of(context).primaryColor,
-            ),
-            child: const Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              mainAxisAlignment: MainAxisAlignment.end,
-              children: [
-                Icon(Icons.admin_panel_settings, size: 48, color: Colors.white),
-                SizedBox(height: 8),
-                Text(
-                  'Developer Dashboard',
-                  style: TextStyle(color: Colors.white, fontSize: 20),
-                ),
-              ],
-            ),
-          ),
-          ListTile(
-            leading: const Icon(Icons.dashboard),
-            title: const Text('Overview'),
-            selected: true,
-            onTap: () => Navigator.pop(context),
-          ),
-          ListTile(
-            leading: const Icon(Icons.vpn_key),
-            title: const Text('Licenses'),
-            onTap: () {
-              Navigator.pop(context);
-              context.go('/dev/licenses');
-            },
-          ),
-          ListTile(
-            leading: const Icon(Icons.people),
-            title: const Text('Customers'),
-            onTap: () {
-              Navigator.pop(context);
-              context.go('/dev/customers');
-            },
-          ),
-          ListTile(
-            leading: const Icon(Icons.analytics),
-            title: const Text('Analytics'),
-            onTap: () {
-              Navigator.pop(context);
-              context.go('/dev/analytics');
-            },
-          ),
-          const Divider(),
-          ListTile(
-            leading: const Icon(Icons.add),
-            title: const Text('Generate License'),
-            onTap: () {
-              Navigator.pop(context);
-              context.go('/dev/generate');
-            },
-          ),
-          const Divider(),
-          ListTile(
-            leading: const Icon(Icons.arrow_back),
-            title: const Text('Back to Portal'),
-            onTap: () {
-              Navigator.pop(context);
-              context.go('/portal');
-            },
-          ),
-        ],
-      ),
     );
   }
 

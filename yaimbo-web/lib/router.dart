@@ -10,6 +10,7 @@ import 'ui/auth/login_screen.dart';
 import 'ui/auth/register_screen.dart';
 import 'ui/customer/dashboard_screen.dart';
 import 'ui/customer/licenses_screen.dart';
+import 'ui/customer/license_detail_screen.dart';
 import 'ui/dev/dev_overview_screen.dart';
 import 'ui/dev/dev_licenses_screen.dart';
 import 'ui/dev/dev_customers_screen.dart';
@@ -101,7 +102,7 @@ final routerProvider = Provider<GoRouter>((ref) {
             name: 'license-details',
             builder: (context, state) {
               final id = state.pathParameters['id']!;
-              return LicenseDetailsScreen(licenseId: id);
+              return LicenseDetailScreen(licenseId: id);
             },
           ),
         ],
@@ -160,18 +161,3 @@ final routerProvider = Provider<GoRouter>((ref) {
     ),
   );
 });
-
-/// License details screen placeholder
-class LicenseDetailsScreen extends StatelessWidget {
-  final String licenseId;
-
-  const LicenseDetailsScreen({super.key, required this.licenseId});
-
-  @override
-  Widget build(BuildContext context) {
-    return Scaffold(
-      appBar: AppBar(title: Text('License $licenseId')),
-      body: Center(child: Text('License details for $licenseId')),
-    );
-  }
-}

@@ -3,6 +3,7 @@ import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 import '../../providers/developer_provider.dart';
+import 'dev_layout.dart';
 
 /// Developer licenses management screen
 class DevLicensesScreen extends ConsumerStatefulWidget {
@@ -41,27 +42,22 @@ class _DevLicensesScreenState extends ConsumerState<DevLicensesScreen> {
   Widget build(BuildContext context) {
     final state = ref.watch(developerStateProvider);
 
-    return Scaffold(
-      appBar: AppBar(
-        title: const Text('Licenses'),
-        leading: IconButton(
-          icon: const Icon(Icons.menu),
-          onPressed: () => Scaffold.of(context).openDrawer(),
+    return DevLayout(
+      title: 'Licenses',
+      currentPath: '/dev/licenses',
+      actions: [
+        IconButton(
+          icon: const Icon(Icons.add),
+          tooltip: 'Generate License',
+          onPressed: () => context.go('/dev/generate'),
         ),
-        actions: [
-          IconButton(
-            icon: const Icon(Icons.add),
-            tooltip: 'Generate License',
-            onPressed: () => context.go('/dev/generate'),
-          ),
-          IconButton(
-            icon: const Icon(Icons.refresh),
-            onPressed: () => _search(),
-          ),
-        ],
-      ),
-      drawer: _buildDrawer(context),
-      body: Column(
+        IconButton(
+          icon: const Icon(Icons.refresh),
+          tooltip: 'Refresh',
+          onPressed: () => _search(),
+        ),
+      ],
+      child: Column(
         children: [
           // Search and filter
           Padding(
@@ -137,67 +133,6 @@ class _DevLicensesScreenState extends ConsumerState<DevLicensesScreen> {
                               return _buildLicenseCard(context, license);
                             },
                           ),
-          ),
-        ],
-      ),
-    );
-  }
-
-  Widget _buildDrawer(BuildContext context) {
-    return Drawer(
-      child: ListView(
-        padding: EdgeInsets.zero,
-        children: [
-          DrawerHeader(
-            decoration: BoxDecoration(color: Theme.of(context).primaryColor),
-            child: const Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              mainAxisAlignment: MainAxisAlignment.end,
-              children: [
-                Icon(Icons.admin_panel_settings, size: 48, color: Colors.white),
-                SizedBox(height: 8),
-                Text('Developer Dashboard', style: TextStyle(color: Colors.white, fontSize: 20)),
-              ],
-            ),
-          ),
-          ListTile(
-            leading: const Icon(Icons.dashboard),
-            title: const Text('Overview'),
-            onTap: () {
-              Navigator.pop(context);
-              context.go('/dev');
-            },
-          ),
-          ListTile(
-            leading: const Icon(Icons.vpn_key),
-            title: const Text('Licenses'),
-            selected: true,
-            onTap: () => Navigator.pop(context),
-          ),
-          ListTile(
-            leading: const Icon(Icons.people),
-            title: const Text('Customers'),
-            onTap: () {
-              Navigator.pop(context);
-              context.go('/dev/customers');
-            },
-          ),
-          ListTile(
-            leading: const Icon(Icons.analytics),
-            title: const Text('Analytics'),
-            onTap: () {
-              Navigator.pop(context);
-              context.go('/dev/analytics');
-            },
-          ),
-          const Divider(),
-          ListTile(
-            leading: const Icon(Icons.arrow_back),
-            title: const Text('Back to Portal'),
-            onTap: () {
-              Navigator.pop(context);
-              context.go('/portal');
-            },
           ),
         ],
       ),

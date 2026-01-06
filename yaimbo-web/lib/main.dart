@@ -1,18 +1,55 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
+import 'providers/auth_provider.dart';
 import 'router.dart';
 
 void main() {
   runApp(const ProviderScope(child: YaimboWebApp()));
 }
 
-class YaimboWebApp extends ConsumerWidget {
+class YaimboWebApp extends ConsumerStatefulWidget {
   const YaimboWebApp({super.key});
 
   @override
-  Widget build(BuildContext context, WidgetRef ref) {
+  ConsumerState<YaimboWebApp> createState() => _YaimboWebAppState();
+}
+
+class _YaimboWebAppState extends ConsumerState<YaimboWebApp> {
+  bool _initialized = false;
+
+  @override
+  void initState() {
+    super.initState();
+    _initializeAuth();
+  }
+
+  Future<void> _initializeAuth() async {
+    await ref.read(authStateProvider.notifier).initialize();
+    if (mounted) {
+      setState(() => _initialized = true);
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
     final router = ref.watch(routerProvider);
+
+    // Show loading indicator while initializing auth
+    if (!_initialized) {
+      return MaterialApp(
+        title: 'Yaimbo',
+        debugShowCheckedModeBanner: false,
+        theme: _buildLightTheme(),
+        darkTheme: _buildDarkTheme(),
+        themeMode: ThemeMode.system,
+        home: const Scaffold(
+          body: Center(
+            child: CircularProgressIndicator(),
+          ),
+        ),
+      );
+    }
 
     return MaterialApp.router(
       title: 'Yaimbo - Intelligent Reverse Proxy',

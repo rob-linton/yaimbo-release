@@ -3,6 +3,7 @@ import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 import '../../providers/developer_provider.dart';
+import 'dev_layout.dart';
 
 /// Developer screen for generating licenses manually
 class DevGenerateScreen extends ConsumerStatefulWidget {
@@ -76,15 +77,10 @@ class _DevGenerateScreenState extends ConsumerState<DevGenerateScreen> {
   Widget build(BuildContext context) {
     final state = ref.watch(developerStateProvider);
 
-    return Scaffold(
-      appBar: AppBar(
-        title: const Text('Generate License'),
-        leading: IconButton(
-          icon: const Icon(Icons.arrow_back),
-          onPressed: () => context.go('/dev/licenses'),
-        ),
-      ),
-      body: SingleChildScrollView(
+    return DevLayout(
+      title: 'Generate License',
+      currentPath: '/dev/generate',
+      child: SingleChildScrollView(
         padding: const EdgeInsets.all(24),
         child: Form(
           key: _formKey,

@@ -1,7 +1,7 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
-import 'package:go_router/go_router.dart';
 import '../../providers/developer_provider.dart';
+import 'dev_layout.dart';
 
 /// Developer analytics screen with usage charts and data
 class DevAnalyticsScreen extends ConsumerStatefulWidget {
@@ -31,24 +31,19 @@ class _DevAnalyticsScreenState extends ConsumerState<DevAnalyticsScreen> {
   Widget build(BuildContext context) {
     final state = ref.watch(developerStateProvider);
 
-    return Scaffold(
-      appBar: AppBar(
-        title: const Text('Analytics'),
-        leading: IconButton(
-          icon: const Icon(Icons.menu),
-          onPressed: () => Scaffold.of(context).openDrawer(),
+    return DevLayout(
+      title: 'Analytics',
+      currentPath: '/dev/analytics',
+      actions: [
+        IconButton(
+          icon: const Icon(Icons.refresh),
+          tooltip: 'Refresh',
+          onPressed: () {
+            ref.read(developerStateProvider.notifier).loadAnalytics(period: _selectedPeriod);
+          },
         ),
-        actions: [
-          IconButton(
-            icon: const Icon(Icons.refresh),
-            onPressed: () {
-              ref.read(developerStateProvider.notifier).loadAnalytics(period: _selectedPeriod);
-            },
-          ),
-        ],
-      ),
-      drawer: _buildDrawer(context),
-      body: Column(
+      ],
+      child: Column(
         children: [
           // Period selector
           Padding(
@@ -82,67 +77,6 @@ class _DevAnalyticsScreenState extends ConsumerState<DevAnalyticsScreen> {
                     : state.analytics == null
                         ? const Center(child: Text('No analytics data available'))
                         : _buildAnalyticsContent(context, state.analytics!),
-          ),
-        ],
-      ),
-    );
-  }
-
-  Widget _buildDrawer(BuildContext context) {
-    return Drawer(
-      child: ListView(
-        padding: EdgeInsets.zero,
-        children: [
-          DrawerHeader(
-            decoration: BoxDecoration(color: Theme.of(context).primaryColor),
-            child: const Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              mainAxisAlignment: MainAxisAlignment.end,
-              children: [
-                Icon(Icons.admin_panel_settings, size: 48, color: Colors.white),
-                SizedBox(height: 8),
-                Text('Developer Dashboard', style: TextStyle(color: Colors.white, fontSize: 20)),
-              ],
-            ),
-          ),
-          ListTile(
-            leading: const Icon(Icons.dashboard),
-            title: const Text('Overview'),
-            onTap: () {
-              Navigator.pop(context);
-              context.go('/dev');
-            },
-          ),
-          ListTile(
-            leading: const Icon(Icons.vpn_key),
-            title: const Text('Licenses'),
-            onTap: () {
-              Navigator.pop(context);
-              context.go('/dev/licenses');
-            },
-          ),
-          ListTile(
-            leading: const Icon(Icons.people),
-            title: const Text('Customers'),
-            onTap: () {
-              Navigator.pop(context);
-              context.go('/dev/customers');
-            },
-          ),
-          ListTile(
-            leading: const Icon(Icons.analytics),
-            title: const Text('Analytics'),
-            selected: true,
-            onTap: () => Navigator.pop(context),
-          ),
-          const Divider(),
-          ListTile(
-            leading: const Icon(Icons.arrow_back),
-            title: const Text('Back to Portal'),
-            onTap: () {
-              Navigator.pop(context);
-              context.go('/portal');
-            },
           ),
         ],
       ),

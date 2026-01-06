@@ -3,9 +3,9 @@ import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 
-import '../../providers/auth_provider.dart';
 import '../../providers/license_provider.dart';
 import '../../services/api_service.dart';
+import 'customer_layout.dart';
 
 class LicensesScreen extends ConsumerStatefulWidget {
   const LicensesScreen({super.key});
@@ -26,116 +26,80 @@ class _LicensesScreenState extends ConsumerState<LicensesScreen> {
   @override
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
-    final authState = ref.watch(authStateProvider);
     final licenseState = ref.watch(licenseStateProvider);
-    final screenWidth = MediaQuery.of(context).size.width;
-    final isWide = screenWidth > 800;
 
-    return Scaffold(
-      body: Row(
-        children: [
-          // Sidebar
-          if (isWide) _buildSidebar(context, ref),
-          // Main content
-          Expanded(
-            child: Column(
-              children: [
-                // Top bar
-                _buildTopBar(context, ref, authState, isWide),
-                // Content
-                Expanded(
-                  child: SingleChildScrollView(
-                    padding: const EdgeInsets.all(24),
-                    child: Column(
-                      crossAxisAlignment: CrossAxisAlignment.start,
-                      children: [
-                        Row(
-                          children: [
-                            Expanded(
-                              child: Column(
-                                crossAxisAlignment: CrossAxisAlignment.start,
-                                children: [
-                                  Text(
-                                    'Licenses',
-                                    style: theme.textTheme.headlineMedium?.copyWith(
-                                      fontWeight: FontWeight.bold,
-                                    ),
-                                  ),
-                                  const SizedBox(height: 8),
-                                  Text(
-                                    'Manage your Yaimbo licenses',
-                                    style: theme.textTheme.bodyLarge?.copyWith(
-                                      color: theme.colorScheme.onSurface.withAlpha(180),
-                                    ),
-                                  ),
-                                ],
-                              ),
-                            ),
-                            ElevatedButton.icon(
-                              onPressed: () => context.go('/pricing'),
-                              icon: const Icon(Icons.add),
-                              label: const Text('Purchase License'),
-                            ),
-                          ],
-                        ),
-                        const SizedBox(height: 32),
-
-                        // Error message
-                        if (licenseState.error != null)
-                          Container(
-                            width: double.infinity,
-                            padding: const EdgeInsets.all(16),
-                            margin: const EdgeInsets.only(bottom: 16),
-                            decoration: BoxDecoration(
-                              color: theme.colorScheme.errorContainer,
-                              borderRadius: BorderRadius.circular(8),
-                            ),
-                            child: Row(
-                              children: [
-                                Icon(Icons.error_outline, color: theme.colorScheme.error),
-                                const SizedBox(width: 12),
-                                Expanded(
-                                  child: Text(
-                                    licenseState.error!,
-                                    style: TextStyle(color: theme.colorScheme.onErrorContainer),
-                                  ),
-                                ),
-                                IconButton(
-                                  icon: const Icon(Icons.close),
-                                  onPressed: () => ref.read(licenseStateProvider.notifier).clearError(),
-                                ),
-                              ],
-                            ),
-                          ),
-
-                        // Loading state
-                        if (licenseState.isLoading)
-                          const Center(
-                            child: Padding(
-                              padding: EdgeInsets.all(48),
-                              child: CircularProgressIndicator(),
-                            ),
-                          )
-                        // Empty state
-                        else if (licenseState.licenses.isEmpty)
-                          _buildEmptyState(context)
-                        // License list
-                        else
-                          Column(
-                            children: licenseState.licenses.map((license) =>
-                              _buildLicenseCard(context, license),
-                            ).toList(),
-                          ),
-                      ],
-                    ),
-                  ),
-                ),
-              ],
+    return CustomerLayout(
+      title: 'Licenses',
+      currentPath: '/portal/licenses',
+      actions: [
+        ElevatedButton.icon(
+          onPressed: () => context.go('/pricing'),
+          icon: const Icon(Icons.add),
+          label: const Text('Purchase'),
+        ),
+      ],
+      child: SingleChildScrollView(
+        padding: const EdgeInsets.all(24),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Text(
+              'Manage your Yaimbo licenses',
+              style: theme.textTheme.bodyLarge?.copyWith(
+                color: theme.colorScheme.onSurface.withAlpha(180),
+              ),
             ),
-          ),
-        ],
+            const SizedBox(height: 24),
+
+            // Error message
+            if (licenseState.error != null)
+              Container(
+                width: double.infinity,
+                padding: const EdgeInsets.all(16),
+                margin: const EdgeInsets.only(bottom: 16),
+                decoration: BoxDecoration(
+                  color: theme.colorScheme.errorContainer,
+                  borderRadius: BorderRadius.circular(8),
+                ),
+                child: Row(
+                  children: [
+                    Icon(Icons.error_outline, color: theme.colorScheme.error),
+                    const SizedBox(width: 12),
+                    Expanded(
+                      child: Text(
+                        licenseState.error!,
+                        style: TextStyle(color: theme.colorScheme.onErrorContainer),
+                      ),
+                    ),
+                    IconButton(
+                      icon: const Icon(Icons.close),
+                      onPressed: () => ref.read(licenseStateProvider.notifier).clearError(),
+                    ),
+                  ],
+                ),
+              ),
+
+            // Loading state
+            if (licenseState.isLoading)
+              const Center(
+                child: Padding(
+                  padding: EdgeInsets.all(48),
+                  child: CircularProgressIndicator(),
+                ),
+              )
+            // Empty state
+            else if (licenseState.licenses.isEmpty)
+              _buildEmptyState(context)
+            // License list
+            else
+              Column(
+                children: licenseState.licenses.map((license) =>
+                  _buildLicenseCard(context, license),
+                ).toList(),
+              ),
+          ],
+        ),
       ),
-      drawer: isWide ? null : Drawer(child: _buildSidebarContent(context, ref)),
     );
   }
 
@@ -457,193 +421,6 @@ class _LicensesScreenState extends ConsumerState<LicensesScreen> {
         );
       }
     }
-  }
-
-  Widget _buildSidebar(BuildContext context, WidgetRef ref) {
-    final theme = Theme.of(context);
-    return Container(
-      width: 250,
-      decoration: BoxDecoration(
-        color: theme.colorScheme.surface,
-        border: Border(
-          right: BorderSide(color: theme.colorScheme.outline.withAlpha(50)),
-        ),
-      ),
-      child: _buildSidebarContent(context, ref),
-    );
-  }
-
-  Widget _buildSidebarContent(BuildContext context, WidgetRef ref) {
-    final theme = Theme.of(context);
-    return Column(
-      children: [
-        Container(
-          padding: const EdgeInsets.all(20),
-          child: InkWell(
-            onTap: () => context.go('/'),
-            child: Row(
-              children: [
-                Container(
-                  width: 32,
-                  height: 32,
-                  decoration: BoxDecoration(
-                    color: theme.colorScheme.primary,
-                    borderRadius: BorderRadius.circular(8),
-                  ),
-                  child: const Center(
-                    child: Text(
-                      'Y',
-                      style: TextStyle(
-                        color: Colors.white,
-                        fontWeight: FontWeight.bold,
-                        fontSize: 18,
-                      ),
-                    ),
-                  ),
-                ),
-                const SizedBox(width: 12),
-                Text(
-                  'Yaimbo',
-                  style: theme.textTheme.titleLarge?.copyWith(
-                    fontWeight: FontWeight.bold,
-                  ),
-                ),
-              ],
-            ),
-          ),
-        ),
-        const Divider(height: 1),
-        Expanded(
-          child: ListView(
-            padding: const EdgeInsets.symmetric(vertical: 8),
-            children: [
-              _buildNavItem(
-                context,
-                icon: Icons.dashboard,
-                label: 'Dashboard',
-                path: '/portal',
-                isSelected: false,
-              ),
-              _buildNavItem(
-                context,
-                icon: Icons.key,
-                label: 'Licenses',
-                path: '/portal/licenses',
-                isSelected: true,
-              ),
-              _buildNavItem(
-                context,
-                icon: Icons.shopping_cart,
-                label: 'Purchase',
-                path: '/pricing',
-                isSelected: false,
-              ),
-            ],
-          ),
-        ),
-        const Divider(height: 1),
-        Padding(
-          padding: const EdgeInsets.all(16),
-          child: Column(
-            children: [
-              ListTile(
-                leading: const Icon(Icons.logout),
-                title: const Text('Sign Out'),
-                onTap: () {
-                  ref.read(authStateProvider.notifier).logout();
-                  context.go('/');
-                },
-              ),
-            ],
-          ),
-        ),
-      ],
-    );
-  }
-
-  Widget _buildNavItem(
-    BuildContext context, {
-    required IconData icon,
-    required String label,
-    required String path,
-    required bool isSelected,
-  }) {
-    final theme = Theme.of(context);
-    return ListTile(
-      leading: Icon(
-        icon,
-        color: isSelected ? theme.colorScheme.primary : null,
-      ),
-      title: Text(
-        label,
-        style: TextStyle(
-          color: isSelected ? theme.colorScheme.primary : null,
-          fontWeight: isSelected ? FontWeight.bold : null,
-        ),
-      ),
-      selected: isSelected,
-      selectedTileColor: theme.colorScheme.primary.withAlpha(20),
-      onTap: () => context.go(path),
-    );
-  }
-
-  Widget _buildTopBar(
-      BuildContext context, WidgetRef ref, AuthState authState, bool isWide) {
-    final theme = Theme.of(context);
-
-    return Container(
-      padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
-      decoration: BoxDecoration(
-        color: theme.colorScheme.surface,
-        border: Border(
-          bottom: BorderSide(color: theme.colorScheme.outline.withAlpha(50)),
-        ),
-      ),
-      child: Row(
-        children: [
-          if (!isWide)
-            IconButton(
-              icon: const Icon(Icons.menu),
-              onPressed: () => Scaffold.of(context).openDrawer(),
-            ),
-          const Spacer(),
-          PopupMenuButton<String>(
-            offset: const Offset(0, 40),
-            child: Row(
-              children: [
-                CircleAvatar(
-                  radius: 16,
-                  backgroundColor: theme.colorScheme.primary,
-                  child: Text(
-                    (authState.email ?? 'U')[0].toUpperCase(),
-                    style: const TextStyle(color: Colors.white),
-                  ),
-                ),
-                const SizedBox(width: 8),
-                if (isWide) Text(authState.email ?? 'User'),
-                const Icon(Icons.arrow_drop_down),
-              ],
-            ),
-            onSelected: (value) {
-              if (value == 'logout') {
-                ref.read(authStateProvider.notifier).logout();
-                context.go('/');
-              }
-            },
-            itemBuilder: (context) => [
-              const PopupMenuItem(
-                value: 'logout',
-                child: ListTile(
-                  leading: Icon(Icons.logout),
-                  title: Text('Sign Out'),
-                  contentPadding: EdgeInsets.zero,
-                ),
-              ),
-            ],
-          ),
-        ],
-      ),
-    );
   }
 
   Widget _buildEmptyState(BuildContext context) {
