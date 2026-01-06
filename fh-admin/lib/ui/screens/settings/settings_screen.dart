@@ -3885,11 +3885,18 @@ class _LicenseManagementCard extends ConsumerStatefulWidget {
 
 class _LicenseManagementCardState extends ConsumerState<_LicenseManagementCard> {
   final _licenseKeyController = TextEditingController();
+  final _licenseIdController = TextEditingController();
+  final _phoneHomeUrlController = TextEditingController();
   bool _isUploading = false;
+  bool _isActivating = false;
+  bool _isRefreshing = false;
+  bool _isEditingPhoneHomeUrl = false;
 
   @override
   void dispose() {
     _licenseKeyController.dispose();
+    _licenseIdController.dispose();
+    _phoneHomeUrlController.dispose();
     super.dispose();
   }
 
@@ -3964,6 +3971,16 @@ class _LicenseManagementCardState extends ConsumerState<_LicenseManagementCard> 
               // Upload License Section
               _buildUploadLicenseSection(isDark),
               const SizedBox(height: 24),
+
+              // Activate by License ID Section
+              _buildActivateByIdSection(isDark),
+              const SizedBox(height: 24),
+
+              // Refresh License Button (only if has license in auto mode)
+              if (state.hasLicense) ...[
+                _buildRefreshLicenseSection(isDark),
+                const SizedBox(height: 24),
+              ],
 
               // Phone-Home Section
               _buildPhoneHomeSection(state, isDark),
@@ -4309,6 +4326,114 @@ class _LicenseManagementCardState extends ConsumerState<_LicenseManagementCard> 
     );
   }
 
+  Widget _buildActivateByIdSection(bool isDark) {
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        Text(
+          'Activate by License ID',
+          style: TextStyle(
+            fontWeight: FontWeight.w600,
+            color: isDark ? AppTheme.darkText : AppTheme.lightText,
+          ),
+        ),
+        const SizedBox(height: 8),
+        Text(
+          'Enter your license ID to automatically fetch and activate your license from the portal.',
+          style: TextStyle(
+            fontSize: 13,
+            color: isDark ? AppTheme.darkTextSecondary : AppTheme.lightTextSecondary,
+          ),
+        ),
+        const SizedBox(height: 12),
+        Row(
+          children: [
+            Expanded(
+              child: TextField(
+                controller: _licenseIdController,
+                decoration: InputDecoration(
+                  hintText: 'Enter license ID (e.g., abc123-def456-...)',
+                  border: OutlineInputBorder(
+                    borderRadius: BorderRadius.circular(8),
+                  ),
+                  contentPadding: const EdgeInsets.symmetric(horizontal: 12, vertical: 14),
+                ),
+                style: const TextStyle(fontSize: 13, fontFamily: 'monospace'),
+              ),
+            ),
+            const SizedBox(width: 12),
+            ElevatedButton.icon(
+              onPressed: _isActivating ? null : _activateLicenseById,
+              icon: _isActivating
+                  ? const SizedBox(
+                      width: 16,
+                      height: 16,
+                      child: CircularProgressIndicator(strokeWidth: 2),
+                    )
+                  : const Icon(Icons.cloud_download, size: 18),
+              label: const Text('Activate'),
+              style: ElevatedButton.styleFrom(
+                padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 16),
+              ),
+            ),
+          ],
+        ),
+      ],
+    );
+  }
+
+  Widget _buildRefreshLicenseSection(bool isDark) {
+    return Container(
+      padding: const EdgeInsets.all(16),
+      decoration: BoxDecoration(
+        color: AppTheme.primary.withAlpha(10),
+        borderRadius: BorderRadius.circular(8),
+        border: Border.all(color: AppTheme.primary.withAlpha(30)),
+      ),
+      child: Row(
+        children: [
+          Expanded(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text(
+                  'Refresh License',
+                  style: TextStyle(
+                    fontWeight: FontWeight.w600,
+                    color: isDark ? AppTheme.darkText : AppTheme.lightText,
+                  ),
+                ),
+                const SizedBox(height: 4),
+                Text(
+                  'Force refresh your license from the portal to check for renewals or updates.',
+                  style: TextStyle(
+                    fontSize: 13,
+                    color: isDark ? AppTheme.darkTextSecondary : AppTheme.lightTextSecondary,
+                  ),
+                ),
+              ],
+            ),
+          ),
+          const SizedBox(width: 12),
+          ElevatedButton.icon(
+            onPressed: _isRefreshing ? null : _refreshLicense,
+            icon: _isRefreshing
+                ? const SizedBox(
+                    width: 16,
+                    height: 16,
+                    child: CircularProgressIndicator(strokeWidth: 2),
+                  )
+                : const Icon(Icons.refresh, size: 18),
+            label: const Text('Refresh'),
+            style: ElevatedButton.styleFrom(
+              padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 14),
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+
   Widget _buildPhoneHomeSection(LicenseState state, bool isDark) {
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
@@ -4356,6 +4481,109 @@ class _LicenseManagementCardState extends ConsumerState<_LicenseManagementCard> 
                   : AppTheme.lightTextSecondary,
             ),
           ),
+        ],
+        // Phone-Home URL Editor
+        if (state.phoneHomeEnabled) ...[
+          const SizedBox(height: 16),
+          Text(
+            'Phone-Home URL',
+            style: TextStyle(
+              fontSize: 13,
+              fontWeight: FontWeight.w500,
+              color: isDark ? AppTheme.darkText : AppTheme.lightText,
+            ),
+          ),
+          const SizedBox(height: 8),
+          if (_isEditingPhoneHomeUrl)
+            Row(
+              children: [
+                Expanded(
+                  child: TextField(
+                    controller: _phoneHomeUrlController,
+                    style: TextStyle(
+                      fontSize: 13,
+                      color: isDark ? AppTheme.darkText : AppTheme.lightText,
+                    ),
+                    decoration: InputDecoration(
+                      hintText: 'https://portal.yaimbo.example.com/api/phone-home',
+                      hintStyle: TextStyle(
+                        color: isDark
+                            ? AppTheme.darkTextSecondary
+                            : AppTheme.lightTextSecondary,
+                      ),
+                      isDense: true,
+                      contentPadding: const EdgeInsets.symmetric(
+                        horizontal: 12,
+                        vertical: 10,
+                      ),
+                      border: OutlineInputBorder(
+                        borderRadius: BorderRadius.circular(6),
+                      ),
+                    ),
+                  ),
+                ),
+                const SizedBox(width: 8),
+                TextButton(
+                  onPressed: () {
+                    setState(() {
+                      _isEditingPhoneHomeUrl = false;
+                    });
+                  },
+                  child: const Text('Cancel'),
+                ),
+                const SizedBox(width: 4),
+                FilledButton(
+                  onPressed: () => _savePhoneHomeUrl(),
+                  child: const Text('Save'),
+                ),
+              ],
+            )
+          else
+            Row(
+              children: [
+                Expanded(
+                  child: Container(
+                    padding: const EdgeInsets.symmetric(
+                      horizontal: 12,
+                      vertical: 10,
+                    ),
+                    decoration: BoxDecoration(
+                      color: isDark
+                          ? Colors.white.withAlpha(5)
+                          : Colors.black.withAlpha(5),
+                      borderRadius: BorderRadius.circular(6),
+                      border: Border.all(
+                        color: isDark
+                            ? Colors.white.withAlpha(10)
+                            : Colors.black.withAlpha(10),
+                      ),
+                    ),
+                    child: Text(
+                      state.phoneHomeUrl ?? 'https://portal.yaimbo.example.com/api/phone-home',
+                      style: TextStyle(
+                        fontSize: 13,
+                        fontFamily: 'monospace',
+                        color: isDark
+                            ? AppTheme.darkTextSecondary
+                            : AppTheme.lightTextSecondary,
+                      ),
+                    ),
+                  ),
+                ),
+                const SizedBox(width: 8),
+                TextButton.icon(
+                  onPressed: () {
+                    _phoneHomeUrlController.text = state.phoneHomeUrl ??
+                        'https://portal.yaimbo.example.com/api/phone-home';
+                    setState(() {
+                      _isEditingPhoneHomeUrl = true;
+                    });
+                  },
+                  icon: const Icon(Icons.edit, size: 16),
+                  label: const Text('Edit'),
+                ),
+              ],
+            ),
         ],
       ],
     );
@@ -4448,8 +4676,86 @@ class _LicenseManagementCardState extends ConsumerState<_LicenseManagementCard> 
     }
   }
 
+  Future<void> _activateLicenseById() async {
+    final licenseId = _licenseIdController.text.trim();
+    if (licenseId.isEmpty) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(
+          content: Text('Please enter a license ID'),
+          backgroundColor: AppTheme.warning,
+        ),
+      );
+      return;
+    }
+
+    setState(() => _isActivating = true);
+
+    try {
+      final success =
+          await ref.read(licenseProvider.notifier).activateLicenseById(licenseId);
+
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(
+            content: Text(success
+                ? 'License activated successfully'
+                : 'Failed to activate license'),
+            backgroundColor: success ? AppTheme.success : AppTheme.error,
+          ),
+        );
+
+        if (success) {
+          _licenseIdController.clear();
+        }
+      }
+    } finally {
+      if (mounted) {
+        setState(() => _isActivating = false);
+      }
+    }
+  }
+
+  Future<void> _refreshLicense() async {
+    setState(() => _isRefreshing = true);
+
+    try {
+      final success =
+          await ref.read(licenseProvider.notifier).refreshLicense();
+
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(
+            content: Text(success
+                ? 'License refreshed successfully'
+                : 'Failed to refresh license'),
+            backgroundColor: success ? AppTheme.success : AppTheme.error,
+          ),
+        );
+      }
+    } finally {
+      if (mounted) {
+        setState(() => _isRefreshing = false);
+      }
+    }
+  }
+
   Future<void> _updatePhoneHome(bool enabled) async {
     await ref.read(licenseProvider.notifier).updatePhoneHome(enabled: enabled);
+  }
+
+  Future<void> _savePhoneHomeUrl() async {
+    final url = _phoneHomeUrlController.text.trim();
+    if (url.isEmpty) return;
+
+    final success = await ref.read(licenseProvider.notifier).updatePhoneHome(url: url);
+    if (success && mounted) {
+      setState(() {
+        _isEditingPhoneHomeUrl = false;
+      });
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(content: Text('Phone-home URL updated')),
+      );
+    }
   }
 
   Future<void> _confirmRemoveLicense() async {

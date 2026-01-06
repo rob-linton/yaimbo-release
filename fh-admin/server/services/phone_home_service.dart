@@ -179,15 +179,37 @@ class PhoneHomeService {
     return false;
   }
 
-  /// Get the current version
+  /// Get the current version from environment or VERSION file
   Future<String> _getVersion() async {
-    // Try to read from version file or hardcode
-    try {
-      // This would be set during build
-      return '0.1.0'; // Default version
-    } catch (_) {
-      return 'unknown';
+    // First check environment variable (set in Docker or deployment)
+    final envVersion = Platform.environment['FH_VERSION'];
+    if (envVersion != null && envVersion.isNotEmpty) {
+      return envVersion;
     }
+
+    // Try to read from VERSION file at various potential locations
+    final possiblePaths = [
+      'VERSION',           // Current directory
+      '../VERSION',        // Parent directory
+      '../../VERSION',     // Grandparent (for server/bin/server.dart)
+    ];
+
+    for (final path in possiblePaths) {
+      try {
+        final file = File(path);
+        if (await file.exists()) {
+          final version = (await file.readAsString()).trim();
+          if (version.isNotEmpty) {
+            return version;
+          }
+        }
+      } catch (_) {
+        // Continue to next path
+      }
+    }
+
+    // Fallback to unknown
+    return 'unknown';
   }
 
   // ============================================

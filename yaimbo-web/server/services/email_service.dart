@@ -90,6 +90,60 @@ class EmailService {
     );
   }
 
+  /// Send payment failed warning email
+  Future<bool> sendPaymentFailedEmail({
+    required String toEmail,
+    required String customerName,
+    required String renewalUrl,
+  }) async {
+    final subject = 'Action Required: Payment Failed for Your Yaimbo License';
+
+    final htmlBody = '''
+<!DOCTYPE html>
+<html>
+<head>
+  <style>
+    body { font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif; line-height: 1.6; color: #333; max-width: 600px; margin: 0 auto; padding: 20px; }
+    .header { background: #e53e3e; color: white; padding: 30px; text-align: center; border-radius: 8px 8px 0 0; }
+    .content { background: #f9f9f9; padding: 30px; border-radius: 0 0 8px 8px; }
+    .btn { display: inline-block; background: #667eea; color: white; padding: 12px 24px; text-decoration: none; border-radius: 6px; margin: 20px 0; }
+    .footer { text-align: center; margin-top: 20px; color: #666; font-size: 12px; }
+  </style>
+</head>
+<body>
+  <div class="header">
+    <h1>Payment Failed</h1>
+  </div>
+  <div class="content">
+    <p>Hi $customerName,</p>
+    <p>We were unable to process your payment for your Yaimbo license renewal.</p>
+    <p>Please update your payment method to avoid any interruption to your service.</p>
+    <p style="text-align: center;">
+      <a href="$renewalUrl" class="btn">Update Payment Method</a>
+    </p>
+    <p><strong>What happens next?</strong></p>
+    <ul>
+      <li>We'll retry the payment automatically in a few days</li>
+      <li>If payment continues to fail, your license may expire</li>
+      <li>Your existing sites will continue to work during this time</li>
+    </ul>
+    <p>If you have any questions, please contact our support team.</p>
+  </div>
+  <div class="footer">
+    <p>&copy; ${DateTime.now().year} Yaimbo. All rights reserved.</p>
+  </div>
+</body>
+</html>
+''';
+
+    return _sendEmail(
+      to: toEmail,
+      subject: subject,
+      htmlBody: htmlBody,
+      textBody: 'Hi $customerName,\n\nWe were unable to process your payment for your Yaimbo license renewal.\n\nPlease update your payment method at: $renewalUrl\n\nThank you!',
+    );
+  }
+
   /// Send expiry warning email
   Future<bool> sendExpiryWarningEmail({
     required String toEmail,

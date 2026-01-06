@@ -286,6 +286,28 @@ class DatabaseService {
     );
   }
 
+  /// Get license by Stripe subscription ID (for webhook handlers)
+  Future<License?> getLicenseBySubscriptionId(String subscriptionId) async {
+    final result = await _connection.execute(
+      Sql.named('SELECT * FROM licenses WHERE stripe_subscription_id = @subscription_id'),
+      parameters: {'subscription_id': subscriptionId},
+    );
+
+    if (result.isEmpty) return null;
+    return _licenseFromRow(result.first);
+  }
+
+  /// Get customer by Stripe customer ID (for webhook handlers)
+  Future<Customer?> getCustomerByStripeId(String stripeCustomerId) async {
+    final result = await _connection.execute(
+      Sql.named('SELECT * FROM customers WHERE stripe_customer_id = @stripe_id'),
+      parameters: {'stripe_id': stripeCustomerId},
+    );
+
+    if (result.isEmpty) return null;
+    return _customerFromRow(result.first);
+  }
+
   /// Get all licenses (for developer dashboard)
   Future<List<License>> getAllLicenses({int limit = 100, int offset = 0}) async {
     final result = await _connection.execute(

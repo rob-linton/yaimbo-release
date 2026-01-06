@@ -246,6 +246,34 @@ class LicenseNotifier extends StateNotifier<LicenseState> {
     }
   }
 
+  /// Activate license by ID via POST /api/admin/license/activate
+  Future<bool> activateLicenseById(String licenseId, {String? portalUrl}) async {
+    state = state.copyWith(isLoading: true, error: null);
+
+    try {
+      await apiClient.activateLicense(licenseId, portalUrl: portalUrl);
+      await loadLicenseStatus(); // Refresh status
+      return true;
+    } catch (e) {
+      state = state.copyWith(isLoading: false, error: e.toString());
+      return false;
+    }
+  }
+
+  /// Force refresh license from portal via POST /api/admin/license/refresh
+  Future<bool> refreshLicense() async {
+    state = state.copyWith(isLoading: true, error: null);
+
+    try {
+      await apiClient.refreshLicense();
+      await loadLicenseStatus(); // Refresh status
+      return true;
+    } catch (e) {
+      state = state.copyWith(isLoading: false, error: e.toString());
+      return false;
+    }
+  }
+
   /// Load phone-home settings from /api/admin/phone-home
   Future<void> loadPhoneHomeSettings() async {
     try {

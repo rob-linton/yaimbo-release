@@ -174,23 +174,38 @@ class WebhookHandlers {
     if (subscriptionId == null) return;
 
     // Find license by subscription ID
-    // Note: You'd need to add this method to DatabaseService
-    // For now, we'll update expiry via a simulated lookup
-    final customerId = invoice['customer'] as String?;
-    if (customerId == null) return;
+    final license = await db.getLicenseBySubscriptionId(subscriptionId);
+    if (license == null) {
+      print('Invoice paid: No license found for subscription $subscriptionId');
+      return;
+    }
 
-    // Get subscription to find period end
+    // Get subscription to find the billing period end
     final subscription = await stripe.getSubscription(subscriptionId);
-    if (subscription == null) return;
 
-    // Look up customer by Stripe ID and extend their license
-    // This would require a getCustomerByStripeId method
-    print('Invoice paid for subscription $subscriptionId - license should be renewed');
+    // Calculate new expiry based on subscription period or fallback to license type
+    final newExpiresAt = subscription?.currentPeriodEnd ??
+        DateTime.now().add(Duration(days: license.type == 'yearly' ? 365 : 30));
 
-    // TODO: Implement license renewal
-    // 1. Find license by stripe_subscription_id
-    // 2. Extend expires_at based on subscription period
-    // 3. Send renewal confirmation email
+    // Extend license expiry
+    await db.extendLicenseExpiry(license.id, newExpiresAt);
+
+    // Ensure license is active (in case it was expired)
+    if (license.status != LicenseStatus.active) {
+      await db.updateLicenseStatus(license.id, LicenseStatus.active);
+    }
+
+    // Get customer for email
+    final customer = await db.getCustomerById(license.customerId);
+    if (customer != null) {
+      await email.sendRenewalEmail(
+        toEmail: customer.email,
+        customerName: customer.email.split('@').first,
+        newExpiresAt: newExpiresAt,
+      );
+    }
+
+    print('License ${license.id} renewed until ${newExpiresAt.toIso8601String()}');
   }
 
   /// Handle invoice.payment_failed - Send warning email
@@ -198,13 +213,29 @@ class WebhookHandlers {
     final invoice = event.object;
     if (invoice == null) return;
 
-    final customerEmail = invoice['customer_email'] as String?;
-    if (customerEmail == null) return;
+    // Try to get customer email from invoice or look up via Stripe customer ID
+    var customerEmail = invoice['customer_email'] as String?;
+    final stripeCustomerId = invoice['customer'] as String?;
 
-    // Send warning email
-    print('Payment failed for $customerEmail - should send warning email');
+    if (customerEmail == null && stripeCustomerId != null) {
+      // Look up customer by Stripe ID
+      final customer = await db.getCustomerByStripeId(stripeCustomerId);
+      customerEmail = customer?.email;
+    }
 
-    // TODO: Send payment failed warning email
+    if (customerEmail == null) {
+      print('Payment failed: No customer email available');
+      return;
+    }
+
+    // Send payment failure warning email
+    await email.sendPaymentFailedEmail(
+      toEmail: customerEmail,
+      customerName: customerEmail.split('@').first,
+      renewalUrl: 'https://portal.yaimbo.example.com/portal/licenses',
+    );
+
+    print('Payment failed email sent to $customerEmail');
   }
 
   /// Handle customer.subscription.deleted - Mark license as expired
@@ -215,11 +246,17 @@ class WebhookHandlers {
     final subscriptionId = subscription['id'] as String?;
     if (subscriptionId == null) return;
 
-    print('Subscription $subscriptionId deleted - license should be marked expired');
+    // Find license by subscription ID
+    final license = await db.getLicenseBySubscriptionId(subscriptionId);
+    if (license == null) {
+      print('Subscription deleted: No license found for subscription $subscriptionId');
+      return;
+    }
 
-    // TODO: Implement license expiration
-    // 1. Find license by stripe_subscription_id
-    // 2. Update status to expired
+    // Mark license as expired
+    await db.updateLicenseStatus(license.id, LicenseStatus.expired);
+
+    print('License ${license.id} marked as expired due to subscription cancellation');
   }
 
   /// Handle customer.subscription.updated - Check for cancellation
