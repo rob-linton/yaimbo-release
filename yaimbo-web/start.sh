@@ -13,7 +13,15 @@ GREEN='\033[0;32m'
 YELLOW='\033[1;33m'
 NC='\033[0m' # No Color
 
-# Default values
+# Load .env file if it exists
+if [ -f ".env" ]; then
+    echo -e "${GREEN}Loading .env file...${NC}"
+    set -a
+    source .env
+    set +a
+fi
+
+# Default values (after loading .env so they can be overridden by CLI)
 PORT="${PORT:-8080}"
 HOST="${HOST:-0.0.0.0}"
 DEV_MODE="${DEV_MODE:-true}"
@@ -92,12 +100,32 @@ if ! command -v dart &> /dev/null; then
     exit 1
 fi
 
-# Check required environment variables
+# Check and auto-generate license signing keys
 if [ -z "$YAIMBO_LICENSE_PRIVATE_KEY" ] || [ -z "$YAIMBO_LICENSE_PUBLIC_KEY" ]; then
-    echo -e "${YELLOW}Warning: License signing keys not set.${NC}"
-    echo -e "${YELLOW}Generate keys with: dart run server/bin/generate_keypair.dart${NC}"
-    echo ""
-    # In dev mode, continue without keys (server will exit with helpful error)
+    echo -e "${YELLOW}License signing keys not set. Generating new keys...${NC}"
+
+    # Generate keys using the non-interactive script
+    KEYS_OUTPUT=$(cd server && dart run bin/generate_keys_noninteractive.dart 2>/dev/null)
+
+    if [ $? -eq 0 ]; then
+        # Parse the output and export
+        export YAIMBO_LICENSE_PRIVATE_KEY=$(echo "$KEYS_OUTPUT" | grep "YAIMBO_LICENSE_PRIVATE_KEY" | cut -d'=' -f2)
+        export YAIMBO_LICENSE_PUBLIC_KEY=$(echo "$KEYS_OUTPUT" | grep "YAIMBO_LICENSE_PUBLIC_KEY" | cut -d'=' -f2)
+
+        echo -e "${GREEN}✓ Generated new license signing keys${NC}"
+
+        # Save to .env if it doesn't exist or keys are missing
+        if [ ! -f ".env" ] || ! grep -q "YAIMBO_LICENSE_PRIVATE_KEY" .env; then
+            echo "" >> .env
+            echo "# Auto-generated license signing keys" >> .env
+            echo "YAIMBO_LICENSE_PRIVATE_KEY=$YAIMBO_LICENSE_PRIVATE_KEY" >> .env
+            echo "YAIMBO_LICENSE_PUBLIC_KEY=$YAIMBO_LICENSE_PUBLIC_KEY" >> .env
+            echo -e "${GREEN}✓ Saved keys to .env file${NC}"
+        fi
+    else
+        echo -e "${RED}Failed to generate keys. Please run: dart run server/bin/generate_keypair.dart${NC}"
+        exit 1
+    fi
 fi
 
 # Check PostgreSQL (optional warning)
