@@ -29,8 +29,7 @@ class _SetupWizardScreenState extends ConsumerState<SetupWizardScreen> {
   bool _obscurePassword = true;
   bool _obscureConfirmPassword = true;
 
-  // Step 1 optional: Default tenant
-  bool _createDefaultTenant = false;
+  // Step 1: Default tenant (always created)
   final _tenantPasswordController = TextEditingController();
   bool _obscureTenantPassword = true;
 
@@ -407,54 +406,44 @@ class _SetupWizardScreenState extends ConsumerState<SetupWizardScreen> {
           const SizedBox(height: 24),
 
           // Divider
-          Row(
-            children: [
-              Expanded(child: Divider(color: isDark ? AppTheme.darkBorder : AppTheme.lightBorder)),
-              Padding(
-                padding: const EdgeInsets.symmetric(horizontal: 12),
-                child: Text('Optional', style: TextStyle(
-                  color: isDark ? AppTheme.darkTextSecondary : AppTheme.lightTextSecondary,
-                  fontSize: 12,
-                )),
-              ),
-              Expanded(child: Divider(color: isDark ? AppTheme.darkBorder : AppTheme.lightBorder)),
-            ],
-          ),
+          Divider(color: isDark ? AppTheme.darkBorder : AppTheme.lightBorder),
           const SizedBox(height: 16),
 
-          // Create default tenant
-          CheckboxListTile(
-            value: _createDefaultTenant,
-            onChanged: (v) => setState(() => _createDefaultTenant = v ?? false),
-            title: const Text('Create a default tenant'),
-            subtitle: const Text('Creates a "default" tenant with localhost domain'),
-            contentPadding: EdgeInsets.zero,
-            controlAffinity: ListTileControlAffinity.leading,
-          ),
-
-          if (_createDefaultTenant) ...[
-            const SizedBox(height: 16),
-            TextFormField(
-              controller: _tenantPasswordController,
-              decoration: InputDecoration(
-                labelText: 'Default Tenant Password',
-                hintText: 'Password for the default tenant',
-                prefixIcon: const Icon(Icons.business),
-                suffixIcon: IconButton(
-                  icon: Icon(_obscureTenantPassword ? Icons.visibility_off : Icons.visibility),
-                  onPressed: () => setState(() => _obscureTenantPassword = !_obscureTenantPassword),
-                ),
-              ),
-              obscureText: _obscureTenantPassword,
-              validator: (value) {
-                if (_createDefaultTenant) {
-                  if (value == null || value.isEmpty) return 'Please enter a tenant password';
-                  if (value.length < 12) return 'Password must be at least 12 characters';
-                }
-                return null;
-              },
+          // Default tenant password (always created)
+          Text(
+            'Default Tenant',
+            style: TextStyle(
+              fontWeight: FontWeight.w600,
+              color: isDark ? AppTheme.darkText : AppTheme.lightText,
             ),
-          ],
+          ),
+          const SizedBox(height: 8),
+          Text(
+            'A default tenant will be created with localhost domain',
+            style: TextStyle(
+              fontSize: 13,
+              color: isDark ? AppTheme.darkTextSecondary : AppTheme.lightTextSecondary,
+            ),
+          ),
+          const SizedBox(height: 16),
+          TextFormField(
+            controller: _tenantPasswordController,
+            decoration: InputDecoration(
+              labelText: 'Default Tenant Password',
+              hintText: 'Password for the default tenant',
+              prefixIcon: const Icon(Icons.business),
+              suffixIcon: IconButton(
+                icon: Icon(_obscureTenantPassword ? Icons.visibility_off : Icons.visibility),
+                onPressed: () => setState(() => _obscureTenantPassword = !_obscureTenantPassword),
+              ),
+            ),
+            obscureText: _obscureTenantPassword,
+            validator: (value) {
+              if (value == null || value.isEmpty) return 'Please enter a tenant password';
+              if (value.length < 12) return 'Password must be at least 12 characters';
+              return null;
+            },
+          ),
         ],
       ),
     );
@@ -895,8 +884,7 @@ class _SetupWizardScreenState extends ConsumerState<SetupWizardScreen> {
         _buildSummaryRow(context, 'Super Admin Password', 'Configured', Icons.check_circle, AppTheme.success),
         if (_adminEmailController.text.isNotEmpty)
           _buildSummaryRow(context, 'Admin Email', _adminEmailController.text, Icons.email, AppTheme.info),
-        if (_createDefaultTenant)
-          _buildSummaryRow(context, 'Default Tenant', 'Will be created', Icons.check_circle, AppTheme.success),
+        _buildSummaryRow(context, 'Default Tenant', 'Will be created', Icons.check_circle, AppTheme.success),
         _buildSummaryRow(
           context,
           'TLS Certificate',
@@ -975,19 +963,17 @@ class _SetupWizardScreenState extends ConsumerState<SetupWizardScreen> {
 
       // If password already set, skip to next step
       if (setupStatus.hasPassword) {
-        // Just create tenant if requested (and validate tenant password)
-        if (_createDefaultTenant) {
-          if (_tenantPasswordController.text.isEmpty ||
-              _tenantPasswordController.text.length < 12) {
-            // Show validation error for tenant password
-            _formKey.currentState?.validate();
-            return;
-          }
-          final tenantCreated = await setupNotifier.createDefaultTenant(
-            _tenantPasswordController.text,
-          );
-          if (!tenantCreated) return;
+        // Create default tenant (validate tenant password)
+        if (_tenantPasswordController.text.isEmpty ||
+            _tenantPasswordController.text.length < 12) {
+          // Show validation error for tenant password
+          _formKey.currentState?.validate();
+          return;
         }
+        final tenantCreated = await setupNotifier.createDefaultTenant(
+          _tenantPasswordController.text,
+        );
+        if (!tenantCreated) return;
         if (mounted) setState(() => _currentStep = 1);
         return;
       }
@@ -1004,13 +990,11 @@ class _SetupWizardScreenState extends ConsumerState<SetupWizardScreen> {
 
       if (!passwordSet) return;
 
-      // Create default tenant if requested
-      if (_createDefaultTenant) {
-        final tenantCreated = await setupNotifier.createDefaultTenant(
-          _tenantPasswordController.text,
-        );
-        if (!tenantCreated) return;
-      }
+      // Create default tenant
+      final tenantCreated = await setupNotifier.createDefaultTenant(
+        _tenantPasswordController.text,
+      );
+      if (!tenantCreated) return;
 
       if (mounted) setState(() => _currentStep = 1);
     } else if (_currentStep == 1) {

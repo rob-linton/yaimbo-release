@@ -167,6 +167,32 @@ class SetupHandlers {
       // Seed all default data
       await initService.seedAllDefaults();
 
+      // Register TLS domain to default tenant if configured during setup
+      final tlsDomain = await redisService.get('fh:setup:tls:domain');
+      if (tlsDomain != null && tlsDomain.isNotEmpty) {
+        final now = DateTime.now().millisecondsSinceEpoch;
+
+        // Register domain to default tenant
+        await redisService.set('fh:domain:$tlsDomain', 'default');
+        await redisService.set('fh:domain:$tlsDomain:verified_at', now.toString());
+        await redisService.sadd('fh:tenant:default:domains', tlsDomain);
+        await redisService.sadd('fh:tenant:default:domains:verified', tlsDomain);
+
+        // Notify fh-client of new domain
+        await redisService.publish('fh:routes:updates', jsonEncode({
+          'action': 'domain_added',
+          'domain': tlsDomain,
+          'tenant_id': 'default',
+        }));
+
+        // Clean up temporary setup keys
+        await redisService.del('fh:setup:tls:domain');
+        await redisService.del('fh:setup:tls:email');
+
+        // ignore: avoid_print
+        print('[Setup] Registered TLS domain $tlsDomain to default tenant');
+      }
+
       // Mark as initialized
       await initService.markInitialized();
 
