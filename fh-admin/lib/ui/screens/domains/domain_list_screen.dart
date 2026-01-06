@@ -1052,6 +1052,7 @@ class _TlsManagementDialogState extends ConsumerState<_TlsManagementDialog> {
   Future<void> _requestCertificateWithPolling() async {
     if (_emailController.text.isEmpty || !_dnsVerified) return;
 
+    final domain = widget.domain.name;
     setState(() {
       _pollingCertStatus = true;
       _certificateIssued = false;
@@ -1060,18 +1061,23 @@ class _TlsManagementDialogState extends ConsumerState<_TlsManagementDialog> {
 
     try {
       // Request the certificate
+      debugPrint('[TLS Domain] Requesting certificate for $domain (staging: $_staging)');
       final success = await ref
-          .read(domainTlsProvider(widget.domain.name).notifier)
+          .read(domainTlsProvider(domain).notifier)
           .requestAcmeCertificate(
             email: _emailController.text,
             staging: _staging,
           );
 
       if (!success) {
+        debugPrint('[TLS Domain] Certificate request returned false for $domain');
         if (mounted) {
+          final config = ref.read(domainTlsProvider(domain)).config;
           setState(() {
             _pollingCertStatus = false;
-            _certPollingMessage = null;
+            _certPollingMessage = config?.error != null
+                ? 'Certificate request failed: ${config!.error}'
+                : 'Certificate request failed. Check logs for details.';
           });
         }
         return;
@@ -1082,18 +1088,30 @@ class _TlsManagementDialogState extends ConsumerState<_TlsManagementDialog> {
         _certPollingMessage = 'Certificate requested. Checking status...';
       });
 
-      // Poll for certificate status (ACME can take up to 60 seconds)
-      for (int i = 0; i < 24; i++) {
-        await Future.delayed(const Duration(seconds: 5));
+      // Poll for certificate status (ACME can take up to 90 seconds typically)
+      // We poll for up to 2 minutes (24 iterations * 5 seconds)
+      const maxPollingSeconds = 120;
+      const pollIntervalSeconds = 5;
+      const maxIterations = maxPollingSeconds ~/ pollIntervalSeconds;
+      String? lastError;
+
+      for (int i = 0; i < maxIterations; i++) {
+        await Future.delayed(const Duration(seconds: pollIntervalSeconds));
         if (!mounted) return;
+
+        final elapsedSeconds = (i + 1) * pollIntervalSeconds;
 
         try {
           // Reload the TLS config to get updated status
-          await ref.read(domainTlsProvider(widget.domain.name).notifier).loadConfig();
+          await ref.read(domainTlsProvider(domain).notifier).loadConfig();
 
-          final config = ref.read(domainTlsProvider(widget.domain.name)).config;
+          final config = ref.read(domainTlsProvider(domain)).config;
           if (config != null) {
+            lastError = config.error;
+            debugPrint('[TLS Domain] Poll ${i + 1}/$maxIterations: status=${config.status}, error=$lastError');
+
             if (config.status == TlsStatus.active) {
+              debugPrint('[TLS Domain] Certificate issued successfully for $domain');
               setState(() {
                 _pollingCertStatus = false;
                 _certificateIssued = true;
@@ -1101,37 +1119,55 @@ class _TlsManagementDialogState extends ConsumerState<_TlsManagementDialog> {
               });
               return;
             } else if (config.status == TlsStatus.error) {
+              debugPrint('[TLS Domain] Certificate request failed: $lastError');
               setState(() {
                 _pollingCertStatus = false;
-                _certPollingMessage = 'Certificate request failed: ${config.error ?? "Unknown error"}';
+                _certPollingMessage = 'Certificate request failed: ${lastError ?? "Unknown error"}';
               });
               return;
             }
           }
         } catch (e) {
-          debugPrint('Certificate status check failed: $e');
+          debugPrint('[TLS Domain] Status check error at ${elapsedSeconds}s: $e');
+          // Continue polling on transient errors
         }
 
-        // Update progress message
+        // Update progress message with elapsed time
         if (mounted) {
           setState(() {
-            _certPollingMessage = 'Checking certificate status... (${(i + 1) * 5}s)';
+            _certPollingMessage = 'Requesting certificate... ($elapsedSeconds seconds elapsed)';
           });
         }
       }
 
-      // Timeout
+      // Timeout - try one more status check to get any error details
+      debugPrint('[TLS Domain] Polling timed out after $maxPollingSeconds seconds');
+      try {
+        await ref.read(domainTlsProvider(domain).notifier).loadConfig();
+        final config = ref.read(domainTlsProvider(domain)).config;
+        lastError = config?.error;
+        debugPrint('[TLS Domain] Final status check: ${config?.status}, error: $lastError');
+      } catch (e) {
+        debugPrint('[TLS Domain] Final status check failed: $e');
+      }
+
       if (mounted) {
         setState(() {
           _pollingCertStatus = false;
-          _certPollingMessage = 'Certificate request timed out. It may still be processing.';
+          if (lastError != null) {
+            _certPollingMessage = 'Certificate request failed: $lastError';
+          } else {
+            _certPollingMessage = 'Certificate request timed out after $maxPollingSeconds seconds. '
+                'Click "Request Certificate" to check status again.';
+          }
         });
       }
     } catch (e) {
+      debugPrint('[TLS Domain] Certificate request exception: $e');
       if (mounted) {
         setState(() {
           _pollingCertStatus = false;
-          _certPollingMessage = 'Error: $e';
+          _certPollingMessage = 'Certificate request failed: $e';
         });
       }
     }

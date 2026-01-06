@@ -138,6 +138,7 @@ class _SetupWizardScreenState extends ConsumerState<SetupWizardScreen> {
       final api = ref.read(apiClientProvider);
 
       // Request the certificate
+      debugPrint('[TLS Setup] Requesting certificate for $_tlsDomain (staging: $_tlsStaging)');
       await api.requestSetupTls(
         domain: _tlsDomain,
         email: _tlsEmail,
@@ -149,16 +150,28 @@ class _SetupWizardScreenState extends ConsumerState<SetupWizardScreen> {
         _certSuccess = 'Certificate requested. Checking status...';
       });
 
-      // Poll for certificate status (ACME can take up to 60 seconds)
-      for (int i = 0; i < 24; i++) {
-        await Future.delayed(const Duration(seconds: 5));
+      // Poll for certificate status (ACME can take up to 90 seconds typically)
+      // We poll for up to 2 minutes (24 iterations * 5 seconds)
+      const maxPollingSeconds = 120;
+      const pollIntervalSeconds = 5;
+      const maxIterations = maxPollingSeconds ~/ pollIntervalSeconds;
+      String? lastError;
+
+      for (int i = 0; i < maxIterations; i++) {
+        await Future.delayed(const Duration(seconds: pollIntervalSeconds));
         if (!mounted) return;
+
+        final elapsedSeconds = (i + 1) * pollIntervalSeconds;
 
         try {
           final status = await api.getSetupTlsStatus(_tlsDomain);
           final certStatus = status['status'] as String? ?? 'pending';
+          lastError = status['error'] as String?;
+
+          debugPrint('[TLS Setup] Poll ${i + 1}/$maxIterations: status=$certStatus, error=$lastError');
 
           if (certStatus == 'active') {
+            debugPrint('[TLS Setup] Certificate issued successfully for $_tlsDomain');
             setState(() {
               _requestingCert = false;
               _certificateIssued = true;
@@ -166,28 +179,50 @@ class _SetupWizardScreenState extends ConsumerState<SetupWizardScreen> {
             });
             return;
           } else if (certStatus == 'error') {
-            final error = status['error'] as String? ?? 'Unknown error';
+            final error = lastError ?? 'Unknown error';
+            debugPrint('[TLS Setup] Certificate request failed: $error');
             setState(() {
               _requestingCert = false;
               _certError = 'Certificate request failed: $error';
             });
             return;
           }
-          // Still pending, continue polling
+
+          // Still pending, update progress message
+          if (mounted) {
+            setState(() {
+              _certSuccess = 'Requesting certificate... ($elapsedSeconds seconds elapsed)';
+            });
+          }
         } catch (e) {
-          // Ignore polling errors, continue trying
-          debugPrint('Certificate status check failed: $e');
+          debugPrint('[TLS Setup] Status check error at ${elapsedSeconds}s: $e');
+          // Continue polling on transient errors
         }
       }
 
-      // Timeout - certificate not issued within 2 minutes
+      // Timeout - try one more status check to get any error details
+      debugPrint('[TLS Setup] Polling timed out after $maxPollingSeconds seconds');
+      try {
+        final finalStatus = await api.getSetupTlsStatus(_tlsDomain);
+        lastError = finalStatus['error'] as String?;
+        debugPrint('[TLS Setup] Final status check: ${finalStatus['status']}, error: $lastError');
+      } catch (e) {
+        debugPrint('[TLS Setup] Final status check failed: $e');
+      }
+
       if (mounted) {
         setState(() {
           _requestingCert = false;
-          _certError = 'Certificate request timed out. The certificate may still be issued - try refreshing.';
+          if (lastError != null) {
+            _certError = 'Certificate request failed: $lastError';
+          } else {
+            _certError = 'Certificate request timed out after $maxPollingSeconds seconds. '
+                'Click "Get Certificate" to check status again.';
+          }
         });
       }
     } catch (e) {
+      debugPrint('[TLS Setup] Certificate request exception: $e');
       if (mounted) {
         setState(() {
           _requestingCert = false;
