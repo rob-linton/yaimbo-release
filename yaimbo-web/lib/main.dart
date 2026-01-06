@@ -65,33 +65,45 @@ class _YaimboWebAppState extends ConsumerState<YaimboWebApp> {
   }
 
   ThemeData _buildLightTheme() {
-    const primaryColor = Color(0xFF1A1A2E);
-    const secondaryColor = Color(0xFF16213E);
+    // Yaimbo brand colors - matching fh-admin theme
+    const primaryColor = Color(0xFFFF8C00); // Yaimbo amber
+    const primaryLight = Color(0xFFFFCC80);
+    const lightBg = Color(0xFFF8FAFC);
+    const lightSurface = Color(0xFFFFFFFF);
+    const lightBorder = Color(0xFFE2E8F0);
+    const lightText = Color(0xFF0F172A);
 
     return ThemeData(
       useMaterial3: true,
       brightness: Brightness.light,
-      colorScheme: ColorScheme.fromSeed(
-        seedColor: primaryColor,
-        brightness: Brightness.light,
+      colorScheme: ColorScheme.light(
         primary: primaryColor,
-        secondary: secondaryColor,
+        secondary: primaryLight,
+        surface: lightSurface,
+        error: const Color(0xFFEF4444),
       ),
+      scaffoldBackgroundColor: lightBg,
       fontFamily: 'Inter',
-      appBarTheme: const AppBarTheme(
+      appBarTheme: AppBarTheme(
         elevation: 0,
         centerTitle: false,
+        backgroundColor: lightSurface,
+        foregroundColor: lightText,
       ),
       cardTheme: CardThemeData(
         elevation: 0,
+        color: lightSurface,
         shape: RoundedRectangleBorder(
           borderRadius: BorderRadius.circular(12),
+          side: const BorderSide(color: lightBorder, width: 1),
         ),
       ),
       elevatedButtonTheme: ElevatedButtonThemeData(
         style: ElevatedButton.styleFrom(
           elevation: 0,
-          padding: const EdgeInsets.symmetric(horizontal: 24, vertical: 12),
+          backgroundColor: primaryColor,
+          foregroundColor: Colors.white,
+          padding: const EdgeInsets.symmetric(horizontal: 24, vertical: 14),
           shape: RoundedRectangleBorder(
             borderRadius: BorderRadius.circular(8),
           ),
@@ -99,7 +111,9 @@ class _YaimboWebAppState extends ConsumerState<YaimboWebApp> {
       ),
       outlinedButtonTheme: OutlinedButtonThemeData(
         style: OutlinedButton.styleFrom(
-          padding: const EdgeInsets.symmetric(horizontal: 24, vertical: 12),
+          foregroundColor: lightText,
+          padding: const EdgeInsets.symmetric(horizontal: 24, vertical: 14),
+          side: const BorderSide(color: lightBorder),
           shape: RoundedRectangleBorder(
             borderRadius: BorderRadius.circular(8),
           ),
@@ -107,13 +121,24 @@ class _YaimboWebAppState extends ConsumerState<YaimboWebApp> {
       ),
       textButtonTheme: TextButtonThemeData(
         style: TextButton.styleFrom(
+          foregroundColor: primaryColor,
           padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 8),
         ),
       ),
       inputDecorationTheme: InputDecorationTheme(
         filled: true,
+        fillColor: lightSurface,
         border: OutlineInputBorder(
           borderRadius: BorderRadius.circular(8),
+          borderSide: const BorderSide(color: lightBorder),
+        ),
+        enabledBorder: OutlineInputBorder(
+          borderRadius: BorderRadius.circular(8),
+          borderSide: const BorderSide(color: lightBorder),
+        ),
+        focusedBorder: OutlineInputBorder(
+          borderRadius: BorderRadius.circular(8),
+          borderSide: const BorderSide(color: primaryColor, width: 2),
         ),
         contentPadding: const EdgeInsets.symmetric(horizontal: 16, vertical: 14),
       ),
@@ -121,33 +146,48 @@ class _YaimboWebAppState extends ConsumerState<YaimboWebApp> {
   }
 
   ThemeData _buildDarkTheme() {
-    const primaryColor = Color(0xFF6366F1);
-    const secondaryColor = Color(0xFF818CF8);
+    // Yaimbo brand colors - matching fh-admin theme
+    const primaryColor = Color(0xFFFF8C00); // Yaimbo amber
+    const primaryLight = Color(0xFFFFCC80);
+    const darkBg = Color(0xFF1A1A2E);
+    const darkSurface = Color(0xFF1E293B);
+    const darkCard = Color(0xFF334155);
+    const darkBorder = Color(0xFF475569);
+    const darkText = Color(0xFFF8FAFC);
 
     return ThemeData(
       useMaterial3: true,
       brightness: Brightness.dark,
-      colorScheme: ColorScheme.fromSeed(
-        seedColor: primaryColor,
-        brightness: Brightness.dark,
+      colorScheme: ColorScheme.dark(
         primary: primaryColor,
-        secondary: secondaryColor,
+        secondary: primaryLight,
+        surface: darkSurface,
+        error: const Color(0xFFEF4444),
       ),
+      scaffoldBackgroundColor: darkBg,
+      cardColor: darkCard,
+      dividerColor: darkBorder,
       fontFamily: 'Inter',
-      appBarTheme: const AppBarTheme(
+      appBarTheme: AppBarTheme(
         elevation: 0,
         centerTitle: false,
+        backgroundColor: darkSurface,
+        foregroundColor: darkText,
       ),
       cardTheme: CardThemeData(
         elevation: 0,
+        color: darkCard,
         shape: RoundedRectangleBorder(
           borderRadius: BorderRadius.circular(12),
+          side: const BorderSide(color: darkBorder, width: 1),
         ),
       ),
       elevatedButtonTheme: ElevatedButtonThemeData(
         style: ElevatedButton.styleFrom(
           elevation: 0,
-          padding: const EdgeInsets.symmetric(horizontal: 24, vertical: 12),
+          backgroundColor: primaryColor,
+          foregroundColor: Colors.white,
+          padding: const EdgeInsets.symmetric(horizontal: 24, vertical: 14),
           shape: RoundedRectangleBorder(
             borderRadius: BorderRadius.circular(8),
           ),
@@ -155,7 +195,9 @@ class _YaimboWebAppState extends ConsumerState<YaimboWebApp> {
       ),
       outlinedButtonTheme: OutlinedButtonThemeData(
         style: OutlinedButton.styleFrom(
-          padding: const EdgeInsets.symmetric(horizontal: 24, vertical: 12),
+          foregroundColor: darkText,
+          padding: const EdgeInsets.symmetric(horizontal: 24, vertical: 14),
+          side: const BorderSide(color: darkBorder),
           shape: RoundedRectangleBorder(
             borderRadius: BorderRadius.circular(8),
           ),
@@ -163,13 +205,24 @@ class _YaimboWebAppState extends ConsumerState<YaimboWebApp> {
       ),
       textButtonTheme: TextButtonThemeData(
         style: TextButton.styleFrom(
+          foregroundColor: primaryColor,
           padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 8),
         ),
       ),
       inputDecorationTheme: InputDecorationTheme(
         filled: true,
+        fillColor: darkSurface,
         border: OutlineInputBorder(
           borderRadius: BorderRadius.circular(8),
+          borderSide: const BorderSide(color: darkBorder),
+        ),
+        enabledBorder: OutlineInputBorder(
+          borderRadius: BorderRadius.circular(8),
+          borderSide: const BorderSide(color: darkBorder),
+        ),
+        focusedBorder: OutlineInputBorder(
+          borderRadius: BorderRadius.circular(8),
+          borderSide: const BorderSide(color: primaryColor, width: 2),
         ),
         contentPadding: const EdgeInsets.symmetric(horizontal: 16, vertical: 14),
       ),

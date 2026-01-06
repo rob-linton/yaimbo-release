@@ -1,11 +1,11 @@
 {
-    "name": "yaimbo_web",
-    "short_name": "yaimbo_web",
+    "name": "Yaimbo Portal",
+    "short_name": "Yaimbo",
     "start_url": ".",
     "display": "standalone",
-    "background_color": "#0175C2",
-    "theme_color": "#0175C2",
-    "description": "A new Flutter project.",
+    "background_color": "#1a1a2e",
+    "theme_color": "#ff8c00",
+    "description": "Yaimbo License Portal - Manage your licenses and subscriptions",
     "orientation": "portrait-primary",
     "prefer_related_applications": false,
     "icons": [

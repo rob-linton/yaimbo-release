@@ -1,63 +1,8 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 240 240" width="240" height="240">
-  <!-- Animated version - for dark backgrounds -->
-  <defs>
-    <filter id="glow" x="-50%" y="-50%" width="200%" height="200%">
-      <feGaussianBlur stdDeviation="4" result="blur"/>
-      <feMerge>
-        <feMergeNode in="blur"/>
-        <feMergeNode in="blur"/>
-        <feMergeNode in="SourceGraphic"/>
-      </feMerge>
-    </filter>
-
-    <filter id="pulseGlow" x="-50%" y="-50%" width="200%" height="200%">
-      <feGaussianBlur stdDeviation="4" result="blur">
-        <animate attributeName="stdDeviation" values="3;6;3" dur="1.5s" repeatCount="indefinite"/>
-      </feGaussianBlur>
-      <feMerge>
-        <feMergeNode in="blur"/>
-        <feMergeNode in="blur"/>
-        <feMergeNode in="SourceGraphic"/>
-      </feMerge>
-    </filter>
-
-    <filter id="redGlow" x="-50%" y="-50%" width="200%" height="200%">
-      <feGaussianBlur stdDeviation="3" result="blur"/>
-      <feMerge>
-        <feMergeNode in="blur"/>
-        <feMergeNode in="SourceGraphic"/>
-      </feMerge>
-    </filter>
-  </defs>
-
-  <!-- Shield border -->
-  <rect x="12" y="12" width="216" height="216" rx="24" ry="24"
-        fill="none" stroke="#FF8C00" stroke-width="8"/>
-
-  <!-- Logo content (offset by 20,20 to center within shield) -->
-  <g transform="translate(20, 20)">
-    <!-- Y shape - three identical legs -->
-    <g stroke="#ff8c00" stroke-width="12" stroke-linecap="round" filter="url(#pulseGlow)">
-      <line x1="100" y1="100" x2="100" y2="170"/>
-      <line x1="100" y1="100" x2="39" y2="50"/>
-      <line x1="100" y1="100" x2="161" y2="50"/>
-    </g>
-
-    <!-- Center hub -->
-    <circle cx="100" cy="100" r="20" fill="#ffcc80" filter="url(#pulseGlow)"/>
-    <circle cx="100" cy="100" r="10" fill="#fff5e6">
-      <animate attributeName="opacity" values="0.9;1;0.9" dur="1.5s" repeatCount="indefinite"/>
-    </circle>
-
-    <!-- Red dots at leg ends with staggered pulse -->
-    <circle cx="100" cy="170" r="10" fill="#ff3333" filter="url(#redGlow)">
-      <animate attributeName="r" values="9;11;9" dur="1.5s" repeatCount="indefinite"/>
-    </circle>
-    <circle cx="39" cy="50" r="10" fill="#ff3333" filter="url(#redGlow)">
-      <animate attributeName="r" values="9;11;9" dur="1.5s" repeatCount="indefinite" begin="0.5s"/>
-    </circle>
-    <circle cx="161" cy="50" r="10" fill="#ff3333" filter="url(#redGlow)">
-      <animate attributeName="r" values="9;11;9" dur="1.5s" repeatCount="indefinite" begin="1s"/>
-    </circle>
-  </g>
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" width="64" height="64">
+  <!-- Animated Y logo - subtle pulse effect -->
+  <rect width="64" height="64" rx="12" fill="#FF8C00">
+    <animate attributeName="opacity" values="1;0.85;1" dur="2s" repeatCount="indefinite"/>
+  </rect>
+  <text x="32" y="46" font-family="Inter, Arial, sans-serif" font-size="36"
+        font-weight="bold" fill="white" text-anchor="middle">Y</text>
 </svg>
