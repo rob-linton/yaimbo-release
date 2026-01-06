@@ -17,8 +17,8 @@ git push origin main --tags
 ### Step 2: Build and Push Docker Images
 
 ```bash
-# Build all images (multi-arch) and push to Docker Hub
-./deploy/scripts/build.sh --platform=all --push
+# Build ALL 4 images (proxy, admin, backend, all-in-one) - multi-arch
+./deploy/scripts/build.sh --all --platform=all --push
 ```
 
 This builds and pushes all 4 images with `:latest` and `:X.Y.Z` tags.
@@ -43,11 +43,19 @@ Create a release manually at https://github.com/rob-linton/yaimbo-release/releas
 
 ## Build Script Options
 
+### Build Modes (mutually exclusive)
+
+| Option | Images Built | Description |
+|--------|--------------|-------------|
+| `--all-in-one` | all-in-one | Build all-in-one container (default) |
+| `--all` | proxy, admin, backend, all-in-one | Build ALL 4 images |
+| `--docker` | proxy, admin, backend | Build individual images only |
+| `--local` | (binaries) | Build native binaries to `deploy/dist/` |
+
+### Platform & Push Options
+
 | Option | Description |
 |--------|-------------|
-| `--docker` | Build individual images (default) |
-| `--all-in-one` | Build single all-in-one container |
-| `--local` | Build native binaries to `deploy/dist/` |
 | `--platform=arm64` | ARM64 only (default) |
 | `--platform=amd64` | x86_64 only |
 | `--platform=all` | Multi-arch (requires `--push`) |
@@ -58,27 +66,31 @@ Create a release manually at https://github.com/rob-linton/yaimbo-release/releas
 ### Build Examples
 
 ```bash
-# Build all images and push (multi-arch)
+# Build all-in-one for local testing (default)
+./deploy/scripts/build.sh
+
+# Build and push all-in-one (multi-arch)
 ./deploy/scripts/build.sh --platform=all --push
 
-# Build only all-in-one
-./deploy/scripts/build.sh --all-in-one --platform=all --push
+# Full release: Build and push ALL 4 images (multi-arch)
+./deploy/scripts/build.sh --all --platform=all --push
 
-# Build with specific version
-./deploy/scripts/build.sh --version=1.2.3 --platform=all --push
+# Build only individual images (proxy, admin, backend)
+./deploy/scripts/build.sh --docker
+./deploy/scripts/build.sh --docker --platform=all --push
 
-# Build for local testing (single arch, no push)
-./deploy/scripts/build.sh --platform=arm64
+# Build with specific version override
+./deploy/scripts/build.sh --all --version=1.2.3 --platform=all --push
 ```
 
 ## Images Published
 
-| Image | Description |
-|-------|-------------|
-| `yaimbo/all-in-one` | Complete system (Redis + proxy + admin + backends) |
-| `yaimbo/proxy` | Rust reverse proxy only |
-| `yaimbo/admin` | Flutter dashboard + Dart backend |
-| `yaimbo/backend` | Go test backend |
+| Image | Build Mode | Description |
+|-------|------------|-------------|
+| `yaimbo/proxy` | `--all`, `--docker` | Rust reverse proxy only |
+| `yaimbo/admin` | `--all`, `--docker` | Flutter dashboard + Dart backend |
+| `yaimbo/backend` | `--all`, `--docker` | Go test backend |
+| `yaimbo/all-in-one` | `--all`, `--all-in-one` | Complete system (Redis + proxy + admin + backends) |
 
 ## Prerequisites
 

@@ -3,12 +3,11 @@
 # Supports local builds and Docker multi-arch builds with optional push
 #
 # Examples:
-#   ./build.sh                          # Build Docker for arm64 (default)
-#   ./build.sh --platform=amd64         # Build Docker for amd64
-#   ./build.sh --platform=all --push    # Build multi-arch and push
+#   ./build.sh                          # Build all-in-one for arm64 (default)
+#   ./build.sh --platform=all --push    # Build and push all-in-one multi-arch
+#   ./build.sh --all --platform=all --push  # Full release: all 4 images, multi-arch
+#   ./build.sh --docker                 # Build individual images for arm64
 #   ./build.sh --local                  # Build native binaries
-#   ./build.sh --all-in-one             # Build all-in-one container
-#   ./build.sh --all-in-one --push      # Build and push all-in-one
 
 set -e
 
@@ -22,16 +21,20 @@ MODE="docker"
 PLATFORM="arm64"
 PUSH=false
 REGISTRY="yaimbo"
-ALL_IN_ONE=false
+ALL_IN_ONE=true   # Default to all-in-one build
+BUILD_ALL=false
 VERSION=""
 
 usage() {
     echo "Usage: $0 [OPTIONS]"
     echo ""
-    echo "Options:"
+    echo "Build Modes (mutually exclusive):"
+    echo "  --all-in-one         Build all-in-one container (default)"
+    echo "  --docker             Build individual images: proxy, admin, backend"
+    echo "  --all                Build ALL 4 images (proxy, admin, backend, all-in-one)"
     echo "  --local              Build native binaries for local dev"
-    echo "  --docker             Build individual Docker images (default)"
-    echo "  --all-in-one         Build all-in-one container with all services"
+    echo ""
+    echo "Options:"
     echo "  --platform=ARCH      Target platform: arm64 (default), amd64, or all"
     echo "  --version=X.Y.Z      Version tag for images (default: from VERSION file)"
     echo "  --push               Push images to Docker Hub"
@@ -39,21 +42,21 @@ usage() {
     echo "  -h, --help           Show this help"
     echo ""
     echo "Examples:"
-    echo "  $0                                # Build Docker for arm64 (default)"
-    echo "  $0 --platform=amd64               # Build Docker for amd64"
-    echo "  $0 --version=1.0.0 --push         # Build with version tag and push"
-    echo "  $0 --platform=all --push          # Build multi-arch and push"
-    echo "  $0 --local                        # Build native binaries"
-    echo "  $0 --all-in-one                   # Build all-in-one container"
-    echo "  $0 --all-in-one --platform=all --push  # Build and push multi-arch all-in-one"
+    echo "  $0                                     # Build all-in-one for arm64 (default)"
+    echo "  $0 --all --platform=all --push        # Full release: all 4 images, multi-arch"
+    echo "  $0 --platform=all --push              # Build and push all-in-one multi-arch"
+    echo "  $0 --docker                           # Build individual images for arm64"
+    echo "  $0 --docker --platform=all --push     # Build and push individual images"
+    echo "  $0 --local                            # Build native binaries"
 }
 
 # Parse arguments
 while [[ $# -gt 0 ]]; do
     case $1 in
-        --local) MODE="local"; shift ;;
-        --docker) MODE="docker"; shift ;;
+        --local) MODE="local"; ALL_IN_ONE=false; shift ;;
+        --docker) MODE="docker"; ALL_IN_ONE=false; shift ;;
         --all-in-one) ALL_IN_ONE=true; MODE="docker"; shift ;;
+        --all) BUILD_ALL=true; ALL_IN_ONE=false; MODE="docker"; shift ;;
         --platform=*) PLATFORM="${1#*=}"; shift ;;
         --version=*) VERSION="${1#*=}"; shift ;;
         --push) PUSH=true; shift ;;
@@ -77,7 +80,13 @@ echo "Yaimbo Build"
 echo "========================================"
 echo "Mode: $MODE"
 echo "Version: $VERSION"
-$ALL_IN_ONE && echo "Target: all-in-one container"
+if $BUILD_ALL; then
+    echo "Target: ALL images (proxy, admin, backend, all-in-one)"
+elif $ALL_IN_ONE; then
+    echo "Target: all-in-one container"
+else
+    echo "Target: individual images (proxy, admin, backend)"
+fi
 [[ -n "$PLATFORM" ]] && echo "Platform: $PLATFORM"
 $PUSH && echo "Push: enabled"
 echo ""
@@ -145,21 +154,8 @@ elif [[ "$MODE" == "docker" ]]; then
     # Build args for version
     BUILD_ARGS="--build-arg VERSION=$VERSION"
 
-    if $ALL_IN_ONE; then
-        # Build all-in-one container
-        echo "Building all-in-one container..."
-        $BUILD_CMD $PLATFORM_FLAG $BUILD_ARGS \
-            -f deploy/docker/all-in-one/Dockerfile \
-            -t ${REGISTRY}/all-in-one:latest \
-            -t ${REGISTRY}/all-in-one:${VERSION} \
-            .
-
-        echo ""
-        echo "All-in-one container build complete!"
-        echo "Tagged: ${REGISTRY}/all-in-one:latest, ${REGISTRY}/all-in-one:${VERSION}"
-        $PUSH && echo "Images pushed to Docker Hub"
-    else
-        # Build individual containers
+    # Function to build individual images
+    build_individual() {
         echo "Building fh-client..."
         $BUILD_CMD $PLATFORM_FLAG $BUILD_ARGS \
             -f deploy/docker/fh-client/Dockerfile \
@@ -182,11 +178,41 @@ elif [[ "$MODE" == "docker" ]]; then
             -t ${REGISTRY}/backend:latest \
             -t ${REGISTRY}/backend:${VERSION} \
             .
+    }
 
+    # Function to build all-in-one
+    build_all_in_one() {
+        echo "Building all-in-one container..."
+        $BUILD_CMD $PLATFORM_FLAG $BUILD_ARGS \
+            -f deploy/docker/all-in-one/Dockerfile \
+            -t ${REGISTRY}/all-in-one:latest \
+            -t ${REGISTRY}/all-in-one:${VERSION} \
+            .
+    }
+
+    if $BUILD_ALL; then
+        # Build ALL images
+        build_individual
         echo ""
-        echo "Docker build complete!"
-        echo "Tagged all images with: latest, ${VERSION}"
-        $PUSH && echo "Images pushed to Docker Hub: ${REGISTRY}/*"
+        build_all_in_one
+        echo ""
+        echo "All 4 images built!"
+        echo "Tagged: ${REGISTRY}/{proxy,admin,backend,all-in-one}:latest, :${VERSION}"
+        $PUSH && echo "All images pushed to Docker Hub"
+    elif $ALL_IN_ONE; then
+        # Build only all-in-one
+        build_all_in_one
+        echo ""
+        echo "All-in-one container build complete!"
+        echo "Tagged: ${REGISTRY}/all-in-one:latest, ${REGISTRY}/all-in-one:${VERSION}"
+        $PUSH && echo "Image pushed to Docker Hub"
+    else
+        # Build individual containers only
+        build_individual
+        echo ""
+        echo "Individual images build complete!"
+        echo "Tagged: ${REGISTRY}/{proxy,admin,backend}:latest, :${VERSION}"
+        $PUSH && echo "Images pushed to Docker Hub"
     fi
 fi
 
