@@ -159,11 +159,22 @@ class _SetupWizardScreenState extends ConsumerState<SetupWizardScreen> {
 
       // Request the certificate
       debugPrint('[TLS Setup] Requesting certificate for $_tlsDomain (staging: $_tlsStaging)');
-      await api.requestSetupTls(
+      final response = await api.requestSetupTls(
         domain: _tlsDomain,
         email: _tlsEmail,
         staging: _tlsStaging,
       );
+
+      // Check if server reports cert is already active
+      if (response['status'] == 'active') {
+        debugPrint('[TLS Setup] Server reports certificate already active for $_tlsDomain');
+        setState(() {
+          _requestingCert = false;
+          _certificateIssued = true;
+          _certSuccess = 'Certificate is active! You can continue.';
+        });
+        return;
+      }
 
       if (!mounted) return;
       setState(() {

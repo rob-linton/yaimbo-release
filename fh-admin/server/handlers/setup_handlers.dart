@@ -301,6 +301,10 @@ class SetupHandlers {
     final expiresAt = await redisService.get('fh:domain:$domain:tls:expires_at');
     final issuedAt = await redisService.get('fh:domain:$domain:tls:issued_at');
 
+    // Debug logging
+    // ignore: avoid_print
+    print('[TLS Status] domain=$domain, status=$status, mode=$mode, error=$error');
+
     return Response.ok(
       jsonEncode({
         'domain': domain,
@@ -344,6 +348,22 @@ class SetupHandlers {
         return Response(
           400,
           body: jsonEncode({'error': 'Email required'}),
+          headers: {'content-type': 'application/json'},
+        );
+      }
+
+      // Check if certificate is already active - don't overwrite!
+      final existingStatus = await redisService.get('fh:domain:$domain:tls:status');
+      if (existingStatus == 'active') {
+        // ignore: avoid_print
+        print('[TLS Setup] Certificate already active for $domain, skipping request');
+        return Response.ok(
+          jsonEncode({
+            'success': true,
+            'message': 'Certificate is already active.',
+            'domain': domain,
+            'status': 'active',
+          }),
           headers: {'content-type': 'application/json'},
         );
       }
