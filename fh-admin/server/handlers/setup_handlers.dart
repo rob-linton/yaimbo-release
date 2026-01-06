@@ -284,6 +284,36 @@ class SetupHandlers {
     }
   }
 
+  /// GET /api/setup/tls/status - Get TLS certificate status during setup
+  Future<Response> getTlsStatus(Request request) async {
+    final domain = request.url.queryParameters['domain'];
+    if (domain == null || domain.isEmpty) {
+      return Response(
+        400,
+        body: jsonEncode({'error': 'domain query parameter required'}),
+        headers: {'content-type': 'application/json'},
+      );
+    }
+
+    final status = await redisService.get('fh:domain:$domain:tls:status');
+    final error = await redisService.get('fh:domain:$domain:tls:error');
+    final mode = await redisService.get('fh:domain:$domain:tls:mode');
+    final expiresAt = await redisService.get('fh:domain:$domain:tls:expires_at');
+    final issuedAt = await redisService.get('fh:domain:$domain:tls:issued_at');
+
+    return Response.ok(
+      jsonEncode({
+        'domain': domain,
+        'mode': mode ?? 'off',
+        'status': status ?? 'not_configured',
+        'error': error,
+        'expires_at': expiresAt != null ? int.tryParse(expiresAt) : null,
+        'issued_at': issuedAt != null ? int.tryParse(issuedAt) : null,
+      }),
+      headers: {'content-type': 'application/json'},
+    );
+  }
+
   /// POST /api/setup/tls - Request ACME certificate during setup
   Future<Response> requestTlsCertificate(Request request) async {
     // Check if setup is already complete

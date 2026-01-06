@@ -5,7 +5,6 @@ import 'package:flutter_svg/flutter_svg.dart';
 import '../../providers/auth_provider.dart';
 import '../../providers/setup_provider.dart';
 import '../theme/app_theme.dart';
-import '../widgets/dns_instructions_card.dart';
 
 /// Multi-step setup wizard for first-time configuration
 class SetupWizardScreen extends ConsumerStatefulWidget {
@@ -48,6 +47,7 @@ class _SetupWizardScreenState extends ConsumerState<SetupWizardScreen> {
 
   // Certificate request state
   bool _requestingCert = false;
+  bool _certificateIssued = false;
   String? _certError;
   String? _certSuccess;
 
@@ -132,18 +132,59 @@ class _SetupWizardScreenState extends ConsumerState<SetupWizardScreen> {
       _requestingCert = true;
       _certError = null;
       _certSuccess = null;
+      _certificateIssued = false;
     });
     try {
       final api = ref.read(apiClientProvider);
+
+      // Request the certificate
       await api.requestSetupTls(
         domain: _tlsDomain,
         email: _tlsEmail,
         staging: _tlsStaging,
       );
+
+      if (!mounted) return;
+      setState(() {
+        _certSuccess = 'Certificate requested. Checking status...';
+      });
+
+      // Poll for certificate status (ACME can take up to 60 seconds)
+      for (int i = 0; i < 24; i++) {
+        await Future.delayed(const Duration(seconds: 5));
+        if (!mounted) return;
+
+        try {
+          final status = await api.getSetupTlsStatus(_tlsDomain);
+          final certStatus = status['status'] as String? ?? 'pending';
+
+          if (certStatus == 'active') {
+            setState(() {
+              _requestingCert = false;
+              _certificateIssued = true;
+              _certSuccess = 'Certificate issued successfully! You can continue.';
+            });
+            return;
+          } else if (certStatus == 'error') {
+            final error = status['error'] as String? ?? 'Unknown error';
+            setState(() {
+              _requestingCert = false;
+              _certError = 'Certificate request failed: $error';
+            });
+            return;
+          }
+          // Still pending, continue polling
+        } catch (e) {
+          // Ignore polling errors, continue trying
+          debugPrint('Certificate status check failed: $e');
+        }
+      }
+
+      // Timeout - certificate not issued within 2 minutes
       if (mounted) {
         setState(() {
           _requestingCert = false;
-          _certSuccess = 'TLS configuration saved. Certificate will be requested when setup completes.';
+          _certError = 'Certificate request timed out. The certificate may still be issued - try refreshing.';
         });
       }
     } catch (e) {
@@ -556,19 +597,73 @@ class _SetupWizardScreenState extends ConsumerState<SetupWizardScreen> {
               ),
             ],
           ),
-          // Certificate result messages
-          if (_certSuccess != null) ...[
-            const SizedBox(height: 8),
-            Text(
-              _certSuccess!,
-              style: TextStyle(color: AppTheme.success, fontSize: 12),
+          // Certificate status
+          if (_certificateIssued) ...[
+            const SizedBox(height: 12),
+            Container(
+              padding: const EdgeInsets.all(8),
+              decoration: BoxDecoration(
+                color: AppTheme.success.withAlpha(25),
+                borderRadius: BorderRadius.circular(4),
+              ),
+              child: Row(
+                children: [
+                  Icon(Icons.verified, size: 16, color: AppTheme.success),
+                  const SizedBox(width: 8),
+                  Expanded(
+                    child: Text(
+                      'Certificate issued successfully!',
+                      style: TextStyle(fontSize: 12, color: AppTheme.success),
+                    ),
+                  ),
+                ],
+              ),
             ),
-          ],
-          if (_certError != null) ...[
-            const SizedBox(height: 8),
-            Text(
-              _certError!,
-              style: TextStyle(color: AppTheme.error, fontSize: 12),
+          ] else if (_requestingCert) ...[
+            const SizedBox(height: 12),
+            Container(
+              padding: const EdgeInsets.all(8),
+              decoration: BoxDecoration(
+                color: AppTheme.info.withAlpha(25),
+                borderRadius: BorderRadius.circular(4),
+              ),
+              child: Row(
+                children: [
+                  const SizedBox(
+                    width: 16,
+                    height: 16,
+                    child: CircularProgressIndicator(strokeWidth: 2),
+                  ),
+                  const SizedBox(width: 8),
+                  Expanded(
+                    child: Text(
+                      _certSuccess ?? 'Requesting certificate...',
+                      style: TextStyle(fontSize: 12, color: isDark ? AppTheme.darkText : AppTheme.lightText),
+                    ),
+                  ),
+                ],
+              ),
+            ),
+          ] else if (_certError != null) ...[
+            const SizedBox(height: 12),
+            Container(
+              padding: const EdgeInsets.all(8),
+              decoration: BoxDecoration(
+                color: AppTheme.error.withAlpha(25),
+                borderRadius: BorderRadius.circular(4),
+              ),
+              child: Row(
+                children: [
+                  Icon(Icons.error_outline, size: 16, color: AppTheme.error),
+                  const SizedBox(width: 8),
+                  Expanded(
+                    child: Text(
+                      _certError!,
+                      style: TextStyle(fontSize: 12, color: AppTheme.error),
+                    ),
+                  ),
+                ],
+              ),
             ),
           ],
         ],
@@ -626,6 +721,9 @@ class _SetupWizardScreenState extends ConsumerState<SetupWizardScreen> {
           onChanged: (v) => setState(() {
             _configureTls = v;
             _dnsVerified = false;
+            _certificateIssued = false;
+            _certError = null;
+            _certSuccess = null;
           }),
           title: const Text('Configure Let\'s Encrypt Certificate'),
           subtitle: const Text('Free, automatic HTTPS certificate'),
@@ -654,6 +752,9 @@ class _SetupWizardScreenState extends ConsumerState<SetupWizardScreen> {
             onChanged: (v) => setState(() {
               _tlsDomain = v;
               _dnsVerified = false;
+              _certificateIssued = false;
+              _certError = null;
+              _certSuccess = null;
             }),
           ),
           const SizedBox(height: 16),
@@ -680,34 +781,6 @@ class _SetupWizardScreenState extends ConsumerState<SetupWizardScreen> {
             controlAffinity: ListTileControlAffinity.leading,
           ),
 
-          const SizedBox(height: 24),
-
-          // DNS Instructions
-          if (_tlsDomain.isNotEmpty && _tlsDomain.contains('.')) ...[
-            DnsInstructionsCard(
-              domain: _tlsDomain,
-              onDnsVerified: () => setState(() => _dnsVerified = true),
-            ),
-            if (_dnsVerified)
-              Padding(
-                padding: const EdgeInsets.only(top: 16),
-                child: Container(
-                  padding: const EdgeInsets.all(12),
-                  decoration: BoxDecoration(
-                    color: AppTheme.success.withAlpha(25),
-                    borderRadius: BorderRadius.circular(8),
-                    border: Border.all(color: AppTheme.success.withAlpha(50)),
-                  ),
-                  child: Row(
-                    children: [
-                      Icon(Icons.check_circle, color: AppTheme.success, size: 20),
-                      const SizedBox(width: 12),
-                      const Text('DNS verified! You can proceed to request a certificate.'),
-                    ],
-                  ),
-                ),
-              ),
-          ],
         ],
 
         if (!_configureTls) ...[
@@ -919,36 +992,35 @@ class _SetupWizardScreenState extends ConsumerState<SetupWizardScreen> {
 
       if (mounted) setState(() => _currentStep = 1);
     } else if (_currentStep == 1) {
-      // TLS step - just proceed, actual TLS config happens after setup
+      // TLS step - require certificate if TLS is enabled
+      if (_configureTls) {
+        // Validate required fields
+        if (_tlsDomain.isEmpty) {
+          setState(() => _certError = 'Please enter a domain name');
+          return;
+        }
+        if (_tlsEmail.isEmpty) {
+          setState(() => _certError = 'Please enter an email address');
+          return;
+        }
+        if (!_dnsVerified) {
+          setState(() => _certError = 'Please verify DNS configuration first');
+          return;
+        }
+        if (!_certificateIssued) {
+          setState(() => _certError = 'Please request and verify your certificate before continuing');
+          return;
+        }
+      }
       if (mounted) setState(() => _currentStep = 2);
     } else if (_currentStep == 2) {
       // Complete setup
       final setupNotifier = ref.read(setupProvider.notifier);
       final completed = await setupNotifier.completeSetup();
 
-      if (completed) {
-        // If TLS was configured, trigger ACME request
-        if (_configureTls && _tlsDomain.isNotEmpty && _tlsEmail.isNotEmpty) {
-          try {
-            final apiClient = ref.read(apiClientProvider);
-            // First create the domain if needed
-            // Then configure TLS
-            await apiClient.updateTlsConfig(_tlsDomain, {
-              'mode': 'acme',
-              'email': _tlsEmail,
-              'staging': _tlsStaging,
-            });
-            // Request certificate
-            await apiClient.requestAcmeCertificate(_tlsDomain, email: _tlsEmail, staging: _tlsStaging);
-          } catch (e) {
-            // TLS config is optional, don't block setup completion
-            debugPrint('TLS configuration error: $e');
-          }
-        }
-
-        if (mounted) {
-          widget.onSetupComplete();
-        }
+      if (completed && mounted) {
+        // TLS certificate was already requested and verified in step 1
+        widget.onSetupComplete();
       }
     }
   }

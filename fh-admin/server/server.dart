@@ -187,6 +187,7 @@ Future<void> startServer(ServerConfig config) async {
   apiRouter.get('/api/setup/server-ip', setupHandlers.getServerIp);
   apiRouter.post('/api/setup/dns-check', setupHandlers.checkDns);
   apiRouter.post('/api/setup/tls', setupHandlers.requestTlsCertificate);
+  apiRouter.get('/api/setup/tls/status', setupHandlers.getTlsStatus);
 
   // WebSocket route for real-time metrics (auth handled in WebSocket handler)
   apiRouter.get('/api/ws/metrics', websocketHandlers.createHandler());

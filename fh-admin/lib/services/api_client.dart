@@ -190,6 +190,10 @@ class ApiClient {
     });
   }
 
+  Future<Map<String, dynamic>> getSetupTlsStatus(String domain) async {
+    return get('/api/setup/tls/status?domain=$domain');
+  }
+
   // Tenants
   Future<Map<String, dynamic>> listTenants() async {
     return get('/api/tenants');

@@ -212,6 +212,96 @@ Complete setup wizard and seed defaults.
 }
 ```
 
+### GET /api/setup/server-ip
+
+Get the server's public IP address for DNS configuration.
+
+**Auth:** No Auth
+
+**Response:**
+```json
+{
+  "server_ip": "203.0.113.50"
+}
+```
+
+### POST /api/setup/dns-check
+
+Check if a domain's DNS A record points to this server.
+
+**Auth:** No Auth
+
+**Request Body:**
+```json
+{
+  "domain": "example.com"
+}
+```
+
+**Response:**
+```json
+{
+  "domain": "example.com",
+  "resolved_ips": ["203.0.113.50"],
+  "server_ip": "203.0.113.50",
+  "is_pointing_to_server": true,
+  "dns_configured": true,
+  "message": "DNS is correctly configured"
+}
+```
+
+### POST /api/setup/tls
+
+Request an ACME (Let's Encrypt) certificate during setup.
+
+**Auth:** No Auth
+
+**Request Body:**
+```json
+{
+  "domain": "example.com",
+  "email": "admin@example.com",
+  "staging": true
+}
+```
+
+**Response:**
+```json
+{
+  "success": true,
+  "message": "TLS configuration saved. Certificate will be requested when setup completes.",
+  "domain": "example.com",
+  "staging": true
+}
+```
+
+### GET /api/setup/tls/status
+
+Poll TLS certificate status during setup.
+
+**Auth:** No Auth
+
+**Query Parameters:**
+- `domain` (required): Domain name to check
+
+**Response:**
+```json
+{
+  "domain": "example.com",
+  "mode": "acme",
+  "status": "active",
+  "error": null,
+  "expires_at": 1704067200,
+  "issued_at": 1701388800
+}
+```
+
+**Status Values:**
+- `not_configured` - No TLS configured
+- `pending` - Certificate request in progress
+- `active` - Certificate issued and active
+- `error` - Certificate request failed (check `error` field)
+
 ---
 
 ## Tenants

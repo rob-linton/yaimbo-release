@@ -964,6 +964,11 @@ class _TlsManagementDialogState extends ConsumerState<_TlsManagementDialog> {
   bool _checkingDns = false;
   String? _dnsError;
 
+  // Certificate polling state
+  bool _pollingCertStatus = false;
+  bool _certificateIssued = false;
+  String? _certPollingMessage;
+
   @override
   void initState() {
     super.initState();
@@ -1039,6 +1044,94 @@ class _TlsManagementDialogState extends ConsumerState<_TlsManagementDialog> {
         setState(() {
           _checkingDns = false;
           _dnsError = 'DNS check failed: $e';
+        });
+      }
+    }
+  }
+
+  Future<void> _requestCertificateWithPolling() async {
+    if (_emailController.text.isEmpty || !_dnsVerified) return;
+
+    setState(() {
+      _pollingCertStatus = true;
+      _certificateIssued = false;
+      _certPollingMessage = 'Requesting certificate...';
+    });
+
+    try {
+      // Request the certificate
+      final success = await ref
+          .read(domainTlsProvider(widget.domain.name).notifier)
+          .requestAcmeCertificate(
+            email: _emailController.text,
+            staging: _staging,
+          );
+
+      if (!success) {
+        if (mounted) {
+          setState(() {
+            _pollingCertStatus = false;
+            _certPollingMessage = null;
+          });
+        }
+        return;
+      }
+
+      if (!mounted) return;
+      setState(() {
+        _certPollingMessage = 'Certificate requested. Checking status...';
+      });
+
+      // Poll for certificate status (ACME can take up to 60 seconds)
+      for (int i = 0; i < 24; i++) {
+        await Future.delayed(const Duration(seconds: 5));
+        if (!mounted) return;
+
+        try {
+          // Reload the TLS config to get updated status
+          await ref.read(domainTlsProvider(widget.domain.name).notifier).loadConfig();
+
+          final config = ref.read(domainTlsProvider(widget.domain.name)).config;
+          if (config != null) {
+            if (config.status == TlsStatus.active) {
+              setState(() {
+                _pollingCertStatus = false;
+                _certificateIssued = true;
+                _certPollingMessage = 'Certificate issued successfully!';
+              });
+              return;
+            } else if (config.status == TlsStatus.error) {
+              setState(() {
+                _pollingCertStatus = false;
+                _certPollingMessage = 'Certificate request failed: ${config.error ?? "Unknown error"}';
+              });
+              return;
+            }
+          }
+        } catch (e) {
+          debugPrint('Certificate status check failed: $e');
+        }
+
+        // Update progress message
+        if (mounted) {
+          setState(() {
+            _certPollingMessage = 'Checking certificate status... (${(i + 1) * 5}s)';
+          });
+        }
+      }
+
+      // Timeout
+      if (mounted) {
+        setState(() {
+          _pollingCertStatus = false;
+          _certPollingMessage = 'Certificate request timed out. It may still be processing.';
+        });
+      }
+    } catch (e) {
+      if (mounted) {
+        setState(() {
+          _pollingCertStatus = false;
+          _certPollingMessage = 'Error: $e';
         });
       }
     }
@@ -1190,20 +1283,10 @@ class _TlsManagementDialogState extends ConsumerState<_TlsManagementDialog> {
           ),
         if (_selectedMode == TlsMode.acme)
           FilledButton(
-            onPressed: tlsState.isSaving || _emailController.text.isEmpty || !_dnsVerified
+            onPressed: tlsState.isSaving || _pollingCertStatus || _emailController.text.isEmpty || !_dnsVerified
                 ? null
-                : () async {
-                    final success = await ref
-                        .read(domainTlsProvider(widget.domain.name).notifier)
-                        .requestAcmeCertificate(
-                          email: _emailController.text,
-                          staging: _staging,
-                        );
-                    if (success && mounted) {
-                      // Don't close - show success message
-                    }
-                  },
-            child: tlsState.isSaving
+                : _requestCertificateWithPolling,
+            child: (tlsState.isSaving || _pollingCertStatus)
                 ? const SizedBox(
                     width: 16,
                     height: 16,
@@ -1732,6 +1815,85 @@ class _TlsManagementDialogState extends ConsumerState<_TlsManagementDialog> {
             ],
           ),
         ),
+
+        // Certificate Status Section
+        if (_certPollingMessage != null || _pollingCertStatus) ...[
+          const SizedBox(height: 16),
+          Container(
+            padding: const EdgeInsets.all(16),
+            decoration: BoxDecoration(
+              color: _certificateIssued
+                  ? AppTheme.success.withAlpha(15)
+                  : (isDark ? Colors.grey.shade900 : Colors.grey.shade100),
+              borderRadius: BorderRadius.circular(8),
+              border: Border.all(
+                color: _certificateIssued
+                    ? AppTheme.success.withAlpha(150)
+                    : (isDark ? Colors.grey.shade700 : Colors.grey.shade300),
+              ),
+            ),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Row(
+                  children: [
+                    if (_pollingCertStatus)
+                      SizedBox(
+                        width: 16,
+                        height: 16,
+                        child: CircularProgressIndicator(
+                          strokeWidth: 2,
+                          color: AppTheme.primary,
+                        ),
+                      )
+                    else
+                      Icon(
+                        _certificateIssued ? Icons.check_circle : Icons.error_outline,
+                        size: 20,
+                        color: _certificateIssued ? AppTheme.success : AppTheme.warning,
+                      ),
+                    const SizedBox(width: 8),
+                    Text(
+                      'Certificate Status',
+                      style: TextStyle(
+                        fontWeight: FontWeight.w600,
+                        color: isDark ? AppTheme.darkText : AppTheme.lightText,
+                      ),
+                    ),
+                    if (_certificateIssued) ...[
+                      const Spacer(),
+                      Container(
+                        padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 2),
+                        decoration: BoxDecoration(
+                          color: AppTheme.success.withAlpha(25),
+                          borderRadius: BorderRadius.circular(4),
+                        ),
+                        child: Text(
+                          'Issued',
+                          style: TextStyle(
+                            fontSize: 12,
+                            fontWeight: FontWeight.w500,
+                            color: AppTheme.success,
+                          ),
+                        ),
+                      ),
+                    ],
+                  ],
+                ),
+                const SizedBox(height: 8),
+                Text(
+                  _certPollingMessage ?? '',
+                  style: TextStyle(
+                    fontSize: 13,
+                    color: _certificateIssued
+                        ? AppTheme.success
+                        : (isDark ? AppTheme.darkTextSecondary : AppTheme.lightTextSecondary),
+                  ),
+                ),
+              ],
+            ),
+          ),
+        ],
       ],
     );
   }
