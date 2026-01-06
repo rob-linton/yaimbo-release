@@ -766,6 +766,52 @@ class _SetupWizardScreenState extends ConsumerState<SetupWizardScreen> {
 
         const SizedBox(height: 24),
 
+        // Bookmark reminder
+        Container(
+          padding: const EdgeInsets.all(16),
+          margin: const EdgeInsets.only(bottom: 16),
+          decoration: BoxDecoration(
+            color: AppTheme.info.withAlpha(25),
+            borderRadius: BorderRadius.circular(8),
+            border: Border.all(color: AppTheme.info.withAlpha(50)),
+          ),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Row(
+                children: [
+                  Icon(Icons.bookmark, color: AppTheme.info, size: 20),
+                  const SizedBox(width: 8),
+                  Text(
+                    'Bookmark your admin URL',
+                    style: TextStyle(
+                      fontWeight: FontWeight.bold,
+                      color: isDark ? AppTheme.darkText : AppTheme.lightText,
+                    ),
+                  ),
+                ],
+              ),
+              const SizedBox(height: 8),
+              SelectableText(
+                '${Uri.base.origin}/_admin',
+                style: TextStyle(
+                  fontFamily: 'monospace',
+                  fontSize: 14,
+                  color: isDark ? AppTheme.darkText : AppTheme.lightText,
+                ),
+              ),
+              const SizedBox(height: 8),
+              Text(
+                'After setup, access the admin dashboard at /_admin',
+                style: TextStyle(
+                  fontSize: 13,
+                  color: isDark ? AppTheme.darkTextSecondary : AppTheme.lightTextSecondary,
+                ),
+              ),
+            ],
+          ),
+        ),
+
         if (setupStatus.error != null)
           Container(
             padding: const EdgeInsets.all(12),

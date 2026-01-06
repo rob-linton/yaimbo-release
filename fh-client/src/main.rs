@@ -618,6 +618,24 @@ async fn handle_request(
             .unwrap());
     }
 
+    // FIRST-RUN REDIRECT: If system not initialized, redirect all traffic to setup wizard
+    // This allows users to access the admin console at / before setup is complete
+    if let Some(ref state) = state {
+        if !state.is_initialized().await {
+            // System not initialized - redirect to admin console for setup
+            debug!("System not initialized, redirecting {} to /_admin", path);
+            return Ok(Response::builder()
+                .status(StatusCode::TEMPORARY_REDIRECT)
+                .header("Location", "/_admin")
+                .body(
+                    http_body_util::Full::new(Bytes::new())
+                        .map_err(|never| match never {})
+                        .boxed()
+                )
+                .unwrap());
+        }
+    }
+
     // WAF Test Mode: Check for X-FH-WAF-Test header
     // When present, evaluate WAF rules and return JSON results without proxying
     let is_waf_test = req

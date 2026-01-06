@@ -31,6 +31,106 @@ Open http://localhost to access the setup wizard.
 - 1GB RAM minimum (2GB recommended)
 - Ports 80 and 443 available
 
+### Installing Docker
+
+<details>
+<summary><strong>Ubuntu / Debian</strong></summary>
+
+```bash
+# Install Docker using the convenience script
+curl -fsSL https://get.docker.com | sh
+
+# Install Docker Compose plugin (for 'docker compose' command)
+sudo apt-get update
+sudo apt-get install -y docker-compose-plugin
+
+# Enable and start Docker
+sudo systemctl enable --now docker
+
+# (Optional) Run Docker without sudo
+sudo usermod -aG docker $USER
+# Log out and back in for group change to take effect
+```
+
+</details>
+
+<details>
+<summary><strong>Fedora</strong></summary>
+
+```bash
+# Install Docker
+sudo dnf install -y dnf-plugins-core
+sudo dnf config-manager --add-repo https://download.docker.com/linux/fedora/docker-ce.repo
+sudo dnf install -y docker-ce docker-ce-cli containerd.io docker-compose-plugin
+
+# Enable and start Docker
+sudo systemctl enable --now docker
+```
+
+</details>
+
+<details>
+<summary><strong>CentOS / RHEL / Rocky / Alma</strong></summary>
+
+```bash
+# Install Docker
+sudo dnf install -y yum-utils
+sudo dnf config-manager --add-repo https://download.docker.com/linux/centos/docker-ce.repo
+sudo dnf install -y docker-ce docker-ce-cli containerd.io docker-compose-plugin
+
+# Enable and start Docker
+sudo systemctl enable --now docker
+```
+
+</details>
+
+<details>
+<summary><strong>Arch Linux</strong></summary>
+
+```bash
+# Install Docker
+sudo pacman -S docker docker-compose
+
+# Enable and start Docker
+sudo systemctl enable --now docker
+```
+
+</details>
+
+<details>
+<summary><strong>Raspberry Pi</strong></summary>
+
+Yaimbo runs on **Raspberry Pi 4 and 5** with a 64-bit OS.
+
+**Requirements:**
+- Raspberry Pi 4 (4GB+ recommended) or Pi 5
+- 64-bit OS (Raspberry Pi OS 64-bit or Ubuntu Server 64-bit)
+
+**Not supported:** Raspberry Pi 3 and older (32-bit ARM)
+
+```bash
+# Verify you're running 64-bit
+uname -m    # Should show: aarch64
+
+# Install Docker and Compose
+curl -fsSL https://get.docker.com | sh
+sudo apt-get update
+sudo apt-get install -y docker-compose-plugin
+sudo systemctl enable --now docker
+sudo usermod -aG docker $USER
+```
+
+</details>
+
+**Verify installation:**
+
+```bash
+docker --version          # Should show 20.10+
+docker compose version    # Should show v2.x
+```
+
+> **Note:** Use `docker compose` (with a space), not the old `docker-compose` command.
+
 ## What's Included
 
 The all-in-one container includes:

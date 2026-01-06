@@ -231,6 +231,17 @@ impl RedisState {
     ) {
         self.metrics.record_dos_block(tenant_id, client_ip, reason, block_type, ttl_secs, path);
     }
+
+    /// Check if the system has been initialized (first-run setup completed)
+    ///
+    /// Returns true if fh:initialized is set to "true" in Redis.
+    /// Used to redirect users to setup wizard on first access.
+    pub async fn is_initialized(&self) -> bool {
+        match self.client.get::<Option<String>, _>("fh:initialized").await {
+            Ok(Some(value)) => value == "true",
+            _ => false,
+        }
+    }
 }
 
 /// Shared Redis state
