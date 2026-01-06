@@ -1088,12 +1088,18 @@ class _SetupWizardScreenState extends ConsumerState<SetupWizardScreen> {
                         }
                       },
                       controlsBuilder: (context, details) {
+                        // Disable Continue on TLS step if certificate not yet issued
+                        final tlsStepIncomplete = _currentStep == 1 &&
+                            _configureTls &&
+                            (!_dnsVerified || !_certificateIssued || _requestingCert);
+                        final continueDisabled = setupStatus.isLoading || tlsStepIncomplete;
+
                         return Padding(
                           padding: const EdgeInsets.only(top: 24),
                           child: Row(
                             children: [
                               ElevatedButton(
-                                onPressed: setupStatus.isLoading ? null : details.onStepContinue,
+                                onPressed: continueDisabled ? null : details.onStepContinue,
                                 child: setupStatus.isLoading
                                     ? const SizedBox(
                                         height: 20,
