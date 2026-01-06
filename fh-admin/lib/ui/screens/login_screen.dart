@@ -305,6 +305,35 @@ class _LoginScreenState extends ConsumerState<LoginScreen> {
                   style: Theme.of(context).textTheme.bodySmall,
                   textAlign: TextAlign.center,
                 ),
+
+                const SizedBox(height: 24),
+
+                // Bookmark reminder
+                Container(
+                  padding: const EdgeInsets.all(16),
+                  decoration: BoxDecoration(
+                    color: AppTheme.info.withAlpha(25),
+                    borderRadius: BorderRadius.circular(8),
+                    border: Border.all(color: AppTheme.info.withAlpha(50)),
+                  ),
+                  child: Row(
+                    children: [
+                      Icon(Icons.bookmark, color: AppTheme.info, size: 20),
+                      const SizedBox(width: 12),
+                      Expanded(
+                        child: Text(
+                          Theme.of(context).platform == TargetPlatform.macOS
+                              ? 'Press ⌘+D to bookmark this admin URL'
+                              : 'Press Ctrl+D to bookmark this admin URL',
+                          style: TextStyle(
+                            fontSize: 13,
+                            color: isDark ? AppTheme.darkTextSecondary : AppTheme.lightTextSecondary,
+                          ),
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
               ],
             ),
           ),
