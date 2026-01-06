@@ -1258,7 +1258,8 @@ class _TlsManagementDialogState extends ConsumerState<_TlsManagementDialog> {
       ),
       actions: [
         TextButton(
-          onPressed: () => Navigator.pop(context),
+          // Disable cancel while certificate request is in progress
+          onPressed: _pollingCertStatus ? null : () => Navigator.pop(context),
           child: const Text('Cancel'),
         ),
         if (_selectedMode == TlsMode.off && tlsState.config?.mode != TlsMode.off)
