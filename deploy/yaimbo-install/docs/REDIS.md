@@ -825,6 +825,10 @@ Default channel: fh:routes:updates (configurable via routes_channel)
 | `tenant_removed` | `tenant_id` | Invalidate and remove tenant from cache |
 | `whitelist_added` | `tenant_id`, `entry` | IP/CIDR added to global whitelist (cache invalidated) |
 | `whitelist_removed` | `tenant_id`, `entry` | IP/CIDR removed from global whitelist (cache invalidated) |
+| `tls_updated` | `domain` | Reload TLS certificate for domain |
+| `tls_cert_updated` | `domain` | Reload TLS certificate for domain |
+| `tls_removed` | `domain` | Remove TLS certificate from in-memory store |
+| `tls_acme_request` | `domain`, `email` | Request new ACME/Let's Encrypt certificate |
 | `reload` | `tenant_id` | (Legacy) Reload routes for specific tenant |
 | `reload_all` | - | Reload domain registry + clear all tenant caches |
 
