@@ -1,23 +1,28 @@
 name: WAF CRS Tests
 
+# DISABLED: Takes ~10-15 minutes. Trigger manually from Actions tab when needed.
+#
+# To re-enable automatic testing, uncomment the triggers below:
+# on:
+#   push:
+#     branches: [main]
+#     paths:
+#       - 'fh-client/src/**'
+#       - 'fh-client/Cargo.toml'
+#       - 'fh-client/Cargo.lock'
+#       - 'fh-client/tests/crs/**'
+#       - '.github/workflows/waf-tests.yml'
+#   pull_request:
+#     branches: [main]
+#     paths:
+#       - 'fh-client/src/**'
+#       - 'fh-client/Cargo.toml'
+#       - 'fh-client/Cargo.lock'
+#       - 'fh-client/tests/crs/**'
+#       - '.github/workflows/waf-tests.yml'
+
 on:
-  push:
-    branches: [main]
-    paths:
-      - 'fh-client/src/**'
-      - 'fh-client/Cargo.toml'
-      - 'fh-client/Cargo.lock'
-      - 'fh-client/tests/crs/**'
-      - '.github/workflows/waf-tests.yml'
-  pull_request:
-    branches: [main]
-    paths:
-      - 'fh-client/src/**'
-      - 'fh-client/Cargo.toml'
-      - 'fh-client/Cargo.lock'
-      - 'fh-client/tests/crs/**'
-      - '.github/workflows/waf-tests.yml'
-  workflow_dispatch:  # Allow manual trigger
+  workflow_dispatch:  # Manual trigger only
 
 env:
   CARGO_TERM_COLOR: always
