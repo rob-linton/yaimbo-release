@@ -48,12 +48,16 @@ class ApiClient {
     throw ApiException(response.statusCode, message);
   }
 
-  Future<Map<String, dynamic>> get(String path) async {
-    print('[DEBUG] ApiClient.get - path: $path');
-    final response = await http.get(
-      Uri.parse('$baseUrl$path'),
-      headers: _headers,
-    );
+  Future<Map<String, dynamic>> get(
+    String path, {
+    Map<String, String>? queryParams,
+  }) async {
+    var uri = Uri.parse('$baseUrl$path');
+    if (queryParams != null && queryParams.isNotEmpty) {
+      uri = uri.replace(queryParameters: queryParams);
+    }
+    print('[DEBUG] ApiClient.get - uri: $uri');
+    final response = await http.get(uri, headers: _headers);
     print('[DEBUG] ApiClient.get - response: ${response.body}');
     return _handleResponse(response);
   }
@@ -191,7 +195,7 @@ class ApiClient {
   }
 
   Future<Map<String, dynamic>> getSetupTlsStatus(String domain) async {
-    return get('/api/setup/tls/status?domain=${Uri.encodeQueryComponent(domain)}');
+    return get('/api/setup/tls/status', queryParams: {'domain': domain});
   }
 
   // Tenants
@@ -395,7 +399,7 @@ class ApiClient {
   }
 
   Future<Map<String, dynamic>> getMetricsTimeSeries(String tenantId, {String metric = 'requests', String period = '1h'}) async {
-    return get('/api/tenants/$tenantId/metrics/timeseries?metric=$metric&period=$period');
+    return get('/api/tenants/$tenantId/metrics/timeseries', queryParams: {'metric': metric, 'period': period});
   }
 
   Future<Map<String, dynamic>> getRouteMetrics(String tenantId) async {
@@ -407,7 +411,7 @@ class ApiClient {
   }
 
   Future<Map<String, dynamic>> getConnections(String tenantId, {int limit = 50, String sortBy = 'requests'}) async {
-    return get('/api/tenants/$tenantId/metrics/connections?limit=$limit&sort=$sortBy');
+    return get('/api/tenants/$tenantId/metrics/connections', queryParams: {'limit': limit.toString(), 'sort': sortBy});
   }
 
   Future<Map<String, dynamic>> getBotMetricsSummary(String tenantId) async {
@@ -603,7 +607,7 @@ class ApiClient {
 
   // Raw Key Access (Super-Admin)
   Future<Map<String, dynamic>> scanKeys({String pattern = '*'}) async {
-    return get('/api/raw/keys?pattern=${Uri.encodeQueryComponent(pattern)}');
+    return get('/api/raw/keys', queryParams: {'pattern': pattern});
   }
 
   Future<Map<String, dynamic>> getKey(String key) async {
