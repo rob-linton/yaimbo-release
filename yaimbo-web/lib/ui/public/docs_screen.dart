@@ -1,4 +1,6 @@
 import 'package:flutter/material.dart';
+import 'package:flutter_markdown/flutter_markdown.dart';
+import 'package:google_fonts/google_fonts.dart';
 
 import '../widgets/public_layout.dart';
 
@@ -220,6 +222,7 @@ volumes:
     required String content,
   }) {
     final theme = Theme.of(context);
+    final isDark = theme.brightness == Brightness.dark;
 
     return Container(
       width: double.infinity,
@@ -234,18 +237,23 @@ volumes:
             ),
           ),
           const SizedBox(height: 16),
-          Container(
-            width: double.infinity,
-            padding: const EdgeInsets.all(16),
-            decoration: BoxDecoration(
-              color: theme.colorScheme.surfaceContainerHighest,
-              borderRadius: BorderRadius.circular(8),
-            ),
-            child: SelectableText(
-              content.trim(),
-              style: theme.textTheme.bodyMedium?.copyWith(
-                fontFamily: 'monospace',
+          MarkdownBody(
+            data: content.trim(),
+            selectable: true,
+            styleSheet: MarkdownStyleSheet(
+              p: theme.textTheme.bodyMedium,
+              code: GoogleFonts.robotoMono(
+                fontSize: 14,
                 height: 1.5,
+              ),
+              codeblockDecoration: BoxDecoration(
+                color: isDark ? const Color(0xFF1E293B) : const Color(0xFFF1F5F9),
+                borderRadius: BorderRadius.circular(8),
+              ),
+              codeblockPadding: const EdgeInsets.all(16),
+              listBullet: theme.textTheme.bodyMedium,
+              strong: theme.textTheme.bodyMedium?.copyWith(
+                fontWeight: FontWeight.bold,
               ),
             ),
           ),

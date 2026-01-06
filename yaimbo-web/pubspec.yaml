@@ -33,6 +33,12 @@ dependencies:
   # Icons
   cupertino_icons: ^1.0.8
 
+  # Markdown rendering
+  flutter_markdown: ^0.7.0
+
+  # Fonts
+  google_fonts: ^6.2.0
+
 dev_dependencies:
   flutter_test:
     sdk: flutter
