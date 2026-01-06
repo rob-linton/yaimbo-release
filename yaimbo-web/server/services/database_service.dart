@@ -52,6 +52,7 @@ class DatabaseService {
 
   /// Initialize database schema
   Future<void> initSchema() async {
+    // Execute each statement separately (postgres package doesn't support multiple statements)
     await _connection.execute('''
       CREATE TABLE IF NOT EXISTS customers (
         id UUID PRIMARY KEY,
@@ -60,8 +61,10 @@ class DatabaseService {
         stripe_customer_id VARCHAR(255),
         created_at TIMESTAMP NOT NULL DEFAULT NOW(),
         is_developer BOOLEAN DEFAULT FALSE
-      );
+      )
+    ''');
 
+    await _connection.execute('''
       CREATE TABLE IF NOT EXISTS licenses (
         id UUID PRIMARY KEY,
         customer_id UUID NOT NULL REFERENCES customers(id),
@@ -74,8 +77,10 @@ class DatabaseService {
         stripe_subscription_id VARCHAR(255),
         bound_instance_id VARCHAR(255),
         bound_at TIMESTAMP
-      );
+      )
+    ''');
 
+    await _connection.execute('''
       CREATE TABLE IF NOT EXISTS instance_reports (
         id UUID PRIMARY KEY,
         license_id UUID NOT NULL REFERENCES licenses(id),
@@ -86,13 +91,13 @@ class DatabaseService {
         total_bytes_in BIGINT NOT NULL,
         total_bytes_out BIGINT NOT NULL,
         domains JSONB
-      );
-
-      CREATE INDEX IF NOT EXISTS idx_licenses_customer_id ON licenses(customer_id);
-      CREATE INDEX IF NOT EXISTS idx_licenses_bound_instance_id ON licenses(bound_instance_id);
-      CREATE INDEX IF NOT EXISTS idx_instance_reports_license_id ON instance_reports(license_id);
-      CREATE INDEX IF NOT EXISTS idx_instance_reports_reported_at ON instance_reports(reported_at);
+      )
     ''');
+
+    await _connection.execute('CREATE INDEX IF NOT EXISTS idx_licenses_customer_id ON licenses(customer_id)');
+    await _connection.execute('CREATE INDEX IF NOT EXISTS idx_licenses_bound_instance_id ON licenses(bound_instance_id)');
+    await _connection.execute('CREATE INDEX IF NOT EXISTS idx_instance_reports_license_id ON instance_reports(license_id)');
+    await _connection.execute('CREATE INDEX IF NOT EXISTS idx_instance_reports_reported_at ON instance_reports(reported_at)');
   }
 
   // ============== Customer Operations ==============

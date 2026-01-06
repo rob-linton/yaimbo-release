@@ -21,7 +21,10 @@ class _YaimboWebAppState extends ConsumerState<YaimboWebApp> {
   @override
   void initState() {
     super.initState();
-    _initializeAuth();
+    // Defer initialization to after the first frame to avoid setState during build
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      _initializeAuth();
+    });
   }
 
   Future<void> _initializeAuth() async {

@@ -147,12 +147,14 @@ fi
 
 if [ "$DEV_MODE" = "true" ]; then
     # Development mode: run Flutter with hot reload and backend separately
+    FLUTTER_PORT="${FLUTTER_PORT:-3001}"
+
     echo -e "${YELLOW}Starting in DEVELOPMENT mode...${NC}"
     echo ""
     echo -e "Starting backend server on port $PORT..."
-    echo -e "Starting Flutter dev server on port 3000..."
+    echo -e "Starting Flutter dev server on port $FLUTTER_PORT..."
     echo ""
-    echo -e "${GREEN}Access the app at: http://localhost:3000${NC}"
+    echo -e "${GREEN}Access the app at: http://localhost:$FLUTTER_PORT${NC}"
     echo -e "${YELLOW}Press Ctrl+C to stop both servers${NC}"
     echo ""
 
@@ -171,7 +173,7 @@ if [ "$DEV_MODE" = "true" ]; then
     sleep 2
 
     # Start Flutter dev server
-    flutter run -d chrome --web-port=3000
+    flutter run -d chrome --web-port=$FLUTTER_PORT
 
     # If Flutter exits, kill backend
     kill $BACKEND_PID 2>/dev/null
