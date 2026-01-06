@@ -5,6 +5,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import '../../../models/domain.dart';
 import '../../../providers/auth_provider.dart';
 import '../../../providers/domain_provider.dart';
+import '../../../providers/tenant_provider.dart';
 import '../../../providers/tls_provider.dart';
 import '../../theme/app_theme.dart';
 import '../../widgets/confirmation_dialog.dart';
@@ -334,84 +335,109 @@ class _DomainListScreenState extends ConsumerState<DomainListScreen> {
 
   Future<void> _showAddDomainDialog(bool isSuperAdmin) async {
     final domainController = TextEditingController();
-    final tenantController = TextEditingController();
+    String? selectedTenantId;
     final formKey = GlobalKey<FormState>();
+
+    // Load tenants for dropdown if super admin
+    if (isSuperAdmin) {
+      await ref.read(tenantListProvider.notifier).loadTenants();
+    }
+
+    if (!mounted) return;
+
+    final tenantIds = ref.read(tenantListProvider).tenantIds;
 
     final result = await showDialog<bool>(
       context: context,
-      builder: (context) => AlertDialog(
-        title: const Text('Add Domain'),
-        content: Form(
-          key: formKey,
-          child: ConstrainedBox(
-            constraints: const BoxConstraints(maxWidth: 400),
-            child: Column(
-              mainAxisSize: MainAxisSize.min,
-              children: [
-                TextFormField(
-                  controller: domainController,
-                  decoration: InputDecoration(
-                    labelText: 'Domain Name',
-                    hintText: 'example.com',
-                    border: OutlineInputBorder(
-                      borderRadius: BorderRadius.circular(8),
-                    ),
-                    prefixIcon: const Icon(Icons.dns),
-                  ),
-                  validator: (value) {
-                    if (value == null || value.isEmpty) {
-                      return 'Domain is required';
-                    }
-                    final domainRegex = RegExp(
-                      r'^[a-zA-Z0-9]([a-zA-Z0-9-]{0,61}[a-zA-Z0-9])?(\.[a-zA-Z]{2,})+$',
-                    );
-                    if (!domainRegex.hasMatch(value)) {
-                      return 'Invalid domain format';
-                    }
-                    return null;
-                  },
-                ),
-                if (isSuperAdmin) ...[
-                  const SizedBox(height: 16),
-                  TextFormField(
-                    controller: tenantController,
-                    decoration: InputDecoration(
-                      labelText: 'Tenant ID (optional)',
-                      hintText: 'Leave empty for current tenant',
-                      border: OutlineInputBorder(
-                        borderRadius: BorderRadius.circular(8),
+      builder: (dialogContext) => StatefulBuilder(
+        builder: (context, setDialogState) {
+          return AlertDialog(
+            title: const Text('Add Domain'),
+            content: Form(
+              key: formKey,
+              child: ConstrainedBox(
+                constraints: const BoxConstraints(maxWidth: 400),
+                child: Column(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    TextFormField(
+                      controller: domainController,
+                      decoration: InputDecoration(
+                        labelText: 'Domain Name',
+                        hintText: 'example.com',
+                        border: OutlineInputBorder(
+                          borderRadius: BorderRadius.circular(8),
+                        ),
+                        prefixIcon: const Icon(Icons.dns),
                       ),
-                      prefixIcon: const Icon(Icons.business),
+                      validator: (value) {
+                        if (value == null || value.isEmpty) {
+                          return 'Domain is required';
+                        }
+                        final domainRegex = RegExp(
+                          r'^[a-zA-Z0-9]([a-zA-Z0-9-]{0,61}[a-zA-Z0-9])?(\.[a-zA-Z]{2,})+$',
+                        );
+                        if (!domainRegex.hasMatch(value)) {
+                          return 'Invalid domain format';
+                        }
+                        return null;
+                      },
                     ),
-                  ),
-                ],
-              ],
+                    if (isSuperAdmin) ...[
+                      const SizedBox(height: 16),
+                      DropdownButtonFormField<String>(
+                        decoration: InputDecoration(
+                          labelText: 'Tenant',
+                          border: OutlineInputBorder(
+                            borderRadius: BorderRadius.circular(8),
+                          ),
+                          prefixIcon: const Icon(Icons.business),
+                        ),
+                        hint: const Text('Select tenant'),
+                        items: tenantIds.map((id) => DropdownMenuItem(
+                          value: id,
+                          child: Text(id),
+                        )).toList(),
+                        onChanged: (value) {
+                          setDialogState(() {
+                            selectedTenantId = value;
+                          });
+                        },
+                        validator: (value) {
+                          if (value == null || value.isEmpty) {
+                            return 'Please select a tenant';
+                          }
+                          return null;
+                        },
+                      ),
+                    ],
+                  ],
+                ),
+              ),
             ),
-          ),
-        ),
-        actions: [
-          TextButton(
-            onPressed: () => Navigator.pop(context, false),
-            child: const Text('Cancel'),
-          ),
-          FilledButton(
-            onPressed: () {
-              if (formKey.currentState?.validate() ?? false) {
-                Navigator.pop(context, true);
-              }
-            },
-            child: const Text('Add'),
-          ),
-        ],
+            actions: [
+              TextButton(
+                onPressed: () => Navigator.pop(dialogContext, false),
+                child: const Text('Cancel'),
+              ),
+              FilledButton(
+                onPressed: () {
+                  if (formKey.currentState?.validate() ?? false) {
+                    Navigator.pop(dialogContext, true);
+                  }
+                },
+                child: const Text('Add'),
+              ),
+            ],
+          );
+        },
       ),
     );
 
     if (result == true) {
       final domain = await ref.read(domainListProvider.notifier).createDomain(
             domainController.text.toLowerCase().trim(),
-            tenantId: tenantController.text.isNotEmpty
-                ? tenantController.text.trim()
-                : null,
+            tenantId: selectedTenantId,
           );
 
       if (domain != null && mounted) {

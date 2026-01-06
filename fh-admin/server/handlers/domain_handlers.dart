@@ -130,6 +130,12 @@ class DomainHandlers {
         return Response(403, body: jsonEncode({'error': 'Access denied'}));
       }
 
+      // Validate tenant exists
+      final tenantExists = await redisService.sismember('fh:tenants', tenantId);
+      if (!tenantExists) {
+        return Response(400, body: jsonEncode({'error': 'Tenant does not exist: $tenantId'}));
+      }
+
       // Check quota before creating
       final quotaCheck = await quotaService.checkDomainQuota(tenantId);
       if (quotaCheck != null) return quotaCheck;
@@ -390,6 +396,12 @@ class DomainHandlers {
 
       if (newTenantId == null) {
         return Response(400, body: jsonEncode({'error': 'tenant_id is required'}));
+      }
+
+      // Validate new tenant exists
+      final tenantExists = await redisService.sismember('fh:tenants', newTenantId);
+      if (!tenantExists) {
+        return Response(400, body: jsonEncode({'error': 'Tenant does not exist: $newTenantId'}));
       }
 
       // Remove from old tenant's domain sets

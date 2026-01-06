@@ -279,17 +279,18 @@ class _SetupWizardScreenState extends ConsumerState<SetupWizardScreen> {
           TextFormField(
             controller: _adminEmailController,
             decoration: const InputDecoration(
-              labelText: 'Email Address (optional)',
+              labelText: 'Email Address',
               hintText: 'For account recovery and notifications',
               prefixIcon: Icon(Icons.email),
             ),
             keyboardType: TextInputType.emailAddress,
             validator: (value) {
-              if (value != null && value.isNotEmpty) {
-                final emailRegex = RegExp(r'^[\w-\.]+@([\w-]+\.)+[\w-]{2,4}$');
-                if (!emailRegex.hasMatch(value)) {
-                  return 'Please enter a valid email address';
-                }
+              if (value == null || value.isEmpty) {
+                return 'Please enter an email address';
+              }
+              final emailRegex = RegExp(r'^[\w-\.]+@([\w-]+\.)+[\w-]{2,4}$');
+              if (!emailRegex.hasMatch(value)) {
+                return 'Please enter a valid email address';
               }
               return null;
             },
