@@ -2,12 +2,16 @@ import 'dart:async';
 
 import '../redis_service.dart';
 import 'license_service.dart';
+import 'license_fetch_service.dart';
+import 'phone_home_service.dart';
 import 'email_service.dart';
 
-/// Background service that checks license expiry and sends notifications
+/// Background service that checks license expiry, fetches renewals, and sends analytics
 class LicenseScheduler {
   final RedisService redisService;
   final LicenseService licenseService;
+  final LicenseFetchService licenseFetchService;
+  final PhoneHomeService phoneHomeService;
   final EmailService emailService;
 
   Timer? _timer;
@@ -22,6 +26,8 @@ class LicenseScheduler {
   LicenseScheduler({
     required this.redisService,
     required this.licenseService,
+    required this.licenseFetchService,
+    required this.phoneHomeService,
     required this.emailService,
   });
 
@@ -52,7 +58,13 @@ class LicenseScheduler {
   /// Run a license expiry check
   Future<void> _runCheck() async {
     try {
-      // Get license status
+      // 1. Check for license renewals (auto-fetch mode)
+      await _checkForRenewals();
+
+      // 2. Send phone-home report (if enabled)
+      await _checkPhoneHome();
+
+      // 3. Get license status
       final status = await licenseService.getLicenseStatus();
 
       // Get admin email for notifications
@@ -89,6 +101,47 @@ class LicenseScheduler {
       // Log error but don't crash scheduler
       // ignore: avoid_print
       print('License scheduler error: $e');
+    }
+  }
+
+  /// Check for license renewals from the portal (auto-fetch mode)
+  Future<void> _checkForRenewals() async {
+    try {
+      final mode = await redisService.get('fh:license:mode');
+      if (mode != 'auto') return; // Not in auto-fetch mode
+
+      // Check if an update is available
+      final hasUpdate = await licenseFetchService.checkForUpdates();
+      if (!hasUpdate) return;
+
+      // Refresh the license from portal
+      final result = await licenseFetchService.refreshLicense();
+      if (result != null && result.success) {
+        // ignore: avoid_print
+        print('License auto-refreshed from portal');
+      }
+    } catch (e) {
+      // Non-critical - log and continue
+      // ignore: avoid_print
+      print('License auto-refresh error: $e');
+    }
+  }
+
+  /// Send phone-home report (if enabled and due)
+  Future<void> _checkPhoneHome() async {
+    try {
+      final shouldReport = await phoneHomeService.shouldSendReport();
+      if (!shouldReport) return;
+
+      final success = await phoneHomeService.sendReport();
+      if (success) {
+        // ignore: avoid_print
+        print('Phone-home report sent successfully');
+      }
+    } catch (e) {
+      // Non-critical - log and continue
+      // ignore: avoid_print
+      print('Phone-home error: $e');
     }
   }
 

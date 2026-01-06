@@ -27,6 +27,7 @@ import 'ui/screens/settings/audit_log_screen.dart';
 import 'ui/theme/app_theme.dart';
 import 'ui/widgets/sidebar.dart';
 import 'ui/widgets/tls_warning_banner.dart';
+import 'ui/widgets/license_banner.dart';
 
 // Theme mode provider
 final themeModeProvider = StateProvider<ThemeMode>((ref) => ThemeMode.dark);
@@ -339,6 +340,9 @@ class MainShell extends ConsumerWidget {
 
                 // TLS warning banner (shown when no TLS configured)
                 const TlsWarningBanner(),
+
+                // License banner (shown for trial/expired licenses)
+                const LicenseBanner(),
 
                 // Page content
                 Expanded(

@@ -3,6 +3,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../../providers/auth_provider.dart';
 import '../../../providers/config_provider.dart';
+import '../../../providers/license_provider.dart';
 import '../../../providers/plan_provider.dart';
 import '../../../providers/tenant_provider.dart';
 import '../../../providers/users_provider.dart';
@@ -60,6 +61,8 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen>
         ref.read(globalConfigDefaultsProvider.notifier).loadDefaults();
         // Load DoS protection defaults
         ref.read(dosDefaultsProvider.notifier).loadDefaults();
+        // Load license status
+        ref.read(licenseProvider.notifier).loadAll();
         // Also load tenant list for tenant selector
         ref.read(tenantListProvider.notifier).loadTenants();
       } else if (authState.tenantId != null) {
@@ -141,6 +144,7 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen>
     final geoIpState = ref.watch(geoIpProvider);
     final crsGlobalState = ref.watch(crsGlobalProvider);
     final dosDefaultsState = ref.watch(dosDefaultsProvider);
+    final licenseState = ref.watch(licenseProvider);
 
     return Padding(
       padding: const EdgeInsets.all(24),
@@ -173,6 +177,13 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen>
             child: SingleChildScrollView(
               child: Column(
                 children: [
+                  // License Management Card (at top for visibility)
+                  _LicenseManagementCard(
+                    licenseState: licenseState,
+                    isDark: isDark,
+                  ),
+                  const SizedBox(height: 16),
+
                   // Super-Admin API Keys Card
                   const AdminApiKeysCard(),
                   const SizedBox(height: 16),
@@ -3851,5 +3862,628 @@ class _DoSDefaultsCardState extends ConsumerState<_DoSDefaultsCard> {
         ),
       ),
     );
+  }
+}
+
+// ============================================================
+// License Management Card
+// ============================================================
+
+class _LicenseManagementCard extends ConsumerStatefulWidget {
+  final LicenseState licenseState;
+  final bool isDark;
+
+  const _LicenseManagementCard({
+    required this.licenseState,
+    required this.isDark,
+  });
+
+  @override
+  ConsumerState<_LicenseManagementCard> createState() =>
+      _LicenseManagementCardState();
+}
+
+class _LicenseManagementCardState extends ConsumerState<_LicenseManagementCard> {
+  final _licenseKeyController = TextEditingController();
+  bool _isUploading = false;
+
+  @override
+  void dispose() {
+    _licenseKeyController.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final state = widget.licenseState;
+    final isDark = widget.isDark;
+
+    return Card(
+      child: Padding(
+        padding: const EdgeInsets.all(20),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            // Header
+            Row(
+              children: [
+                Container(
+                  padding: const EdgeInsets.all(8),
+                  decoration: BoxDecoration(
+                    color: AppTheme.primary.withAlpha(25),
+                    borderRadius: BorderRadius.circular(8),
+                  ),
+                  child: const Icon(Icons.verified_user,
+                      color: AppTheme.primary, size: 20),
+                ),
+                const SizedBox(width: 12),
+                Expanded(
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Text(
+                        'License Management',
+                        style: Theme.of(context).textTheme.titleMedium?.copyWith(
+                              fontWeight: FontWeight.bold,
+                            ),
+                      ),
+                      Text(
+                        'Manage your Yaimbo license and domain limits',
+                        style: TextStyle(
+                          fontSize: 12,
+                          color: isDark
+                              ? AppTheme.darkTextSecondary
+                              : AppTheme.lightTextSecondary,
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+                _buildStatusChip(state.status),
+              ],
+            ),
+            const Divider(height: 32),
+
+            // Loading state
+            if (state.isLoading)
+              const Center(
+                child: Padding(
+                  padding: EdgeInsets.all(32),
+                  child: CircularProgressIndicator(),
+                ),
+              )
+            else ...[
+              // License Status Section
+              _buildLicenseStatusSection(state, isDark),
+              const SizedBox(height: 24),
+
+              // Domain Usage Section
+              _buildDomainUsageSection(state, isDark),
+              const SizedBox(height: 24),
+
+              // Upload License Section
+              _buildUploadLicenseSection(isDark),
+              const SizedBox(height: 24),
+
+              // Phone-Home Section
+              _buildPhoneHomeSection(state, isDark),
+
+              // Remove License (only if has license)
+              if (state.hasLicense) ...[
+                const SizedBox(height: 24),
+                _buildRemoveLicenseSection(isDark),
+              ],
+            ],
+
+            // Error display
+            if (state.error != null) ...[
+              const SizedBox(height: 16),
+              Container(
+                padding: const EdgeInsets.all(12),
+                decoration: BoxDecoration(
+                  color: AppTheme.error.withAlpha(25),
+                  borderRadius: BorderRadius.circular(8),
+                  border: Border.all(color: AppTheme.error.withAlpha(50)),
+                ),
+                child: Row(
+                  children: [
+                    const Icon(Icons.error_outline,
+                        color: AppTheme.error, size: 18),
+                    const SizedBox(width: 8),
+                    Expanded(
+                      child: Text(
+                        state.error!,
+                        style: const TextStyle(
+                            color: AppTheme.error, fontSize: 13),
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+            ],
+          ],
+        ),
+      ),
+    );
+  }
+
+  Widget _buildStatusChip(LicenseStatusType status) {
+    Color chipColor;
+    IconData chipIcon;
+
+    switch (status) {
+      case LicenseStatusType.active:
+        chipColor = AppTheme.success;
+        chipIcon = Icons.check_circle;
+        break;
+      case LicenseStatusType.trial:
+        chipColor = AppTheme.warning;
+        chipIcon = Icons.schedule;
+        break;
+      case LicenseStatusType.expired:
+        chipColor = AppTheme.warning;
+        chipIcon = Icons.warning_amber;
+        break;
+      case LicenseStatusType.expiredNoGrace:
+      case LicenseStatusType.exceeded:
+      case LicenseStatusType.unlicensed:
+      case LicenseStatusType.released:
+        chipColor = AppTheme.error;
+        chipIcon = Icons.error;
+        break;
+    }
+
+    return Container(
+      padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
+      decoration: BoxDecoration(
+        color: chipColor.withAlpha(25),
+        borderRadius: BorderRadius.circular(16),
+        border: Border.all(color: chipColor.withAlpha(100)),
+      ),
+      child: Row(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          Icon(chipIcon, color: chipColor, size: 14),
+          const SizedBox(width: 6),
+          Text(
+            status.displayName,
+            style: TextStyle(
+              color: chipColor,
+              fontSize: 12,
+              fontWeight: FontWeight.w600,
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+
+  Widget _buildLicenseStatusSection(LicenseState state, bool isDark) {
+    final license = state.license;
+
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        Text(
+          'License Details',
+          style: TextStyle(
+            fontWeight: FontWeight.w600,
+            color: isDark ? AppTheme.darkText : AppTheme.lightText,
+          ),
+        ),
+        const SizedBox(height: 12),
+        Container(
+          width: double.infinity,
+          padding: const EdgeInsets.all(16),
+          decoration: BoxDecoration(
+            color: isDark ? Colors.grey.withAlpha(20) : Colors.grey.withAlpha(10),
+            borderRadius: BorderRadius.circular(8),
+            border: Border.all(
+              color: isDark ? Colors.grey.withAlpha(30) : Colors.grey.withAlpha(20),
+            ),
+          ),
+          child: Column(
+            children: [
+              if (state.isTrial) ...[
+                _buildDetailRow('Status', 'Trial Period', isDark),
+                _buildDetailRow(
+                    'Days Remaining', '${state.trialDaysRemaining}', isDark),
+              ] else if (license != null) ...[
+                if (license.licenseId != null)
+                  _buildDetailRow('License ID', license.licenseId!, isDark),
+                if (license.customer != null)
+                  _buildDetailRow('Customer', license.customer!, isDark),
+                if (license.email != null)
+                  _buildDetailRow('Email', license.email!, isDark),
+                if (license.type != null)
+                  _buildDetailRow('Type', license.type!, isDark),
+                if (license.expiresAtDateTime != null)
+                  _buildDetailRow(
+                    'Expires',
+                    _formatDate(license.expiresAtDateTime!),
+                    isDark,
+                    valueColor: license.daysUntilExpiry < 30
+                        ? AppTheme.warning
+                        : null,
+                  ),
+                if (state.graceDaysRemaining > 0)
+                  _buildDetailRow(
+                    'Grace Period',
+                    '${state.graceDaysRemaining} days remaining',
+                    isDark,
+                    valueColor: AppTheme.warning,
+                  ),
+              ] else ...[
+                _buildDetailRow('Status', 'No license installed', isDark),
+              ],
+            ],
+          ),
+        ),
+      ],
+    );
+  }
+
+  Widget _buildDetailRow(String label, String value, bool isDark,
+      {Color? valueColor}) {
+    return Padding(
+      padding: const EdgeInsets.symmetric(vertical: 4),
+      child: Row(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          SizedBox(
+            width: 120,
+            child: Text(
+              label,
+              style: TextStyle(
+                fontSize: 13,
+                color: isDark
+                    ? AppTheme.darkTextSecondary
+                    : AppTheme.lightTextSecondary,
+              ),
+            ),
+          ),
+          Expanded(
+            child: Text(
+              value,
+              style: TextStyle(
+                fontSize: 13,
+                fontWeight: FontWeight.w500,
+                color: valueColor ??
+                    (isDark ? AppTheme.darkText : AppTheme.lightText),
+              ),
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+
+  Widget _buildDomainUsageSection(LicenseState state, bool isDark) {
+    final maxDomains = state.maxDomains;
+    final currentDomains = state.currentDomains;
+    final percentage =
+        maxDomains > 0 ? (currentDomains / maxDomains).clamp(0.0, 1.0) : 0.0;
+    final isExceeded = currentDomains > maxDomains && maxDomains > 0;
+
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        Text(
+          'Domain Usage',
+          style: TextStyle(
+            fontWeight: FontWeight.w600,
+            color: isDark ? AppTheme.darkText : AppTheme.lightText,
+          ),
+        ),
+        const SizedBox(height: 12),
+        Row(
+          children: [
+            Expanded(
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  ClipRRect(
+                    borderRadius: BorderRadius.circular(4),
+                    child: LinearProgressIndicator(
+                      value: percentage,
+                      minHeight: 8,
+                      backgroundColor: isDark
+                          ? Colors.grey.withAlpha(50)
+                          : Colors.grey.withAlpha(30),
+                      valueColor: AlwaysStoppedAnimation<Color>(
+                        isExceeded
+                            ? AppTheme.error
+                            : percentage > 0.8
+                                ? AppTheme.warning
+                                : AppTheme.success,
+                      ),
+                    ),
+                  ),
+                  const SizedBox(height: 8),
+                  Text(
+                    maxDomains > 0
+                        ? '$currentDomains / $maxDomains domains used'
+                        : state.isTrial
+                            ? '$currentDomains domains (trial: unlimited)'
+                            : '$currentDomains domains',
+                    style: TextStyle(
+                      fontSize: 13,
+                      color: isExceeded
+                          ? AppTheme.error
+                          : isDark
+                              ? AppTheme.darkTextSecondary
+                              : AppTheme.lightTextSecondary,
+                    ),
+                  ),
+                ],
+              ),
+            ),
+          ],
+        ),
+        if (isExceeded) ...[
+          const SizedBox(height: 8),
+          Container(
+            padding: const EdgeInsets.all(8),
+            decoration: BoxDecoration(
+              color: AppTheme.error.withAlpha(25),
+              borderRadius: BorderRadius.circular(6),
+            ),
+            child: Row(
+              children: [
+                const Icon(Icons.warning, color: AppTheme.error, size: 16),
+                const SizedBox(width: 8),
+                Expanded(
+                  child: Text(
+                    'Domain limit exceeded. Upgrade your license to add more domains.',
+                    style: TextStyle(
+                      fontSize: 12,
+                      color: AppTheme.error.withAlpha(200),
+                    ),
+                  ),
+                ),
+              ],
+            ),
+          ),
+        ],
+      ],
+    );
+  }
+
+  Widget _buildUploadLicenseSection(bool isDark) {
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        Text(
+          'Upload License Key',
+          style: TextStyle(
+            fontWeight: FontWeight.w600,
+            color: isDark ? AppTheme.darkText : AppTheme.lightText,
+          ),
+        ),
+        const SizedBox(height: 8),
+        Text(
+          'Paste your license key to activate or update your license.',
+          style: TextStyle(
+            fontSize: 13,
+            color:
+                isDark ? AppTheme.darkTextSecondary : AppTheme.lightTextSecondary,
+          ),
+        ),
+        const SizedBox(height: 12),
+        Row(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Expanded(
+              child: TextField(
+                controller: _licenseKeyController,
+                maxLines: 3,
+                decoration: InputDecoration(
+                  hintText: 'Paste license key here...',
+                  border: OutlineInputBorder(
+                    borderRadius: BorderRadius.circular(8),
+                  ),
+                  contentPadding: const EdgeInsets.all(12),
+                ),
+                style: const TextStyle(fontSize: 13, fontFamily: 'monospace'),
+              ),
+            ),
+            const SizedBox(width: 12),
+            ElevatedButton.icon(
+              onPressed: _isUploading ? null : _uploadLicense,
+              icon: _isUploading
+                  ? const SizedBox(
+                      width: 16,
+                      height: 16,
+                      child: CircularProgressIndicator(strokeWidth: 2),
+                    )
+                  : const Icon(Icons.upload, size: 18),
+              label: const Text('Upload'),
+              style: ElevatedButton.styleFrom(
+                padding:
+                    const EdgeInsets.symmetric(horizontal: 16, vertical: 16),
+              ),
+            ),
+          ],
+        ),
+      ],
+    );
+  }
+
+  Widget _buildPhoneHomeSection(LicenseState state, bool isDark) {
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        Row(
+          children: [
+            Expanded(
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Text(
+                    'Usage Analytics',
+                    style: TextStyle(
+                      fontWeight: FontWeight.w600,
+                      color: isDark ? AppTheme.darkText : AppTheme.lightText,
+                    ),
+                  ),
+                  const SizedBox(height: 4),
+                  Text(
+                    'Help improve Yaimbo by sending anonymous usage statistics.',
+                    style: TextStyle(
+                      fontSize: 13,
+                      color: isDark
+                          ? AppTheme.darkTextSecondary
+                          : AppTheme.lightTextSecondary,
+                    ),
+                  ),
+                ],
+              ),
+            ),
+            Switch(
+              value: state.phoneHomeEnabled,
+              onChanged: (value) => _updatePhoneHome(value),
+            ),
+          ],
+        ),
+        if (state.phoneHomeEnabled && state.phoneHomeLastReport != null) ...[
+          const SizedBox(height: 8),
+          Text(
+            'Last report: ${_formatTimestamp(state.phoneHomeLastReport!)}',
+            style: TextStyle(
+              fontSize: 12,
+              color: isDark
+                  ? AppTheme.darkTextSecondary
+                  : AppTheme.lightTextSecondary,
+            ),
+          ),
+        ],
+      ],
+    );
+  }
+
+  Widget _buildRemoveLicenseSection(bool isDark) {
+    return Container(
+      padding: const EdgeInsets.all(16),
+      decoration: BoxDecoration(
+        color: AppTheme.error.withAlpha(10),
+        borderRadius: BorderRadius.circular(8),
+        border: Border.all(color: AppTheme.error.withAlpha(30)),
+      ),
+      child: Row(
+        children: [
+          Expanded(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text(
+                  'Remove License',
+                  style: TextStyle(
+                    fontWeight: FontWeight.w600,
+                    color: isDark ? AppTheme.darkText : AppTheme.lightText,
+                  ),
+                ),
+                const SizedBox(height: 4),
+                Text(
+                  'Remove the current license. This will revert to trial/unlicensed state.',
+                  style: TextStyle(
+                    fontSize: 13,
+                    color: isDark
+                        ? AppTheme.darkTextSecondary
+                        : AppTheme.lightTextSecondary,
+                  ),
+                ),
+              ],
+            ),
+          ),
+          const SizedBox(width: 16),
+          OutlinedButton.icon(
+            onPressed: _confirmRemoveLicense,
+            icon: const Icon(Icons.delete_outline, size: 18),
+            label: const Text('Remove'),
+            style: OutlinedButton.styleFrom(
+              foregroundColor: AppTheme.error,
+              side: const BorderSide(color: AppTheme.error),
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+
+  Future<void> _uploadLicense() async {
+    final key = _licenseKeyController.text.trim();
+    if (key.isEmpty) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(
+          content: Text('Please enter a license key'),
+          backgroundColor: AppTheme.warning,
+        ),
+      );
+      return;
+    }
+
+    setState(() => _isUploading = true);
+
+    try {
+      final success =
+          await ref.read(licenseProvider.notifier).uploadLicense(key);
+
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(
+            content:
+                Text(success ? 'License uploaded successfully' : 'Failed to upload license'),
+            backgroundColor: success ? AppTheme.success : AppTheme.error,
+          ),
+        );
+
+        if (success) {
+          _licenseKeyController.clear();
+        }
+      }
+    } finally {
+      if (mounted) {
+        setState(() => _isUploading = false);
+      }
+    }
+  }
+
+  Future<void> _updatePhoneHome(bool enabled) async {
+    await ref.read(licenseProvider.notifier).updatePhoneHome(enabled: enabled);
+  }
+
+  Future<void> _confirmRemoveLicense() async {
+    final confirmed = await showDialog<bool>(
+      context: context,
+      builder: (context) => ConfirmationDialog(
+        title: 'Remove License',
+        message:
+            'Are you sure you want to remove the current license? This will revert to trial/unlicensed state.',
+        confirmText: 'Remove',
+        isDestructive: true,
+      ),
+    );
+
+    if (confirmed == true) {
+      final success = await ref.read(licenseProvider.notifier).removeLicense();
+
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(
+            content: Text(success ? 'License removed' : 'Failed to remove license'),
+            backgroundColor: success ? AppTheme.success : AppTheme.error,
+          ),
+        );
+      }
+    }
+  }
+
+  String _formatDate(DateTime date) {
+    return '${date.year}-${date.month.toString().padLeft(2, '0')}-${date.day.toString().padLeft(2, '0')}';
+  }
+
+  String _formatTimestamp(int timestamp) {
+    final date = DateTime.fromMillisecondsSinceEpoch(timestamp * 1000);
+    return '${_formatDate(date)} ${date.hour.toString().padLeft(2, '0')}:${date.minute.toString().padLeft(2, '0')}';
   }
 }

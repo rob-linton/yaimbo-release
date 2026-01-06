@@ -5,15 +5,21 @@ import 'package:shelf/shelf.dart';
 import '../redis_service.dart';
 import '../middleware/auth_middleware.dart';
 import '../services/license_service.dart';
+import '../services/license_fetch_service.dart';
+import '../services/phone_home_service.dart';
 
 /// Handles license management API endpoints
 class LicenseHandlers {
   final RedisService redisService;
   final LicenseService licenseService;
+  final LicenseFetchService? licenseFetchService;
+  final PhoneHomeService? phoneHomeService;
 
   LicenseHandlers({
     required this.redisService,
     required this.licenseService,
+    this.licenseFetchService,
+    this.phoneHomeService,
   });
 
   /// GET `/api/admin/license` - Get license status and details
@@ -329,6 +335,66 @@ class LicenseHandlers {
     }
   }
 
+  /// POST `/api/admin/phone-home/report` - Manually trigger a phone-home report
+  Future<Response> triggerPhoneHomeReport(Request request) async {
+    final accessCheck = checkSuperAdmin(request);
+    if (accessCheck != null) return accessCheck;
+
+    if (phoneHomeService == null) {
+      return Response(
+        503,
+        body: jsonEncode({'error': 'Phone-home service not available'}),
+        headers: {'content-type': 'application/json'},
+      );
+    }
+
+    try {
+      // Check if phone-home is enabled
+      final enabled =
+          await redisService.get('fh:config:phone_home:enabled') ?? 'false';
+      if (enabled != 'true') {
+        return Response(
+          400,
+          body: jsonEncode({
+            'error': 'Phone-home is disabled',
+            'hint': 'Enable phone-home in settings first',
+          }),
+          headers: {'content-type': 'application/json'},
+        );
+      }
+
+      // Trigger the report
+      final success = await phoneHomeService!.sendReport();
+
+      if (success) {
+        final lastReport =
+            await redisService.get('fh:config:phone_home:last_report');
+        return Response.ok(
+          jsonEncode({
+            'success': true,
+            'message': 'Phone-home report sent successfully',
+            'timestamp': lastReport != null ? int.tryParse(lastReport) : null,
+          }),
+          headers: {'content-type': 'application/json'},
+        );
+      } else {
+        return Response(
+          500,
+          body: jsonEncode({
+            'success': false,
+            'error': 'Failed to send phone-home report',
+          }),
+          headers: {'content-type': 'application/json'},
+        );
+      }
+    } catch (e) {
+      return Response.internalServerError(
+        body: jsonEncode({'error': 'Failed to trigger phone-home report: $e'}),
+        headers: {'content-type': 'application/json'},
+      );
+    }
+  }
+
   /// GET `/api/admin/license/public-key` - Get the configured public key
   /// This endpoint is useful for debugging and verification
   Future<Response> getPublicKeyEndpoint(Request request) async {
@@ -386,5 +452,210 @@ class LicenseHandlers {
       }
     }
     return 'Your trial has ended. Please purchase a license to unlock all features.';
+  }
+
+  // ============================================
+  // Portal Auto-Fetch Endpoints
+  // ============================================
+
+  /// POST `/api/admin/license/activate` - Activate license by ID from portal
+  Future<Response> activateLicense(Request request) async {
+    final accessCheck = checkSuperAdmin(request);
+    if (accessCheck != null) return accessCheck;
+
+    if (licenseFetchService == null) {
+      return Response(
+        501,
+        body: jsonEncode({'error': 'License fetch service not configured'}),
+        headers: {'content-type': 'application/json'},
+      );
+    }
+
+    try {
+      final body = await request.readAsString();
+      final json = jsonDecode(body) as Map<String, dynamic>;
+      final licenseId = json['license_id'] as String?;
+      final portalUrl = json['portal_url'] as String?;
+
+      if (licenseId == null || licenseId.isEmpty) {
+        return Response(
+          400,
+          body: jsonEncode({'error': 'license_id is required'}),
+          headers: {'content-type': 'application/json'},
+        );
+      }
+
+      // Activate and store the license
+      final result = await licenseFetchService!.activateAndStore(
+        licenseId,
+        portalUrl: portalUrl,
+      );
+
+      if (result.success) {
+        // Notify fh-client instances
+        await redisService.publish(
+          'fh:routes:updates',
+          jsonEncode({'action': 'license_updated'}),
+        );
+
+        return Response.ok(
+          jsonEncode({
+            'success': true,
+            'message': 'License activated successfully',
+          }),
+          headers: {'content-type': 'application/json'},
+        );
+      }
+
+      // Handle specific error cases
+      if (result.alreadyBound) {
+        return Response(
+          409,
+          body: jsonEncode({
+            'error': 'license_bound',
+            'message': result.error ?? 'License is bound to another instance',
+          }),
+          headers: {'content-type': 'application/json'},
+        );
+      }
+
+      return Response(
+        result.statusCode ?? 400,
+        body: jsonEncode({
+          'error': 'activation_failed',
+          'message': result.error ?? 'Failed to activate license',
+        }),
+        headers: {'content-type': 'application/json'},
+      );
+    } catch (e) {
+      return Response(
+        400,
+        body: jsonEncode({'error': 'Failed to activate license: $e'}),
+        headers: {'content-type': 'application/json'},
+      );
+    }
+  }
+
+  /// POST `/api/admin/license/refresh` - Force refresh license from portal
+  Future<Response> refreshLicense(Request request) async {
+    final accessCheck = checkSuperAdmin(request);
+    if (accessCheck != null) return accessCheck;
+
+    if (licenseFetchService == null) {
+      return Response(
+        501,
+        body: jsonEncode({'error': 'License fetch service not configured'}),
+        headers: {'content-type': 'application/json'},
+      );
+    }
+
+    try {
+      // Check if we have a license ID stored
+      final licenseId = await licenseFetchService!.getLicenseId();
+      if (licenseId == null) {
+        return Response(
+          400,
+          body: jsonEncode({
+            'error': 'no_license_id',
+            'message': 'No license ID stored. Use activate endpoint first.',
+          }),
+          headers: {'content-type': 'application/json'},
+        );
+      }
+
+      // Refresh the license
+      final result = await licenseFetchService!.refreshLicense();
+
+      if (result == null) {
+        return Response(
+          400,
+          body: jsonEncode({
+            'error': 'refresh_failed',
+            'message': 'License is not in auto-fetch mode',
+          }),
+          headers: {'content-type': 'application/json'},
+        );
+      }
+
+      if (result.success) {
+        // Notify fh-client instances
+        await redisService.publish(
+          'fh:routes:updates',
+          jsonEncode({'action': 'license_updated'}),
+        );
+
+        return Response.ok(
+          jsonEncode({
+            'success': true,
+            'message': 'License refreshed successfully',
+          }),
+          headers: {'content-type': 'application/json'},
+        );
+      }
+
+      return Response(
+        result.statusCode ?? 400,
+        body: jsonEncode({
+          'error': 'refresh_failed',
+          'message': result.error ?? 'Failed to refresh license',
+        }),
+        headers: {'content-type': 'application/json'},
+      );
+    } catch (e) {
+      return Response(
+        400,
+        body: jsonEncode({'error': 'Failed to refresh license: $e'}),
+        headers: {'content-type': 'application/json'},
+      );
+    }
+  }
+
+  /// POST `/api/admin/license/release` - Release license (for transfer)
+  Future<Response> releaseLicenseFromInstance(Request request) async {
+    final accessCheck = checkSuperAdmin(request);
+    if (accessCheck != null) return accessCheck;
+
+    if (licenseFetchService == null) {
+      return Response(
+        501,
+        body: jsonEncode({'error': 'License fetch service not configured'}),
+        headers: {'content-type': 'application/json'},
+      );
+    }
+
+    try {
+      final success = await licenseFetchService!.releaseLicense();
+
+      if (success) {
+        // Notify fh-client instances
+        await redisService.publish(
+          'fh:routes:updates',
+          jsonEncode({'action': 'license_released'}),
+        );
+
+        return Response.ok(
+          jsonEncode({
+            'success': true,
+            'message': 'License released. You can now activate it on another instance.',
+          }),
+          headers: {'content-type': 'application/json'},
+        );
+      }
+
+      return Response(
+        400,
+        body: jsonEncode({
+          'error': 'release_failed',
+          'message': 'Failed to release license',
+        }),
+        headers: {'content-type': 'application/json'},
+      );
+    } catch (e) {
+      return Response(
+        400,
+        body: jsonEncode({'error': 'Failed to release license: $e'}),
+        headers: {'content-type': 'application/json'},
+      );
+    }
   }
 }

@@ -28,6 +28,8 @@ This document provides a comprehensive reference for all REST API endpoints in t
 - [DoS Protection](#dos-protection)
 - [GeoIP Database](#geoip-database)
 - [Raw Redis Access](#raw-redis-access)
+- [License Management](#license-management)
+- [Phone-Home Analytics](#phone-home-analytics)
 - [Audit Log](#audit-log)
 - [WebSocket](#websocket)
 - [System Status](#system-status)
@@ -3319,6 +3321,223 @@ Publish to Redis channel.
 {
   "published": true,
   "subscribers": 3
+}
+```
+
+---
+
+## License Management
+
+Endpoints for managing Yaimbo license keys.
+
+### GET /api/admin/license
+
+Get current license status.
+
+**Auth:** Super-Admin
+
+**Response:**
+```json
+{
+  "status": "active",
+  "license_id": "lic_abc123",
+  "customer": "Acme Inc",
+  "email": "admin@acme.com",
+  "type": "yearly",
+  "max_domains": 100,
+  "current_domains": 25,
+  "issued_at": 1704067200,
+  "expires_at": 1735689600,
+  "days_until_expiry": 365,
+  "grace_days_remaining": null
+}
+```
+
+**Status Values:**
+- `trial` - 14-day trial period (5 domains max)
+- `active` - Valid license
+- `expired` - License expired, within 14-day grace period
+- `expiredNoGrace` - License expired, grace period ended
+- `exceeded` - Domain limit exceeded
+- `unlicensed` - No license installed
+- `released` - License released to portal
+
+### PUT /api/admin/license
+
+Upload a license key manually.
+
+**Auth:** Super-Admin
+
+**Request Body:**
+```json
+{
+  "license_key": "eyJsaWNlbnNlX2lkIjoibGljXzEyMy..."
+}
+```
+
+**Response:**
+```json
+{
+  "success": true,
+  "status": "active",
+  "license_id": "lic_abc123",
+  "customer": "Acme Inc",
+  "max_domains": 100,
+  "expires_at": 1735689600
+}
+```
+
+**Error (400):**
+```json
+{
+  "error": "Invalid license signature"
+}
+```
+
+### POST /api/admin/license/activate
+
+Activate a license by ID from the portal.
+
+**Auth:** Super-Admin
+
+**Request Body:**
+```json
+{
+  "license_id": "lic_abc123",
+  "portal_url": "https://portal.yaimbo.example.com"
+}
+```
+
+**Response:**
+```json
+{
+  "success": true,
+  "status": "active",
+  "license_id": "lic_abc123",
+  "customer": "Acme Inc",
+  "max_domains": 100
+}
+```
+
+**Error (409):**
+```json
+{
+  "error": "License already activated on another instance"
+}
+```
+
+### POST /api/admin/license/refresh
+
+Force refresh the license from the portal.
+
+**Auth:** Super-Admin
+
+**Response:**
+```json
+{
+  "success": true,
+  "refreshed": true,
+  "expires_at": 1735689600
+}
+```
+
+**Error (404):**
+```json
+{
+  "error": "No license configured for auto-fetch"
+}
+```
+
+### POST /api/admin/license/release
+
+Release the license back to the portal (for transfer).
+
+**Auth:** Super-Admin
+
+**Response:**
+```json
+{
+  "success": true,
+  "released": true,
+  "message": "License released. You can now activate it on another instance."
+}
+```
+
+### DELETE /api/admin/license
+
+Remove the license (reverts to trial/unlicensed).
+
+**Auth:** Super-Admin
+
+**Response:**
+```json
+{
+  "success": true,
+  "removed": true,
+  "new_status": "trial"
+}
+```
+
+---
+
+## Phone-Home Analytics
+
+Optional anonymous usage analytics for product improvement.
+
+### GET /api/admin/phone-home
+
+Get phone-home settings.
+
+**Auth:** Super-Admin
+
+**Response:**
+```json
+{
+  "enabled": false,
+  "url": "https://portal.yaimbo.example.com/api/phone-home",
+  "last_report": 1704153600
+}
+```
+
+### PUT /api/admin/phone-home
+
+Update phone-home settings.
+
+**Auth:** Super-Admin
+
+**Request Body:**
+```json
+{
+  "enabled": true,
+  "url": "https://portal.yaimbo.example.com/api/phone-home"
+}
+```
+
+**Response:**
+```json
+{
+  "updated": true
+}
+```
+
+### POST /api/admin/phone-home/report
+
+Manually trigger a phone-home report.
+
+**Auth:** Super-Admin
+
+**Response:**
+```json
+{
+  "success": true,
+  "reported_at": 1704153600
+}
+```
+
+**Error (400):**
+```json
+{
+  "error": "Phone-home is disabled"
 }
 ```
 

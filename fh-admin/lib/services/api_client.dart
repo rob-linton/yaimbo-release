@@ -893,4 +893,54 @@ class ApiClient {
   Future<Map<String, dynamic>> getDosMetricsSummary(String tenantId) async {
     return get('/api/tenants/$tenantId/metrics/dos-summary');
   }
+
+  // ============================================================
+  // License Management (Super-Admin)
+  // ============================================================
+
+  /// Get license status and details
+  Future<Map<String, dynamic>> getLicenseStatus() async {
+    return get('/api/admin/license');
+  }
+
+  /// Upload/update license key
+  Future<Map<String, dynamic>> uploadLicense(String licenseKey) async {
+    return put('/api/admin/license', {'license_key': licenseKey});
+  }
+
+  /// Remove license (revert to trial/unlicensed)
+  Future<Map<String, dynamic>> removeLicense() async {
+    return delete('/api/admin/license');
+  }
+
+  /// Get trial status
+  Future<Map<String, dynamic>> getTrialStatus() async {
+    return get('/api/admin/license/trial');
+  }
+
+  /// Get phone-home settings
+  Future<Map<String, dynamic>> getPhoneHomeSettings() async {
+    return get('/api/admin/phone-home');
+  }
+
+  /// Update phone-home settings
+  Future<Map<String, dynamic>> updatePhoneHomeSettings({bool? enabled, String? url}) async {
+    return put('/api/admin/phone-home', {
+      if (enabled != null) 'enabled': enabled,
+      if (url != null) 'url': url,
+    });
+  }
+
+  /// Activate license by ID (auto-fetch from portal)
+  Future<Map<String, dynamic>> activateLicense(String licenseId, {String? portalUrl}) async {
+    return post('/api/admin/license/activate', {
+      'license_id': licenseId,
+      if (portalUrl != null) 'portal_url': portalUrl,
+    });
+  }
+
+  /// Force refresh license from portal
+  Future<Map<String, dynamic>> refreshLicense() async {
+    return post('/api/admin/license/refresh');
+  }
 }

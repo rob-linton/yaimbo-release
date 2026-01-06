@@ -24,6 +24,7 @@ NO_CACHE=false
 REGISTRY="yaimbo"
 ALL_IN_ONE=true   # Default to all-in-one build
 BUILD_ALL=false
+BUILD_PORTAL=false
 VERSION=""
 
 usage() {
@@ -33,6 +34,7 @@ usage() {
     echo "  --all-in-one         Build all-in-one container (default)"
     echo "  --docker             Build individual images: proxy, admin, backend"
     echo "  --all                Build ALL 4 images (proxy, admin, backend, all-in-one)"
+    echo "  --portal             Build Yaimbo License Portal image"
     echo "  --local              Build native binaries for local dev"
     echo ""
     echo "Options:"
@@ -49,6 +51,7 @@ usage() {
     echo "  $0 --platform=all --push              # Build and push all-in-one multi-arch"
     echo "  $0 --docker                           # Build individual images for arm64"
     echo "  $0 --docker --platform=all --push     # Build and push individual images"
+    echo "  $0 --portal --platform=all --push     # Build and push portal image"
     echo "  $0 --local                            # Build native binaries"
 }
 
@@ -59,6 +62,7 @@ while [[ $# -gt 0 ]]; do
         --docker) MODE="docker"; ALL_IN_ONE=false; shift ;;
         --all-in-one) ALL_IN_ONE=true; MODE="docker"; shift ;;
         --all) BUILD_ALL=true; ALL_IN_ONE=false; MODE="docker"; shift ;;
+        --portal) BUILD_PORTAL=true; ALL_IN_ONE=false; MODE="docker"; shift ;;
         --platform=*) PLATFORM="${1#*=}"; shift ;;
         --version=*) VERSION="${1#*=}"; shift ;;
         --push) PUSH=true; shift ;;
@@ -85,6 +89,8 @@ echo "Mode: $MODE"
 echo "Version: $VERSION"
 if $BUILD_ALL; then
     echo "Target: ALL images (proxy, admin, backend, all-in-one)"
+elif $BUILD_PORTAL; then
+    echo "Target: portal (license portal)"
 elif $ALL_IN_ONE; then
     echo "Target: all-in-one container"
 else
@@ -195,6 +201,16 @@ elif [[ "$MODE" == "docker" ]]; then
             .
     }
 
+    # Function to build license portal
+    build_portal() {
+        echo "Building Yaimbo License Portal..."
+        $BUILD_CMD $PLATFORM_FLAG $BUILD_ARGS \
+            -f deploy/docker/yaimbo-web/Dockerfile \
+            -t ${REGISTRY}/portal:latest \
+            -t ${REGISTRY}/portal:${VERSION} \
+            .
+    }
+
     if $BUILD_ALL; then
         # Build ALL images
         build_individual
@@ -204,6 +220,13 @@ elif [[ "$MODE" == "docker" ]]; then
         echo "All 4 images built!"
         echo "Tagged: ${REGISTRY}/{proxy,admin,backend,all-in-one}:latest, :${VERSION}"
         $PUSH && echo "All images pushed to Docker Hub"
+    elif $BUILD_PORTAL; then
+        # Build portal only
+        build_portal
+        echo ""
+        echo "Portal build complete!"
+        echo "Tagged: ${REGISTRY}/portal:latest, ${REGISTRY}/portal:${VERSION}"
+        $PUSH && echo "Image pushed to Docker Hub"
     elif $ALL_IN_ONE; then
         # Build only all-in-one
         build_all_in_one

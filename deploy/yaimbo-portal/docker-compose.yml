@@ -1,0 +1,71 @@
+# Yaimbo License Portal Docker Compose
+#
+# Usage:
+#   1. Copy .env.example to .env and configure
+#   2. Run: docker compose up -d
+#
+# Services:
+#   - portal: Yaimbo License Portal (web + API)
+#   - postgres: PostgreSQL database
+#
+
+services:
+  portal:
+    image: yaimbo/portal:latest
+    container_name: yaimbo-portal
+    restart: unless-stopped
+    ports:
+      - "8080:8080"
+    environment:
+      # Database
+      - DATABASE_URL=postgres://${POSTGRES_USER}:${POSTGRES_PASSWORD}@postgres:5432/${POSTGRES_DB}
+
+      # License signing keys (REQUIRED)
+      - YAIMBO_LICENSE_PRIVATE_KEY=${YAIMBO_LICENSE_PRIVATE_KEY}
+      - YAIMBO_LICENSE_PUBLIC_KEY=${YAIMBO_LICENSE_PUBLIC_KEY}
+
+      # JWT secret for auth
+      - JWT_SECRET=${JWT_SECRET}
+
+      # Stripe (optional - for payment processing)
+      - STRIPE_SECRET_KEY=${STRIPE_SECRET_KEY:-}
+      - STRIPE_PUBLISHABLE_KEY=${STRIPE_PUBLISHABLE_KEY:-}
+      - STRIPE_WEBHOOK_SECRET=${STRIPE_WEBHOOK_SECRET:-}
+
+      # SMTP (optional - for email notifications)
+      - SMTP_HOST=${SMTP_HOST:-}
+      - SMTP_PORT=${SMTP_PORT:-587}
+      - SMTP_USERNAME=${SMTP_USERNAME:-}
+      - SMTP_PASSWORD=${SMTP_PASSWORD:-}
+      - SMTP_SSL=${SMTP_SSL:-false}
+      - SMTP_FROM_ADDRESS=${SMTP_FROM_ADDRESS:-}
+      - SMTP_FROM_NAME=${SMTP_FROM_NAME:-Yaimbo}
+    depends_on:
+      postgres:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD", "curl", "-f", "http://localhost:8080/health"]
+      interval: 30s
+      timeout: 10s
+      retries: 3
+      start_period: 10s
+
+  postgres:
+    image: postgres:16-alpine
+    container_name: yaimbo-portal-db
+    restart: unless-stopped
+    environment:
+      - POSTGRES_USER=${POSTGRES_USER}
+      - POSTGRES_PASSWORD=${POSTGRES_PASSWORD}
+      - POSTGRES_DB=${POSTGRES_DB}
+    volumes:
+      - postgres_data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ${POSTGRES_USER} -d ${POSTGRES_DB}"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+      start_period: 10s
+
+volumes:
+  postgres_data:

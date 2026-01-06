@@ -27,6 +27,8 @@ import 'handlers/dns_handlers.dart';
 import 'handlers/license_handlers.dart';
 import 'middleware/cors_middleware.dart';
 import 'services/license_service.dart';
+import 'services/license_fetch_service.dart';
+import 'services/phone_home_service.dart';
 import 'services/email_service.dart';
 import 'services/license_scheduler.dart';
 import 'services/initialization_service.dart';
@@ -81,13 +83,27 @@ Future<void> startServer(ServerConfig config) async {
   // Create license service first (needed by multiple handlers)
   final licenseService = LicenseService(redisService: redisService);
 
+  // Create license fetch service for portal auto-fetch
+  final licenseFetchService = LicenseFetchService(
+    redisService: redisService,
+    licenseService: licenseService,
+  );
+
+  // Create phone-home service for usage analytics
+  final phoneHomeService = PhoneHomeService(
+    redisService: redisService,
+    licenseService: licenseService,
+  );
+
   // Create email service for notifications
   final emailService = EmailService(redisService: redisService);
 
-  // Create license scheduler for background expiry checks
+  // Create license scheduler for background expiry checks, auto-fetch, and phone-home
   final licenseScheduler = LicenseScheduler(
     redisService: redisService,
     licenseService: licenseService,
+    licenseFetchService: licenseFetchService,
+    phoneHomeService: phoneHomeService,
     emailService: emailService,
   );
 
@@ -164,6 +180,8 @@ Future<void> startServer(ServerConfig config) async {
   final licenseHandlers = LicenseHandlers(
     redisService: redisService,
     licenseService: licenseService,
+    licenseFetchService: licenseFetchService,
+    phoneHomeService: phoneHomeService,
   );
 
   // Initialize GeoIP state (reset stale loading states from crashed sessions)
@@ -290,8 +308,12 @@ Future<void> startServer(ServerConfig config) async {
   protectedRouter.delete('/api/admin/license', licenseHandlers.removeLicense);
   protectedRouter.get('/api/admin/license/trial', licenseHandlers.getTrialStatus);
   protectedRouter.get('/api/admin/license/public-key', licenseHandlers.getPublicKeyEndpoint);
+  protectedRouter.post('/api/admin/license/activate', licenseHandlers.activateLicense);
+  protectedRouter.post('/api/admin/license/refresh', licenseHandlers.refreshLicense);
+  protectedRouter.post('/api/admin/license/release', licenseHandlers.releaseLicenseFromInstance);
   protectedRouter.get('/api/admin/phone-home', licenseHandlers.getPhoneHomeSettings);
   protectedRouter.put('/api/admin/phone-home', licenseHandlers.updatePhoneHomeSettings);
+  protectedRouter.post('/api/admin/phone-home/report', licenseHandlers.triggerPhoneHomeReport);
 
   // GeoIP routes (super-admin only)
   protectedRouter.get('/api/geoip/settings', geoipHandlers.getSettings);

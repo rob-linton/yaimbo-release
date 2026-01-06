@@ -26,6 +26,7 @@ This document describes the complete Redis data model used by Yaimbo for configu
    - [Subscription Plans](#subscription-plans)
    - [GeoIP Database](#geoip-database)
    - [License Keys](#license-keys)
+   - [Phone-Home Analytics](#phone-home-analytics)
    - [Pub/Sub Channels](#pubsub-channels)
 3. [Business Rules](#business-rules)
 4. [Global IP Whitelist](#global-ip-whitelist)
@@ -880,6 +881,97 @@ redis-cli PUBLISH fh:routes:updates '{"action":"license_updated"}'
 ```
 
 fh-client will reload `fh:license:status` and update header injection behavior.
+
+#### Auto-Fetch Mode Keys
+
+For licenses that auto-fetch from the Yaimbo portal:
+
+```
+fh:license:id                  # STRING: License ID (UUID from portal)
+fh:license:mode                # STRING: "auto" | "manual"
+fh:license:portal_url          # STRING: Portal API URL
+fh:license:last_fetch          # STRING: Unix timestamp of last fetch
+```
+
+**Operations:**
+```bash
+# Check activation mode
+redis-cli GET fh:license:mode
+
+# Check when license was last fetched
+redis-cli GET fh:license:last_fetch
+```
+
+---
+
+### Phone-Home Analytics
+
+Optional anonymous usage analytics for product improvement. All phone-home functionality is opt-in.
+
+#### `fh:config:phone_home:enabled` (String)
+
+Whether phone-home reporting is enabled.
+
+```
+Type: STRING
+Values: "true" | "false"
+Default: "false"
+```
+
+**Operations:**
+```bash
+# Check if phone-home is enabled
+redis-cli GET fh:config:phone_home:enabled
+
+# Enable phone-home
+redis-cli SET fh:config:phone_home:enabled "true"
+```
+
+#### `fh:config:phone_home:url` (String)
+
+The phone-home endpoint URL.
+
+```
+Type: STRING
+Default: https://portal.yaimbo.example.com/api/phone-home
+```
+
+#### `fh:config:phone_home:last_report` (String)
+
+Unix timestamp of the last successful phone-home report.
+
+```
+Type: STRING
+Value: Unix timestamp
+```
+
+**Operations:**
+```bash
+# Check when last report was sent
+redis-cli GET fh:config:phone_home:last_report
+
+# Manually reset (will trigger new report on next check)
+redis-cli DEL fh:config:phone_home:last_report
+```
+
+#### Phone-Home Data Collected
+
+When enabled, the following anonymous metrics are reported daily:
+
+| Metric | Description |
+|--------|-------------|
+| `instance_id` | Anonymous UUID (not linked to customer data) |
+| `license_id` | License ID (if present) |
+| `license_status` | Current license status |
+| `version` | Yaimbo version |
+| `domains` | Number of configured domains |
+| `tenants` | Number of tenants |
+| `total_requests` | Total request count |
+| `bytes_in`/`bytes_out` | Total bandwidth |
+| `errors` | Total error count |
+| `features.crs_enabled` | Whether WAF is enabled |
+| `features.dos_enabled` | Whether DoS protection is enabled |
+| `features.bot_protection_enabled` | Whether bot protection is enabled |
 
 ---
 

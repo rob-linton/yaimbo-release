@@ -6,6 +6,7 @@
 ///       --dev           Enable development mode with CORS
 ///       --db-url        PostgreSQL connection URL
 
+import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 
@@ -13,6 +14,7 @@ import 'package:args/args.dart';
 import 'package:shelf/shelf.dart';
 import 'package:shelf/shelf_io.dart' as shelf_io;
 import 'package:shelf_router/shelf_router.dart';
+import 'package:shelf_static/shelf_static.dart';
 
 import '../handlers/license_handlers.dart';
 import '../handlers/health_handlers.dart';
@@ -209,21 +211,58 @@ Future<void> main(List<String> args) async {
   }
 
   // Build pipeline
-  var handler = const Pipeline()
-      .addMiddleware(logRequests())
-      .addHandler(router.call);
-
+  Handler apiHandler;
   if (isDev) {
-    handler = const Pipeline()
+    apiHandler = const Pipeline()
         .addMiddleware(corsMiddleware())
         .addMiddleware(logRequests())
         .addHandler(router.call);
   } else if (db != null) {
     // Add auth middleware in production with database
-    handler = const Pipeline()
+    apiHandler = const Pipeline()
         .addMiddleware(authMiddleware(jwtSecret))
         .addMiddleware(logRequests())
         .addHandler(router.call);
+  } else {
+    apiHandler = const Pipeline()
+        .addMiddleware(logRequests())
+        .addHandler(router.call);
+  }
+
+  // Setup static file handler for Flutter web build
+  // In Docker, files are at /app/web; in dev, they're at ../web/build/web
+  final webRoot = Platform.environment['WEB_ROOT'] ?? '/app/web';
+  Handler handler;
+
+  if (Directory(webRoot).existsSync()) {
+    // Serve API first, then fall back to static files
+    final staticHandler = createStaticHandler(
+      webRoot,
+      defaultDocument: 'index.html',
+    );
+
+    // Custom handler that serves index.html for non-API routes (SPA routing)
+    FutureOr<Response> spaHandler(Request request) {
+      // If it's an API request, don't serve static
+      if (request.url.path.startsWith('api/') ||
+          request.url.path == 'health') {
+        return Response.notFound('Not found');
+      }
+
+      // Try static file first
+      return staticHandler(request);
+    }
+
+    handler = Cascade()
+        .add(apiHandler)
+        .add(spaHandler)
+        .handler;
+
+    print('Serving Flutter web from $webRoot');
+  } else {
+    // No web assets - API only mode
+    handler = apiHandler;
+    print('No web assets found at $webRoot - API only mode');
   }
 
   // Start server
