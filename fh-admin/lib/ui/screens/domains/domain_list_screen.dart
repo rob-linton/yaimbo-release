@@ -1056,10 +1056,27 @@ class _TlsManagementDialogState extends ConsumerState<_TlsManagementDialog> {
     setState(() {
       _pollingCertStatus = true;
       _certificateIssued = false;
-      _certPollingMessage = 'Requesting certificate...';
+      _certPollingMessage = 'Checking certificate status...';
     });
 
     try {
+      // First check if certificate is already active (from previous request or background renewal)
+      await ref.read(domainTlsProvider(domain).notifier).loadConfig();
+      final existingConfig = ref.read(domainTlsProvider(domain)).config;
+      if (existingConfig != null && existingConfig.status == TlsStatus.active) {
+        debugPrint('[TLS Domain] Certificate already active for $domain');
+        setState(() {
+          _pollingCertStatus = false;
+          _certificateIssued = true;
+          _certPollingMessage = 'Certificate is active!';
+        });
+        return;
+      }
+
+      setState(() {
+        _certPollingMessage = 'Requesting certificate...';
+      });
+
       // Request the certificate
       debugPrint('[TLS Domain] Requesting certificate for $domain (staging: $_staging)');
       final success = await ref

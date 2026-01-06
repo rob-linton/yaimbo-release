@@ -137,6 +137,26 @@ class _SetupWizardScreenState extends ConsumerState<SetupWizardScreen> {
     try {
       final api = ref.read(apiClientProvider);
 
+      // First check if certificate is already active (from previous request or background renewal)
+      try {
+        final existingStatus = await api.getSetupTlsStatus(_tlsDomain);
+        final certStatus = existingStatus['status'] as String? ?? 'pending';
+        debugPrint('[TLS Setup] Existing status for $_tlsDomain: $certStatus');
+
+        if (certStatus == 'active') {
+          debugPrint('[TLS Setup] Certificate already active for $_tlsDomain');
+          setState(() {
+            _requestingCert = false;
+            _certificateIssued = true;
+            _certSuccess = 'Certificate is active! You can continue.';
+          });
+          return;
+        }
+      } catch (e) {
+        debugPrint('[TLS Setup] Could not check existing status: $e');
+        // Continue with request
+      }
+
       // Request the certificate
       debugPrint('[TLS Setup] Requesting certificate for $_tlsDomain (staging: $_tlsStaging)');
       await api.requestSetupTls(
