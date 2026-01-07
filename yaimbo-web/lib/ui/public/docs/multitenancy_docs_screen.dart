@@ -470,9 +470,25 @@ This ensures configuration changes take effect immediately without requiring pro
 | **max_domains** | Maximum domains per tenant | Hard limit on domain registration |
 | **max_routes** | Maximum routes per tenant | Hard limit on route creation |
 | **max_rps** | Requests per second limit | Enforced by DoS protection |
+| **max_api_keys** | Maximum API keys per tenant | Hard limit on key creation |
 | **max_bandwidth** | Monthly bandwidth limit | Soft limit with warnings |
 
 Plans define quota bundles that can be assigned to tenants. When a tenant's plan changes, their quotas are updated automatically.
+''',
+                  ),
+                  const SizedBox(height: 24),
+                  _buildDocSection(
+                    context,
+                    title: 'Custom Plans for Agencies & MSPs',
+                    content: '''
+Agencies and managed service providers (MSPs) can define their own subscription plans in **Global Settings → Subscription Plans**. This allows you to:
+
+- **Create custom tiers** - Define plans tailored to your client base (e.g., Starter, Pro, Enterprise)
+- **Set resource limits** - Configure quotas for routes, domains, RPS, API keys, and bandwidth per plan
+- **Control pricing** - Set monthly/yearly pricing for each plan tier
+- **Manage visibility** - Mark plans as selectable or hidden (for custom enterprise deals)
+
+When you assign a plan to a tenant, their quotas are automatically updated to match the plan's defined limits. This enables easy client onboarding and consistent resource management across your customer base.
 ''',
                   ),
                 ],

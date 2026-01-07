@@ -221,47 +221,84 @@ class DocsScreen extends StatelessWidget {
                   ),
                   const SizedBox(height: 32),
                   if (isWide)
-                    IntrinsicHeight(
-                      child: Row(
-                        crossAxisAlignment: CrossAxisAlignment.stretch,
-                        children: [
-                          Expanded(
-                            child: _buildDocCard(
-                              context,
-                              icon: Icons.shield,
-                              title: 'WAF / OWASP CRS',
-                              description: 'High-performance Web Application Firewall with 4-layer optimization. '
-                                  '50K+ RPS with full OWASP CRS coverage.',
-                              highlights: ['4-layer optimization', 'Performance tiers', 'Application presets'],
-                              path: '/docs/waf',
-                            ),
+                    Column(
+                      children: [
+                        IntrinsicHeight(
+                          child: Row(
+                            crossAxisAlignment: CrossAxisAlignment.stretch,
+                            children: [
+                              Expanded(
+                                child: _buildDocCard(
+                                  context,
+                                  icon: Icons.shield,
+                                  title: 'WAF / OWASP CRS',
+                                  description: 'High-performance Web Application Firewall with 4-layer optimization. '
+                                      '50K+ RPS with full OWASP CRS coverage.',
+                                  highlights: ['4-layer optimization', 'Performance tiers', 'Application presets'],
+                                  path: '/docs/waf',
+                                ),
+                              ),
+                              const SizedBox(width: 24),
+                              Expanded(
+                                child: _buildDocCard(
+                                  context,
+                                  icon: Icons.flash_on,
+                                  title: 'DoS Protection',
+                                  description: 'Lock-free rate limiting with adaptive thresholds. '
+                                      '<500ns latency at 40K+ RPS.',
+                                  highlights: ['Adaptive learning', 'Progressive penalties', 'Distributed detection'],
+                                  path: '/docs/dos',
+                                ),
+                              ),
+                              const SizedBox(width: 24),
+                              Expanded(
+                                child: _buildDocCard(
+                                  context,
+                                  icon: Icons.smart_toy,
+                                  title: 'Bot Protection',
+                                  description: 'Signature-based bot detection with 4-tier path matching. '
+                                      '<1\u03BCs detection time.',
+                                  highlights: ['15+ bot categories', 'Auto-block escalation', 'UA/path whitelists'],
+                                  path: '/docs/bot',
+                                ),
+                              ),
+                            ],
                           ),
-                          const SizedBox(width: 24),
-                          Expanded(
-                            child: _buildDocCard(
-                              context,
-                              icon: Icons.flash_on,
-                              title: 'DoS Protection',
-                              description: 'Lock-free rate limiting with adaptive thresholds. '
-                                  '<500ns latency at 40K+ RPS.',
-                              highlights: ['Adaptive learning', 'Progressive penalties', 'Distributed detection'],
-                              path: '/docs/dos',
-                            ),
+                        ),
+                        const SizedBox(height: 24),
+                        IntrinsicHeight(
+                          child: Row(
+                            crossAxisAlignment: CrossAxisAlignment.stretch,
+                            children: [
+                              Expanded(
+                                child: _buildDocCard(
+                                  context,
+                                  icon: Icons.block,
+                                  title: 'IP Blocklists',
+                                  description: 'Comprehensive IP blocking with MaxMind GeoIP integration. '
+                                      'Block by IP, CIDR, country, or ASN.',
+                                  highlights: ['GeoIP database', 'Country/ASN blocking', 'Global whitelist'],
+                                  path: '/docs/blocklists',
+                                ),
+                              ),
+                              const SizedBox(width: 24),
+                              Expanded(
+                                child: _buildDocCard(
+                                  context,
+                                  icon: Icons.history,
+                                  title: 'Audit Logging',
+                                  description: 'Complete audit trail of all administrative actions. '
+                                      'Track who did what and when.',
+                                  highlights: ['Action tracking', 'User attribution', 'Event filtering'],
+                                  path: '/docs/audit',
+                                ),
+                              ),
+                              const SizedBox(width: 24),
+                              const Expanded(child: SizedBox()),
+                            ],
                           ),
-                          const SizedBox(width: 24),
-                          Expanded(
-                            child: _buildDocCard(
-                              context,
-                              icon: Icons.smart_toy,
-                              title: 'Bot Protection',
-                              description: 'Signature-based bot detection with 4-tier path matching. '
-                                  '<1\u03BCs detection time.',
-                              highlights: ['15+ bot categories', 'Auto-block escalation', 'UA/path whitelists'],
-                              path: '/docs/bot',
-                            ),
-                          ),
-                        ],
-                      ),
+                        ),
+                      ],
                     )
                   else
                     Column(
@@ -294,6 +331,26 @@ class DocsScreen extends StatelessWidget {
                               '<1\u03BCs detection time.',
                           highlights: ['15+ bot categories', 'Auto-block escalation', 'UA/path whitelists'],
                           path: '/docs/bot',
+                        ),
+                        const SizedBox(height: 16),
+                        _buildDocCard(
+                          context,
+                          icon: Icons.block,
+                          title: 'IP Blocklists',
+                          description: 'Comprehensive IP blocking with MaxMind GeoIP integration. '
+                              'Block by IP, CIDR, country, or ASN.',
+                          highlights: ['GeoIP database', 'Country/ASN blocking', 'Global whitelist'],
+                          path: '/docs/blocklists',
+                        ),
+                        const SizedBox(height: 16),
+                        _buildDocCard(
+                          context,
+                          icon: Icons.history,
+                          title: 'Audit Logging',
+                          description: 'Complete audit trail of all administrative actions. '
+                              'Track who did what and when.',
+                          highlights: ['Action tracking', 'User attribution', 'Event filtering'],
+                          path: '/docs/audit',
                         ),
                       ],
                     ),
@@ -444,31 +501,60 @@ class DocsScreen extends StatelessWidget {
                   ),
                   const SizedBox(height: 32),
                   if (isWide)
-                    IntrinsicHeight(
-                      child: Row(
-                        crossAxisAlignment: CrossAxisAlignment.stretch,
-                        children: [
-                          Expanded(
-                            child: _buildDocCard(
-                              context,
-                              icon: Icons.bar_chart,
-                              title: 'Metrics & Monitoring',
-                              description: 'Real-time metrics with multi-instance aggregation. '
-                                  'Fire-and-forget collection with <1\u03BCs overhead.',
-                              highlights: ['Multi-instance safe', 'Real-time dashboard', 'Audit logging'],
-                              path: '/docs/metrics',
-                            ),
+                    Column(
+                      children: [
+                        IntrinsicHeight(
+                          child: Row(
+                            crossAxisAlignment: CrossAxisAlignment.stretch,
+                            children: [
+                              Expanded(
+                                child: _buildDocCard(
+                                  context,
+                                  icon: Icons.bar_chart,
+                                  title: 'Metrics & Monitoring',
+                                  description: 'Real-time metrics with multi-instance aggregation. '
+                                      'Fire-and-forget collection with <1\u03BCs overhead.',
+                                  highlights: ['Multi-instance safe', 'Real-time dashboard', 'Instant updates'],
+                                  path: '/docs/metrics',
+                                ),
+                              ),
+                              const SizedBox(width: 24),
+                              Expanded(
+                                child: _buildDocCard(
+                                  context,
+                                  icon: Icons.cable,
+                                  title: 'Connection Management',
+                                  description: 'Real-time view of active connections per IP. '
+                                      'Monitor and manage client connections across instances.',
+                                  highlights: ['Per-IP tracking', 'Multi-instance aggregation', 'Session blocking'],
+                                  path: '/docs/connections',
+                                ),
+                              ),
+                              const SizedBox(width: 24),
+                              Expanded(
+                                child: _buildDashboardCard(context),
+                              ),
+                            ],
                           ),
-                          const SizedBox(width: 24),
-                          Expanded(
-                            child: _buildQuickStartCard(context),
+                        ),
+                        const SizedBox(height: 24),
+                        IntrinsicHeight(
+                          child: Row(
+                            crossAxisAlignment: CrossAxisAlignment.stretch,
+                            children: [
+                              Expanded(
+                                child: _buildQuickStartCard(context),
+                              ),
+                              const SizedBox(width: 24),
+                              Expanded(
+                                child: _buildGitHubCard(context),
+                              ),
+                              const SizedBox(width: 24),
+                              const Expanded(child: SizedBox()),
+                            ],
                           ),
-                          const SizedBox(width: 24),
-                          Expanded(
-                            child: _buildGitHubCard(context),
-                          ),
-                        ],
-                      ),
+                        ),
+                      ],
                     )
                   else
                     Column(
@@ -479,9 +565,21 @@ class DocsScreen extends StatelessWidget {
                           title: 'Metrics & Monitoring',
                           description: 'Real-time metrics with multi-instance aggregation. '
                               'Fire-and-forget collection with <1\u03BCs overhead.',
-                          highlights: ['Multi-instance safe', 'Real-time dashboard', 'Audit logging'],
+                          highlights: ['Multi-instance safe', 'Real-time dashboard', 'Instant updates'],
                           path: '/docs/metrics',
                         ),
+                        const SizedBox(height: 16),
+                        _buildDocCard(
+                          context,
+                          icon: Icons.cable,
+                          title: 'Connection Management',
+                          description: 'Real-time view of active connections per IP. '
+                              'Monitor and manage client connections across instances.',
+                          highlights: ['Per-IP tracking', 'Multi-instance aggregation', 'Session blocking'],
+                          path: '/docs/connections',
+                        ),
+                        const SizedBox(height: 16),
+                        _buildDashboardCard(context),
                         const SizedBox(height: 16),
                         _buildQuickStartCard(context),
                         const SizedBox(height: 16),
@@ -606,6 +704,84 @@ class DocsScreen extends StatelessWidget {
             ),
           ],
         ),
+      ),
+    );
+  }
+
+  Widget _buildDashboardCard(BuildContext context) {
+    final theme = Theme.of(context);
+    final isDark = theme.brightness == Brightness.dark;
+
+    return Container(
+      padding: const EdgeInsets.all(24),
+      decoration: BoxDecoration(
+        gradient: LinearGradient(
+          begin: Alignment.topLeft,
+          end: Alignment.bottomRight,
+          colors: isDark
+              ? [const Color(0xFF1E3A5F), const Color(0xFF0D2137)]
+              : [const Color(0xFF4A90D9), const Color(0xFF2E5A8C)],
+        ),
+        borderRadius: BorderRadius.circular(12),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Row(
+            children: [
+              Container(
+                padding: const EdgeInsets.all(12),
+                decoration: BoxDecoration(
+                  color: Colors.white.withAlpha(30),
+                  borderRadius: BorderRadius.circular(12),
+                ),
+                child: const Icon(Icons.dashboard, color: Colors.white, size: 28),
+              ),
+              const SizedBox(width: 16),
+              Expanded(
+                child: Text(
+                  'Real-Time Dashboard',
+                  style: theme.textTheme.titleLarge?.copyWith(
+                    fontWeight: FontWeight.bold,
+                    color: Colors.white,
+                  ),
+                ),
+              ),
+            ],
+          ),
+          const SizedBox(height: 16),
+          Text(
+            'Beautiful, flowing charts with instant updates. Monitor RPS, latency, and errors across all tenants in real-time.',
+            style: theme.textTheme.bodyMedium?.copyWith(
+              color: Colors.white.withAlpha(220),
+            ),
+          ),
+          const SizedBox(height: 16),
+          // Screenshot placeholder
+          Container(
+            height: 80,
+            decoration: BoxDecoration(
+              color: Colors.white.withAlpha(15),
+              borderRadius: BorderRadius.circular(8),
+              border: Border.all(color: Colors.white.withAlpha(30)),
+            ),
+            child: Center(
+              child: Row(
+                mainAxisAlignment: MainAxisAlignment.center,
+                children: [
+                  Icon(Icons.image, color: Colors.white.withAlpha(150), size: 20),
+                  const SizedBox(width: 8),
+                  Text(
+                    'Dashboard Screenshot',
+                    style: theme.textTheme.bodySmall?.copyWith(
+                      color: Colors.white.withAlpha(150),
+                    ),
+                  ),
+                ],
+              ),
+            ),
+          ),
+        ],
       ),
     );
   }
