@@ -63,110 +63,219 @@ class _PricingScreenState extends State<PricingScreen> {
                 horizontal: isMedium ? 40 : 16,
                 vertical: 60,
               ),
-              child: Column(
-                children: [
-                  // Main tiers row
-                  Wrap(
-                    spacing: 16,
-                    runSpacing: 16,
-                    alignment: WrapAlignment.center,
-                    children: [
-                      _buildPricingCard(
-                        context,
-                        tier: 'free',
-                        title: 'Free',
-                        monthlyPrice: 0,
-                        yearlyPrice: 0,
-                        description: 'For hobbyists and personal projects',
-                        limits: '1 tenant, 1 domain',
-                        features: [
-                          'All security features (WAF, DoS, bot blocking)',
-                          'Load balancing & health checks',
-                          'WebSocket support',
-                          'Full admin dashboard',
+              child: isWide
+                  ? IntrinsicHeight(
+                      child: Row(
+                        crossAxisAlignment: CrossAxisAlignment.stretch,
+                        children: [
+                          Expanded(
+                            child: _buildPricingCard(
+                              context,
+                              tier: 'free',
+                              title: 'Free',
+                              monthlyPrice: 0,
+                              yearlyPrice: 0,
+                              description: 'For hobbyists and personal projects',
+                              limits: '1 tenant, 1 domain',
+                              features: [
+                                'All security features (WAF, DoS, bot blocking)',
+                                'Load balancing & health checks',
+                                'WebSocket support',
+                                'Full admin dashboard',
+                              ],
+                              excludedFeatures: [
+                                'API access',
+                              ],
+                              ctaText: 'Get Started Free',
+                              isPopular: false,
+                              isFree: true,
+                            ),
+                          ),
+                          const SizedBox(width: 16),
+                          Expanded(
+                            child: _buildPricingCard(
+                              context,
+                              tier: 'personal',
+                              title: 'Personal',
+                              monthlyPrice: 10,
+                              yearlyPrice: 99,
+                              description: 'For individual developers',
+                              limits: '1 tenant, 3 domains',
+                              features: [
+                                'Everything in Free',
+                                '3 domains for multiple projects',
+                              ],
+                              excludedFeatures: [
+                                'API access',
+                              ],
+                              ctaText: 'Start Personal',
+                              isPopular: false,
+                            ),
+                          ),
+                          const SizedBox(width: 16),
+                          Expanded(
+                            child: _buildPricingCard(
+                              context,
+                              tier: 'professional',
+                              title: 'Professional',
+                              monthlyPrice: 50,
+                              yearlyPrice: 499,
+                              description: 'For small teams needing automation',
+                              limits: '2 tenants, 10 domains',
+                              features: [
+                                'Everything in Personal',
+                                'Full REST API access',
+                                'Multi-tenant management',
+                                'CI/CD integration',
+                              ],
+                              ctaText: 'Start Professional',
+                              isPopular: true,
+                            ),
+                          ),
+                          const SizedBox(width: 16),
+                          Expanded(
+                            child: _buildPricingCard(
+                              context,
+                              tier: 'business',
+                              title: 'Business',
+                              monthlyPrice: 150,
+                              yearlyPrice: 1499,
+                              description: 'For growing agencies',
+                              limits: '5 tenants, 50 domains',
+                              features: [
+                                'Everything in Professional',
+                                '5 isolated tenants',
+                                '50 domains total',
+                                'Priority support',
+                              ],
+                              ctaText: 'Start Business',
+                              isPopular: false,
+                            ),
+                          ),
+                          const SizedBox(width: 16),
+                          Expanded(
+                            child: _buildPricingCard(
+                              context,
+                              tier: 'agency',
+                              title: 'Agency',
+                              monthlyPrice: 100,
+                              yearlyPrice: 1000,
+                              description: 'For MSPs and hosting companies',
+                              limits: 'Unlimited tenants & domains',
+                              features: [
+                                'Everything in Business',
+                                'Unlimited tenants (pay per tenant)',
+                                'Unlimited domains per tenant',
+                                'Per-tenant RPS management',
+                                'Reseller-friendly licensing',
+                              ],
+                              ctaText: 'Contact Sales',
+                              isPopular: false,
+                              isPerTenant: true,
+                            ),
+                          ),
                         ],
-                        excludedFeatures: [
-                          'API access',
-                        ],
-                        ctaText: 'Get Started Free',
-                        isPopular: false,
-                        isFree: true,
                       ),
-                      _buildPricingCard(
-                        context,
-                        tier: 'personal',
-                        title: 'Personal',
-                        monthlyPrice: 10,
-                        yearlyPrice: 99,
-                        description: 'For individual developers',
-                        limits: '1 tenant, 3 domains',
-                        features: [
-                          'Everything in Free',
-                          '3 domains for multiple projects',
-                        ],
-                        excludedFeatures: [
-                          'API access',
-                        ],
-                        ctaText: 'Start Personal',
-                        isPopular: false,
-                      ),
-                      _buildPricingCard(
-                        context,
-                        tier: 'professional',
-                        title: 'Professional',
-                        monthlyPrice: 50,
-                        yearlyPrice: 499,
-                        description: 'For small teams needing automation',
-                        limits: '2 tenants, 10 domains',
-                        features: [
-                          'Everything in Personal',
-                          'Full REST API access',
-                          'Multi-tenant management',
-                          'CI/CD integration',
-                        ],
-                        ctaText: 'Start Professional',
-                        isPopular: true,
-                      ),
-                      _buildPricingCard(
-                        context,
-                        tier: 'business',
-                        title: 'Business',
-                        monthlyPrice: 150,
-                        yearlyPrice: 1499,
-                        description: 'For growing agencies',
-                        limits: '5 tenants, 50 domains',
-                        features: [
-                          'Everything in Professional',
-                          '5 isolated tenants',
-                          '50 domains total',
-                          'Priority support',
-                        ],
-                        ctaText: 'Start Business',
-                        isPopular: false,
-                      ),
-                      _buildPricingCard(
-                        context,
-                        tier: 'agency',
-                        title: 'Agency',
-                        monthlyPrice: 100,
-                        yearlyPrice: 1000,
-                        description: 'For MSPs and hosting companies',
-                        limits: 'Unlimited tenants & domains',
-                        features: [
-                          'Everything in Business',
-                          'Unlimited tenants (pay per tenant)',
-                          'Unlimited domains per tenant',
-                          'Per-tenant RPS management',
-                          'Reseller-friendly licensing',
-                        ],
-                        ctaText: 'Contact Sales',
-                        isPopular: false,
-                        isPerTenant: true,
-                      ),
-                    ],
-                  ),
-                ],
-              ),
+                    )
+                  : Wrap(
+                      spacing: 16,
+                      runSpacing: 16,
+                      alignment: WrapAlignment.center,
+                      children: [
+                        _buildPricingCard(
+                          context,
+                          tier: 'free',
+                          title: 'Free',
+                          monthlyPrice: 0,
+                          yearlyPrice: 0,
+                          description: 'For hobbyists and personal projects',
+                          limits: '1 tenant, 1 domain',
+                          features: [
+                            'All security features (WAF, DoS, bot blocking)',
+                            'Load balancing & health checks',
+                            'WebSocket support',
+                            'Full admin dashboard',
+                          ],
+                          excludedFeatures: [
+                            'API access',
+                          ],
+                          ctaText: 'Get Started Free',
+                          isPopular: false,
+                          isFree: true,
+                        ),
+                        _buildPricingCard(
+                          context,
+                          tier: 'personal',
+                          title: 'Personal',
+                          monthlyPrice: 10,
+                          yearlyPrice: 99,
+                          description: 'For individual developers',
+                          limits: '1 tenant, 3 domains',
+                          features: [
+                            'Everything in Free',
+                            '3 domains for multiple projects',
+                          ],
+                          excludedFeatures: [
+                            'API access',
+                          ],
+                          ctaText: 'Start Personal',
+                          isPopular: false,
+                        ),
+                        _buildPricingCard(
+                          context,
+                          tier: 'professional',
+                          title: 'Professional',
+                          monthlyPrice: 50,
+                          yearlyPrice: 499,
+                          description: 'For small teams needing automation',
+                          limits: '2 tenants, 10 domains',
+                          features: [
+                            'Everything in Personal',
+                            'Full REST API access',
+                            'Multi-tenant management',
+                            'CI/CD integration',
+                          ],
+                          ctaText: 'Start Professional',
+                          isPopular: true,
+                        ),
+                        _buildPricingCard(
+                          context,
+                          tier: 'business',
+                          title: 'Business',
+                          monthlyPrice: 150,
+                          yearlyPrice: 1499,
+                          description: 'For growing agencies',
+                          limits: '5 tenants, 50 domains',
+                          features: [
+                            'Everything in Professional',
+                            '5 isolated tenants',
+                            '50 domains total',
+                            'Priority support',
+                          ],
+                          ctaText: 'Start Business',
+                          isPopular: false,
+                        ),
+                        _buildPricingCard(
+                          context,
+                          tier: 'agency',
+                          title: 'Agency',
+                          monthlyPrice: 100,
+                          yearlyPrice: 1000,
+                          description: 'For MSPs and hosting companies',
+                          limits: 'Unlimited tenants & domains',
+                          features: [
+                            'Everything in Business',
+                            'Unlimited tenants (pay per tenant)',
+                            'Unlimited domains per tenant',
+                            'Per-tenant RPS management',
+                            'Reseller-friendly licensing',
+                          ],
+                          ctaText: 'Contact Sales',
+                          isPopular: false,
+                          isPerTenant: true,
+                        ),
+                      ],
+                    ),
             ),
             // Comparison table
             if (isWide) _buildComparisonTable(context),
@@ -256,8 +365,11 @@ class _PricingScreenState extends State<PricingScreen> {
             ? (_isYearly ? '/tenant/year' : '/tenant/month')
             : (_isYearly ? '/year' : '/month');
 
+    // On wide screens, width is controlled by Expanded; otherwise use fixed widths
+    final cardWidth = isWide ? null : (screenWidth > 600 ? 280.0 : double.infinity);
+
     return Container(
-      width: isWide ? 220 : (screenWidth > 600 ? 280 : double.infinity),
+      width: cardWidth,
       padding: const EdgeInsets.all(20),
       decoration: BoxDecoration(
         color: theme.colorScheme.surface,
@@ -280,7 +392,6 @@ class _PricingScreenState extends State<PricingScreen> {
       ),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
-        mainAxisSize: MainAxisSize.min,
         children: [
           if (isPopular)
             Container(
@@ -407,6 +518,8 @@ class _PricingScreenState extends State<PricingScreen> {
               ),
             ),
           ),
+          // Spacer pushes CTA to bottom when cards have equal height
+          const Spacer(),
           const SizedBox(height: 16),
           SizedBox(
             width: double.infinity,
@@ -474,7 +587,7 @@ class _PricingScreenState extends State<PricingScreen> {
                 _buildTableRow(theme, 'Bot Blocking', ['✓', '✓', '✓', '✓', '✓']),
                 _buildTableRow(theme, 'Load Balancing', ['✓', '✓', '✓', '✓', '✓']),
                 _buildTableRow(theme, 'Custom TLS', ['✓', '✓', '✓', '✓', '✓']),
-                _buildTableRow(theme, 'RPS Management', ['✗', '✗', '✗', '✗', '✓']),
+                _buildTableRow(theme, 'RPS Management (Requests/sec)', ['✗', '✗', '✗', '✗', '✓']),
               ],
             ),
           ),
@@ -510,7 +623,7 @@ class _PricingScreenState extends State<PricingScreen> {
         ),
       ),
       children: [
-        _tableCell(feature, theme),
+        _tableCell(feature, theme, isFeatureColumn: true),
         ...values.asMap().entries.map((e) {
           final isHighlighted = e.key == 2; // Professional column
           return _tableCell(e.value, theme, isHighlighted: isHighlighted);
@@ -519,29 +632,35 @@ class _PricingScreenState extends State<PricingScreen> {
     );
   }
 
-  Widget _tableCell(String text, ThemeData theme, {bool isHeader = false, bool isHighlighted = false}) {
+  Widget _tableCell(String text, ThemeData theme, {bool isHeader = false, bool isHighlighted = false, bool isFeatureColumn = false}) {
     final isCheck = text == '✓';
     final isCross = text == '✗';
     final isInfinity = text == '∞';
 
+    Widget content;
+    if (isCheck) {
+      content = Icon(Icons.check, color: Colors.green, size: 18);
+    } else if (isCross) {
+      content = Icon(Icons.close, color: theme.colorScheme.onSurface.withOpacity(0.3), size: 18);
+    } else if (isInfinity) {
+      content = Text('∞', style: theme.textTheme.titleMedium?.copyWith(
+        fontWeight: isHeader ? FontWeight.bold : null,
+        color: theme.colorScheme.primary,
+      ));
+    } else {
+      content = Text(
+        text,
+        style: theme.textTheme.bodyMedium?.copyWith(
+          fontWeight: isHeader ? FontWeight.bold : null,
+        ),
+      );
+    }
+
     return Container(
       padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
       color: isHighlighted ? theme.colorScheme.primary.withOpacity(0.05) : null,
-      child: isCheck
-          ? Icon(Icons.check, color: Colors.green, size: 18)
-          : isCross
-              ? Icon(Icons.close, color: theme.colorScheme.onSurface.withOpacity(0.3), size: 18)
-              : isInfinity
-                  ? Text('∞', style: theme.textTheme.titleMedium?.copyWith(
-                      fontWeight: isHeader ? FontWeight.bold : null,
-                      color: theme.colorScheme.primary,
-                    ))
-                  : Text(
-                      text,
-                      style: theme.textTheme.bodyMedium?.copyWith(
-                        fontWeight: isHeader ? FontWeight.bold : null,
-                      ),
-                    ),
+      alignment: isFeatureColumn ? Alignment.centerLeft : Alignment.center,
+      child: content,
     );
   }
 
