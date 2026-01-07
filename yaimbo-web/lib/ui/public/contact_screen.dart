@@ -117,6 +117,14 @@ class ContactScreen extends StatelessWidget {
           subtitle: 'Remote',
           onTap: null,
         ),
+        const SizedBox(height: 16),
+        _buildContactItem(
+          context,
+          icon: Icons.markunread_mailbox_outlined,
+          title: 'Location',
+          subtitle: 'Australia',
+          onTap: null,
+        ),
       ],
     );
   }
