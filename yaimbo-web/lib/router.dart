@@ -7,6 +7,9 @@ import 'ui/public/features_screen.dart';
 import 'ui/public/pricing_screen.dart';
 import 'ui/public/docs_screen.dart';
 import 'ui/public/install_screen.dart';
+import 'ui/public/about_screen.dart';
+import 'ui/public/privacy_screen.dart';
+import 'ui/public/terms_screen.dart';
 import 'ui/public/docs/waf_docs_screen.dart';
 import 'ui/public/docs/dos_docs_screen.dart';
 import 'ui/public/docs/bot_docs_screen.dart';
@@ -81,6 +84,21 @@ final routerProvider = Provider<GoRouter>((ref) {
         path: '/install',
         name: 'install',
         builder: (context, state) => const InstallScreen(),
+      ),
+      GoRoute(
+        path: '/about',
+        name: 'about',
+        builder: (context, state) => const AboutScreen(),
+      ),
+      GoRoute(
+        path: '/privacy',
+        name: 'privacy',
+        builder: (context, state) => const PrivacyScreen(),
+      ),
+      GoRoute(
+        path: '/terms',
+        name: 'terms',
+        builder: (context, state) => const TermsScreen(),
       ),
       GoRoute(
         path: '/docs',

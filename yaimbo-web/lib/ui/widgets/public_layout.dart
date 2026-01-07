@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 import 'package:go_router/go_router.dart';
+import 'package:url_launcher/url_launcher.dart';
 
 /// Layout wrapper for public pages with header and footer
 class PublicLayout extends StatelessWidget {
@@ -172,111 +173,29 @@ class PublicLayout extends StatelessWidget {
     return Container(
       width: double.infinity,
       padding: EdgeInsets.symmetric(
-        horizontal: isWide ? 80 : 24,
-        vertical: 40,
+        horizontal: isWide ? 40 : 16,
+        vertical: 16,
       ),
-      color: theme.colorScheme.surfaceContainerHighest,
-      child: Column(
-        children: [
-          if (isWide)
-            Row(
-              crossAxisAlignment: CrossAxisAlignment.start,
+      decoration: BoxDecoration(
+        color: theme.colorScheme.surface,
+        border: Border(
+          top: BorderSide(
+            color: theme.colorScheme.outline.withAlpha(50),
+          ),
+        ),
+      ),
+      child: isWide
+          ? Row(
               children: [
-                // Company info
-                Expanded(
-                  flex: 2,
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      Row(
-                        children: [
-                          Container(
-                            width: 24,
-                            height: 24,
-                            decoration: BoxDecoration(
-                              color: theme.colorScheme.primary,
-                              borderRadius: BorderRadius.circular(6),
-                            ),
-                            child: const Center(
-                              child: Text(
-                                'Y',
-                                style: TextStyle(
-                                  color: Colors.white,
-                                  fontWeight: FontWeight.bold,
-                                  fontSize: 14,
-                                ),
-                              ),
-                            ),
-                          ),
-                          const SizedBox(width: 8),
-                          Text(
-                            'Yaimbo',
-                            style: theme.textTheme.titleMedium?.copyWith(
-                              fontWeight: FontWeight.bold,
-                            ),
-                          ),
-                        ],
-                      ),
-                      const SizedBox(height: 16),
-                      Text(
-                        'Intelligent reverse proxy for modern infrastructure.',
-                        style: theme.textTheme.bodyMedium?.copyWith(
-                          color: theme.colorScheme.onSurface.withAlpha(180),
-                        ),
-                      ),
-                    ],
-                  ),
-                ),
-                // Links
-                Expanded(
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      Text(
-                        'Product',
-                        style: theme.textTheme.titleSmall?.copyWith(
-                          fontWeight: FontWeight.bold,
-                        ),
-                      ),
-                      const SizedBox(height: 12),
-                      _FooterLink(label: 'Features', path: '/features'),
-                      _FooterLink(label: 'Pricing', path: '/pricing'),
-                      _FooterLink(label: 'Install', path: '/install'),
-                      _FooterLink(label: 'Documentation', path: '/docs'),
-                    ],
-                  ),
-                ),
-                Expanded(
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      Text(
-                        'Company',
-                        style: theme.textTheme.titleSmall?.copyWith(
-                          fontWeight: FontWeight.bold,
-                        ),
-                      ),
-                      const SizedBox(height: 12),
-                      _FooterLink(label: 'About', path: '/'),
-                      _FooterLink(label: 'Contact', path: '/'),
-                      _FooterLink(label: 'Privacy', path: '/'),
-                    ],
-                  ),
-                ),
-              ],
-            )
-          else
-            Column(
-              children: [
+                // Logo and copyright
                 Row(
-                  mainAxisAlignment: MainAxisAlignment.center,
                   children: [
                     Container(
-                      width: 24,
-                      height: 24,
+                      width: 20,
+                      height: 20,
                       decoration: BoxDecoration(
                         color: theme.colorScheme.primary,
-                        borderRadius: BorderRadius.circular(6),
+                        borderRadius: BorderRadius.circular(4),
                       ),
                       child: const Center(
                         child: Text(
@@ -284,33 +203,69 @@ class PublicLayout extends StatelessWidget {
                           style: TextStyle(
                             color: Colors.white,
                             fontWeight: FontWeight.bold,
-                            fontSize: 14,
+                            fontSize: 11,
                           ),
                         ),
                       ),
                     ),
                     const SizedBox(width: 8),
                     Text(
-                      'Yaimbo',
-                      style: theme.textTheme.titleMedium?.copyWith(
-                        fontWeight: FontWeight.bold,
+                      '© ${DateTime.now().year} Yaimbo',
+                      style: theme.textTheme.bodySmall?.copyWith(
+                        color: theme.colorScheme.onSurface.withAlpha(150),
+                      ),
+                    ),
+                  ],
+                ),
+                const Spacer(),
+                // Links
+                _FooterLink(label: 'About', path: '/about'),
+                _FooterLink(label: 'Privacy', path: '/privacy'),
+                _FooterLink(label: 'Terms', path: '/terms'),
+                const SizedBox(width: 8),
+                Container(
+                  height: 16,
+                  width: 1,
+                  color: theme.colorScheme.outline.withAlpha(50),
+                ),
+                const SizedBox(width: 8),
+                _FooterLink(label: 'GitHub', path: 'https://github.com/rob-linton/yaimbo-release'),
+              ],
+            )
+          : Column(
+              children: [
+                Row(
+                  mainAxisAlignment: MainAxisAlignment.center,
+                  children: [
+                    Container(
+                      width: 20,
+                      height: 20,
+                      decoration: BoxDecoration(
+                        color: theme.colorScheme.primary,
+                        borderRadius: BorderRadius.circular(4),
+                      ),
+                      child: const Center(
+                        child: Text(
+                          'Y',
+                          style: TextStyle(
+                            color: Colors.white,
+                            fontWeight: FontWeight.bold,
+                            fontSize: 11,
+                          ),
+                        ),
+                      ),
+                    ),
+                    const SizedBox(width: 8),
+                    Text(
+                      '© ${DateTime.now().year} Yaimbo',
+                      style: theme.textTheme.bodySmall?.copyWith(
+                        color: theme.colorScheme.onSurface.withAlpha(150),
                       ),
                     ),
                   ],
                 ),
               ],
             ),
-          const SizedBox(height: 32),
-          Divider(color: theme.colorScheme.outline.withAlpha(50)),
-          const SizedBox(height: 16),
-          Text(
-            '© ${DateTime.now().year} Yaimbo. All rights reserved.',
-            style: theme.textTheme.bodySmall?.copyWith(
-              color: theme.colorScheme.onSurface.withAlpha(150),
-            ),
-          ),
-        ],
-      ),
     );
   }
 }
@@ -351,15 +306,22 @@ class _FooterLink extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
+    final isExternal = path.startsWith('http');
 
     return Padding(
-      padding: const EdgeInsets.only(bottom: 8),
+      padding: const EdgeInsets.symmetric(horizontal: 12),
       child: InkWell(
-        onTap: () => context.go(path),
+        onTap: () {
+          if (isExternal) {
+            launchUrl(Uri.parse(path));
+          } else {
+            context.go(path);
+          }
+        },
         child: Text(
           label,
-          style: theme.textTheme.bodyMedium?.copyWith(
-            color: theme.colorScheme.onSurface.withAlpha(180),
+          style: theme.textTheme.bodySmall?.copyWith(
+            color: theme.colorScheme.onSurface.withAlpha(150),
           ),
         ),
       ),
