@@ -11,7 +11,7 @@ class PricingScreen extends StatefulWidget {
 }
 
 class _PricingScreenState extends State<PricingScreen> {
-  bool _isYearly = true;
+  bool _isYearly = false;
 
   @override
   Widget build(BuildContext context) {
@@ -50,7 +50,44 @@ class _PricingScreenState extends State<PricingScreen> {
                     ),
                     textAlign: TextAlign.center,
                   ),
-                  const SizedBox(height: 32),
+                  const SizedBox(height: 40),
+                  // Values statement
+                  Container(
+                    constraints: const BoxConstraints(maxWidth: 800),
+                    padding: const EdgeInsets.symmetric(
+                      horizontal: 24,
+                      vertical: 24,
+                    ),
+                    decoration: BoxDecoration(
+                      color: Colors.white.withOpacity(0.1),
+                      borderRadius: BorderRadius.circular(16),
+                    ),
+                    child: Column(
+                      children: [
+                        _buildValueItem(
+                          theme,
+                          icon: Icons.shield_outlined,
+                          text:
+                              'We believe the web should be a safer place — and we\'re building the tools to make it happen.',
+                        ),
+                        const SizedBox(height: 16),
+                        _buildValueItem(
+                          theme,
+                          icon: Icons.all_inclusive,
+                          text:
+                              'Free forever for one domain. Whether you\'re a Fortune 500 or a solo developer shipping your first app — everyone deserves enterprise-grade protection.',
+                        ),
+                        const SizedBox(height: 16),
+                        _buildValueItem(
+                          theme,
+                          icon: Icons.lock_outlined,
+                          text:
+                              'Security shouldn\'t be a premium feature. Every tier gets full WAF, DoS protection, and bot blocking — no compromises.',
+                        ),
+                      ],
+                    ),
+                  ),
+                  const SizedBox(height: 40),
                   // Billing toggle
                   _buildBillingToggle(theme),
                 ],
@@ -287,6 +324,33 @@ class _PricingScreenState extends State<PricingScreen> {
     );
   }
 
+  Widget _buildValueItem(
+    ThemeData theme, {
+    required IconData icon,
+    required String text,
+  }) {
+    return Row(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        Icon(
+          icon,
+          color: Colors.white.withOpacity(0.9),
+          size: 24,
+        ),
+        const SizedBox(width: 16),
+        Expanded(
+          child: Text(
+            text,
+            style: theme.textTheme.bodyLarge?.copyWith(
+              color: Colors.white.withOpacity(0.9),
+              height: 1.5,
+            ),
+          ),
+        ),
+      ],
+    );
+  }
+
   Widget _buildBillingToggle(ThemeData theme) {
     return Container(
       padding: const EdgeInsets.all(4),
@@ -393,6 +457,7 @@ class _PricingScreenState extends State<PricingScreen> {
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
+          // Reserve space for badge to align titles across cards
           if (isPopular)
             Container(
               padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
@@ -407,8 +472,10 @@ class _PricingScreenState extends State<PricingScreen> {
                   fontWeight: FontWeight.bold,
                 ),
               ),
-            ),
-          if (isPopular) const SizedBox(height: 12),
+            )
+          else
+            const SizedBox(height: 24), // Same height as badge
+          const SizedBox(height: 12),
           Text(
             title,
             style: theme.textTheme.titleLarge?.copyWith(
