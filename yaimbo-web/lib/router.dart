@@ -7,6 +7,13 @@ import 'ui/public/features_screen.dart';
 import 'ui/public/pricing_screen.dart';
 import 'ui/public/docs_screen.dart';
 import 'ui/public/install_screen.dart';
+import 'ui/public/docs/waf_docs_screen.dart';
+import 'ui/public/docs/dos_docs_screen.dart';
+import 'ui/public/docs/bot_docs_screen.dart';
+import 'ui/public/docs/multitenancy_docs_screen.dart';
+import 'ui/public/docs/routes_docs_screen.dart';
+import 'ui/public/docs/domains_docs_screen.dart';
+import 'ui/public/docs/metrics_docs_screen.dart';
 import 'ui/auth/login_screen.dart';
 import 'ui/auth/register_screen.dart';
 import 'ui/customer/dashboard_screen.dart';
@@ -78,6 +85,43 @@ final routerProvider = Provider<GoRouter>((ref) {
         path: '/docs',
         name: 'docs',
         builder: (context, state) => const DocsScreen(),
+        routes: [
+          GoRoute(
+            path: 'waf',
+            name: 'docs-waf',
+            builder: (context, state) => const WafDocsScreen(),
+          ),
+          GoRoute(
+            path: 'dos',
+            name: 'docs-dos',
+            builder: (context, state) => const DosDocsScreen(),
+          ),
+          GoRoute(
+            path: 'bot',
+            name: 'docs-bot',
+            builder: (context, state) => const BotDocsScreen(),
+          ),
+          GoRoute(
+            path: 'multi-tenancy',
+            name: 'docs-multitenancy',
+            builder: (context, state) => const MultitenancyDocsScreen(),
+          ),
+          GoRoute(
+            path: 'routes',
+            name: 'docs-routes',
+            builder: (context, state) => const RoutesDocsScreen(),
+          ),
+          GoRoute(
+            path: 'domains',
+            name: 'docs-domains',
+            builder: (context, state) => const DomainsDocsScreen(),
+          ),
+          GoRoute(
+            path: 'metrics',
+            name: 'docs-metrics',
+            builder: (context, state) => const MetricsDocsScreen(),
+          ),
+        ],
       ),
 
       // Auth routes

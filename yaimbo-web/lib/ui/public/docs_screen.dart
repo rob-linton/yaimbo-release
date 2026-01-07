@@ -1,6 +1,5 @@
 import 'package:flutter/material.dart';
-import 'package:flutter_markdown/flutter_markdown.dart';
-import 'package:google_fonts/google_fonts.dart';
+import 'package:go_router/go_router.dart';
 import 'package:url_launcher/url_launcher.dart';
 
 import '../widgets/public_layout.dart';
@@ -37,7 +36,7 @@ class DocsScreen extends StatelessWidget {
                   ),
                   const SizedBox(height: 16),
                   Text(
-                    'Architecture, configuration, and technical reference',
+                    'Everything you need to know about Yaimbo',
                     style: theme.textTheme.titleLarge?.copyWith(
                       color: Colors.white.withAlpha(230),
                     ),
@@ -46,7 +45,7 @@ class DocsScreen extends StatelessWidget {
               ),
             ),
 
-            // Architecture Overview
+            // Security Features Section
             Container(
               width: double.infinity,
               padding: EdgeInsets.symmetric(
@@ -56,135 +55,98 @@ class DocsScreen extends StatelessWidget {
               child: Column(
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
+                  Row(
+                    children: [
+                      Icon(Icons.security, color: theme.colorScheme.primary),
+                      const SizedBox(width: 12),
+                      Text(
+                        'Security Features',
+                        style: theme.textTheme.headlineMedium?.copyWith(
+                          fontWeight: FontWeight.bold,
+                        ),
+                      ),
+                    ],
+                  ),
+                  const SizedBox(height: 8),
                   Text(
-                    'Architecture',
-                    style: theme.textTheme.headlineMedium?.copyWith(
-                      fontWeight: FontWeight.bold,
+                    'Enterprise-grade protection built into every request',
+                    style: theme.textTheme.bodyLarge?.copyWith(
+                      color: theme.colorScheme.onSurface.withAlpha(180),
                     ),
                   ),
-                  const SizedBox(height: 24),
-                  _buildDocSection(
-                    context,
-                    title: 'Traffic Flow',
-                    content: '''
-```
-┌──────────┐   HTTPS    ┌─────────────┐   HTTP    ┌─────────────┐   HTTP/S   ┌──────────┐
-│  Users   │ ─────────► │ Cloudflare  │ ────────► │  fh-client  │ ─────────► │ Backends │
-└──────────┘            │ HAProxy     │           │   (Rust)    │            └──────────┘
-                        │ ELB / ALB   │           └──────┬──────┘
-                        └─────────────┘                  │
-                                        ┌────────────────┼────────────────┐
-                                        │ read config    │   write metrics│
-                                        ▼                ▼                ▼
-                                       ┌───────────────────────────────────┐
-                                       │              Redis                │
-                                       │  • Routes & Config                │
-                                       │  • Domain registry                │
-                                       │  • Metrics                        │
-                                       └───────────────────────────────────┘
-                                        ▲                ▲                ▲
-                                        │ write config   │   read metrics │
-                                        └────────────────┼────────────────┘
-                                                         │
-                                                  ┌──────┴──────┐
-                                                  │  fh-admin   │
-                                                  │ (Dashboard) │
-                                                  └─────────────┘
-```
-''',
-                  ),
-                  _buildDocSection(
-                    context,
-                    title: 'Request Flow',
-                    content: '''
-1. Request arrives at fh-client with Host header (e.g., `api.acme.com`)
-2. Domain registry lookup maps domain to tenant ID
-3. Tenant routes loaded from cache (or lazy-loaded from Redis)
-4. Best matching route selected by host pattern + path prefix + priority
-5. Request proxied to healthy upstream via weighted round-robin
-6. Metrics recorded to Redis (fire-and-forget)
-''',
-                  ),
-                ],
-              ),
-            ),
-
-            // Components
-            Container(
-              width: double.infinity,
-              padding: EdgeInsets.symmetric(
-                horizontal: isWide ? 80 : 24,
-                vertical: 60,
-              ),
-              color: theme.colorScheme.surfaceContainerHighest,
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  Text(
-                    'Components',
-                    style: theme.textTheme.headlineMedium?.copyWith(
-                      fontWeight: FontWeight.bold,
-                    ),
-                  ),
-                  const SizedBox(height: 24),
+                  const SizedBox(height: 32),
                   if (isWide)
                     Row(
                       crossAxisAlignment: CrossAxisAlignment.start,
                       children: [
-                        Expanded(child: _buildComponentCard(context,
-                          title: 'fh-client (Proxy)',
-                          subtitle: 'Rust / Tokio / Hyper',
-                          features: [
-                            'Transparent proxy mode',
-                            'HTTPS upstream support',
-                            'Weighted round-robin load balancing',
-                            'Circuit breaker pattern',
-                            'WebSocket proxying',
-                            'Real-time metrics',
-                          ],
-                        )),
+                        Expanded(
+                          child: _buildDocCard(
+                            context,
+                            icon: Icons.shield,
+                            title: 'WAF / OWASP CRS',
+                            description: 'High-performance Web Application Firewall with 4-layer optimization. '
+                                '50K+ RPS with full OWASP CRS coverage.',
+                            highlights: ['4-layer optimization', 'Performance tiers', 'Application presets'],
+                            path: '/docs/waf',
+                          ),
+                        ),
                         const SizedBox(width: 24),
-                        Expanded(child: _buildComponentCard(context,
-                          title: 'fh-admin (Dashboard)',
-                          subtitle: 'Flutter Web / Dart / Shelf',
-                          features: [
-                            'Tenant management',
-                            'Domain registry with DNS verification',
-                            'Route editor with upstream management',
-                            'Real-time metrics dashboard',
-                            'API key management',
-                            'Raw Redis browser',
-                          ],
-                        )),
+                        Expanded(
+                          child: _buildDocCard(
+                            context,
+                            icon: Icons.flash_on,
+                            title: 'DoS Protection',
+                            description: 'Lock-free rate limiting with adaptive thresholds. '
+                                '<500ns latency at 40K+ RPS.',
+                            highlights: ['Adaptive learning', 'Progressive penalties', 'Distributed detection'],
+                            path: '/docs/dos',
+                          ),
+                        ),
+                        const SizedBox(width: 24),
+                        Expanded(
+                          child: _buildDocCard(
+                            context,
+                            icon: Icons.smart_toy,
+                            title: 'Bot Protection',
+                            description: 'Signature-based bot detection with 4-tier path matching. '
+                                '<1\u03BCs detection time.',
+                            highlights: ['15+ bot categories', 'Auto-block escalation', 'UA/path whitelists'],
+                            path: '/docs/bot',
+                          ),
+                        ),
                       ],
                     )
                   else
                     Column(
                       children: [
-                        _buildComponentCard(context,
-                          title: 'fh-client (Proxy)',
-                          subtitle: 'Rust / Tokio / Hyper',
-                          features: [
-                            'Transparent proxy mode',
-                            'HTTPS upstream support',
-                            'Weighted round-robin load balancing',
-                            'Circuit breaker pattern',
-                            'WebSocket proxying',
-                            'Real-time metrics',
-                          ],
+                        _buildDocCard(
+                          context,
+                          icon: Icons.shield,
+                          title: 'WAF / OWASP CRS',
+                          description: 'High-performance Web Application Firewall with 4-layer optimization. '
+                              '50K+ RPS with full OWASP CRS coverage.',
+                          highlights: ['4-layer optimization', 'Performance tiers', 'Application presets'],
+                          path: '/docs/waf',
                         ),
-                        const SizedBox(height: 24),
-                        _buildComponentCard(context,
-                          title: 'fh-admin (Dashboard)',
-                          subtitle: 'Flutter Web / Dart / Shelf',
-                          features: [
-                            'Tenant management',
-                            'Domain registry with DNS verification',
-                            'Route editor with upstream management',
-                            'Real-time metrics dashboard',
-                            'API key management',
-                            'Raw Redis browser',
-                          ],
+                        const SizedBox(height: 16),
+                        _buildDocCard(
+                          context,
+                          icon: Icons.flash_on,
+                          title: 'DoS Protection',
+                          description: 'Lock-free rate limiting with adaptive thresholds. '
+                              '<500ns latency at 40K+ RPS.',
+                          highlights: ['Adaptive learning', 'Progressive penalties', 'Distributed detection'],
+                          path: '/docs/dos',
+                        ),
+                        const SizedBox(height: 16),
+                        _buildDocCard(
+                          context,
+                          icon: Icons.smart_toy,
+                          title: 'Bot Protection',
+                          description: 'Signature-based bot detection with 4-tier path matching. '
+                              '<1\u03BCs detection time.',
+                          highlights: ['15+ bot categories', 'Auto-block escalation', 'UA/path whitelists'],
+                          path: '/docs/bot',
                         ),
                       ],
                     ),
@@ -192,96 +154,7 @@ class DocsScreen extends StatelessWidget {
               ),
             ),
 
-            // Configuration
-            Container(
-              width: double.infinity,
-              padding: EdgeInsets.symmetric(
-                horizontal: isWide ? 80 : 24,
-                vertical: 60,
-              ),
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  Text(
-                    'Configuration',
-                    style: theme.textTheme.headlineMedium?.copyWith(
-                      fontWeight: FontWeight.bold,
-                    ),
-                  ),
-                  const SizedBox(height: 24),
-                  _buildDocSection(
-                    context,
-                    title: 'Configuration Precedence',
-                    content: '''
-```
-Redis tenant config  >  fh-client.config file  >  Built-in defaults
-```
-
-| Setting | Config File | Redis Override |
-|---------|-------------|----------------|
-| Server address, Redis URL | `[server]`, `[redis]` | No |
-| Tenant ID | `[tenant]` | No |
-| Load balancer settings | `[loadbalancer]` | `fh:tenant:{id}:config` |
-| Routes | `[[routes]]` | `fh:tenant:{id}:routes` |
-''',
-                  ),
-                  _buildDocSection(
-                    context,
-                    title: 'fh-client.config',
-                    content: '''
-```toml
-[server]
-listen_address = "0.0.0.0:8080"
-
-[redis]
-connection_string = "redis://127.0.0.1:6379"
-routes_enabled = true
-routes_channel = "fh:routes:updates"
-
-[tenant]
-id = "default"
-
-[loadbalancer]
-dead_upstream_cooldown = 30
-failures_until_dead = 3
-health_check_timeout = 5
-default_health_check_interval = 10
-max_retries = 1
-max_body_size = 10485760
-
-[[routes]]
-host = "*"
-path_prefix = "/"
-upstream = "http://localhost:8081"
-priority = 0
-```
-''',
-                  ),
-                  _buildDocSection(
-                    context,
-                    title: 'Hot Reload',
-                    content: '''
-**Config file watching:**
-- Watches `fh-client.config` for changes
-- Applies new settings on file save
-- 100ms debounce to ensure write completion
-
-**Redis pub/sub:**
-- Subscribes to `fh:routes:updates` channel
-- When fh-admin saves changes, it publishes update notifications
-- fh-client invalidates cached tenant data and reloads on next request
-
-```bash
-# Manual reload trigger
-redis-cli PUBLISH fh:routes:updates '{"action":"tenant_updated","tenant_id":"acme"}'
-```
-''',
-                  ),
-                ],
-              ),
-            ),
-
-            // Redis Data Model
+            // Core Features Section
             Container(
               width: double.infinity,
               padding: EdgeInsets.symmetric(
@@ -292,68 +165,183 @@ redis-cli PUBLISH fh:routes:updates '{"action":"tenant_updated","tenant_id":"acm
               child: Column(
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
-                  Text(
-                    'Redis Data Model',
-                    style: theme.textTheme.headlineMedium?.copyWith(
-                      fontWeight: FontWeight.bold,
-                    ),
-                  ),
-                  const SizedBox(height: 24),
-                  _buildDocSection(
-                    context,
-                    title: 'Key Patterns',
-                    content: '''
-All keys use the `fh:` prefix.
-
-| Pattern | Type | Description |
-|---------|------|-------------|
-| `fh:tenants` | SET | All tenant IDs |
-| `fh:tenant:{id}:enabled` | STRING | "true" or "false" |
-| `fh:tenant:{id}:routes` | HASH | Route definitions (JSON) |
-| `fh:tenant:{id}:config` | HASH | Config overrides |
-| `fh:tenant:{id}:domains` | SET | Owned domains |
-| `fh:domain:{domain}` | STRING | Domain → tenant mapping |
-| `fh:tenant:{id}:metrics:*` | Various | Request metrics |
-''',
-                  ),
-                ],
-              ),
-            ),
-
-            // Security Features
-            Container(
-              width: double.infinity,
-              padding: EdgeInsets.symmetric(
-                horizontal: isWide ? 80 : 24,
-                vertical: 60,
-              ),
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  Text(
-                    'Security Features',
-                    style: theme.textTheme.headlineMedium?.copyWith(
-                      fontWeight: FontWeight.bold,
-                    ),
-                  ),
-                  const SizedBox(height: 24),
-                  Wrap(
-                    spacing: 16,
-                    runSpacing: 16,
+                  Row(
                     children: [
-                      _buildFeatureChip(context, Icons.security, 'OWASP CRS'),
-                      _buildFeatureChip(context, Icons.smart_toy, 'Bot Protection'),
-                      _buildFeatureChip(context, Icons.shield, 'DoS Protection'),
-                      _buildFeatureChip(context, Icons.block, 'IP Whitelist/Blocklist'),
-                      _buildFeatureChip(context, Icons.lock, 'TLS Management'),
-                      _buildFeatureChip(context, Icons.vpn_key, 'API Key Auth'),
+                      Icon(Icons.hub, color: theme.colorScheme.primary),
+                      const SizedBox(width: 12),
+                      Text(
+                        'Core Features',
+                        style: theme.textTheme.headlineMedium?.copyWith(
+                          fontWeight: FontWeight.bold,
+                        ),
+                      ),
                     ],
                   ),
+                  const SizedBox(height: 8),
+                  Text(
+                    'The foundation of Yaimbo\'s reverse proxy capabilities',
+                    style: theme.textTheme.bodyLarge?.copyWith(
+                      color: theme.colorScheme.onSurface.withAlpha(180),
+                    ),
+                  ),
+                  const SizedBox(height: 32),
+                  if (isWide)
+                    Row(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Expanded(
+                          child: _buildDocCard(
+                            context,
+                            icon: Icons.apartment,
+                            title: 'Multi-Tenancy',
+                            description: 'Complete isolation between tenants with per-tenant config, '
+                                'security policies, and metrics.',
+                            highlights: ['Data isolation', 'User management', 'Plans & quotas'],
+                            path: '/docs/multi-tenancy',
+                          ),
+                        ),
+                        const SizedBox(width: 24),
+                        Expanded(
+                          child: _buildDocCard(
+                            context,
+                            icon: Icons.route,
+                            title: 'Routes & Load Balancing',
+                            description: 'Intelligent routing with weighted round-robin, health checking, '
+                                'and automatic failover.',
+                            highlights: ['Weighted round-robin', 'Circuit breaker', 'WebSocket support'],
+                            path: '/docs/routes',
+                          ),
+                        ),
+                        const SizedBox(width: 24),
+                        Expanded(
+                          child: _buildDocCard(
+                            context,
+                            icon: Icons.dns,
+                            title: 'Domains & TLS',
+                            description: 'Domain management with DNS verification and automatic '
+                                'certificate provisioning via ACME.',
+                            highlights: ['DNS verification', 'Auto certificates', 'Custom cert upload'],
+                            path: '/docs/domains',
+                          ),
+                        ),
+                      ],
+                    )
+                  else
+                    Column(
+                      children: [
+                        _buildDocCard(
+                          context,
+                          icon: Icons.apartment,
+                          title: 'Multi-Tenancy',
+                          description: 'Complete isolation between tenants with per-tenant config, '
+                              'security policies, and metrics.',
+                          highlights: ['Data isolation', 'User management', 'Plans & quotas'],
+                          path: '/docs/multi-tenancy',
+                        ),
+                        const SizedBox(height: 16),
+                        _buildDocCard(
+                          context,
+                          icon: Icons.route,
+                          title: 'Routes & Load Balancing',
+                          description: 'Intelligent routing with weighted round-robin, health checking, '
+                              'and automatic failover.',
+                          highlights: ['Weighted round-robin', 'Circuit breaker', 'WebSocket support'],
+                          path: '/docs/routes',
+                        ),
+                        const SizedBox(height: 16),
+                        _buildDocCard(
+                          context,
+                          icon: Icons.dns,
+                          title: 'Domains & TLS',
+                          description: 'Domain management with DNS verification and automatic '
+                              'certificate provisioning via ACME.',
+                          highlights: ['DNS verification', 'Auto certificates', 'Custom cert upload'],
+                          path: '/docs/domains',
+                        ),
+                      ],
+                    ),
                 ],
               ),
             ),
 
-            // More Resources
+            // Monitoring Section
+            Container(
+              width: double.infinity,
+              padding: EdgeInsets.symmetric(
+                horizontal: isWide ? 80 : 24,
+                vertical: 60,
+              ),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Row(
+                    children: [
+                      Icon(Icons.insights, color: theme.colorScheme.primary),
+                      const SizedBox(width: 12),
+                      Text(
+                        'Monitoring & Operations',
+                        style: theme.textTheme.headlineMedium?.copyWith(
+                          fontWeight: FontWeight.bold,
+                        ),
+                      ),
+                    ],
+                  ),
+                  const SizedBox(height: 8),
+                  Text(
+                    'Real-time visibility into your infrastructure',
+                    style: theme.textTheme.bodyLarge?.copyWith(
+                      color: theme.colorScheme.onSurface.withAlpha(180),
+                    ),
+                  ),
+                  const SizedBox(height: 32),
+                  if (isWide)
+                    Row(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Expanded(
+                          child: _buildDocCard(
+                            context,
+                            icon: Icons.bar_chart,
+                            title: 'Metrics & Monitoring',
+                            description: 'Real-time metrics with multi-instance aggregation. '
+                                'Fire-and-forget collection with <1\u03BCs overhead.',
+                            highlights: ['Multi-instance safe', 'Real-time dashboard', 'Audit logging'],
+                            path: '/docs/metrics',
+                          ),
+                        ),
+                        const SizedBox(width: 24),
+                        Expanded(
+                          child: _buildQuickStartCard(context),
+                        ),
+                        const SizedBox(width: 24),
+                        Expanded(
+                          child: _buildGitHubCard(context),
+                        ),
+                      ],
+                    )
+                  else
+                    Column(
+                      children: [
+                        _buildDocCard(
+                          context,
+                          icon: Icons.bar_chart,
+                          title: 'Metrics & Monitoring',
+                          description: 'Real-time metrics with multi-instance aggregation. '
+                              'Fire-and-forget collection with <1\u03BCs overhead.',
+                          highlights: ['Multi-instance safe', 'Real-time dashboard', 'Audit logging'],
+                          path: '/docs/metrics',
+                        ),
+                        const SizedBox(height: 16),
+                        _buildQuickStartCard(context),
+                        const SizedBox(height: 16),
+                        _buildGitHubCard(context),
+                      ],
+                    ),
+                ],
+              ),
+            ),
+
+            // Quick Reference
             Container(
               width: double.infinity,
               padding: EdgeInsets.symmetric(
@@ -364,45 +352,25 @@ All keys use the `fh:` prefix.
               child: Column(
                 children: [
                   Text(
-                    'More Resources',
+                    'Quick Reference',
                     style: theme.textTheme.headlineMedium?.copyWith(
                       fontWeight: FontWeight.bold,
                     ),
                   ),
                   const SizedBox(height: 32),
                   Wrap(
-                    spacing: 24,
-                    runSpacing: 24,
+                    spacing: 16,
+                    runSpacing: 16,
                     alignment: WrapAlignment.center,
                     children: [
-                      _buildResourceCard(
-                        context,
-                        icon: Icons.code,
-                        title: 'GitHub',
-                        description: 'Source code and issues',
-                        onTap: () => launchUrl(Uri.parse('https://github.com/rob-linton/yaimbo-release')),
-                      ),
-                      _buildResourceCard(
-                        context,
-                        icon: Icons.api,
-                        title: 'API Reference',
-                        description: 'Complete REST API documentation',
-                        onTap: () => launchUrl(Uri.parse('https://github.com/rob-linton/yaimbo-release/blob/main/public/docs/API.md')),
-                      ),
-                      _buildResourceCard(
-                        context,
-                        icon: Icons.storage,
-                        title: 'Redis Schema',
-                        description: 'Data model and key reference',
-                        onTap: () => launchUrl(Uri.parse('https://github.com/rob-linton/yaimbo-release/blob/main/public/docs/REDIS.md')),
-                      ),
-                      _buildResourceCard(
-                        context,
-                        icon: Icons.settings,
-                        title: 'Configuration',
-                        description: 'Advanced configuration guide',
-                        onTap: () => launchUrl(Uri.parse('https://github.com/rob-linton/yaimbo-release/blob/main/public/docs/CONFIGURATION.md')),
-                      ),
+                      _buildQuickLink(context, Icons.api, 'API Reference',
+                        'https://github.com/rob-linton/yaimbo-release/blob/main/public/docs/API.md'),
+                      _buildQuickLink(context, Icons.storage, 'Redis Schema',
+                        'https://github.com/rob-linton/yaimbo-release/blob/main/public/docs/REDIS.md'),
+                      _buildQuickLink(context, Icons.settings, 'Configuration',
+                        'https://github.com/rob-linton/yaimbo-release/blob/main/public/docs/CONFIGURATION.md'),
+                      _buildQuickLink(context, Icons.code, 'Source Code',
+                        'https://github.com/rob-linton/yaimbo-release'),
                     ],
                   ),
                 ],
@@ -414,150 +382,20 @@ All keys use the `fh:` prefix.
     );
   }
 
-  Widget _buildDocSection(
-    BuildContext context, {
-    required String title,
-    required String content,
-  }) {
-    final theme = Theme.of(context);
-    final isDark = theme.brightness == Brightness.dark;
-
-    return Container(
-      width: double.infinity,
-      margin: const EdgeInsets.only(bottom: 32),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          Text(
-            title,
-            style: theme.textTheme.titleLarge?.copyWith(
-              fontWeight: FontWeight.bold,
-            ),
-          ),
-          const SizedBox(height: 16),
-          MarkdownBody(
-            data: content.trim(),
-            selectable: true,
-            styleSheet: MarkdownStyleSheet(
-              p: theme.textTheme.bodyMedium,
-              code: GoogleFonts.robotoMono(
-                fontSize: 14,
-                height: 1.5,
-              ),
-              codeblockDecoration: BoxDecoration(
-                color: isDark ? const Color(0xFF1E293B) : const Color(0xFFF1F5F9),
-                borderRadius: BorderRadius.circular(8),
-              ),
-              codeblockPadding: const EdgeInsets.all(16),
-              listBullet: theme.textTheme.bodyMedium,
-              strong: theme.textTheme.bodyMedium?.copyWith(
-                fontWeight: FontWeight.bold,
-              ),
-              tableHead: theme.textTheme.bodyMedium?.copyWith(
-                fontWeight: FontWeight.bold,
-              ),
-              tableBody: theme.textTheme.bodyMedium,
-              tableBorder: TableBorder.all(
-                color: theme.colorScheme.outline.withAlpha(50),
-              ),
-              tableCellsPadding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
-            ),
-          ),
-        ],
-      ),
-    );
-  }
-
-  Widget _buildComponentCard(
-    BuildContext context, {
-    required String title,
-    required String subtitle,
-    required List<String> features,
-  }) {
-    final theme = Theme.of(context);
-
-    return Container(
-      padding: const EdgeInsets.all(24),
-      decoration: BoxDecoration(
-        color: theme.colorScheme.surface,
-        borderRadius: BorderRadius.circular(12),
-        border: Border.all(color: theme.colorScheme.outline.withAlpha(50)),
-      ),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          Text(
-            title,
-            style: theme.textTheme.titleLarge?.copyWith(
-              fontWeight: FontWeight.bold,
-            ),
-          ),
-          const SizedBox(height: 4),
-          Text(
-            subtitle,
-            style: theme.textTheme.bodyMedium?.copyWith(
-              color: theme.colorScheme.primary,
-            ),
-          ),
-          const SizedBox(height: 16),
-          ...features.map((f) => Padding(
-            padding: const EdgeInsets.only(bottom: 8),
-            child: Row(
-              children: [
-                Icon(Icons.check, size: 16, color: theme.colorScheme.primary),
-                const SizedBox(width: 8),
-                Expanded(child: Text(f, style: theme.textTheme.bodyMedium)),
-              ],
-            ),
-          )),
-        ],
-      ),
-    );
-  }
-
-  Widget _buildFeatureChip(BuildContext context, IconData icon, String label) {
-    final theme = Theme.of(context);
-
-    return Container(
-      padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
-      decoration: BoxDecoration(
-        color: theme.colorScheme.primary.withAlpha(25),
-        borderRadius: BorderRadius.circular(24),
-        border: Border.all(color: theme.colorScheme.primary.withAlpha(50)),
-      ),
-      child: Row(
-        mainAxisSize: MainAxisSize.min,
-        children: [
-          Icon(icon, size: 18, color: theme.colorScheme.primary),
-          const SizedBox(width: 8),
-          Text(
-            label,
-            style: theme.textTheme.bodyMedium?.copyWith(
-              color: theme.colorScheme.primary,
-              fontWeight: FontWeight.w600,
-            ),
-          ),
-        ],
-      ),
-    );
-  }
-
-  Widget _buildResourceCard(
+  Widget _buildDocCard(
     BuildContext context, {
     required IconData icon,
     required String title,
     required String description,
-    VoidCallback? onTap,
+    required List<String> highlights,
+    required String path,
   }) {
     final theme = Theme.of(context);
-    final screenWidth = MediaQuery.of(context).size.width;
-    final isWide = screenWidth > 800;
 
     return InkWell(
-      onTap: onTap,
+      onTap: () => context.go(path),
       borderRadius: BorderRadius.circular(12),
       child: Container(
-        width: isWide ? 220 : double.infinity,
         padding: const EdgeInsets.all(24),
         decoration: BoxDecoration(
           color: theme.colorScheme.surface,
@@ -565,23 +403,228 @@ All keys use the `fh:` prefix.
           border: Border.all(color: theme.colorScheme.outline.withAlpha(50)),
         ),
         child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
           children: [
-            Icon(icon, size: 48, color: theme.colorScheme.primary),
-            const SizedBox(height: 16),
-            Text(
-              title,
-              style: theme.textTheme.titleLarge?.copyWith(
-                fontWeight: FontWeight.bold,
-              ),
+            Row(
+              children: [
+                Container(
+                  padding: const EdgeInsets.all(12),
+                  decoration: BoxDecoration(
+                    color: theme.colorScheme.primary.withAlpha(25),
+                    borderRadius: BorderRadius.circular(12),
+                  ),
+                  child: Icon(icon, color: theme.colorScheme.primary, size: 28),
+                ),
+                const SizedBox(width: 16),
+                Expanded(
+                  child: Text(
+                    title,
+                    style: theme.textTheme.titleLarge?.copyWith(
+                      fontWeight: FontWeight.bold,
+                    ),
+                  ),
+                ),
+                Icon(Icons.arrow_forward, color: theme.colorScheme.primary),
+              ],
             ),
-            const SizedBox(height: 8),
+            const SizedBox(height: 16),
             Text(
               description,
               style: theme.textTheme.bodyMedium?.copyWith(
                 color: theme.colorScheme.onSurface.withAlpha(180),
               ),
-              textAlign: TextAlign.center,
             ),
+            const SizedBox(height: 16),
+            Wrap(
+              spacing: 8,
+              runSpacing: 8,
+              children: highlights.map((h) => Container(
+                padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
+                decoration: BoxDecoration(
+                  color: theme.colorScheme.primary.withAlpha(15),
+                  borderRadius: BorderRadius.circular(12),
+                ),
+                child: Text(
+                  h,
+                  style: theme.textTheme.bodySmall?.copyWith(
+                    color: theme.colorScheme.primary,
+                    fontWeight: FontWeight.w500,
+                  ),
+                ),
+              )).toList(),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+
+  Widget _buildQuickStartCard(BuildContext context) {
+    final theme = Theme.of(context);
+
+    return InkWell(
+      onTap: () => context.go('/install'),
+      borderRadius: BorderRadius.circular(12),
+      child: Container(
+        padding: const EdgeInsets.all(24),
+        decoration: BoxDecoration(
+          color: theme.colorScheme.primary,
+          borderRadius: BorderRadius.circular(12),
+        ),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Row(
+              children: [
+                Container(
+                  padding: const EdgeInsets.all(12),
+                  decoration: BoxDecoration(
+                    color: Colors.white.withAlpha(50),
+                    borderRadius: BorderRadius.circular(12),
+                  ),
+                  child: const Icon(Icons.rocket_launch, color: Colors.white, size: 28),
+                ),
+                const SizedBox(width: 16),
+                Expanded(
+                  child: Text(
+                    'Quick Start',
+                    style: theme.textTheme.titleLarge?.copyWith(
+                      fontWeight: FontWeight.bold,
+                      color: Colors.white,
+                    ),
+                  ),
+                ),
+                const Icon(Icons.arrow_forward, color: Colors.white),
+              ],
+            ),
+            const SizedBox(height: 16),
+            Text(
+              'Get Yaimbo running in 3 simple commands. Docker-based installation with everything included.',
+              style: theme.textTheme.bodyMedium?.copyWith(
+                color: Colors.white.withAlpha(220),
+              ),
+            ),
+            const SizedBox(height: 16),
+            Wrap(
+              spacing: 8,
+              runSpacing: 8,
+              children: ['Clone', 'Configure', 'Deploy'].map((h) => Container(
+                padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
+                decoration: BoxDecoration(
+                  color: Colors.white.withAlpha(40),
+                  borderRadius: BorderRadius.circular(12),
+                ),
+                child: Text(
+                  h,
+                  style: theme.textTheme.bodySmall?.copyWith(
+                    color: Colors.white,
+                    fontWeight: FontWeight.w500,
+                  ),
+                ),
+              )).toList(),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+
+  Widget _buildGitHubCard(BuildContext context) {
+    final theme = Theme.of(context);
+
+    return InkWell(
+      onTap: () => launchUrl(Uri.parse('https://github.com/rob-linton/yaimbo-release')),
+      borderRadius: BorderRadius.circular(12),
+      child: Container(
+        padding: const EdgeInsets.all(24),
+        decoration: BoxDecoration(
+          color: theme.colorScheme.surface,
+          borderRadius: BorderRadius.circular(12),
+          border: Border.all(color: theme.colorScheme.outline.withAlpha(50)),
+        ),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Row(
+              children: [
+                Container(
+                  padding: const EdgeInsets.all(12),
+                  decoration: BoxDecoration(
+                    color: theme.colorScheme.onSurface.withAlpha(15),
+                    borderRadius: BorderRadius.circular(12),
+                  ),
+                  child: Icon(Icons.code, color: theme.colorScheme.onSurface, size: 28),
+                ),
+                const SizedBox(width: 16),
+                Expanded(
+                  child: Text(
+                    'GitHub',
+                    style: theme.textTheme.titleLarge?.copyWith(
+                      fontWeight: FontWeight.bold,
+                    ),
+                  ),
+                ),
+                Icon(Icons.open_in_new, color: theme.colorScheme.onSurface.withAlpha(150)),
+              ],
+            ),
+            const SizedBox(height: 16),
+            Text(
+              'Source code, issues, and community discussions. Star us if you find Yaimbo useful!',
+              style: theme.textTheme.bodyMedium?.copyWith(
+                color: theme.colorScheme.onSurface.withAlpha(180),
+              ),
+            ),
+            const SizedBox(height: 16),
+            Wrap(
+              spacing: 8,
+              runSpacing: 8,
+              children: ['Open Source', 'MIT License', 'Issues'].map((h) => Container(
+                padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
+                decoration: BoxDecoration(
+                  color: theme.colorScheme.onSurface.withAlpha(15),
+                  borderRadius: BorderRadius.circular(12),
+                ),
+                child: Text(
+                  h,
+                  style: theme.textTheme.bodySmall?.copyWith(
+                    color: theme.colorScheme.onSurface.withAlpha(180),
+                    fontWeight: FontWeight.w500,
+                  ),
+                ),
+              )).toList(),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+
+  Widget _buildQuickLink(BuildContext context, IconData icon, String label, String url) {
+    final theme = Theme.of(context);
+
+    return InkWell(
+      onTap: () => launchUrl(Uri.parse(url)),
+      borderRadius: BorderRadius.circular(12),
+      child: Container(
+        padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 12),
+        decoration: BoxDecoration(
+          color: theme.colorScheme.surface,
+          borderRadius: BorderRadius.circular(12),
+          border: Border.all(color: theme.colorScheme.outline.withAlpha(50)),
+        ),
+        child: Row(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            Icon(icon, size: 20, color: theme.colorScheme.primary),
+            const SizedBox(width: 8),
+            Text(
+              label,
+              style: theme.textTheme.bodyMedium?.copyWith(
+                fontWeight: FontWeight.w500,
+              ),
+            ),
+            const SizedBox(width: 4),
+            Icon(Icons.open_in_new, size: 14, color: theme.colorScheme.onSurface.withAlpha(150)),
           ],
         ),
       ),
