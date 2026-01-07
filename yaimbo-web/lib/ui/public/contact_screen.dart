@@ -112,9 +112,9 @@ class ContactScreen extends StatelessWidget {
         const SizedBox(height: 16),
         _buildContactItem(
           context,
-          icon: Icons.location_on_outlined,
-          title: 'Location',
-          subtitle: 'Remote',
+          icon: Icons.schedule_outlined,
+          title: 'Timezone',
+          subtitle: 'AEST/AEDT (UTC+10/+11)',
           onTap: null,
         ),
         const SizedBox(height: 16),
