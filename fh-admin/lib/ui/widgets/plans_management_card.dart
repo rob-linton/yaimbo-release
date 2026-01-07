@@ -187,22 +187,26 @@ class _PlansTable extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    return SingleChildScrollView(
-      scrollDirection: Axis.horizontal,
-      child: DataTable(
-        headingRowColor: WidgetStateProperty.all(
-          isDark ? Colors.white.withAlpha(10) : Colors.black.withAlpha(10),
-        ),
-        columns: const [
-          DataColumn(label: Text('Plan')),
-          DataColumn(label: Text('Price')),
-          DataColumn(label: Text('Routes')),
-          DataColumn(label: Text('Domains')),
-          DataColumn(label: Text('RPS')),
-          DataColumn(label: Text('API Keys')),
-          DataColumn(label: Text('Selectable')),
-          DataColumn(label: Text('Actions')),
-        ],
+    return LayoutBuilder(
+      builder: (context, constraints) {
+        return SingleChildScrollView(
+          scrollDirection: Axis.horizontal,
+          child: ConstrainedBox(
+            constraints: BoxConstraints(minWidth: constraints.maxWidth),
+            child: DataTable(
+              headingRowColor: WidgetStateProperty.all(
+                isDark ? Colors.white.withAlpha(10) : Colors.black.withAlpha(10),
+              ),
+              columns: const [
+                DataColumn(label: Text('Plan')),
+                DataColumn(label: Text('Price')),
+                DataColumn(label: Text('Routes')),
+                DataColumn(label: Text('Domains')),
+                DataColumn(label: Text('RPS')),
+                DataColumn(label: Text('API Keys')),
+                DataColumn(label: Text('Selectable')),
+                DataColumn(label: Text('Actions')),
+              ],
         rows: plans.map((plan) {
           return DataRow(
             cells: [
@@ -267,7 +271,10 @@ class _PlansTable extends StatelessWidget {
             ],
           );
         }).toList(),
-      ),
+            ),
+          ),
+        );
+      },
     );
   }
 
