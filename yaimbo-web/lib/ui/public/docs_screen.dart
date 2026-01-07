@@ -45,150 +45,6 @@ class DocsScreen extends StatelessWidget {
               ),
             ),
 
-            // Built with Rust Section
-            Container(
-              width: double.infinity,
-              padding: EdgeInsets.symmetric(
-                horizontal: isWide ? 80 : 24,
-                vertical: 60,
-              ),
-              child: Column(
-                children: [
-                  Row(
-                    mainAxisAlignment: MainAxisAlignment.center,
-                    children: [
-                      Container(
-                        padding: const EdgeInsets.all(16),
-                        decoration: BoxDecoration(
-                          color: const Color(0xFFDEA584).withAlpha(25),
-                          borderRadius: BorderRadius.circular(16),
-                        ),
-                        child: const Icon(
-                          Icons.memory,
-                          color: Color(0xFFDEA584),
-                          size: 40,
-                        ),
-                      ),
-                      const SizedBox(width: 20),
-                      Column(
-                        crossAxisAlignment: CrossAxisAlignment.start,
-                        children: [
-                          Text(
-                            'Built with Rust',
-                            style: theme.textTheme.headlineMedium?.copyWith(
-                              fontWeight: FontWeight.bold,
-                            ),
-                          ),
-                          Text(
-                            'High-performance proxy engineered for extreme throughput',
-                            style: theme.textTheme.bodyLarge?.copyWith(
-                              color: theme.colorScheme.onSurface.withAlpha(180),
-                            ),
-                          ),
-                        ],
-                      ),
-                    ],
-                  ),
-                  const SizedBox(height: 40),
-                  if (isWide)
-                    IntrinsicHeight(
-                      child: Row(
-                        crossAxisAlignment: CrossAxisAlignment.stretch,
-                        children: [
-                          Expanded(
-                            child: _buildRustFeatureCard(
-                              context,
-                              icon: Icons.speed,
-                              title: 'Zero-Copy Parsing',
-                              description: 'Request data is analyzed in-place without memory allocation overhead. '
-                                  'No unnecessary copies means maximum throughput.',
-                            ),
-                          ),
-                          const SizedBox(width: 24),
-                          Expanded(
-                            child: _buildRustFeatureCard(
-                              context,
-                              icon: Icons.timer_off,
-                              title: 'No GC Pauses',
-                              description: 'Rust\'s ownership model eliminates garbage collection. '
-                                  'Consistent sub-millisecond latency with no surprise pauses.',
-                            ),
-                          ),
-                          const SizedBox(width: 24),
-                          Expanded(
-                            child: _buildRustFeatureCard(
-                              context,
-                              icon: Icons.security,
-                              title: 'Memory Safety',
-                              description: 'Compile-time guarantees prevent buffer overflows and memory corruption. '
-                                  'Security built into the language itself.',
-                            ),
-                          ),
-                          const SizedBox(width: 24),
-                          Expanded(
-                            child: _buildRustFeatureCard(
-                              context,
-                              icon: Icons.lock,
-                              title: 'Lock-Free Design',
-                              description: 'Atomic operations and lock-free data structures eliminate contention. '
-                                  '40K+ RPS with <500ns overhead.',
-                            ),
-                          ),
-                        ],
-                      ),
-                    )
-                  else
-                    Column(
-                      children: [
-                        Row(
-                          children: [
-                            Expanded(
-                              child: _buildRustFeatureCard(
-                                context,
-                                icon: Icons.speed,
-                                title: 'Zero-Copy',
-                                description: 'Request data analyzed in-place without memory allocation.',
-                              ),
-                            ),
-                            const SizedBox(width: 16),
-                            Expanded(
-                              child: _buildRustFeatureCard(
-                                context,
-                                icon: Icons.timer_off,
-                                title: 'No GC Pauses',
-                                description: 'Consistent latency with no garbage collection.',
-                              ),
-                            ),
-                          ],
-                        ),
-                        const SizedBox(height: 16),
-                        Row(
-                          children: [
-                            Expanded(
-                              child: _buildRustFeatureCard(
-                                context,
-                                icon: Icons.security,
-                                title: 'Memory Safe',
-                                description: 'Compile-time guarantees prevent vulnerabilities.',
-                              ),
-                            ),
-                            const SizedBox(width: 16),
-                            Expanded(
-                              child: _buildRustFeatureCard(
-                                context,
-                                icon: Icons.lock,
-                                title: 'Lock-Free',
-                                description: 'Atomic operations eliminate contention.',
-                              ),
-                            ),
-                          ],
-                        ),
-                      ],
-                    ),
-                ],
-              ),
-            ),
-
             // Security Features Section
             Container(
               width: double.infinity,
@@ -521,50 +377,31 @@ class DocsScreen extends StatelessWidget {
                   ),
                   const SizedBox(height: 32),
                   if (isWide)
-                    Column(
-                      children: [
-                        IntrinsicHeight(
-                          child: Row(
-                            crossAxisAlignment: CrossAxisAlignment.stretch,
-                            children: [
-                              Expanded(
-                                child: _buildDocCard(
-                                  context,
-                                  icon: Icons.bar_chart,
-                                  title: 'Metrics & Monitoring',
-                                  description: 'Real-time metrics with multi-instance aggregation. '
-                                      'Fire-and-forget collection with <1\u03BCs overhead.',
-                                  highlights: ['Multi-instance safe', 'Real-time dashboard', 'Instant updates'],
-                                  path: '/docs/metrics',
-                                ),
-                              ),
-                              const SizedBox(width: 24),
-                              Expanded(
-                                child: _buildDashboardCard(context),
-                              ),
-                              const SizedBox(width: 24),
-                              Expanded(
-                                child: _buildQuickStartCard(context),
-                              ),
-                            ],
+                    IntrinsicHeight(
+                      child: Row(
+                        crossAxisAlignment: CrossAxisAlignment.stretch,
+                        children: [
+                          Expanded(
+                            child: _buildDocCard(
+                              context,
+                              icon: Icons.bar_chart,
+                              title: 'Metrics & Monitoring',
+                              description: 'Real-time metrics with multi-instance aggregation. '
+                                  'Fire-and-forget collection with <1\u03BCs overhead.',
+                              highlights: ['Multi-instance safe', 'Real-time dashboard', 'Instant updates'],
+                              path: '/docs/metrics',
+                            ),
                           ),
-                        ),
-                        const SizedBox(height: 24),
-                        IntrinsicHeight(
-                          child: Row(
-                            crossAxisAlignment: CrossAxisAlignment.stretch,
-                            children: [
-                              Expanded(
-                                child: _buildGitHubCard(context),
-                              ),
-                              const SizedBox(width: 24),
-                              const Expanded(child: SizedBox()),
-                              const SizedBox(width: 24),
-                              const Expanded(child: SizedBox()),
-                            ],
+                          const SizedBox(width: 24),
+                          Expanded(
+                            child: _buildQuickStartCard(context),
                           ),
-                        ),
-                      ],
+                          const SizedBox(width: 24),
+                          Expanded(
+                            child: _buildGitHubCard(context),
+                          ),
+                        ],
+                      ),
                     )
                   else
                     Column(
@@ -578,8 +415,6 @@ class DocsScreen extends StatelessWidget {
                           highlights: ['Multi-instance safe', 'Real-time dashboard', 'Instant updates'],
                           path: '/docs/metrics',
                         ),
-                        const SizedBox(height: 16),
-                        _buildDashboardCard(context),
                         const SizedBox(height: 16),
                         _buildQuickStartCard(context),
                         const SizedBox(height: 16),
@@ -704,84 +539,6 @@ class DocsScreen extends StatelessWidget {
             ),
           ],
         ),
-      ),
-    );
-  }
-
-  Widget _buildDashboardCard(BuildContext context) {
-    final theme = Theme.of(context);
-    final isDark = theme.brightness == Brightness.dark;
-
-    return Container(
-      padding: const EdgeInsets.all(24),
-      decoration: BoxDecoration(
-        gradient: LinearGradient(
-          begin: Alignment.topLeft,
-          end: Alignment.bottomRight,
-          colors: isDark
-              ? [const Color(0xFF1E3A5F), const Color(0xFF0D2137)]
-              : [const Color(0xFF4A90D9), const Color(0xFF2E5A8C)],
-        ),
-        borderRadius: BorderRadius.circular(12),
-      ),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          Row(
-            children: [
-              Container(
-                padding: const EdgeInsets.all(12),
-                decoration: BoxDecoration(
-                  color: Colors.white.withAlpha(30),
-                  borderRadius: BorderRadius.circular(12),
-                ),
-                child: const Icon(Icons.dashboard, color: Colors.white, size: 28),
-              ),
-              const SizedBox(width: 16),
-              Expanded(
-                child: Text(
-                  'Real-Time Dashboard',
-                  style: theme.textTheme.titleLarge?.copyWith(
-                    fontWeight: FontWeight.bold,
-                    color: Colors.white,
-                  ),
-                ),
-              ),
-            ],
-          ),
-          const SizedBox(height: 16),
-          Text(
-            'Beautiful, flowing charts with instant updates. Monitor RPS, latency, and errors across all tenants in real-time.',
-            style: theme.textTheme.bodyMedium?.copyWith(
-              color: Colors.white.withAlpha(220),
-            ),
-          ),
-          const SizedBox(height: 16),
-          // Screenshot placeholder
-          Container(
-            height: 80,
-            decoration: BoxDecoration(
-              color: Colors.white.withAlpha(15),
-              borderRadius: BorderRadius.circular(8),
-              border: Border.all(color: Colors.white.withAlpha(30)),
-            ),
-            child: Center(
-              child: Row(
-                mainAxisAlignment: MainAxisAlignment.center,
-                children: [
-                  Icon(Icons.image, color: Colors.white.withAlpha(150), size: 20),
-                  const SizedBox(width: 8),
-                  Text(
-                    'Dashboard Screenshot',
-                    style: theme.textTheme.bodySmall?.copyWith(
-                      color: Colors.white.withAlpha(150),
-                    ),
-                  ),
-                ],
-              ),
-            ),
-          ),
-        ],
       ),
     );
   }
@@ -958,49 +715,4 @@ class DocsScreen extends StatelessWidget {
     );
   }
 
-  Widget _buildRustFeatureCard(
-    BuildContext context, {
-    required IconData icon,
-    required String title,
-    required String description,
-  }) {
-    final theme = Theme.of(context);
-    const rustColor = Color(0xFFDEA584);
-
-    return Container(
-      padding: const EdgeInsets.all(20),
-      decoration: BoxDecoration(
-        color: theme.colorScheme.surfaceContainerHighest,
-        borderRadius: BorderRadius.circular(12),
-        border: Border.all(color: rustColor.withAlpha(50)),
-      ),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          Container(
-            padding: const EdgeInsets.all(10),
-            decoration: BoxDecoration(
-              color: rustColor.withAlpha(25),
-              borderRadius: BorderRadius.circular(10),
-            ),
-            child: Icon(icon, color: rustColor, size: 24),
-          ),
-          const SizedBox(height: 16),
-          Text(
-            title,
-            style: theme.textTheme.titleMedium?.copyWith(
-              fontWeight: FontWeight.bold,
-            ),
-          ),
-          const SizedBox(height: 8),
-          Text(
-            description,
-            style: theme.textTheme.bodyMedium?.copyWith(
-              color: theme.colorScheme.onSurface.withAlpha(180),
-            ),
-          ),
-        ],
-      ),
-    );
-  }
 }

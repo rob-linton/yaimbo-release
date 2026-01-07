@@ -14,6 +14,10 @@ class HomeScreen extends StatelessWidget {
           children: [
             // Hero Section
             _buildHeroSection(context),
+            // Dashboard Hero
+            _buildDashboardHero(context),
+            // Built with Rust
+            _buildRustSection(context),
             // Features Overview
             _buildFeaturesOverview(context),
             // CTA Section
@@ -100,6 +104,369 @@ class HomeScreen extends StatelessWidget {
                 ),
               ),
             ],
+          ),
+        ],
+      ),
+    );
+  }
+
+  Widget _buildDashboardHero(BuildContext context) {
+    final theme = Theme.of(context);
+    final screenWidth = MediaQuery.of(context).size.width;
+    final isWide = screenWidth > 800;
+    final isDark = theme.brightness == Brightness.dark;
+
+    return Container(
+      width: double.infinity,
+      padding: EdgeInsets.symmetric(
+        horizontal: isWide ? 80 : 24,
+        vertical: isWide ? 60 : 40,
+      ),
+      decoration: BoxDecoration(
+        gradient: LinearGradient(
+          begin: Alignment.topLeft,
+          end: Alignment.bottomRight,
+          colors: isDark
+              ? [const Color(0xFF1E3A5F), const Color(0xFF0D2137)]
+              : [const Color(0xFF4A90D9), const Color(0xFF2E5A8C)],
+        ),
+      ),
+      child: Column(
+        children: [
+          // Title row
+          if (isWide)
+            Row(
+              mainAxisAlignment: MainAxisAlignment.center,
+              children: [
+                Container(
+                  padding: const EdgeInsets.all(16),
+                  decoration: BoxDecoration(
+                    color: Colors.white.withAlpha(30),
+                    borderRadius: BorderRadius.circular(16),
+                  ),
+                  child: const Icon(Icons.dashboard, color: Colors.white, size: 32),
+                ),
+                const SizedBox(width: 20),
+                Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text(
+                      'Real-Time Dashboard',
+                      style: theme.textTheme.headlineMedium?.copyWith(
+                        fontWeight: FontWeight.bold,
+                        color: Colors.white,
+                      ),
+                    ),
+                    Text(
+                      'Beautiful, flowing charts with instant updates',
+                      style: theme.textTheme.bodyLarge?.copyWith(
+                        color: Colors.white.withAlpha(200),
+                      ),
+                    ),
+                  ],
+                ),
+              ],
+            )
+          else
+            Column(
+              children: [
+                Container(
+                  padding: const EdgeInsets.all(16),
+                  decoration: BoxDecoration(
+                    color: Colors.white.withAlpha(30),
+                    borderRadius: BorderRadius.circular(16),
+                  ),
+                  child: const Icon(Icons.dashboard, color: Colors.white, size: 32),
+                ),
+                const SizedBox(height: 16),
+                Text(
+                  'Real-Time Dashboard',
+                  style: theme.textTheme.headlineSmall?.copyWith(
+                    fontWeight: FontWeight.bold,
+                    color: Colors.white,
+                  ),
+                  textAlign: TextAlign.center,
+                ),
+                const SizedBox(height: 8),
+                Text(
+                  'Beautiful, flowing charts with instant updates',
+                  style: theme.textTheme.bodyLarge?.copyWith(
+                    color: Colors.white.withAlpha(200),
+                  ),
+                  textAlign: TextAlign.center,
+                ),
+              ],
+            ),
+          const SizedBox(height: 32),
+          // Feature highlights
+          Wrap(
+            spacing: 16,
+            runSpacing: 12,
+            alignment: WrapAlignment.center,
+            children: [
+              _buildDashboardFeature(context, Icons.speed, 'Live RPS & Latency'),
+              _buildDashboardFeature(context, Icons.trending_up, 'Flowing Charts'),
+              _buildDashboardFeature(context, Icons.hub, 'Multi-Instance'),
+              _buildDashboardFeature(context, Icons.access_time, 'Sub-Second Updates'),
+            ],
+          ),
+          const SizedBox(height: 32),
+          // Screenshot placeholder
+          Container(
+            constraints: BoxConstraints(maxWidth: isWide ? 900 : double.infinity),
+            height: isWide ? 400 : 200,
+            decoration: BoxDecoration(
+              color: Colors.white.withAlpha(15),
+              borderRadius: BorderRadius.circular(12),
+              border: Border.all(color: Colors.white.withAlpha(30), width: 2),
+            ),
+            child: Center(
+              child: Column(
+                mainAxisAlignment: MainAxisAlignment.center,
+                children: [
+                  Icon(Icons.image, color: Colors.white.withAlpha(100), size: 48),
+                  const SizedBox(height: 12),
+                  Text(
+                    'Dashboard Screenshot',
+                    style: theme.textTheme.titleMedium?.copyWith(
+                      color: Colors.white.withAlpha(150),
+                    ),
+                  ),
+                  const SizedBox(height: 4),
+                  Text(
+                    'Monitor RPS, latency, and errors across all tenants',
+                    style: theme.textTheme.bodySmall?.copyWith(
+                      color: Colors.white.withAlpha(100),
+                    ),
+                    textAlign: TextAlign.center,
+                  ),
+                ],
+              ),
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+
+  Widget _buildDashboardFeature(BuildContext context, IconData icon, String label) {
+    final theme = Theme.of(context);
+
+    return Container(
+      padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 10),
+      decoration: BoxDecoration(
+        color: Colors.white.withAlpha(20),
+        borderRadius: BorderRadius.circular(24),
+        border: Border.all(color: Colors.white.withAlpha(40)),
+      ),
+      child: Row(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          Icon(icon, color: Colors.white, size: 18),
+          const SizedBox(width: 8),
+          Text(
+            label,
+            style: theme.textTheme.bodyMedium?.copyWith(
+              color: Colors.white,
+              fontWeight: FontWeight.w500,
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+
+  Widget _buildRustSection(BuildContext context) {
+    final theme = Theme.of(context);
+    final screenWidth = MediaQuery.of(context).size.width;
+    final isWide = screenWidth > 800;
+
+    return Container(
+      width: double.infinity,
+      padding: EdgeInsets.symmetric(
+        horizontal: isWide ? 80 : 24,
+        vertical: 60,
+      ),
+      child: Column(
+        children: [
+          Row(
+            mainAxisAlignment: MainAxisAlignment.center,
+            children: [
+              Container(
+                padding: const EdgeInsets.all(12),
+                decoration: BoxDecoration(
+                  color: const Color(0xFFDEA584).withAlpha(25),
+                  borderRadius: BorderRadius.circular(16),
+                ),
+                child: Image.asset(
+                  'assets/images/rust-logo.png',
+                  width: 48,
+                  height: 48,
+                  color: const Color(0xFFDEA584),
+                  colorBlendMode: BlendMode.srcIn,
+                ),
+              ),
+              const SizedBox(width: 20),
+              Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Text(
+                    'Built with Rust',
+                    style: theme.textTheme.headlineMedium?.copyWith(
+                      fontWeight: FontWeight.bold,
+                    ),
+                  ),
+                  Text(
+                    'High-performance proxy engineered for extreme throughput',
+                    style: theme.textTheme.bodyLarge?.copyWith(
+                      color: theme.colorScheme.onSurface.withAlpha(180),
+                    ),
+                  ),
+                ],
+              ),
+            ],
+          ),
+          const SizedBox(height: 40),
+          if (isWide)
+            IntrinsicHeight(
+              child: Row(
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: [
+                  Expanded(
+                    child: _buildRustFeatureCard(
+                      context,
+                      icon: Icons.speed,
+                      title: 'Zero-Copy Parsing',
+                      description: 'Request data is analyzed in-place without memory allocation overhead. '
+                          'No unnecessary copies means maximum throughput.',
+                    ),
+                  ),
+                  const SizedBox(width: 24),
+                  Expanded(
+                    child: _buildRustFeatureCard(
+                      context,
+                      icon: Icons.timer_off,
+                      title: 'No GC Pauses',
+                      description: 'Rust\'s ownership model eliminates garbage collection. '
+                          'Consistent sub-millisecond latency with no surprise pauses.',
+                    ),
+                  ),
+                  const SizedBox(width: 24),
+                  Expanded(
+                    child: _buildRustFeatureCard(
+                      context,
+                      icon: Icons.security,
+                      title: 'Memory Safety',
+                      description: 'Compile-time guarantees prevent buffer overflows and memory corruption. '
+                          'Security built into the language itself.',
+                    ),
+                  ),
+                  const SizedBox(width: 24),
+                  Expanded(
+                    child: _buildRustFeatureCard(
+                      context,
+                      icon: Icons.lock,
+                      title: 'Lock-Free Design',
+                      description: 'Atomic operations and lock-free data structures eliminate contention. '
+                          '40K+ RPS with <500ns overhead.',
+                    ),
+                  ),
+                ],
+              ),
+            )
+          else
+            Column(
+              children: [
+                Row(
+                  children: [
+                    Expanded(
+                      child: _buildRustFeatureCard(
+                        context,
+                        icon: Icons.speed,
+                        title: 'Zero-Copy',
+                        description: 'Request data analyzed in-place without memory allocation.',
+                      ),
+                    ),
+                    const SizedBox(width: 16),
+                    Expanded(
+                      child: _buildRustFeatureCard(
+                        context,
+                        icon: Icons.timer_off,
+                        title: 'No GC Pauses',
+                        description: 'Consistent latency with no garbage collection.',
+                      ),
+                    ),
+                  ],
+                ),
+                const SizedBox(height: 16),
+                Row(
+                  children: [
+                    Expanded(
+                      child: _buildRustFeatureCard(
+                        context,
+                        icon: Icons.security,
+                        title: 'Memory Safe',
+                        description: 'Compile-time guarantees prevent vulnerabilities.',
+                      ),
+                    ),
+                    const SizedBox(width: 16),
+                    Expanded(
+                      child: _buildRustFeatureCard(
+                        context,
+                        icon: Icons.lock,
+                        title: 'Lock-Free',
+                        description: 'Atomic operations eliminate contention.',
+                      ),
+                    ),
+                  ],
+                ),
+              ],
+            ),
+        ],
+      ),
+    );
+  }
+
+  Widget _buildRustFeatureCard(
+    BuildContext context, {
+    required IconData icon,
+    required String title,
+    required String description,
+  }) {
+    final theme = Theme.of(context);
+    const rustColor = Color(0xFFDEA584);
+
+    return Container(
+      padding: const EdgeInsets.all(20),
+      decoration: BoxDecoration(
+        color: theme.colorScheme.surfaceContainerHighest,
+        borderRadius: BorderRadius.circular(12),
+        border: Border.all(color: rustColor.withAlpha(50)),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Container(
+            padding: const EdgeInsets.all(10),
+            decoration: BoxDecoration(
+              color: rustColor.withAlpha(25),
+              borderRadius: BorderRadius.circular(10),
+            ),
+            child: Icon(icon, color: rustColor, size: 24),
+          ),
+          const SizedBox(height: 16),
+          Text(
+            title,
+            style: theme.textTheme.titleMedium?.copyWith(
+              fontWeight: FontWeight.bold,
+            ),
+          ),
+          const SizedBox(height: 8),
+          Text(
+            description,
+            style: theme.textTheme.bodyMedium?.copyWith(
+              color: theme.colorScheme.onSurface.withAlpha(180),
+            ),
           ),
         ],
       ),
