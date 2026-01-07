@@ -14,6 +14,7 @@ import 'ui/public/docs/multitenancy_docs_screen.dart';
 import 'ui/public/docs/routes_docs_screen.dart';
 import 'ui/public/docs/domains_docs_screen.dart';
 import 'ui/public/docs/metrics_docs_screen.dart';
+import 'ui/public/docs/connections_docs_screen.dart';
 import 'ui/auth/login_screen.dart';
 import 'ui/auth/register_screen.dart';
 import 'ui/customer/dashboard_screen.dart';
@@ -120,6 +121,11 @@ final routerProvider = Provider<GoRouter>((ref) {
             path: 'metrics',
             name: 'docs-metrics',
             builder: (context, state) => const MetricsDocsScreen(),
+          ),
+          GoRoute(
+            path: 'connections',
+            name: 'docs-connections',
+            builder: (context, state) => const ConnectionsDocsScreen(),
           ),
         ],
       ),

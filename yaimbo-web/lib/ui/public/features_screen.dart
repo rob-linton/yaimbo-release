@@ -248,14 +248,9 @@ class FeaturesScreen extends StatelessWidget {
     return Container(
       height: 300,
       decoration: BoxDecoration(
-        gradient: LinearGradient(
-          begin: Alignment.topLeft,
-          end: Alignment.bottomRight,
-          colors: isDark
-              ? [const Color(0xFF1a237e), const Color(0xFF0d1421)]
-              : [const Color(0xFFE8EAF6), const Color(0xFFC5CAE9)],
-        ),
+        color: isDark ? const Color(0xFF1E293B) : theme.colorScheme.surfaceContainerHighest,
         borderRadius: BorderRadius.circular(16),
+        border: Border.all(color: theme.colorScheme.outline.withAlpha(50)),
       ),
       child: Stack(
         children: [
@@ -336,14 +331,9 @@ class FeaturesScreen extends StatelessWidget {
     return Container(
       height: 300,
       decoration: BoxDecoration(
-        gradient: LinearGradient(
-          begin: Alignment.topLeft,
-          end: Alignment.bottomRight,
-          colors: isDark
-              ? [const Color(0xFF1B5E20), const Color(0xFF0d1421)]
-              : [const Color(0xFFE8F5E9), const Color(0xFFC8E6C9)],
-        ),
+        color: isDark ? const Color(0xFF1E293B) : theme.colorScheme.surfaceContainerHighest,
         borderRadius: BorderRadius.circular(16),
+        border: Border.all(color: theme.colorScheme.outline.withAlpha(50)),
       ),
       child: Stack(
         children: [
@@ -429,21 +419,17 @@ class FeaturesScreen extends StatelessWidget {
     return Container(
       height: 300,
       decoration: BoxDecoration(
-        gradient: LinearGradient(
-          begin: Alignment.topLeft,
-          end: Alignment.bottomRight,
-          colors: isDark
-              ? [const Color(0xFF0277BD), const Color(0xFF0d1421)]
-              : [const Color(0xFFE1F5FE), const Color(0xFFB3E5FC)],
-        ),
+        color: isDark ? const Color(0xFF1E293B) : theme.colorScheme.surfaceContainerHighest,
         borderRadius: BorderRadius.circular(16),
+        border: Border.all(color: theme.colorScheme.outline.withAlpha(50)),
       ),
-      padding: const EdgeInsets.all(24),
+      padding: const EdgeInsets.all(20),
       child: Column(
+        mainAxisAlignment: MainAxisAlignment.spaceEvenly,
         children: [
           // Incoming traffic
           Container(
-            padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 10),
+            padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 8),
             decoration: BoxDecoration(
               color: Colors.blue.withAlpha(40),
               borderRadius: BorderRadius.circular(8),
@@ -451,25 +437,24 @@ class FeaturesScreen extends StatelessWidget {
             child: Row(
               mainAxisSize: MainAxisSize.min,
               children: [
-                Icon(Icons.cloud, color: isDark ? Colors.blue[200] : Colors.blue[700], size: 20),
+                Icon(Icons.cloud, color: isDark ? Colors.blue[200] : Colors.blue[700], size: 18),
                 const SizedBox(width: 8),
                 Text(
                   'Incoming Traffic',
                   style: TextStyle(
                     color: isDark ? Colors.blue[200] : Colors.blue[700],
                     fontWeight: FontWeight.w600,
+                    fontSize: 13,
                   ),
                 ),
               ],
             ),
           ),
-          const SizedBox(height: 16),
           // Arrow down
-          Icon(Icons.arrow_downward, color: isDark ? Colors.blue[200] : Colors.blue[600]),
-          const SizedBox(height: 16),
+          Icon(Icons.arrow_downward, color: isDark ? Colors.blue[200] : Colors.blue[600], size: 20),
           // Load balancer
           Container(
-            padding: const EdgeInsets.symmetric(horizontal: 24, vertical: 12),
+            padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 10),
             decoration: BoxDecoration(
               color: theme.colorScheme.primary,
               borderRadius: BorderRadius.circular(8),
@@ -483,31 +468,30 @@ class FeaturesScreen extends StatelessWidget {
             child: const Row(
               mainAxisSize: MainAxisSize.min,
               children: [
-                Icon(Icons.shuffle, color: Colors.white, size: 20),
+                Icon(Icons.shuffle, color: Colors.white, size: 18),
                 SizedBox(width: 8),
                 Text(
                   'Load Balancer',
                   style: TextStyle(
                     color: Colors.white,
                     fontWeight: FontWeight.bold,
+                    fontSize: 13,
                   ),
                 ),
               ],
             ),
           ),
-          const SizedBox(height: 16),
           // Arrows to backends
           Row(
             mainAxisAlignment: MainAxisAlignment.center,
             children: [
-              Icon(Icons.arrow_downward, color: isDark ? Colors.blue[200] : Colors.blue[600], size: 20),
+              Icon(Icons.arrow_downward, color: isDark ? Colors.blue[200] : Colors.blue[600], size: 18),
               const SizedBox(width: 40),
-              Icon(Icons.arrow_downward, color: isDark ? Colors.blue[200] : Colors.blue[600], size: 20),
+              Icon(Icons.arrow_downward, color: isDark ? Colors.blue[200] : Colors.blue[600], size: 18),
               const SizedBox(width: 40),
-              Icon(Icons.arrow_downward, color: isDark ? Colors.blue[200] : Colors.blue[600], size: 20),
+              Icon(Icons.arrow_downward, color: isDark ? Colors.blue[200] : Colors.blue[600], size: 18),
             ],
           ),
-          const SizedBox(height: 16),
           // Backend servers
           Row(
             mainAxisAlignment: MainAxisAlignment.spaceEvenly,
@@ -562,14 +546,9 @@ class FeaturesScreen extends StatelessWidget {
     return Container(
       height: 300,
       decoration: BoxDecoration(
-        gradient: LinearGradient(
-          begin: Alignment.topLeft,
-          end: Alignment.bottomRight,
-          colors: isDark
-              ? [const Color(0xFF4A148C), const Color(0xFF0d1421)]
-              : [const Color(0xFFF3E5F5), const Color(0xFFE1BEE7)],
-        ),
+        color: isDark ? const Color(0xFF1E293B) : theme.colorScheme.surfaceContainerHighest,
         borderRadius: BorderRadius.circular(16),
+        border: Border.all(color: theme.colorScheme.outline.withAlpha(50)),
       ),
       padding: const EdgeInsets.all(24),
       child: Column(
@@ -645,14 +624,9 @@ class FeaturesScreen extends StatelessWidget {
     return Container(
       height: 300,
       decoration: BoxDecoration(
-        gradient: LinearGradient(
-          begin: Alignment.topLeft,
-          end: Alignment.bottomRight,
-          colors: isDark
-              ? [const Color(0xFFFF6F00), const Color(0xFF0d1421)]
-              : [const Color(0xFFFFF3E0), const Color(0xFFFFE0B2)],
-        ),
+        color: isDark ? const Color(0xFF1E293B) : theme.colorScheme.surfaceContainerHighest,
         borderRadius: BorderRadius.circular(16),
+        border: Border.all(color: theme.colorScheme.outline.withAlpha(50)),
       ),
       child: Stack(
         children: [
@@ -751,14 +725,9 @@ class FeaturesScreen extends StatelessWidget {
     return Container(
       height: 300,
       decoration: BoxDecoration(
-        gradient: LinearGradient(
-          begin: Alignment.topLeft,
-          end: Alignment.bottomRight,
-          colors: isDark
-              ? [const Color(0xFFB71C1C), const Color(0xFF0d1421)]
-              : [const Color(0xFFFFEBEE), const Color(0xFFFFCDD2)],
-        ),
+        color: isDark ? const Color(0xFF1E293B) : theme.colorScheme.surfaceContainerHighest,
         borderRadius: BorderRadius.circular(16),
+        border: Border.all(color: theme.colorScheme.outline.withAlpha(50)),
       ),
       child: Stack(
         children: [
@@ -768,18 +737,11 @@ class FeaturesScreen extends StatelessWidget {
               width: 200,
               height: 140,
               decoration: BoxDecoration(
-                gradient: LinearGradient(
-                  begin: Alignment.topCenter,
-                  end: Alignment.bottomCenter,
-                  colors: [
-                    Colors.blue.withAlpha(isDark ? 60 : 80),
-                    Colors.blue.withAlpha(isDark ? 30 : 40),
-                  ],
-                ),
+                color: Colors.blue.withAlpha(isDark ? 40 : 50),
                 borderRadius: BorderRadius.circular(100),
                 border: Border.all(
                   color: Colors.blue.withAlpha(100),
-                  width: 3,
+                  width: 2,
                 ),
               ),
               child: Center(

@@ -294,7 +294,17 @@ class DocsScreen extends StatelessWidget {
                                 ),
                               ),
                               const SizedBox(width: 24),
-                              const Expanded(child: SizedBox()),
+                              Expanded(
+                                child: _buildDocCard(
+                                  context,
+                                  icon: Icons.cable,
+                                  title: 'Connection Management',
+                                  description: 'Real-time view of active connections per IP. '
+                                      'Monitor, block, and manage client connections.',
+                                  highlights: ['Per-IP tracking', 'Session blocking', 'Multi-instance aggregation'],
+                                  path: '/docs/connections',
+                                ),
+                              ),
                             ],
                           ),
                         ),
@@ -351,6 +361,16 @@ class DocsScreen extends StatelessWidget {
                               'Track who did what and when.',
                           highlights: ['Action tracking', 'User attribution', 'Event filtering'],
                           path: '/docs/audit',
+                        ),
+                        const SizedBox(height: 16),
+                        _buildDocCard(
+                          context,
+                          icon: Icons.cable,
+                          title: 'Connection Management',
+                          description: 'Real-time view of active connections per IP. '
+                              'Monitor, block, and manage client connections.',
+                          highlights: ['Per-IP tracking', 'Session blocking', 'Multi-instance aggregation'],
+                          path: '/docs/connections',
                         ),
                       ],
                     ),
@@ -520,19 +540,11 @@ class DocsScreen extends StatelessWidget {
                               ),
                               const SizedBox(width: 24),
                               Expanded(
-                                child: _buildDocCard(
-                                  context,
-                                  icon: Icons.cable,
-                                  title: 'Connection Management',
-                                  description: 'Real-time view of active connections per IP. '
-                                      'Monitor and manage client connections across instances.',
-                                  highlights: ['Per-IP tracking', 'Multi-instance aggregation', 'Session blocking'],
-                                  path: '/docs/connections',
-                                ),
+                                child: _buildDashboardCard(context),
                               ),
                               const SizedBox(width: 24),
                               Expanded(
-                                child: _buildDashboardCard(context),
+                                child: _buildQuickStartCard(context),
                               ),
                             ],
                           ),
@@ -543,12 +555,10 @@ class DocsScreen extends StatelessWidget {
                             crossAxisAlignment: CrossAxisAlignment.stretch,
                             children: [
                               Expanded(
-                                child: _buildQuickStartCard(context),
-                              ),
-                              const SizedBox(width: 24),
-                              Expanded(
                                 child: _buildGitHubCard(context),
                               ),
+                              const SizedBox(width: 24),
+                              const Expanded(child: SizedBox()),
                               const SizedBox(width: 24),
                               const Expanded(child: SizedBox()),
                             ],
@@ -567,16 +577,6 @@ class DocsScreen extends StatelessWidget {
                               'Fire-and-forget collection with <1\u03BCs overhead.',
                           highlights: ['Multi-instance safe', 'Real-time dashboard', 'Instant updates'],
                           path: '/docs/metrics',
-                        ),
-                        const SizedBox(height: 16),
-                        _buildDocCard(
-                          context,
-                          icon: Icons.cable,
-                          title: 'Connection Management',
-                          description: 'Real-time view of active connections per IP. '
-                              'Monitor and manage client connections across instances.',
-                          highlights: ['Per-IP tracking', 'Multi-instance aggregation', 'Session blocking'],
-                          path: '/docs/connections',
                         ),
                         const SizedBox(height: 16),
                         _buildDashboardCard(context),
