@@ -181,25 +181,20 @@ class FhAdminApp extends ConsumerWidget {
     final themeMode = ref.watch(themeModeProvider);
     final setupStatus = ref.watch(setupProvider);
 
-    // Show loading screen only during initial status check
-    // (before we know if setup is needed)
-    if (setupStatus.isLoading && !setupStatus.needsSetup && !setupStatus.hasPassword) {
+    // Show branded splash screen while checking setup status or restoring session
+    // This prevents flashing the setup wizard on browser refresh
+    if (setupStatus.isLoading) {
       return MaterialApp(
         title: 'Yaimbo',
         debugShowCheckedModeBanner: false,
         themeMode: themeMode,
         theme: AppTheme.lightTheme,
         darkTheme: AppTheme.darkTheme,
-        home: const Scaffold(
-          body: Center(
-            child: CircularProgressIndicator(),
-          ),
-        ),
+        home: const _SplashScreen(),
       );
     }
 
-    // Show setup screen if setup is needed
-    // Keep showing wizard even during isLoading to preserve widget state
+    // Show setup wizard only after we KNOW setup is needed (API call completed)
     if (setupStatus.needsSetup) {
       return MaterialApp(
         title: 'Yaimbo',
@@ -217,22 +212,6 @@ class FhAdminApp extends ConsumerWidget {
       );
     }
 
-    // Show loading screen while restoring session
-    if (setupStatus.isLoading) {
-      return MaterialApp(
-        title: 'Yaimbo',
-        debugShowCheckedModeBanner: false,
-        themeMode: themeMode,
-        theme: AppTheme.lightTheme,
-        darkTheme: AppTheme.darkTheme,
-        home: const Scaffold(
-          body: Center(
-            child: CircularProgressIndicator(),
-          ),
-        ),
-      );
-    }
-
     // Normal app with router
     return MaterialApp.router(
       title: 'Yaimbo',
@@ -241,6 +220,53 @@ class FhAdminApp extends ConsumerWidget {
       theme: AppTheme.lightTheme,
       darkTheme: AppTheme.darkTheme,
       routerConfig: router,
+    );
+  }
+}
+
+/// Branded splash screen shown during initial loading
+class _SplashScreen extends StatelessWidget {
+  const _SplashScreen();
+
+  @override
+  Widget build(BuildContext context) {
+    return Scaffold(
+      backgroundColor: AppTheme.darkBg,
+      body: Center(
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            // Yaimbo logo (purple Y in rounded square)
+            Container(
+              width: 64,
+              height: 64,
+              decoration: BoxDecoration(
+                color: AppTheme.primary,
+                borderRadius: BorderRadius.circular(12),
+              ),
+              child: const Center(
+                child: Text(
+                  'Y',
+                  style: TextStyle(
+                    color: Colors.white,
+                    fontSize: 36,
+                    fontWeight: FontWeight.bold,
+                  ),
+                ),
+              ),
+            ),
+            const SizedBox(height: 24),
+            const SizedBox(
+              width: 24,
+              height: 24,
+              child: CircularProgressIndicator(
+                strokeWidth: 2,
+                color: AppTheme.primary,
+              ),
+            ),
+          ],
+        ),
+      ),
     );
   }
 }

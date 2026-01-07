@@ -14,7 +14,7 @@ class SetupStatus {
   const SetupStatus({
     this.initialized = false,
     this.hasPassword = false,
-    this.needsSetup = true,
+    this.needsSetup = false,
     this.isLoading = true,
     this.error,
   });
