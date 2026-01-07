@@ -80,7 +80,7 @@ const _defaultPlansForSeeding = <PlanDefinition>[
   PlanDefinition(
     id: 'free',
     name: 'Free',
-    description: 'For hobbyists and personal projects',
+    description: 'For everyone',
     quotas: {
       'max_tenants': 1,
       'max_domains': 1,

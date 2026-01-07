@@ -112,7 +112,7 @@ class _PricingScreenState extends State<PricingScreen> {
                               title: 'Free',
                               monthlyPrice: 0,
                               yearlyPrice: 0,
-                              description: 'For hobbyists and personal projects',
+                              description: 'For everyone',
                               limits: '1 tenant, 1 domain',
                               features: [
                                 'All security features (WAF, DoS, bot blocking)',
@@ -225,7 +225,7 @@ class _PricingScreenState extends State<PricingScreen> {
                           title: 'Free',
                           monthlyPrice: 0,
                           yearlyPrice: 0,
-                          description: 'For hobbyists and personal projects',
+                          description: 'For everyone',
                           limits: '1 tenant, 1 domain',
                           features: [
                             'All security features (WAF, DoS, bot blocking)',

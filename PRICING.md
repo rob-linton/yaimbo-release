@@ -6,7 +6,7 @@ Simple, transparent pricing. All plans include every feature — you only pay fo
 
 ### Free — $0/forever
 
-Perfect for hobbyists and personal projects.
+For everyone.
 
 | Limit | Value |
 |-------|-------|

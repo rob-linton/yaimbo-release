@@ -1616,7 +1616,7 @@ List subscription plans.
     {
       "id": "free",
       "name": "Free",
-      "description": "For personal projects",
+      "description": "For everyone",
       "quotas": {
         "max_routes": 5,
         "max_domains": 2
