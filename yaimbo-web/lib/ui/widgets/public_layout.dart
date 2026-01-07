@@ -79,6 +79,7 @@ class PublicLayout extends StatelessWidget {
           if (isWide) ...[
             _NavLink(label: 'Features', path: '/features'),
             _NavLink(label: 'Pricing', path: '/pricing'),
+            _NavLink(label: 'Install', path: '/install'),
             _NavLink(label: 'Docs', path: '/docs'),
             const SizedBox(width: 24),
             TextButton(
@@ -122,6 +123,14 @@ class PublicLayout extends StatelessWidget {
               onTap: () {
                 Navigator.pop(context);
                 context.go('/pricing');
+              },
+            ),
+            ListTile(
+              leading: const Icon(Icons.download),
+              title: const Text('Install'),
+              onTap: () {
+                Navigator.pop(context);
+                context.go('/install');
               },
             ),
             ListTile(
@@ -232,6 +241,7 @@ class PublicLayout extends StatelessWidget {
                       const SizedBox(height: 12),
                       _FooterLink(label: 'Features', path: '/features'),
                       _FooterLink(label: 'Pricing', path: '/pricing'),
+                      _FooterLink(label: 'Install', path: '/install'),
                       _FooterLink(label: 'Documentation', path: '/docs'),
                     ],
                   ),

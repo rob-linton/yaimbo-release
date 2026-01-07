@@ -6,6 +6,7 @@ import 'ui/public/home_screen.dart';
 import 'ui/public/features_screen.dart';
 import 'ui/public/pricing_screen.dart';
 import 'ui/public/docs_screen.dart';
+import 'ui/public/install_screen.dart';
 import 'ui/auth/login_screen.dart';
 import 'ui/auth/register_screen.dart';
 import 'ui/customer/dashboard_screen.dart';
@@ -67,6 +68,11 @@ final routerProvider = Provider<GoRouter>((ref) {
         path: '/pricing',
         name: 'pricing',
         builder: (context, state) => const PricingScreen(),
+      ),
+      GoRoute(
+        path: '/install',
+        name: 'install',
+        builder: (context, state) => const InstallScreen(),
       ),
       GoRoute(
         path: '/docs',
