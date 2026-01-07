@@ -4,16 +4,20 @@ import 'package:shelf/shelf.dart';
 
 import '../services/database_service.dart';
 import '../services/license_generation_service.dart';
+import '../services/stripe_service.dart';
 import '../models/instance_report.dart';
+import '../models/license.dart';
 
 /// Phone-home handlers for receiving usage data from Yaimbo instances
 class PhoneHomeHandlers {
   final DatabaseService db;
   final LicenseGenerationService licenseService;
+  final StripeService? stripe;
 
   PhoneHomeHandlers({
     required this.db,
     required this.licenseService,
+    this.stripe,
   });
 
   /// POST /api/phone-home - Receive usage report from Yaimbo instance
@@ -50,22 +54,25 @@ class PhoneHomeHandlers {
       final licenses = await db.getLicensesByCustomerId(payload.customerId);
 
       // Find the license that matches this key
-      String? licenseId;
+      License? matchedLicense;
       for (final license in licenses) {
         // Verify this is the right license by checking the key
         final keyValidation = await licenseService.verifyLicense(license.licenseKey);
         if (keyValidation?.licenseId == payload.licenseId) {
-          licenseId = license.id;
+          matchedLicense = license;
           break;
         }
       }
 
-      if (licenseId == null) {
+      if (matchedLicense == null) {
         return _errorResponse(404, 'License not found in database');
       }
 
+      final licenseId = matchedLicense.id;
+
       // Extract metrics
       final domainCount = data['domain_count'] as int? ?? 0;
+      final tenantCount = data['tenant_count'] as int? ?? 0;
       final totalRequests = data['total_requests'] as int? ?? 0;
       final totalBytesIn = data['total_bytes_in'] as int? ?? 0;
       final totalBytesOut = data['total_bytes_out'] as int? ?? 0;
@@ -96,11 +103,29 @@ class PhoneHomeHandlers {
         domains: domains,
       );
 
+      // For Agency tier with metered billing, report tenant usage to Stripe
+      bool usageReported = false;
+      if (matchedLicense.isMeteredBilling && stripe != null && tenantCount > 0) {
+        try {
+          await stripe!.reportUsage(
+            subscriptionItemId: matchedLicense.stripeSubscriptionItemId!,
+            quantity: tenantCount,
+            action: 'set', // Use 'set' to report current tenant count (not cumulative)
+          );
+          usageReported = true;
+          print('Agency usage reported: $tenantCount tenants for license $licenseId');
+        } catch (e) {
+          // Log but don't fail the report - usage will be reported on next phone-home
+          print('Warning: Failed to report Agency usage to Stripe: $e');
+        }
+      }
+
       return Response.ok(
         jsonEncode({
           'success': true,
           'report_id': report.id,
           'received_at': report.reportedAt.toIso8601String(),
+          'usage_reported': usageReported,
         }),
         headers: {'content-type': 'application/json'},
       );

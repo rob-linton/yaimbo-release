@@ -95,6 +95,88 @@ class StripeService {
     await _delete('/subscriptions/$subscriptionId');
   }
 
+  /// Create a checkout session for metered (usage-based) pricing (Agency tier)
+  ///
+  /// Metered subscriptions bill based on reported usage rather than fixed quantities.
+  /// For Agency tier, we report the number of active tenants each billing period.
+  Future<CheckoutSession> createMeteredCheckoutSession({
+    required String customerEmail,
+    required String priceId,
+    required String successUrl,
+    required String cancelUrl,
+    Map<String, String>? metadata,
+  }) async {
+    final body = <String, String>{
+      'customer_email': customerEmail,
+      'payment_method_types[]': 'card',
+      'line_items[0][price]': priceId,
+      'mode': 'subscription',
+      'success_url': successUrl,
+      'cancel_url': cancelUrl,
+    };
+
+    if (metadata != null) {
+      for (final entry in metadata.entries) {
+        body['metadata[${entry.key}]'] = entry.value;
+      }
+    }
+
+    final response = await _post('/checkout/sessions', body);
+    return CheckoutSession.fromJson(response);
+  }
+
+  /// Report usage for a metered subscription (Agency tier)
+  ///
+  /// This should be called periodically (daily recommended) to report
+  /// the current tenant count for the Agency subscription.
+  ///
+  /// [subscriptionItemId] - The subscription item ID (si_xxx) for the metered price
+  /// [quantity] - The number of tenants to report
+  /// [timestamp] - Optional timestamp (defaults to now). Usage is aggregated per billing period.
+  /// [action] - How to handle the usage: 'increment' (add to existing) or 'set' (replace)
+  Future<UsageRecord> reportUsage({
+    required String subscriptionItemId,
+    required int quantity,
+    int? timestamp,
+    String action = 'set',
+  }) async {
+    final body = <String, String>{
+      'quantity': quantity.toString(),
+      'action': action,
+    };
+
+    if (timestamp != null) {
+      body['timestamp'] = timestamp.toString();
+    }
+
+    final response = await _post(
+      '/subscription_items/$subscriptionItemId/usage_records',
+      body,
+    );
+    return UsageRecord.fromJson(response);
+  }
+
+  /// Get subscription with expanded items (needed to get subscription_item_id)
+  Future<StripeSubscriptionWithItems?> getSubscriptionWithItems(String subscriptionId) async {
+    try {
+      final response = await _get('/subscriptions/$subscriptionId?expand[]=items.data');
+      return StripeSubscriptionWithItems.fromJson(response);
+    } catch (e) {
+      return null;
+    }
+  }
+
+  /// Get usage records for a subscription item
+  Future<List<UsageRecordSummary>> getUsageRecordSummaries(String subscriptionItemId) async {
+    try {
+      final response = await _get('/subscription_items/$subscriptionItemId/usage_record_summaries');
+      final data = response['data'] as List<dynamic>? ?? [];
+      return data.map((item) => UsageRecordSummary.fromJson(item as Map<String, dynamic>)).toList();
+    } catch (e) {
+      return [];
+    }
+  }
+
   /// Verify webhook signature and parse event
   WebhookEvent? verifyWebhook(String payload, String signature) {
     final parts = signature.split(',');
@@ -323,4 +405,127 @@ class StripeEvents {
   static const invoicePaymentFailed = 'invoice.payment_failed';
   static const customerSubscriptionDeleted = 'customer.subscription.deleted';
   static const customerSubscriptionUpdated = 'customer.subscription.updated';
+}
+
+/// Stripe subscription with expanded items (for metered billing)
+class StripeSubscriptionWithItems {
+  final String id;
+  final String customerId;
+  final String status;
+  final DateTime currentPeriodStart;
+  final DateTime currentPeriodEnd;
+  final bool cancelAtPeriodEnd;
+  final List<SubscriptionItem> items;
+
+  StripeSubscriptionWithItems({
+    required this.id,
+    required this.customerId,
+    required this.status,
+    required this.currentPeriodStart,
+    required this.currentPeriodEnd,
+    required this.cancelAtPeriodEnd,
+    required this.items,
+  });
+
+  factory StripeSubscriptionWithItems.fromJson(Map<String, dynamic> json) {
+    final itemsData = json['items'] as Map<String, dynamic>?;
+    final itemsList = itemsData?['data'] as List<dynamic>? ?? [];
+
+    return StripeSubscriptionWithItems(
+      id: json['id'] as String,
+      customerId: json['customer'] as String,
+      status: json['status'] as String,
+      currentPeriodStart: DateTime.fromMillisecondsSinceEpoch(
+        (json['current_period_start'] as int) * 1000,
+      ),
+      currentPeriodEnd: DateTime.fromMillisecondsSinceEpoch(
+        (json['current_period_end'] as int) * 1000,
+      ),
+      cancelAtPeriodEnd: json['cancel_at_period_end'] as bool? ?? false,
+      items: itemsList
+          .map((item) => SubscriptionItem.fromJson(item as Map<String, dynamic>))
+          .toList(),
+    );
+  }
+
+  /// Get the first subscription item (most subscriptions have only one)
+  SubscriptionItem? get firstItem => items.isNotEmpty ? items.first : null;
+}
+
+/// Subscription item (line item within a subscription)
+class SubscriptionItem {
+  final String id;
+  final String priceId;
+  final String? productId;
+
+  SubscriptionItem({
+    required this.id,
+    required this.priceId,
+    this.productId,
+  });
+
+  factory SubscriptionItem.fromJson(Map<String, dynamic> json) {
+    final price = json['price'] as Map<String, dynamic>?;
+    return SubscriptionItem(
+      id: json['id'] as String,
+      priceId: price?['id'] as String? ?? '',
+      productId: price?['product'] as String?,
+    );
+  }
+}
+
+/// Usage record (result of reporting usage)
+class UsageRecord {
+  final String id;
+  final String subscriptionItem;
+  final int quantity;
+  final int timestamp;
+
+  UsageRecord({
+    required this.id,
+    required this.subscriptionItem,
+    required this.quantity,
+    required this.timestamp,
+  });
+
+  factory UsageRecord.fromJson(Map<String, dynamic> json) {
+    return UsageRecord(
+      id: json['id'] as String,
+      subscriptionItem: json['subscription_item'] as String,
+      quantity: json['quantity'] as int,
+      timestamp: json['timestamp'] as int,
+    );
+  }
+}
+
+/// Usage record summary (aggregated usage for a period)
+class UsageRecordSummary {
+  final String id;
+  final String subscriptionItem;
+  final int totalUsage;
+  final DateTime periodStart;
+  final DateTime periodEnd;
+
+  UsageRecordSummary({
+    required this.id,
+    required this.subscriptionItem,
+    required this.totalUsage,
+    required this.periodStart,
+    required this.periodEnd,
+  });
+
+  factory UsageRecordSummary.fromJson(Map<String, dynamic> json) {
+    final period = json['period'] as Map<String, dynamic>?;
+    return UsageRecordSummary(
+      id: json['id'] as String,
+      subscriptionItem: json['subscription_item'] as String,
+      totalUsage: json['total_usage'] as int? ?? 0,
+      periodStart: DateTime.fromMillisecondsSinceEpoch(
+        ((period?['start'] as int?) ?? 0) * 1000,
+      ),
+      periodEnd: DateTime.fromMillisecondsSinceEpoch(
+        ((period?['end'] as int?) ?? 0) * 1000,
+      ),
+    );
+  }
 }

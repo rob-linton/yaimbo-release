@@ -219,6 +219,21 @@ class WebhookHandlers {
       apiAccess: apiAccess,
     );
 
+    // For Agency tier, get the subscription item ID for metered billing
+    if (tier == 'agency' && subscriptionId != null) {
+      try {
+        final subscriptionWithItems = await stripe.getSubscriptionWithItems(subscriptionId);
+        final subscriptionItemId = subscriptionWithItems?.firstItem?.id;
+        if (subscriptionItemId != null) {
+          await db.updateLicenseSubscriptionItem(license.id, subscriptionItemId);
+          print('Agency license ${license.id}: Stored subscription item $subscriptionItemId for metered billing');
+        }
+      } catch (e) {
+        print('Warning: Failed to get subscription item for Agency license: $e');
+        // Non-fatal - billing will still work, but usage won't be reported automatically
+      }
+    }
+
     // Send email with license key
     await email.sendLicenseEmail(
       toEmail: customerEmail,

@@ -110,6 +110,7 @@ CREATE TABLE licenses (
   type VARCHAR(50) NOT NULL,
   status VARCHAR(50) NOT NULL DEFAULT 'active',
   stripe_subscription_id VARCHAR(255),
+  stripe_subscription_item_id VARCHAR(255),
   bound_instance_id VARCHAR(255),
   bound_at TIMESTAMP,
   tier VARCHAR(50) NOT NULL DEFAULT 'professional',
@@ -132,6 +133,7 @@ CREATE INDEX idx_licenses_bound_instance_id ON licenses(bound_instance_id);
 | `type` | VARCHAR(50) | `free`, `monthly`, `yearly` |
 | `status` | VARCHAR(50) | `active`, `expired`, `revoked`, `pending` |
 | `stripe_subscription_id` | VARCHAR(255) | Stripe subscription ID (sub_xxx) |
+| `stripe_subscription_item_id` | VARCHAR(255) | Stripe subscription item ID (si_xxx) for Agency metered billing |
 | `bound_instance_id` | VARCHAR(255) | fh-admin instance UUID |
 | `bound_at` | TIMESTAMP | When license was bound |
 | `tier` | VARCHAR(50) | `free`, `personal`, `professional`, `business`, `agency` |
@@ -350,6 +352,7 @@ CREATE TABLE IF NOT EXISTS licenses (
   type VARCHAR(50) NOT NULL,
   status VARCHAR(50) NOT NULL DEFAULT 'active',
   stripe_subscription_id VARCHAR(255),
+  stripe_subscription_item_id VARCHAR(255),
   bound_instance_id VARCHAR(255),
   bound_at TIMESTAMP,
   tier VARCHAR(50) NOT NULL DEFAULT 'professional',

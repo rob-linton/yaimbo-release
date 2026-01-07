@@ -75,6 +75,7 @@ class DatabaseService {
         type VARCHAR(50) NOT NULL,
         status VARCHAR(50) NOT NULL DEFAULT 'active',
         stripe_subscription_id VARCHAR(255),
+        stripe_subscription_item_id VARCHAR(255),
         bound_instance_id VARCHAR(255),
         bound_at TIMESTAMP,
         tier VARCHAR(50) NOT NULL DEFAULT 'professional',
@@ -83,12 +84,13 @@ class DatabaseService {
       )
     ''');
 
-    // Migration: Add tier columns to existing databases (idempotent)
+    // Migration: Add tier and metered billing columns to existing databases (idempotent)
     await _connection.execute('''
       DO \$\$ BEGIN
         ALTER TABLE licenses ADD COLUMN IF NOT EXISTS tier VARCHAR(50) NOT NULL DEFAULT 'professional';
         ALTER TABLE licenses ADD COLUMN IF NOT EXISTS max_tenants INT NOT NULL DEFAULT 2;
         ALTER TABLE licenses ADD COLUMN IF NOT EXISTS api_access BOOLEAN NOT NULL DEFAULT TRUE;
+        ALTER TABLE licenses ADD COLUMN IF NOT EXISTS stripe_subscription_item_id VARCHAR(255);
       EXCEPTION WHEN others THEN NULL; END \$\$
     ''');
 
@@ -363,9 +365,37 @@ class DatabaseService {
         orElse: () => LicenseStatus.active,
       ),
       stripeSubscriptionId: map['stripe_subscription_id'] as String?,
+      stripeSubscriptionItemId: map['stripe_subscription_item_id'] as String?,
       boundInstanceId: map['bound_instance_id'] as String?,
       boundAt: map['bound_at'] as DateTime?,
+      tier: map['tier'] as String? ?? 'professional',
+      maxTenants: map['max_tenants'] as int? ?? 2,
+      apiAccess: map['api_access'] as bool? ?? true,
     );
+  }
+
+  /// Update the subscription item ID for a license (used for Agency metered billing)
+  Future<void> updateLicenseSubscriptionItem(String licenseId, String subscriptionItemId) async {
+    await _connection.execute(
+      Sql.named('''
+        UPDATE licenses SET stripe_subscription_item_id = @item_id WHERE id = @id
+      '''),
+      parameters: {'id': licenseId, 'item_id': subscriptionItemId},
+    );
+  }
+
+  /// Get all Agency licenses with active metered billing
+  Future<List<License>> getActiveAgencyLicenses() async {
+    final result = await _connection.execute(
+      Sql.named('''
+        SELECT * FROM licenses
+        WHERE tier = 'agency'
+          AND status = 'active'
+          AND stripe_subscription_item_id IS NOT NULL
+        ORDER BY issued_at DESC
+      '''),
+    );
+    return result.map(_licenseFromRow).toList();
   }
 
   // ============== Instance Report Operations ==============

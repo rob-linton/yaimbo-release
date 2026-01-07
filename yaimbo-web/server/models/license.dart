@@ -9,6 +9,7 @@ class License {
   final String type; // 'free', 'monthly', 'yearly'
   final LicenseStatus status;
   final String? stripeSubscriptionId;
+  final String? stripeSubscriptionItemId; // For metered billing (Agency tier)
   final String? boundInstanceId;
   final DateTime? boundAt;
 
@@ -27,12 +28,16 @@ class License {
     required this.type,
     required this.status,
     this.stripeSubscriptionId,
+    this.stripeSubscriptionItemId,
     this.boundInstanceId,
     this.boundAt,
     this.tier = 'professional', // Default for v1 licenses
     this.maxTenants = 2,
     this.apiAccess = true,
   });
+
+  /// Check if this is an Agency tier with metered billing
+  bool get isMeteredBilling => tier == 'agency' && stripeSubscriptionItemId != null;
 
   bool get isExpired => DateTime.now().isAfter(expiresAt);
 
@@ -60,6 +65,7 @@ class License {
         'type': type,
         'status': status.name,
         'stripe_subscription_id': stripeSubscriptionId,
+        'stripe_subscription_item_id': stripeSubscriptionItemId,
         'bound_instance_id': boundInstanceId,
         'bound_at': boundAt?.toIso8601String(),
       };
@@ -78,6 +84,7 @@ class License {
         orElse: () => LicenseStatus.active,
       ),
       stripeSubscriptionId: json['stripe_subscription_id'] as String?,
+      stripeSubscriptionItemId: json['stripe_subscription_item_id'] as String?,
       boundInstanceId: json['bound_instance_id'] as String?,
       boundAt: json['bound_at'] != null
           ? DateTime.parse(json['bound_at'] as String)
@@ -98,6 +105,7 @@ class License {
     String? type,
     LicenseStatus? status,
     String? stripeSubscriptionId,
+    String? stripeSubscriptionItemId,
     String? boundInstanceId,
     DateTime? boundAt,
     String? tier,
@@ -114,6 +122,7 @@ class License {
       type: type ?? this.type,
       status: status ?? this.status,
       stripeSubscriptionId: stripeSubscriptionId ?? this.stripeSubscriptionId,
+      stripeSubscriptionItemId: stripeSubscriptionItemId ?? this.stripeSubscriptionItemId,
       boundInstanceId: boundInstanceId ?? this.boundInstanceId,
       boundAt: boundAt ?? this.boundAt,
       tier: tier ?? this.tier,
