@@ -75,118 +75,106 @@ class PlanDefinition {
 }
 
 /// Default plans with pricing (seeded to Redis on first load)
+/// New pricing structure (v2): Free, Personal, Professional, Business, Agency
 const _defaultPlansForSeeding = <PlanDefinition>[
   PlanDefinition(
     id: 'free',
     name: 'Free',
-    description: 'Perfect for getting started and small projects',
+    description: 'For hobbyists and personal projects',
     quotas: {
-      'max_routes': 3,
+      'max_tenants': 1,
       'max_domains': 1,
-      'max_rps': 100,
-      'max_apikeys': 2,
-      'max_bandwidth': 10,
+      'api_access': 0, // false
     },
     priceMonthly: 0,
     features: [
-      'Basic routing',
-      'SSL/TLS termination',
-      'Community support',
+      'All security features (WAF, DoS, bot protection)',
+      'Load balancing & health checks',
+      'WebSocket support',
+      'Full admin dashboard',
+    ],
+    selectable: true,
+    displayOrder: 0,
+  ),
+  PlanDefinition(
+    id: 'personal',
+    name: 'Personal',
+    description: 'For individual developers',
+    quotas: {
+      'max_tenants': 1,
+      'max_domains': 3,
+      'api_access': 0, // false
+    },
+    priceMonthly: 1000, // $10
+    priceYearly: 9900, // $99 (~17% discount)
+    features: [
+      'Everything in Free',
+      '3 domains',
     ],
     selectable: true,
     displayOrder: 1,
   ),
   PlanDefinition(
-    id: 'starter',
-    name: 'Starter',
-    description: 'For small teams getting started with production workloads',
+    id: 'professional',
+    name: 'Professional',
+    description: 'For small teams needing automation',
     quotas: {
-      'max_routes': 10,
-      'max_domains': 3,
-      'max_rps': 500,
-      'max_apikeys': 5,
-      'max_bandwidth': 100,
+      'max_tenants': 2,
+      'max_domains': 10,
+      'api_access': 1, // true
     },
-    priceMonthly: 2900, // $29
-    priceYearly: 29000, // $290 (2 months free)
+    priceMonthly: 5000, // $50
+    priceYearly: 49900, // $499 (~17% discount)
     features: [
-      'Everything in Free',
-      'Priority routing',
-      'Email support',
-      'Basic analytics',
+      'Everything in Personal',
+      'Full REST API access',
+      '2 tenants',
+      '10 domains',
     ],
     selectable: true,
     displayOrder: 2,
   ),
   PlanDefinition(
-    id: 'pro',
-    name: 'Pro',
-    description: 'For growing teams and production workloads',
+    id: 'business',
+    name: 'Business',
+    description: 'For growing agencies',
     quotas: {
-      'max_routes': 50,
-      'max_domains': 15,
-      'max_rps': 2000,
-      'max_apikeys': 20,
-      'max_bandwidth': 500,
+      'max_tenants': 5,
+      'max_domains': 50,
+      'api_access': 1, // true
     },
-    priceMonthly: 9900, // $99
-    priceYearly: 99000, // $990 (2 months free)
+    priceMonthly: 15000, // $150
+    priceYearly: 149900, // $1,499 (~17% discount)
     features: [
-      'Everything in Starter',
-      'Advanced load balancing',
-      'Real-time metrics',
-      'Webhook notifications',
-      'Priority support',
+      'Everything in Professional',
+      '5 tenants',
+      '50 domains',
     ],
     selectable: true,
     displayOrder: 3,
     badge: 'Popular',
   ),
   PlanDefinition(
-    id: 'business',
-    name: 'Business',
-    description: 'For larger teams with advanced requirements',
+    id: 'agency',
+    name: 'Agency',
+    description: 'For web agencies and MSPs — pay per tenant',
     quotas: {
-      'max_routes': 200,
-      'max_domains': 50,
-      'max_rps': 10000,
-      'max_apikeys': 100,
-      'max_bandwidth': 2000,
+      'max_tenants': 0, // Unlimited (usage-based)
+      'max_domains': 0, // Unlimited per tenant
+      'api_access': 1, // true
+      'rps_management': 1, // Can set RPS limits on their tenants
     },
-    priceMonthly: 29900, // $299
-    priceYearly: 299000, // $2990 (2 months free)
+    priceMonthly: 10000, // $100 per tenant
+    priceYearly: 100000, // $1,000 per tenant
     features: [
-      'Everything in Pro',
-      'Custom health checks',
-      'Advanced analytics',
-      'Dedicated support',
-      'SLA guarantee',
+      'Unlimited tenants (pay per tenant)',
+      'Unlimited domains per tenant',
+      'Full REST API access',
+      'Per-tenant RPS management',
+      'Reseller-friendly licensing',
     ],
     selectable: true,
     displayOrder: 4,
-  ),
-  PlanDefinition(
-    id: 'enterprise',
-    name: 'Enterprise',
-    description: 'For large organizations with custom requirements',
-    quotas: {
-      'max_routes': 1000,
-      'max_domains': 200,
-      'max_rps': 100000,
-      'max_apikeys': 500,
-      'max_bandwidth': 0, // Unlimited
-    },
-    priceMonthly: -1, // Custom pricing
-    features: [
-      'Everything in Business',
-      'Unlimited bandwidth',
-      'Custom integrations',
-      'Dedicated account manager',
-      'On-premise deployment option',
-      'Custom SLA',
-    ],
-    selectable: true,
-    displayOrder: 5,
   ),
   PlanDefinition(
     id: 'custom',

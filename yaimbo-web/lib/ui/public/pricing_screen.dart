@@ -3,14 +3,22 @@ import 'package:go_router/go_router.dart';
 
 import '../widgets/public_layout.dart';
 
-class PricingScreen extends StatelessWidget {
+class PricingScreen extends StatefulWidget {
   const PricingScreen({super.key});
+
+  @override
+  State<PricingScreen> createState() => _PricingScreenState();
+}
+
+class _PricingScreenState extends State<PricingScreen> {
+  bool _isYearly = true;
 
   @override
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
     final screenWidth = MediaQuery.of(context).size.width;
-    final isWide = screenWidth > 800;
+    final isWide = screenWidth > 1200;
+    final isMedium = screenWidth > 800;
 
     return PublicLayout(
       child: SingleChildScrollView(
@@ -20,7 +28,7 @@ class PricingScreen extends StatelessWidget {
             Container(
               width: double.infinity,
               padding: EdgeInsets.symmetric(
-                horizontal: isWide ? 80 : 24,
+                horizontal: isMedium ? 80 : 24,
                 vertical: 60,
               ),
               color: theme.colorScheme.primary,
@@ -36,12 +44,15 @@ class PricingScreen extends StatelessWidget {
                   ),
                   const SizedBox(height: 16),
                   Text(
-                    'Pay per domain. Scale as you grow.',
+                    'Start free, upgrade when you need more.',
                     style: theme.textTheme.titleLarge?.copyWith(
                       color: Colors.white.withOpacity(0.9),
                     ),
                     textAlign: TextAlign.center,
                   ),
+                  const SizedBox(height: 32),
+                  // Billing toggle
+                  _buildBillingToggle(theme),
                 ],
               ),
             ),
@@ -49,71 +60,116 @@ class PricingScreen extends StatelessWidget {
             Container(
               width: double.infinity,
               padding: EdgeInsets.symmetric(
-                horizontal: isWide ? 80 : 24,
+                horizontal: isMedium ? 40 : 16,
                 vertical: 60,
               ),
-              child: Wrap(
-                spacing: 24,
-                runSpacing: 24,
-                alignment: WrapAlignment.center,
+              child: Column(
                 children: [
-                  _buildPricingCard(
-                    context,
-                    title: 'Starter',
-                    price: '\$0',
-                    period: '30-day trial',
-                    description: 'Perfect for trying out Yaimbo',
-                    domains: 'Up to 5 domains',
-                    features: [
-                      'All proxy features',
-                      'Basic WAF protection',
-                      'Real-time metrics',
-                      'Email support',
+                  // Main tiers row
+                  Wrap(
+                    spacing: 16,
+                    runSpacing: 16,
+                    alignment: WrapAlignment.center,
+                    children: [
+                      _buildPricingCard(
+                        context,
+                        tier: 'free',
+                        title: 'Free',
+                        monthlyPrice: 0,
+                        yearlyPrice: 0,
+                        description: 'For hobbyists and personal projects',
+                        limits: '1 tenant, 1 domain',
+                        features: [
+                          'All security features (WAF, DoS, bot blocking)',
+                          'Load balancing & health checks',
+                          'WebSocket support',
+                          'Full admin dashboard',
+                        ],
+                        excludedFeatures: [
+                          'API access',
+                        ],
+                        ctaText: 'Get Started Free',
+                        isPopular: false,
+                        isFree: true,
+                      ),
+                      _buildPricingCard(
+                        context,
+                        tier: 'personal',
+                        title: 'Personal',
+                        monthlyPrice: 10,
+                        yearlyPrice: 99,
+                        description: 'For individual developers',
+                        limits: '1 tenant, 3 domains',
+                        features: [
+                          'Everything in Free',
+                          '3 domains for multiple projects',
+                        ],
+                        excludedFeatures: [
+                          'API access',
+                        ],
+                        ctaText: 'Start Personal',
+                        isPopular: false,
+                      ),
+                      _buildPricingCard(
+                        context,
+                        tier: 'professional',
+                        title: 'Professional',
+                        monthlyPrice: 50,
+                        yearlyPrice: 499,
+                        description: 'For small teams needing automation',
+                        limits: '2 tenants, 10 domains',
+                        features: [
+                          'Everything in Personal',
+                          'Full REST API access',
+                          'Multi-tenant management',
+                          'CI/CD integration',
+                        ],
+                        ctaText: 'Start Professional',
+                        isPopular: true,
+                      ),
+                      _buildPricingCard(
+                        context,
+                        tier: 'business',
+                        title: 'Business',
+                        monthlyPrice: 150,
+                        yearlyPrice: 1499,
+                        description: 'For growing agencies',
+                        limits: '5 tenants, 50 domains',
+                        features: [
+                          'Everything in Professional',
+                          '5 isolated tenants',
+                          '50 domains total',
+                          'Priority support',
+                        ],
+                        ctaText: 'Start Business',
+                        isPopular: false,
+                      ),
+                      _buildPricingCard(
+                        context,
+                        tier: 'agency',
+                        title: 'Agency',
+                        monthlyPrice: 100,
+                        yearlyPrice: 1000,
+                        description: 'For MSPs and hosting companies',
+                        limits: 'Unlimited tenants & domains',
+                        features: [
+                          'Everything in Business',
+                          'Unlimited tenants (pay per tenant)',
+                          'Unlimited domains per tenant',
+                          'Per-tenant RPS management',
+                          'Reseller-friendly licensing',
+                        ],
+                        ctaText: 'Contact Sales',
+                        isPopular: false,
+                        isPerTenant: true,
+                      ),
                     ],
-                    ctaText: 'Start Free Trial',
-                    isPopular: false,
-                    onPressed: () => context.go('/register'),
-                  ),
-                  _buildPricingCard(
-                    context,
-                    title: 'Professional',
-                    price: '\$10',
-                    period: 'per domain/month',
-                    description: 'For growing businesses',
-                    domains: 'Unlimited domains',
-                    features: [
-                      'Everything in Starter',
-                      'Advanced WAF rules',
-                      'Custom TLS certificates',
-                      'Priority support',
-                      'API access',
-                    ],
-                    ctaText: 'Get Started',
-                    isPopular: true,
-                    onPressed: () => context.go('/register'),
-                  ),
-                  _buildPricingCard(
-                    context,
-                    title: 'Enterprise',
-                    price: 'Custom',
-                    period: 'contact us',
-                    description: 'For large organizations',
-                    domains: 'Unlimited + MSP pools',
-                    features: [
-                      'Everything in Professional',
-                      'MSP multi-tenant pools',
-                      'White-label options',
-                      'Dedicated support',
-                      'SLA guarantee',
-                      'Custom integrations',
-                    ],
-                    ctaText: 'Contact Sales',
-                    isPopular: false,
-                    onPressed: () {},
                   ),
                 ],
               ),
             ),
+            // Comparison table
+            if (isWide) _buildComparisonTable(context),
             // FAQ Section
             _buildFaqSection(context),
           ],
@@ -122,25 +178,87 @@ class PricingScreen extends StatelessWidget {
     );
   }
 
+  Widget _buildBillingToggle(ThemeData theme) {
+    return Container(
+      padding: const EdgeInsets.all(4),
+      decoration: BoxDecoration(
+        color: Colors.white.withOpacity(0.15),
+        borderRadius: BorderRadius.circular(30),
+      ),
+      child: Row(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          _buildToggleButton(
+            'Monthly',
+            !_isYearly,
+            () => setState(() => _isYearly = false),
+            theme,
+          ),
+          _buildToggleButton(
+            'Yearly (Save 17%)',
+            _isYearly,
+            () => setState(() => _isYearly = true),
+            theme,
+          ),
+        ],
+      ),
+    );
+  }
+
+  Widget _buildToggleButton(
+    String text,
+    bool isSelected,
+    VoidCallback onTap,
+    ThemeData theme,
+  ) {
+    return GestureDetector(
+      onTap: onTap,
+      child: Container(
+        padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 10),
+        decoration: BoxDecoration(
+          color: isSelected ? Colors.white : Colors.transparent,
+          borderRadius: BorderRadius.circular(26),
+        ),
+        child: Text(
+          text,
+          style: TextStyle(
+            color: isSelected ? theme.colorScheme.primary : Colors.white,
+            fontWeight: FontWeight.w600,
+          ),
+        ),
+      ),
+    );
+  }
+
   Widget _buildPricingCard(
     BuildContext context, {
+    required String tier,
     required String title,
-    required String price,
-    required String period,
+    required int monthlyPrice,
+    required int yearlyPrice,
     required String description,
-    required String domains,
+    required String limits,
     required List<String> features,
+    List<String> excludedFeatures = const [],
     required String ctaText,
     required bool isPopular,
-    required VoidCallback onPressed,
+    bool isFree = false,
+    bool isPerTenant = false,
   }) {
     final theme = Theme.of(context);
     final screenWidth = MediaQuery.of(context).size.width;
-    final isWide = screenWidth > 800;
+    final isWide = screenWidth > 1200;
+
+    final displayPrice = isFree ? 0 : (_isYearly ? yearlyPrice : monthlyPrice);
+    final period = isFree
+        ? 'forever'
+        : isPerTenant
+            ? (_isYearly ? '/tenant/year' : '/tenant/month')
+            : (_isYearly ? '/year' : '/month');
 
     return Container(
-      width: isWide ? 320 : double.infinity,
-      padding: const EdgeInsets.all(24),
+      width: isWide ? 220 : (screenWidth > 600 ? 280 : double.infinity),
+      padding: const EdgeInsets.all(20),
       decoration: BoxDecoration(
         color: theme.colorScheme.surface,
         borderRadius: BorderRadius.circular(16),
@@ -162,10 +280,11 @@ class PricingScreen extends StatelessWidget {
       ),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
+        mainAxisSize: MainAxisSize.min,
         children: [
           if (isPopular)
             Container(
-              padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 4),
+              padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
               decoration: BoxDecoration(
                 color: theme.colorScheme.primary,
                 borderRadius: BorderRadius.circular(12),
@@ -178,30 +297,30 @@ class PricingScreen extends StatelessWidget {
                 ),
               ),
             ),
-          if (isPopular) const SizedBox(height: 16),
+          if (isPopular) const SizedBox(height: 12),
           Text(
             title,
-            style: theme.textTheme.headlineSmall?.copyWith(
+            style: theme.textTheme.titleLarge?.copyWith(
               fontWeight: FontWeight.bold,
             ),
           ),
-          const SizedBox(height: 8),
+          const SizedBox(height: 4),
           Row(
             crossAxisAlignment: CrossAxisAlignment.end,
             children: [
               Text(
-                price,
-                style: theme.textTheme.displaySmall?.copyWith(
+                '\$$displayPrice',
+                style: theme.textTheme.headlineMedium?.copyWith(
                   fontWeight: FontWeight.bold,
                   color: theme.colorScheme.primary,
                 ),
               ),
               const SizedBox(width: 4),
               Padding(
-                padding: const EdgeInsets.only(bottom: 8),
+                padding: const EdgeInsets.only(bottom: 4),
                 child: Text(
                   period,
-                  style: theme.textTheme.bodyMedium?.copyWith(
+                  style: theme.textTheme.bodySmall?.copyWith(
                     color: theme.colorScheme.onSurface.withOpacity(0.6),
                   ),
                 ),
@@ -211,58 +330,218 @@ class PricingScreen extends StatelessWidget {
           const SizedBox(height: 8),
           Text(
             description,
-            style: theme.textTheme.bodyMedium?.copyWith(
+            style: theme.textTheme.bodySmall?.copyWith(
               color: theme.colorScheme.onSurface.withOpacity(0.7),
             ),
           ),
-          const SizedBox(height: 16),
+          const SizedBox(height: 12),
+          // Limits badge
           Container(
-            padding: const EdgeInsets.all(12),
+            padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
             decoration: BoxDecoration(
               color: theme.colorScheme.surfaceContainerHighest,
-              borderRadius: BorderRadius.circular(8),
+              borderRadius: BorderRadius.circular(6),
             ),
             child: Row(
+              mainAxisSize: MainAxisSize.min,
               children: [
-                Icon(Icons.dns, size: 20, color: theme.colorScheme.primary),
-                const SizedBox(width: 8),
-                Text(domains, style: theme.textTheme.titleSmall),
+                Icon(Icons.dns, size: 14, color: theme.colorScheme.primary),
+                const SizedBox(width: 6),
+                Flexible(
+                  child: Text(
+                    limits,
+                    style: theme.textTheme.labelSmall?.copyWith(
+                      fontWeight: FontWeight.w600,
+                    ),
+                  ),
+                ),
               ],
             ),
           ),
-          const SizedBox(height: 24),
+          const SizedBox(height: 16),
+          // Features
           ...features.map(
             (f) => Padding(
-              padding: const EdgeInsets.only(bottom: 12),
+              padding: const EdgeInsets.only(bottom: 8),
               child: Row(
+                crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
                   Icon(
-                    Icons.check,
-                    size: 20,
+                    Icons.check_circle,
+                    size: 16,
                     color: theme.colorScheme.primary,
                   ),
-                  const SizedBox(width: 8),
-                  Expanded(child: Text(f)),
+                  const SizedBox(width: 6),
+                  Expanded(
+                    child: Text(
+                      f,
+                      style: theme.textTheme.bodySmall,
+                    ),
+                  ),
                 ],
               ),
             ),
           ),
-          const SizedBox(height: 24),
+          // Excluded features
+          ...excludedFeatures.map(
+            (f) => Padding(
+              padding: const EdgeInsets.only(bottom: 8),
+              child: Row(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Icon(
+                    Icons.remove_circle_outline,
+                    size: 16,
+                    color: theme.colorScheme.onSurface.withOpacity(0.3),
+                  ),
+                  const SizedBox(width: 6),
+                  Expanded(
+                    child: Text(
+                      f,
+                      style: theme.textTheme.bodySmall?.copyWith(
+                        color: theme.colorScheme.onSurface.withOpacity(0.5),
+                      ),
+                    ),
+                  ),
+                ],
+              ),
+            ),
+          ),
+          const SizedBox(height: 16),
           SizedBox(
             width: double.infinity,
             child: ElevatedButton(
-              onPressed: onPressed,
+              onPressed: () {
+                if (tier == 'agency') {
+                  // Contact sales for agency
+                  context.go('/contact');
+                } else {
+                  context.go('/register?tier=$tier&yearly=$_isYearly');
+                }
+              },
               style: ElevatedButton.styleFrom(
                 backgroundColor:
                     isPopular ? theme.colorScheme.primary : null,
                 foregroundColor: isPopular ? Colors.white : null,
-                padding: const EdgeInsets.symmetric(vertical: 16),
+                padding: const EdgeInsets.symmetric(vertical: 12),
               ),
-              child: Text(ctaText),
+              child: Text(ctaText, style: const TextStyle(fontSize: 13)),
             ),
           ),
         ],
       ),
+    );
+  }
+
+  Widget _buildComparisonTable(BuildContext context) {
+    final theme = Theme.of(context);
+
+    return Container(
+      width: double.infinity,
+      padding: const EdgeInsets.symmetric(horizontal: 80, vertical: 60),
+      child: Column(
+        children: [
+          Text(
+            'Compare Plans',
+            style: theme.textTheme.headlineMedium?.copyWith(
+              fontWeight: FontWeight.bold,
+            ),
+          ),
+          const SizedBox(height: 32),
+          Container(
+            decoration: BoxDecoration(
+              border: Border.all(
+                color: theme.colorScheme.outline.withOpacity(0.2),
+              ),
+              borderRadius: BorderRadius.circular(12),
+            ),
+            child: Table(
+              columnWidths: const {
+                0: FlexColumnWidth(2),
+                1: FlexColumnWidth(1),
+                2: FlexColumnWidth(1),
+                3: FlexColumnWidth(1),
+                4: FlexColumnWidth(1),
+                5: FlexColumnWidth(1),
+              },
+              children: [
+                _buildTableHeader(theme),
+                _buildTableRow(theme, 'Max Tenants', ['1', '1', '2', '5', '∞']),
+                _buildTableRow(theme, 'Max Domains', ['1', '3', '10', '50', '∞']),
+                _buildTableRow(theme, 'API Access', ['✗', '✗', '✓', '✓', '✓']),
+                _buildTableRow(theme, 'WAF Protection', ['✓', '✓', '✓', '✓', '✓']),
+                _buildTableRow(theme, 'DoS Protection', ['✓', '✓', '✓', '✓', '✓']),
+                _buildTableRow(theme, 'Bot Blocking', ['✓', '✓', '✓', '✓', '✓']),
+                _buildTableRow(theme, 'Load Balancing', ['✓', '✓', '✓', '✓', '✓']),
+                _buildTableRow(theme, 'Custom TLS', ['✓', '✓', '✓', '✓', '✓']),
+                _buildTableRow(theme, 'RPS Management', ['✗', '✗', '✗', '✗', '✓']),
+              ],
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+
+  TableRow _buildTableHeader(ThemeData theme) {
+    return TableRow(
+      decoration: BoxDecoration(
+        color: theme.colorScheme.surfaceContainerHighest,
+        borderRadius: const BorderRadius.vertical(top: Radius.circular(11)),
+      ),
+      children: [
+        _tableCell('Feature', theme, isHeader: true),
+        _tableCell('Free', theme, isHeader: true),
+        _tableCell('Personal', theme, isHeader: true),
+        _tableCell('Professional', theme, isHeader: true, isHighlighted: true),
+        _tableCell('Business', theme, isHeader: true),
+        _tableCell('Agency', theme, isHeader: true),
+      ],
+    );
+  }
+
+  TableRow _buildTableRow(ThemeData theme, String feature, List<String> values) {
+    return TableRow(
+      decoration: BoxDecoration(
+        border: Border(
+          bottom: BorderSide(
+            color: theme.colorScheme.outline.withOpacity(0.1),
+          ),
+        ),
+      ),
+      children: [
+        _tableCell(feature, theme),
+        ...values.asMap().entries.map((e) {
+          final isHighlighted = e.key == 2; // Professional column
+          return _tableCell(e.value, theme, isHighlighted: isHighlighted);
+        }),
+      ],
+    );
+  }
+
+  Widget _tableCell(String text, ThemeData theme, {bool isHeader = false, bool isHighlighted = false}) {
+    final isCheck = text == '✓';
+    final isCross = text == '✗';
+    final isInfinity = text == '∞';
+
+    return Container(
+      padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
+      color: isHighlighted ? theme.colorScheme.primary.withOpacity(0.05) : null,
+      child: isCheck
+          ? Icon(Icons.check, color: Colors.green, size: 18)
+          : isCross
+              ? Icon(Icons.close, color: theme.colorScheme.onSurface.withOpacity(0.3), size: 18)
+              : isInfinity
+                  ? Text('∞', style: theme.textTheme.titleMedium?.copyWith(
+                      fontWeight: isHeader ? FontWeight.bold : null,
+                      color: theme.colorScheme.primary,
+                    ))
+                  : Text(
+                      text,
+                      style: theme.textTheme.bodyMedium?.copyWith(
+                        fontWeight: isHeader ? FontWeight.bold : null,
+                      ),
+                    ),
     );
   }
 
@@ -273,20 +552,28 @@ class PricingScreen extends StatelessWidget {
 
     final faqs = [
       (
-        'How does the free trial work?',
-        'Your 30-day trial starts when you deploy Yaimbo. No credit card required. You get access to all features with up to 5 domains.'
+        'What is the Free tier?',
+        'The Free tier is fully functional forever - no trial period, no credit card required. You get 1 tenant with 1 domain, and all security features including WAF, DoS protection, and bot blocking. Perfect for personal projects or evaluation.'
       ),
       (
-        'What happens after the trial ends?',
-        'You can continue using Yaimbo by purchasing a license. If you don\'t, features are gradually restricted but your sites keep working.'
+        'What\'s the difference between tenants and domains?',
+        'Tenants are isolated environments with their own routes, settings, and users. Each tenant can have multiple domains pointing to it. For example, a Professional plan with 2 tenants and 10 domains could have 5 domains per tenant.'
+      ),
+      (
+        'What is API access?',
+        'API access lets you manage your Yaimbo configuration programmatically via REST API. This enables CI/CD integration, automation, and custom tooling. Free and Personal plans use the dashboard only.'
+      ),
+      (
+        'How does the Agency tier billing work?',
+        'Agency tier is usage-based: you pay per tenant. Add as many tenants as you need, and you\'re billed based on your peak usage each month. Perfect for MSPs who need to scale with their customers.'
       ),
       (
         'Can I upgrade or downgrade my plan?',
-        'Yes! You can change your domain count at any time. Upgrades are prorated, downgrades take effect at the next billing cycle.'
+        'Yes! You can upgrade anytime and the change takes effect immediately. Downgrades take effect at the next billing cycle. Note: you must delete excess tenants/domains before downgrading.'
       ),
       (
-        'What payment methods do you accept?',
-        'We accept all major credit cards through Stripe. Enterprise customers can pay by invoice.'
+        'What happens if my license expires?',
+        'Your sites keep working - we never take down your traffic. After a 14-day grace period, you\'ll have read-only access to the dashboard and new domains can\'t be added. Renew anytime to restore full access.'
       ),
     ];
 
@@ -309,7 +596,7 @@ class PricingScreen extends StatelessWidget {
           ...faqs.map(
             (faq) => Container(
               width: isWide ? 700 : double.infinity,
-              margin: const EdgeInsets.only(bottom: 16),
+              margin: const EdgeInsets.only(bottom: 8),
               child: ExpansionTile(
                 title: Text(
                   faq.$1,

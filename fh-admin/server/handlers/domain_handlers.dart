@@ -133,6 +133,19 @@ class DomainHandlers {
         return Response(403, body: jsonEncode({'error': 'Access denied'}));
       }
 
+      // Block domains on default tenant
+      // Default tenant only handles unmatched/fallback requests and cannot have custom domains
+      if (tenantId == 'default') {
+        return Response(
+          403,
+          body: jsonEncode({
+            'error': 'Default tenant cannot have custom domains',
+            'detail': 'The default tenant only handles unmatched requests and cannot be assigned domains.',
+          }),
+          headers: {'content-type': 'application/json'},
+        );
+      }
+
       // Validate tenant exists
       final tenantExists = await redisService.sismember('fh:tenants', tenantId);
       if (!tenantExists) {

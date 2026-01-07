@@ -111,39 +111,112 @@ class WebhookHandlers {
       await db.updateCustomerStripeId(customer.id, customerId);
     }
 
-    // Parse metadata for license details
-    final maxDomains = int.tryParse(metadata?['max_domains']?.toString() ?? '5') ?? 5;
+    // Parse tier from metadata (new pricing system)
+    final tier = metadata?['tier'] as String? ?? 'professional';
     final licenseType = metadata?['license_type'] as String? ?? 'monthly';
+    final isYearly = licenseType == 'yearly';
 
-    // Calculate expiry based on license type
-    final now = DateTime.now();
-    DateTime expiresAt;
-    switch (licenseType) {
-      case 'yearly':
-        expiresAt = now.add(const Duration(days: 365));
+    // Generate tier-specific license
+    String licenseKey;
+    int maxDomains;
+    int maxTenants;
+    bool apiAccess;
+
+    switch (tier) {
+      case 'free':
+        licenseKey = await licenseService.generateFreeLicense(
+          customerId: customer.id,
+          customerName: customer.email.split('@').first,
+          email: customerEmail,
+        );
+        maxDomains = 1;
+        maxTenants = 1;
+        apiAccess = false;
         break;
-      case 'monthly':
+
+      case 'personal':
+        licenseKey = await licenseService.generatePersonalLicense(
+          customerId: customer.id,
+          customerName: customer.email.split('@').first,
+          email: customerEmail,
+          yearly: isYearly,
+        );
+        maxDomains = 3;
+        maxTenants = 1;
+        apiAccess = false;
+        break;
+
+      case 'professional':
+        licenseKey = await licenseService.generateProfessionalLicense(
+          customerId: customer.id,
+          customerName: customer.email.split('@').first,
+          email: customerEmail,
+          yearly: isYearly,
+        );
+        maxDomains = 10;
+        maxTenants = 2;
+        apiAccess = true;
+        break;
+
+      case 'business':
+        licenseKey = await licenseService.generateBusinessLicense(
+          customerId: customer.id,
+          customerName: customer.email.split('@').first,
+          email: customerEmail,
+          yearly: isYearly,
+        );
+        maxDomains = 50;
+        maxTenants = 5;
+        apiAccess = true;
+        break;
+
+      case 'agency':
+        licenseKey = await licenseService.generateAgencyLicense(
+          customerId: customer.id,
+          customerName: customer.email.split('@').first,
+          email: customerEmail,
+          yearly: isYearly,
+        );
+        maxDomains = 0; // Unlimited
+        maxTenants = 0; // Unlimited (metered billing)
+        apiAccess = true;
+        break;
+
       default:
-        expiresAt = now.add(const Duration(days: 30));
-        break;
+        // Fallback to professional for unknown tiers
+        licenseKey = await licenseService.generateProfessionalLicense(
+          customerId: customer.id,
+          customerName: customer.email.split('@').first,
+          email: customerEmail,
+          yearly: isYearly,
+        );
+        maxDomains = 10;
+        maxTenants = 2;
+        apiAccess = true;
     }
 
-    // Generate license key
-    final licenseKey = await licenseService.generateLicense(
-      customerId: customer.id,
-      maxDomains: maxDomains,
-      expiresAt: expiresAt,
-      type: licenseType,
-    );
+    // Calculate expiry based on tier and license type
+    final now = DateTime.now();
+    DateTime expiresAt;
+    if (tier == 'free') {
+      expiresAt = now.add(const Duration(days: 36500)); // 100 years
+    } else if (isYearly) {
+      expiresAt = now.add(const Duration(days: 365));
+    } else {
+      expiresAt = now.add(const Duration(days: 30));
+    }
 
-    // Store license in database
+    // Store license in database with tier info
     final license = await db.createLicense(
       customerId: customer.id,
       licenseKey: licenseKey,
       maxDomains: maxDomains,
       expiresAt: expiresAt,
-      type: licenseType,
+      type: tier == 'free' ? 'free' : licenseType,
       stripeSubscriptionId: subscriptionId,
+      tier: tier,
+      maxTenants: maxTenants,
+      apiAccess: apiAccess,
     );
 
     // Send email with license key
@@ -151,12 +224,13 @@ class WebhookHandlers {
       toEmail: customerEmail,
       customerName: customerEmail.split('@').first,
       licenseKey: licenseKey,
-      licenseType: licenseType,
-      maxDomains: maxDomains,
+      licenseType: tier == 'free' ? 'Free (Forever)' : (isYearly ? 'Yearly' : 'Monthly'),
+      maxDomains: maxDomains == 0 ? -1 : maxDomains, // -1 = unlimited
       expiresAt: expiresAt,
+      tier: tier,
     );
 
-    print('License generated and emailed: ${license.id} for $customerEmail');
+    print('License generated and emailed: ${license.id} ($tier tier) for $customerEmail');
   }
 
   /// Handle invoice.paid - Renew license on subscription renewal

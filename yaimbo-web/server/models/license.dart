@@ -6,11 +6,16 @@ class License {
   final int maxDomains;
   final DateTime issuedAt;
   final DateTime expiresAt;
-  final String type; // 'trial', 'monthly', 'yearly'
+  final String type; // 'free', 'monthly', 'yearly'
   final LicenseStatus status;
   final String? stripeSubscriptionId;
   final String? boundInstanceId;
   final DateTime? boundAt;
+
+  // Version 2 fields (new pricing tiers)
+  final String tier; // 'free', 'personal', 'professional', 'business', 'agency'
+  final int maxTenants; // 0 = unlimited (Agency tier)
+  final bool apiAccess; // false for Free/Personal tiers
 
   License({
     required this.id,
@@ -24,6 +29,9 @@ class License {
     this.stripeSubscriptionId,
     this.boundInstanceId,
     this.boundAt,
+    this.tier = 'professional', // Default for v1 licenses
+    this.maxTenants = 2,
+    this.apiAccess = true,
   });
 
   bool get isExpired => DateTime.now().isAfter(expiresAt);
@@ -35,11 +43,18 @@ class License {
 
   bool get isBound => boundInstanceId != null;
 
+  /// Check if this is an unlimited tier (Agency)
+  bool get isUnlimitedTenants => maxTenants == 0;
+  bool get isUnlimitedDomains => maxDomains == 0;
+
   Map<String, dynamic> toJson() => {
         'id': id,
         'customer_id': customerId,
         'license_key': licenseKey,
         'max_domains': maxDomains,
+        'max_tenants': maxTenants,
+        'api_access': apiAccess,
+        'tier': tier,
         'issued_at': issuedAt.toIso8601String(),
         'expires_at': expiresAt.toIso8601String(),
         'type': type,
@@ -67,6 +82,9 @@ class License {
       boundAt: json['bound_at'] != null
           ? DateTime.parse(json['bound_at'] as String)
           : null,
+      tier: json['tier'] as String? ?? 'professional',
+      maxTenants: json['max_tenants'] as int? ?? 2,
+      apiAccess: json['api_access'] as bool? ?? true,
     );
   }
 
@@ -82,6 +100,9 @@ class License {
     String? stripeSubscriptionId,
     String? boundInstanceId,
     DateTime? boundAt,
+    String? tier,
+    int? maxTenants,
+    bool? apiAccess,
   }) {
     return License(
       id: id ?? this.id,
@@ -95,6 +116,9 @@ class License {
       stripeSubscriptionId: stripeSubscriptionId ?? this.stripeSubscriptionId,
       boundInstanceId: boundInstanceId ?? this.boundInstanceId,
       boundAt: boundAt ?? this.boundAt,
+      tier: tier ?? this.tier,
+      maxTenants: maxTenants ?? this.maxTenants,
+      apiAccess: apiAccess ?? this.apiAccess,
     );
   }
 }

@@ -114,15 +114,18 @@ class PhoneHomeService {
 
     // Get license info if present
     String? licenseId;
+    String? licenseTier;
     final key = await licenseService.getLicenseKey();
     if (key != null) {
       final payload = licenseService.parseLicensePayload(key);
       licenseId = payload?.licenseId;
+      licenseTier = payload?.tier;
     }
 
     return {
       'instance_id': instanceId,
       'license_id': licenseId,
+      'license_tier': licenseTier,
       'license_status': licenseStatus.name,
       'version': await _getVersion(),
       'metrics': {

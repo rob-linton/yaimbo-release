@@ -146,6 +146,7 @@ class DeveloperHandlers {
   }
 
   /// POST /api/dev/licenses - Generate a new license manually
+  /// Supports new tier system: free, personal, professional, business, agency
   Future<Response> generateLicense(Request request) async {
     try {
       if (!await _checkDeveloper(request)) {
@@ -157,46 +158,146 @@ class DeveloperHandlers {
 
       // Validate required fields
       final email = (data['email'] as String?)?.trim().toLowerCase();
-      final maxDomains = data['max_domains'] as int?;
-      final type = data['type'] as String?;
+      final tier = data['tier'] as String? ?? 'professional';
+      final licenseType = data['license_type'] as String? ?? 'monthly';
       final expiresInDays = data['expires_in_days'] as int?;
       final sendEmail = data['send_email'] as bool? ?? true;
+
+      // Backward compatibility: support old 'type' field
+      final legacyType = data['type'] as String?;
 
       if (email == null || email.isEmpty) {
         return _errorResponse(400, 'Customer email is required');
       }
-      if (maxDomains == null || maxDomains < 1) {
-        return _errorResponse(400, 'max_domains must be at least 1');
-      }
-      if (type == null || !['trial', 'monthly', 'yearly'].contains(type)) {
-        return _errorResponse(400, 'type must be trial, monthly, or yearly');
+
+      // Validate tier
+      const validTiers = ['free', 'personal', 'professional', 'business', 'agency'];
+      if (!validTiers.contains(tier)) {
+        return _errorResponse(400, 'tier must be one of: ${validTiers.join(', ')}');
       }
 
-      // Calculate expiry
-      final expiresAt = DateTime.now().add(Duration(
-        days: expiresInDays ?? (type == 'yearly' ? 365 : (type == 'monthly' ? 30 : 14)),
-      ));
+      // Validate license type (billing period)
+      final effectiveType = legacyType ?? licenseType;
+      if (!['free', 'monthly', 'yearly'].contains(effectiveType)) {
+        return _errorResponse(400, 'license_type must be free, monthly, or yearly');
+      }
+
+      // Get tier-specific limits
+      int maxDomains;
+      int maxTenants;
+      bool apiAccess;
+
+      switch (tier) {
+        case 'free':
+          maxDomains = 1;
+          maxTenants = 1;
+          apiAccess = false;
+          break;
+        case 'personal':
+          maxDomains = 3;
+          maxTenants = 1;
+          apiAccess = false;
+          break;
+        case 'professional':
+          maxDomains = 10;
+          maxTenants = 2;
+          apiAccess = true;
+          break;
+        case 'business':
+          maxDomains = 50;
+          maxTenants = 5;
+          apiAccess = true;
+          break;
+        case 'agency':
+          maxDomains = 0; // Unlimited
+          maxTenants = 0; // Unlimited (usage-based)
+          apiAccess = true;
+          break;
+        default:
+          maxDomains = 10;
+          maxTenants = 2;
+          apiAccess = true;
+      }
+
+      // Calculate expiry based on tier and type
+      DateTime expiresAt;
+      if (expiresInDays != null) {
+        expiresAt = DateTime.now().add(Duration(days: expiresInDays));
+      } else if (tier == 'free') {
+        expiresAt = DateTime.now().add(const Duration(days: 36500)); // 100 years
+      } else if (effectiveType == 'yearly') {
+        expiresAt = DateTime.now().add(const Duration(days: 365));
+      } else {
+        expiresAt = DateTime.now().add(const Duration(days: 30));
+      }
 
       // Find or create customer
       var customer = await db.getCustomerByEmail(email);
       customer ??= await db.createCustomer(email: email);
 
-      // Generate license key
-      final licenseKey = await licenseService.generateLicense(
-        customerId: customer.id,
-        email: customer.email,
-        maxDomains: maxDomains,
-        expiresAt: expiresAt,
-        type: type,
-      );
+      // Generate tier-specific license key
+      String licenseKey;
+      final isYearly = effectiveType == 'yearly';
 
-      // Store license
+      switch (tier) {
+        case 'free':
+          licenseKey = await licenseService.generateFreeLicense(
+            customerId: customer.id,
+            customerName: customer.email.split('@').first,
+            email: customer.email,
+          );
+          break;
+        case 'personal':
+          licenseKey = await licenseService.generatePersonalLicense(
+            customerId: customer.id,
+            customerName: customer.email.split('@').first,
+            email: customer.email,
+            yearly: isYearly,
+          );
+          break;
+        case 'professional':
+          licenseKey = await licenseService.generateProfessionalLicense(
+            customerId: customer.id,
+            customerName: customer.email.split('@').first,
+            email: customer.email,
+            yearly: isYearly,
+          );
+          break;
+        case 'business':
+          licenseKey = await licenseService.generateBusinessLicense(
+            customerId: customer.id,
+            customerName: customer.email.split('@').first,
+            email: customer.email,
+            yearly: isYearly,
+          );
+          break;
+        case 'agency':
+          licenseKey = await licenseService.generateAgencyLicense(
+            customerId: customer.id,
+            customerName: customer.email.split('@').first,
+            email: customer.email,
+            yearly: isYearly,
+          );
+          break;
+        default:
+          licenseKey = await licenseService.generateProfessionalLicense(
+            customerId: customer.id,
+            customerName: customer.email.split('@').first,
+            email: customer.email,
+            yearly: isYearly,
+          );
+      }
+
+      // Store license with tier info
       final license = await db.createLicense(
         customerId: customer.id,
         licenseKey: licenseKey,
         maxDomains: maxDomains,
         expiresAt: expiresAt,
-        type: type,
+        type: tier == 'free' ? 'free' : effectiveType,
+        tier: tier,
+        maxTenants: maxTenants,
+        apiAccess: apiAccess,
       );
 
       // Optionally send email
@@ -205,9 +306,10 @@ class DeveloperHandlers {
           toEmail: customer.email,
           customerName: customer.email.split('@').first,
           licenseKey: licenseKey,
-          licenseType: type,
-          maxDomains: maxDomains,
+          licenseType: tier == 'free' ? 'Free (Forever)' : (isYearly ? 'Yearly' : 'Monthly'),
+          maxDomains: maxDomains == 0 ? -1 : maxDomains, // -1 = unlimited
           expiresAt: expiresAt,
+          tier: tier,
         );
       }
 

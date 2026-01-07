@@ -67,20 +67,48 @@ License keys use a two-part format separated by a dot:
 base64(JSON payload).base64(Ed25519 signature)
 ```
 
-### Payload Fields
+### Payload Fields (v2)
 
 ```json
 {
   "license_id": "uuid",
   "customer_id": "uuid",
+  "customer": "Company Name",
   "email": "customer@example.com",
-  "max_domains": 50,
+  "max_domains": 10,
+  "max_tenants": 2,
+  "api_access": true,
+  "tier": "professional",
   "issued_at": 1704067200,
   "expires_at": 1735689600,
   "type": "yearly",
-  "version": 1
+  "version": 2
 }
 ```
+
+### Payload Field Reference
+
+| Field | Type | Description |
+|-------|------|-------------|
+| `license_id` | string | Unique license identifier (UUID) |
+| `customer_id` | string | Customer identifier (UUID) |
+| `customer` | string | Customer/company name (optional) |
+| `email` | string | Customer email address (optional) |
+| `max_domains` | int | Domain limit (0 = unlimited) |
+| `max_tenants` | int | Tenant limit (0 = unlimited, Agency tier) |
+| `api_access` | bool | REST API access allowed (false for Free/Personal) |
+| `tier` | string | Pricing tier: free, personal, professional, business, agency |
+| `issued_at` | int | Unix timestamp of issuance |
+| `expires_at` | int | Unix timestamp of expiry |
+| `type` | string | License type: free, monthly, yearly |
+| `version` | int | Payload version (current: 2) |
+
+### Backward Compatibility
+
+v1 licenses (without tier fields) are automatically treated as `professional` tier with:
+- `max_tenants`: 2
+- `api_access`: true
+- `tier`: "professional"
 
 ### Cryptographic Security
 
@@ -89,12 +117,30 @@ base64(JSON payload).base64(Ed25519 signature)
 - **Public key**: Embedded in fh-admin/fh-client for offline validation
 - **Validation**: Completely offline - no network calls required
 
-## License Types
+## Pricing Tiers
+
+| Tier | Price | Tenants | Domains | API Access |
+|------|-------|---------|---------|------------|
+| `free` | $0/forever | 1 | 1 | ✗ |
+| `personal` | $10/mo or $99/yr | 1 | 3 | ✗ |
+| `professional` | $50/mo or $499/yr | 2 | 10 | ✓ |
+| `business` | $150/mo or $1,499/yr | 5 | 50 | ✓ |
+| `agency` | $100/mo or $1,000/yr per tenant | ∞ | ∞ | ✓ |
+
+### Tier Details
+
+- **Free**: Forever free, all security features included, 1 tenant, 1 domain, dashboard only
+- **Personal**: For individual developers, 1 tenant, 3 domains, dashboard only
+- **Professional**: For small teams, 2 tenants, 10 domains, full REST API access
+- **Business**: For growing agencies, 5 tenants, 50 domains, full REST API access
+- **Agency**: Pay-per-tenant, unlimited tenants and domains, full REST API access
+
+### License Duration Types
 
 | Type | Duration | Use Case |
 |------|----------|----------|
-| `trial` | 14 days | Evaluation period |
-| `monthly` | 30 days | Subscription billing |
+| `free` | 100 years | Forever free tier |
+| `monthly` | 30 days | Monthly subscription |
 | `yearly` | 365 days | Annual subscription |
 
 ## Activation Methods
@@ -153,19 +199,19 @@ Each license can only be active on **one Yaimbo instance** at a time to prevent 
 
 | State | Admin Access | Site Behavior |
 |-------|--------------|---------------|
-| `trial` | Full access | Normal |
-| `active` | Full access | Normal |
+| `free` | Full access (1 tenant, 1 domain) | Normal |
+| `active` | Full access (per tier limits) | Normal |
 | `expired` (0-14 days) | Warning banner, can't add domains | Normal |
-| `expired` (>14 days) | Read-only mode | `X-Yaimbo-License: expired` header |
-| `exceeded` | Can't add domains | Normal (existing domains work) |
-| `unlicensed` | Read-only mode | `X-Yaimbo-License: unlicensed` header |
+| `expired` (>14 days) | Reverts to Free tier limits | Normal |
+| `exceeded` | Can't add domains/tenants | Normal (existing resources work) |
+| `released` | Reverts to Free tier | Normal |
 
-### 30-Day Free Trial
+### Free Tier (No Trial)
 
-- Starts from first installation (`fh:initialized:timestamp`)
-- Full functionality during trial
-- No license required for first 30 days
-- After trial: license required for write operations
+- Everyone starts on Free tier (no trial expiry pressure)
+- Free tier is fully functional (all security features included)
+- Limited to 1 tenant, 1 domain, dashboard access only
+- Upgrade when ready — no time pressure
 
 ### 14-Day Grace Period
 
@@ -182,21 +228,41 @@ Countdown emails sent to super-admin email:
 - 1 day before expiry
 - On expiry
 
+## Tenant Limits
+
+- License specifies `max_tenants` field (0 = unlimited for Agency tier)
+- Count excludes the "default" tenant (super-admin only)
+- New tenant creation blocked when limit reached
+- Existing tenants continue working even when exceeded
+
+### Default Tenant
+
+- Super-admin only — hidden from tenant users
+- Cannot have custom domains — only handles unmatched/fallback requests
+- Does NOT count toward tenant limits
+
 ## Domain Limits
 
-- License specifies `max_domains` field
+- License specifies `max_domains` field (0 = unlimited for Agency tier)
 - Global counter tracks total domains across all tenants: `fh:metrics:total:domains`
 - Counter incremented on domain creation, decremented on deletion
 - New domain creation blocked when limit reached
 - Existing domains continue working even when exceeded
 
-### MSP Pool Allocation
+## API Access
 
-For MSP deployments:
+- Controlled by `api_access` field in license payload
+- Free & Personal tiers: Dashboard only (API requests return 403)
+- Professional, Business, Agency tiers: Full REST API access
+- Super-admin API keys always have access regardless of tier
+
+### Agency Tier Pool Allocation
+
+For Agency/MSP deployments:
 - License is instance-level (covers all tenants)
-- MSP purchases license with N domains (e.g., `max_domains: 100`)
-- All tenants share from this pool
-- Per-tenant quotas can be set as subset of pool
+- Agency purchases per-tenant slots
+- Unlimited domains per tenant
+- Usage-based billing via Stripe metered subscriptions
 
 ## Phone-Home Analytics (Opt-In)
 
@@ -206,9 +272,11 @@ Optional usage reporting for developer visibility.
 
 ```json
 {
-  "license_key": "...",
+  "license_id": "uuid",
+  "license_tier": "professional",
   "instance_id": "uuid",
   "reported_at": 1704067200,
+  "tenant_count": 2,
   "domain_count": 15,
   "total_requests": 1234567,
   "total_bytes_in": 987654321,
@@ -238,13 +306,17 @@ fh:license:id                     STRING  License ID (for auto-fetch)
 fh:license:mode                   STRING  "auto" | "manual"
 fh:license:portal_url             STRING  Portal API URL
 fh:license:last_fetch             STRING  Unix timestamp
-fh:license:status                 STRING  trial|active|expired|exceeded|unlicensed
-fh:license:max_domains            STRING  Domain limit
+fh:license:status                 STRING  free|active|expired|expiredNoGrace|exceeded|unlicensed|released
+fh:license:max_domains            STRING  Domain limit (0 = unlimited)
+fh:license:max_tenants            STRING  Tenant limit (0 = unlimited)
+fh:license:api_access             STRING  "true" | "false"
+fh:license:tier                   STRING  free|personal|professional|business|agency
 fh:license:expires_at             STRING  Unix timestamp
 fh:license:issued_at              STRING  Unix timestamp
 fh:license:customer               STRING  Customer name
 fh:license:email                  STRING  Customer email
 fh:license:license_id             STRING  UUID for tracking
+fh:license:type                   STRING  free|monthly|yearly
 fh:license:validated_at           STRING  Last validation timestamp
 fh:license:public_key             STRING  Ed25519 public key
 ```
@@ -310,7 +382,7 @@ fh:config:smtp                    HASH    host, port, user, password
 | POST | `/api/admin/license/activate` | Super-admin | Activate by license_id |
 | POST | `/api/admin/license/refresh` | Super-admin | Force refresh from portal |
 | DELETE | `/api/admin/license` | Super-admin | Remove license |
-| GET | `/api/admin/license/trial` | Super-admin | Get trial status |
+| POST | `/api/admin/license/release` | Super-admin | Release license from instance |
 
 ## Security Considerations
 
@@ -319,22 +391,27 @@ fh:config:smtp                    HASH    host, port, user, password
 3. **Signature verification**: Any payload tampering invalidates license
 4. **Instance binding**: Prevents license sharing across installations
 5. **Graceful degradation**: Never disrupts production sites
+6. **API access control**: Free/Personal tiers restricted to dashboard only
 
 ## Testing Checklist
 
 ### Portal
 - [ ] Customer can register and login
-- [ ] Stripe checkout creates license
+- [ ] Stripe checkout creates license for each tier
 - [ ] License key emailed to customer
 - [ ] Developer can generate licenses manually
-- [ ] Phone-home data received and displayed
+- [ ] Phone-home data includes tenant count and tier
+- [ ] Agency metered billing tracks tenant usage
 
 ### fh-admin
 - [ ] Activate license by ID (auto-fetch)
 - [ ] Upload license manually (fallback)
 - [ ] License signature verified
 - [ ] Domain creation blocked at limit
-- [ ] Trial period works correctly
+- [ ] Tenant creation blocked at limit
+- [ ] API access denied for Free/Personal tiers
+- [ ] Default tenant hidden from non-super-admins
+- [ ] Default tenant cannot have custom domains
 - [ ] Expiry warnings sent at correct intervals
 
 ### fh-client

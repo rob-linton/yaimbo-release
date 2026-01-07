@@ -111,7 +111,10 @@ CREATE TABLE licenses (
   status VARCHAR(50) NOT NULL DEFAULT 'active',
   stripe_subscription_id VARCHAR(255),
   bound_instance_id VARCHAR(255),
-  bound_at TIMESTAMP
+  bound_at TIMESTAMP,
+  tier VARCHAR(50) NOT NULL DEFAULT 'professional',
+  max_tenants INT NOT NULL DEFAULT 2,
+  api_access BOOLEAN NOT NULL DEFAULT TRUE
 );
 
 CREATE INDEX idx_licenses_customer_id ON licenses(customer_id);
@@ -123,14 +126,17 @@ CREATE INDEX idx_licenses_bound_instance_id ON licenses(bound_instance_id);
 | `id` | UUID | Primary key (v4 UUID) |
 | `customer_id` | UUID | Foreign key to customers |
 | `license_key` | TEXT | Ed25519-signed license key |
-| `max_domains` | INT | Domain limit for this license |
+| `max_domains` | INT | Domain limit (0 = unlimited) |
 | `issued_at` | TIMESTAMP | License creation time |
 | `expires_at` | TIMESTAMP | License expiration time |
-| `type` | VARCHAR(50) | `trial`, `monthly`, `yearly` |
+| `type` | VARCHAR(50) | `free`, `monthly`, `yearly` |
 | `status` | VARCHAR(50) | `active`, `expired`, `revoked`, `pending` |
 | `stripe_subscription_id` | VARCHAR(255) | Stripe subscription ID (sub_xxx) |
 | `bound_instance_id` | VARCHAR(255) | fh-admin instance UUID |
 | `bound_at` | TIMESTAMP | When license was bound |
+| `tier` | VARCHAR(50) | `free`, `personal`, `professional`, `business`, `agency` |
+| `max_tenants` | INT | Tenant limit (0 = unlimited for Agency) |
+| `api_access` | BOOLEAN | Whether API access is enabled |
 
 ### instance_reports
 
@@ -345,7 +351,10 @@ CREATE TABLE IF NOT EXISTS licenses (
   status VARCHAR(50) NOT NULL DEFAULT 'active',
   stripe_subscription_id VARCHAR(255),
   bound_instance_id VARCHAR(255),
-  bound_at TIMESTAMP
+  bound_at TIMESTAMP,
+  tier VARCHAR(50) NOT NULL DEFAULT 'professional',
+  max_tenants INT NOT NULL DEFAULT 2,
+  api_access BOOLEAN NOT NULL DEFAULT TRUE
 );
 
 CREATE TABLE IF NOT EXISTS instance_reports (

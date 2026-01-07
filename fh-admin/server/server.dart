@@ -115,6 +115,7 @@ Future<void> startServer(ServerConfig config) async {
   final tenantHandlers = TenantHandlers(
     redisService: redisService,
     authService: authService,
+    licenseService: licenseService,
   );
   final domainHandlers = DomainHandlers(
     redisService: redisService,
@@ -446,7 +447,7 @@ Future<void> startServer(ServerConfig config) async {
   protectedRouter.post('/api/pubsub/publish', rawHandlers.publish);
 
   // Create auth middleware
-  final authMiddleware = createAuthMiddleware(authService);
+  final authMiddleware = createAuthMiddleware(authService, licenseService: licenseService);
 
   // Build the pipeline
   final corsMiddleware = createCorsMiddleware(

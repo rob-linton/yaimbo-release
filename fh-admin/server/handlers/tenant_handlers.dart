@@ -5,17 +5,21 @@ import 'package:shelf/shelf.dart';
 import '../auth_service.dart';
 import '../redis_service.dart';
 import '../middleware/auth_middleware.dart';
+import '../services/license_service.dart';
 
 class TenantHandlers {
   final RedisService redisService;
   final AuthService authService;
+  final LicenseService? licenseService;
 
   TenantHandlers({
     required this.redisService,
     required this.authService,
+    this.licenseService,
   });
 
   /// GET /api/tenants - List all tenants (super-admin) or own tenant (tenant-admin)
+  /// Note: Default tenant is hidden from non-super-admins (super-admin only)
   Future<Response> list(Request request) async {
     final session = getSession(request);
     if (session == null) {
@@ -23,14 +27,22 @@ class TenantHandlers {
     }
 
     if (session.isSuperAdmin) {
-      // Super admin sees all tenants
+      // Super admin sees all tenants (including default)
       final tenants = await redisService.smembers('fh:tenants');
       return Response.ok(
         jsonEncode({'tenants': tenants.toList()}),
         headers: {'content-type': 'application/json'},
       );
     } else {
-      // Tenant admin sees only their tenant
+      // Tenant admin sees only their tenant (never "default")
+      // Default tenant is reserved for super-admin management only
+      if (session.tenantId == 'default') {
+        // Should never happen - tenant users can't belong to default
+        return Response.ok(
+          jsonEncode({'tenants': <String>[]}),
+          headers: {'content-type': 'application/json'},
+        );
+      }
       return Response.ok(
         jsonEncode({'tenants': [session.tenantId]}),
         headers: {'content-type': 'application/json'},
@@ -62,6 +74,13 @@ class TenantHandlers {
       final exists = await redisService.sismember('fh:tenants', tenantId);
       if (exists) {
         return Response(409, body: jsonEncode({'error': 'Tenant already exists'}));
+      }
+
+      // Check license global tenant quota
+      // Note: "default" tenant doesn't count toward the quota
+      if (licenseService != null) {
+        final tenantQuotaCheck = await licenseService!.checkGlobalTenantQuota();
+        if (tenantQuotaCheck != null) return tenantQuotaCheck;
       }
 
       // Create tenant with defaults

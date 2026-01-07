@@ -200,10 +200,9 @@ class _PlansTable extends StatelessWidget {
               columns: const [
                 DataColumn(label: Text('Plan')),
                 DataColumn(label: Text('Price')),
-                DataColumn(label: Text('Routes')),
+                DataColumn(label: Text('Tenants')),
                 DataColumn(label: Text('Domains')),
-                DataColumn(label: Text('RPS')),
-                DataColumn(label: Text('API Keys')),
+                DataColumn(label: Text('API Access')),
                 DataColumn(label: Text('Selectable')),
                 DataColumn(label: Text('Actions')),
               ],
@@ -240,10 +239,15 @@ class _PlansTable extends StatelessWidget {
                 ),
               ),
               DataCell(Text(plan.formattedPrice)),
-              DataCell(Text(_formatQuota(plan.quotas['max_routes']))),
+              DataCell(Text(_formatQuota(plan.quotas['max_tenants']))),
               DataCell(Text(_formatQuota(plan.quotas['max_domains']))),
-              DataCell(Text(_formatQuota(plan.quotas['max_rps']))),
-              DataCell(Text(_formatQuota(plan.quotas['max_apikeys']))),
+              DataCell(
+                Icon(
+                  (plan.quotas['api_access'] ?? 0) == 1 ? Icons.check_circle : Icons.cancel,
+                  color: (plan.quotas['api_access'] ?? 0) == 1 ? AppTheme.success : AppTheme.error,
+                  size: 18,
+                ),
+              ),
               DataCell(
                 Icon(
                   plan.selectable ? Icons.check_circle : Icons.cancel,
@@ -305,11 +309,9 @@ class _PlanDialogState extends State<_PlanDialog> {
   late final TextEditingController _featuresController;
 
   // Quota controllers
-  late final TextEditingController _maxRoutesController;
+  late final TextEditingController _maxTenantsController;
   late final TextEditingController _maxDomainsController;
-  late final TextEditingController _maxRpsController;
-  late final TextEditingController _maxApikeysController;
-  late final TextEditingController _maxBandwidthController;
+  late bool _apiAccess;
 
   late bool _selectable;
 
@@ -337,21 +339,13 @@ class _PlanDialogState extends State<_PlanDialog> {
       text: plan?.features.join('\n') ?? '',
     );
 
-    _maxRoutesController = TextEditingController(
-      text: plan?.quotas['max_routes']?.toString() ?? '',
+    _maxTenantsController = TextEditingController(
+      text: plan?.quotas['max_tenants']?.toString() ?? '',
     );
     _maxDomainsController = TextEditingController(
       text: plan?.quotas['max_domains']?.toString() ?? '',
     );
-    _maxRpsController = TextEditingController(
-      text: plan?.quotas['max_rps']?.toString() ?? '',
-    );
-    _maxApikeysController = TextEditingController(
-      text: plan?.quotas['max_apikeys']?.toString() ?? '',
-    );
-    _maxBandwidthController = TextEditingController(
-      text: plan?.quotas['max_bandwidth']?.toString() ?? '',
-    );
+    _apiAccess = (plan?.quotas['api_access'] ?? 0) == 1;
 
     _selectable = plan?.selectable ?? true;
   }
@@ -366,11 +360,8 @@ class _PlanDialogState extends State<_PlanDialog> {
     _displayOrderController.dispose();
     _badgeController.dispose();
     _featuresController.dispose();
-    _maxRoutesController.dispose();
+    _maxTenantsController.dispose();
     _maxDomainsController.dispose();
-    _maxRpsController.dispose();
-    _maxApikeysController.dispose();
-    _maxBandwidthController.dispose();
     super.dispose();
   }
 
@@ -470,9 +461,10 @@ class _PlanDialogState extends State<_PlanDialog> {
                 children: [
                   Expanded(
                     child: TextField(
-                      controller: _maxRoutesController,
+                      controller: _maxTenantsController,
                       decoration: const InputDecoration(
-                        labelText: 'Max Routes',
+                        labelText: 'Max Tenants',
+                        helperText: '0 = unlimited (Agency)',
                       ),
                       keyboardType: TextInputType.number,
                     ),
@@ -483,6 +475,7 @@ class _PlanDialogState extends State<_PlanDialog> {
                       controller: _maxDomainsController,
                       decoration: const InputDecoration(
                         labelText: 'Max Domains',
+                        helperText: '0 = unlimited',
                       ),
                       keyboardType: TextInputType.number,
                     ),
@@ -490,36 +483,12 @@ class _PlanDialogState extends State<_PlanDialog> {
                 ],
               ),
               const SizedBox(height: 12),
-              Row(
-                children: [
-                  Expanded(
-                    child: TextField(
-                      controller: _maxRpsController,
-                      decoration: const InputDecoration(
-                        labelText: 'Max RPS',
-                      ),
-                      keyboardType: TextInputType.number,
-                    ),
-                  ),
-                  const SizedBox(width: 16),
-                  Expanded(
-                    child: TextField(
-                      controller: _maxApikeysController,
-                      decoration: const InputDecoration(
-                        labelText: 'Max API Keys',
-                      ),
-                      keyboardType: TextInputType.number,
-                    ),
-                  ),
-                ],
-              ),
-              const SizedBox(height: 12),
-              TextField(
-                controller: _maxBandwidthController,
-                decoration: const InputDecoration(
-                  labelText: 'Max Bandwidth (GB)',
-                ),
-                keyboardType: TextInputType.number,
+              SwitchListTile(
+                title: const Text('API Access'),
+                subtitle: const Text('Allow REST API access (Professional+)'),
+                value: _apiAccess,
+                onChanged: (value) => setState(() => _apiAccess = value),
+                contentPadding: EdgeInsets.zero,
               ),
               const SizedBox(height: 24),
 
@@ -629,21 +598,13 @@ class _PlanDialogState extends State<_PlanDialog> {
         .toList();
 
     final quotas = <String, int>{};
-    if (_maxRoutesController.text.isNotEmpty) {
-      quotas['max_routes'] = int.tryParse(_maxRoutesController.text) ?? 0;
+    if (_maxTenantsController.text.isNotEmpty) {
+      quotas['max_tenants'] = int.tryParse(_maxTenantsController.text) ?? 0;
     }
     if (_maxDomainsController.text.isNotEmpty) {
       quotas['max_domains'] = int.tryParse(_maxDomainsController.text) ?? 0;
     }
-    if (_maxRpsController.text.isNotEmpty) {
-      quotas['max_rps'] = int.tryParse(_maxRpsController.text) ?? 0;
-    }
-    if (_maxApikeysController.text.isNotEmpty) {
-      quotas['max_apikeys'] = int.tryParse(_maxApikeysController.text) ?? 0;
-    }
-    if (_maxBandwidthController.text.isNotEmpty) {
-      quotas['max_bandwidth'] = int.tryParse(_maxBandwidthController.text) ?? 0;
-    }
+    quotas['api_access'] = _apiAccess ? 1 : 0;
 
     final plan = PlanDefinition(
       id: isEditing ? widget.plan!.id : id,

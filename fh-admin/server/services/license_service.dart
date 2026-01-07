@@ -17,6 +17,8 @@ enum LicenseStatus {
 }
 
 /// Parsed license payload from a signed license key
+/// Version 1: Original schema (max_domains only)
+/// Version 2: Extended schema (max_tenants, api_access, tier)
 class LicensePayload {
   final String licenseId;
   final String? customer;
@@ -24,8 +26,13 @@ class LicensePayload {
   final int maxDomains;
   final int issuedAt;
   final int expiresAt;
-  final String type; // 'monthly' | 'yearly'
+  final String type; // 'monthly' | 'yearly' | 'free'
   final int version;
+
+  // Version 2 fields (new pricing tiers)
+  final int maxTenants; // 0 = unlimited (Agency tier)
+  final bool apiAccess; // false for Free/Personal tiers
+  final String tier; // 'free', 'personal', 'professional', 'business', 'agency'
 
   LicensePayload({
     required this.licenseId,
@@ -36,9 +43,32 @@ class LicensePayload {
     required this.expiresAt,
     required this.type,
     required this.version,
+    // Version 2 fields with defaults for backward compatibility
+    this.maxTenants = 1,
+    this.apiAccess = true,
+    this.tier = 'professional',
   });
 
   factory LicensePayload.fromJson(Map<String, dynamic> json) {
+    final version = json['version'] as int? ?? 1;
+
+    // Handle v1 licenses: infer tier from max_domains
+    String tier;
+    int maxTenants;
+    bool apiAccess;
+
+    if (version == 1) {
+      // Backward compatibility: v1 licenses get professional tier defaults
+      tier = 'professional';
+      maxTenants = 2;
+      apiAccess = true;
+    } else {
+      // v2+ licenses have explicit tier fields
+      tier = json['tier'] as String? ?? 'professional';
+      maxTenants = json['max_tenants'] as int? ?? 1;
+      apiAccess = json['api_access'] as bool? ?? true;
+    }
+
     return LicensePayload(
       licenseId: json['license_id'] as String,
       customer: json['customer'] as String?,
@@ -47,7 +77,10 @@ class LicensePayload {
       issuedAt: json['issued_at'] as int,
       expiresAt: json['expires_at'] as int,
       type: json['type'] as String? ?? 'yearly',
-      version: json['version'] as int? ?? 1,
+      version: version,
+      maxTenants: maxTenants,
+      apiAccess: apiAccess,
+      tier: tier,
     );
   }
 
@@ -56,6 +89,9 @@ class LicensePayload {
         'customer': customer,
         'email': email,
         'max_domains': maxDomains,
+        'max_tenants': maxTenants,
+        'api_access': apiAccess,
+        'tier': tier,
         'issued_at': issuedAt,
         'expires_at': expiresAt,
         'type': type,
@@ -76,6 +112,15 @@ class LicensePayload {
     final now = DateTime.now().millisecondsSinceEpoch ~/ 1000;
     return ((now - expiresAt) / 86400).ceil();
   }
+
+  /// Check if this is an unlimited tier (Agency)
+  bool get isUnlimitedTenants => maxTenants == 0;
+
+  /// Check if this is an unlimited domains tier (Agency)
+  bool get isUnlimitedDomains => maxDomains == 0;
+
+  /// Check if this is the free tier
+  bool get isFreeTier => tier == 'free';
 }
 
 /// Service for managing Yaimbo license keys
@@ -179,6 +224,12 @@ class LicenseService {
     await redisService.set('fh:license:type', payload.type);
     await redisService.set('fh:license:validated_at', now.toString());
 
+    // Version 2 fields
+    await redisService.set('fh:license:max_tenants', payload.maxTenants.toString());
+    await redisService.set('fh:license:api_access', payload.apiAccess.toString());
+    await redisService.set('fh:license:tier', payload.tier);
+    await redisService.set('fh:license:version', payload.version.toString());
+
     if (payload.customer != null) {
       await redisService.set('fh:license:customer', payload.customer!);
     }
@@ -200,6 +251,10 @@ class LicenseService {
       'fh:license:portal_url',
       'fh:license:last_fetch',
       'fh:license:max_domains',
+      'fh:license:max_tenants',
+      'fh:license:api_access',
+      'fh:license:tier',
+      'fh:license:version',
       'fh:license:expires_at',
       'fh:license:issued_at',
       'fh:license:type',
@@ -362,6 +417,13 @@ class LicenseService {
     return int.tryParse(countStr ?? '0') ?? 0;
   }
 
+  /// Get total tenant count (excluding default tenant)
+  Future<int> _getTotalTenantCount() async {
+    final tenants = await redisService.smembers('fh:tenants');
+    // Exclude the 'default' tenant from count
+    return tenants.where((t) => t != 'default').length;
+  }
+
   /// Publish license update to fh-client via pub/sub
   Future<void> _publishLicenseUpdate() async {
     try {
@@ -402,6 +464,10 @@ class LicenseService {
           'customer': payload.customer,
           'email': payload.email,
           'max_domains': payload.maxDomains,
+          'max_tenants': payload.maxTenants,
+          'api_access': payload.apiAccess,
+          'tier': payload.tier,
+          'version': payload.version,
           'issued_at': payload.issuedAt,
           'expires_at': payload.expiresAt,
           'type': payload.type,
@@ -409,13 +475,18 @@ class LicenseService {
           'is_expired': payload.isExpired,
         };
 
-        // Domain usage
+        // Domain and tenant usage
         final totalDomains = await _getTotalDomainCount();
+        final totalTenants = await _getTotalTenantCount();
         info['usage'] = {
           'domains_used': totalDomains,
           'domains_limit': payload.maxDomains,
           'domains_remaining':
               payload.maxDomains > 0 ? payload.maxDomains - totalDomains : -1,
+          'tenants_used': totalTenants,
+          'tenants_limit': payload.maxTenants,
+          'tenants_remaining':
+              payload.maxTenants > 0 ? payload.maxTenants - totalTenants : -1,
         };
       }
     }
@@ -590,5 +661,174 @@ class LicenseService {
       default:
         return null; // No header injection
     }
+  }
+
+  // ============================================
+  // Tenant and API Access Quota Checks (v2)
+  // ============================================
+
+  /// Check global tenant quota against license
+  /// Returns null if allowed, or error Response if not
+  Future<Response?> checkGlobalTenantQuota() async {
+    final status = await getLicenseStatus();
+
+    // Trial has limited tenants (same as free tier)
+    if (status == LicenseStatus.trial) {
+      // During trial, allow 1 tenant (free tier limits)
+      final totalTenants = await _getTotalTenantCount();
+      if (totalTenants >= 1) {
+        return Response(
+          402,
+          body: jsonEncode({
+            'error': 'tenant_limit_exceeded',
+            'message':
+                'Trial is limited to 1 tenant. Please upgrade to add more tenants.',
+            'current': totalTenants,
+            'limit': 1,
+          }),
+          headers: {'content-type': 'application/json'},
+        );
+      }
+      return null;
+    }
+
+    if (status != LicenseStatus.active) {
+      return await checkLicenseForWrites();
+    }
+
+    // Check against license limit
+    final licenseKey = await getLicenseKey();
+    if (licenseKey == null) return null;
+
+    final payload = parseLicensePayload(licenseKey);
+    if (payload == null || payload.maxTenants == 0) {
+      return null; // Unlimited (Agency tier)
+    }
+
+    final totalTenants = await _getTotalTenantCount();
+    if (totalTenants >= payload.maxTenants) {
+      return Response(
+        402,
+        body: jsonEncode({
+          'error': 'tenant_limit_exceeded',
+          'message':
+              'You have reached your license limit of ${payload.maxTenants} tenants. Please upgrade.',
+          'current': totalTenants,
+          'limit': payload.maxTenants,
+        }),
+        headers: {'content-type': 'application/json'},
+      );
+    }
+
+    return null;
+  }
+
+  /// Check if API access is allowed for the current license
+  /// Returns null if allowed, or error Response if not
+  Future<Response?> checkApiAccess() async {
+    final status = await getLicenseStatus();
+
+    // Trial doesn't have API access (same as free tier)
+    if (status == LicenseStatus.trial) {
+      return Response(
+        403,
+        body: jsonEncode({
+          'error': 'api_access_denied',
+          'message':
+              'API access is not available during trial. Please upgrade to Professional or higher.',
+        }),
+        headers: {'content-type': 'application/json'},
+      );
+    }
+
+    if (status != LicenseStatus.active) {
+      return await checkLicenseForWrites();
+    }
+
+    // Check against license
+    final licenseKey = await getLicenseKey();
+    if (licenseKey == null) {
+      return Response(
+        403,
+        body: jsonEncode({
+          'error': 'api_access_denied',
+          'message': 'API access requires a valid license.',
+        }),
+        headers: {'content-type': 'application/json'},
+      );
+    }
+
+    final payload = parseLicensePayload(licenseKey);
+    if (payload == null) {
+      return Response(
+        403,
+        body: jsonEncode({
+          'error': 'api_access_denied',
+          'message': 'Invalid license. API access denied.',
+        }),
+        headers: {'content-type': 'application/json'},
+      );
+    }
+
+    if (!payload.apiAccess) {
+      return Response(
+        403,
+        body: jsonEncode({
+          'error': 'api_access_denied',
+          'message':
+              'API access is not included in your ${payload.tier} plan. Please upgrade to Professional or higher.',
+          'tier': payload.tier,
+        }),
+        headers: {'content-type': 'application/json'},
+      );
+    }
+
+    return null;
+  }
+
+  /// Get the current license tier
+  /// Returns 'free' if no license or trial
+  Future<String> getCurrentTier() async {
+    final status = await getLicenseStatus();
+
+    if (status == LicenseStatus.trial) {
+      return 'free'; // Trial has same limits as free
+    }
+
+    if (status != LicenseStatus.active) {
+      return 'free';
+    }
+
+    final licenseKey = await getLicenseKey();
+    if (licenseKey == null) return 'free';
+
+    final payload = parseLicensePayload(licenseKey);
+    return payload?.tier ?? 'free';
+  }
+
+  /// Check if the current license has API access
+  Future<bool> hasApiAccess() async {
+    final response = await checkApiAccess();
+    return response == null;
+  }
+
+  /// Get the max tenants allowed by the license
+  /// Returns 1 for trial/free, 0 for unlimited (Agency)
+  Future<int> getMaxTenants() async {
+    final status = await getLicenseStatus();
+
+    if (status == LicenseStatus.trial) {
+      return 1; // Trial has same limits as free
+    }
+
+    if (status != LicenseStatus.active) {
+      return 1; // Default to free limits
+    }
+
+    final licenseKey = await getLicenseKey();
+    if (licenseKey == null) return 1;
+
+    final payload = parseLicensePayload(licenseKey);
+    return payload?.maxTenants ?? 1;
   }
 }

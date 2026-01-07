@@ -76,8 +76,20 @@ class DatabaseService {
         status VARCHAR(50) NOT NULL DEFAULT 'active',
         stripe_subscription_id VARCHAR(255),
         bound_instance_id VARCHAR(255),
-        bound_at TIMESTAMP
+        bound_at TIMESTAMP,
+        tier VARCHAR(50) NOT NULL DEFAULT 'professional',
+        max_tenants INT NOT NULL DEFAULT 2,
+        api_access BOOLEAN NOT NULL DEFAULT TRUE
       )
+    ''');
+
+    // Migration: Add tier columns to existing databases (idempotent)
+    await _connection.execute('''
+      DO \$\$ BEGIN
+        ALTER TABLE licenses ADD COLUMN IF NOT EXISTS tier VARCHAR(50) NOT NULL DEFAULT 'professional';
+        ALTER TABLE licenses ADD COLUMN IF NOT EXISTS max_tenants INT NOT NULL DEFAULT 2;
+        ALTER TABLE licenses ADD COLUMN IF NOT EXISTS api_access BOOLEAN NOT NULL DEFAULT TRUE;
+      EXCEPTION WHEN others THEN NULL; END \$\$
     ''');
 
     await _connection.execute('''
@@ -191,20 +203,26 @@ class DatabaseService {
     required DateTime expiresAt,
     required String type,
     String? stripeSubscriptionId,
+    String tier = 'professional',
+    int maxTenants = 2,
+    bool apiAccess = true,
   }) async {
     final id = _uuid.v4();
     final now = DateTime.now();
 
     await _connection.execute(
       Sql.named('''
-        INSERT INTO licenses (id, customer_id, license_key, max_domains, issued_at, expires_at, type, status, stripe_subscription_id)
-        VALUES (@id, @customer_id, @license_key, @max_domains, @issued_at, @expires_at, @type, @status, @stripe_subscription_id)
+        INSERT INTO licenses (id, customer_id, license_key, max_domains, max_tenants, api_access, tier, issued_at, expires_at, type, status, stripe_subscription_id)
+        VALUES (@id, @customer_id, @license_key, @max_domains, @max_tenants, @api_access, @tier, @issued_at, @expires_at, @type, @status, @stripe_subscription_id)
       '''),
       parameters: {
         'id': id,
         'customer_id': customerId,
         'license_key': licenseKey,
         'max_domains': maxDomains,
+        'max_tenants': maxTenants,
+        'api_access': apiAccess,
+        'tier': tier,
         'issued_at': now,
         'expires_at': expiresAt,
         'type': type,
@@ -218,6 +236,9 @@ class DatabaseService {
       customerId: customerId,
       licenseKey: licenseKey,
       maxDomains: maxDomains,
+      maxTenants: maxTenants,
+      apiAccess: apiAccess,
+      tier: tier,
       issuedAt: now,
       expiresAt: expiresAt,
       type: type,

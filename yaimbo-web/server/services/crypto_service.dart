@@ -1,5 +1,4 @@
 import 'dart:convert';
-import 'dart:typed_data';
 import 'package:cryptography/cryptography.dart';
 
 /// Service for Ed25519 cryptographic operations
@@ -108,6 +107,8 @@ class CryptoService {
 }
 
 /// Represents a license payload
+/// Version 1: Original schema (max_domains only)
+/// Version 2: Extended schema (max_tenants, api_access, tier)
 class LicensePayload {
   final String licenseId;
   final String customerId;
@@ -119,6 +120,11 @@ class LicensePayload {
   final String type; // 'trial', 'monthly', 'yearly'
   final int version;
 
+  // Version 2 fields (new pricing tiers)
+  final int maxTenants; // 0 = unlimited (Agency tier)
+  final bool apiAccess; // false for Free/Personal tiers
+  final String tier; // 'free', 'personal', 'professional', 'business', 'agency'
+
   LicensePayload({
     required this.licenseId,
     required this.customerId,
@@ -128,7 +134,11 @@ class LicensePayload {
     required this.issuedAt,
     required this.expiresAt,
     required this.type,
-    this.version = 1,
+    this.version = 2,
+    // Version 2 fields with defaults for backward compatibility
+    this.maxTenants = 1,
+    this.apiAccess = true,
+    this.tier = 'professional', // Default for v1 licenses
   });
 
   Map<String, dynamic> toJson() => {
@@ -141,9 +151,32 @@ class LicensePayload {
         'expires_at': expiresAt,
         'type': type,
         'version': version,
+        // Version 2 fields
+        'max_tenants': maxTenants,
+        'api_access': apiAccess,
+        'tier': tier,
       };
 
   factory LicensePayload.fromJson(Map<String, dynamic> json) {
+    final version = json['version'] as int? ?? 1;
+
+    // Handle v1 licenses: infer tier from max_domains
+    String tier;
+    int maxTenants;
+    bool apiAccess;
+
+    if (version == 1) {
+      // Backward compatibility: v1 licenses get professional tier defaults
+      tier = 'professional';
+      maxTenants = 2;
+      apiAccess = true;
+    } else {
+      // v2+ licenses have explicit tier fields
+      tier = json['tier'] as String? ?? 'professional';
+      maxTenants = json['max_tenants'] as int? ?? 1;
+      apiAccess = json['api_access'] as bool? ?? true;
+    }
+
     return LicensePayload(
       licenseId: json['license_id'] as String,
       customerId: json['customer_id'] as String,
@@ -153,7 +186,10 @@ class LicensePayload {
       issuedAt: json['issued_at'] as int,
       expiresAt: json['expires_at'] as int,
       type: json['type'] as String,
-      version: json['version'] as int? ?? 1,
+      version: version,
+      maxTenants: maxTenants,
+      apiAccess: apiAccess,
+      tier: tier,
     );
   }
 
@@ -171,4 +207,10 @@ class LicensePayload {
 
   DateTime get issuedAtDate =>
       DateTime.fromMillisecondsSinceEpoch(issuedAt * 1000);
+
+  /// Check if this is an unlimited tier (Agency)
+  bool get isUnlimitedTenants => maxTenants == 0;
+
+  /// Check if this is an unlimited domains tier (Agency)
+  bool get isUnlimitedDomains => maxDomains == 0;
 }

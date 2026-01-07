@@ -3,13 +3,15 @@ import 'dart:convert';
 import 'package:shelf/shelf.dart';
 
 import '../auth_service.dart';
+import '../services/license_service.dart';
 
 const String sessionContextKey = 'auth_session';
 
-Middleware createAuthMiddleware(AuthService authService) {
+Middleware createAuthMiddleware(AuthService authService, {LicenseService? licenseService}) {
   return (Handler innerHandler) {
     return (Request request) async {
       AuthSession? session;
+      bool isApiKeyAuth = false;
 
       // Check for API key first (X-API-Key header)
       final apiKey = request.headers['x-api-key'];
@@ -22,6 +24,7 @@ Middleware createAuthMiddleware(AuthService authService) {
             headers: {'content-type': 'application/json'},
           );
         }
+        isApiKeyAuth = true;
       } else {
         // Fall back to Bearer token authentication
         final authHeader = request.headers['authorization'];
@@ -44,6 +47,14 @@ Middleware createAuthMiddleware(AuthService authService) {
             headers: {'content-type': 'application/json'},
           );
         }
+      }
+
+      // Check API access for API key authentication
+      // Free and Personal tiers don't have API access (dashboard only)
+      // Super-admin API keys always have access
+      if (isApiKeyAuth && !session.isSuperAdmin && licenseService != null) {
+        final apiAccessCheck = await licenseService.checkApiAccess();
+        if (apiAccessCheck != null) return apiAccessCheck;
       }
 
       // Add session to request context

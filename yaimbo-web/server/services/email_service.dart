@@ -21,6 +21,7 @@ class EmailService {
     required String licenseType,
     required int maxDomains,
     required DateTime expiresAt,
+    String? tier,
   }) async {
     final subject = 'Your Yaimbo License Key';
     final htmlBody = _buildLicenseEmailHtml(
@@ -29,6 +30,7 @@ class EmailService {
       licenseType: licenseType,
       maxDomains: maxDomains,
       expiresAt: expiresAt,
+      tier: tier,
     );
     final textBody = _buildLicenseEmailText(
       customerName: customerName,
@@ -36,6 +38,7 @@ class EmailService {
       licenseType: licenseType,
       maxDomains: maxDomains,
       expiresAt: expiresAt,
+      tier: tier,
     );
 
     return _sendEmail(
@@ -206,7 +209,10 @@ class EmailService {
     required String licenseType,
     required int maxDomains,
     required DateTime expiresAt,
+    String? tier,
   }) {
+    final tierDisplay = _formatTier(tier);
+    final domainsDisplay = maxDomains == 0 || maxDomains == -1 ? 'Unlimited' : '$maxDomains';
     return '''
 <!DOCTYPE html>
 <html>
@@ -240,12 +246,16 @@ class EmailService {
     <div class="details">
       <table>
         <tr>
-          <td>License Type</td>
+          <td>Plan</td>
+          <td>$tierDisplay</td>
+        </tr>
+        <tr>
+          <td>Billing</td>
           <td>${_formatLicenseType(licenseType)}</td>
         </tr>
         <tr>
           <td>Max Domains</td>
-          <td>$maxDomains</td>
+          <td>$domainsDisplay</td>
         </tr>
         <tr>
           <td>Expires</td>
@@ -281,7 +291,10 @@ class EmailService {
     required String licenseType,
     required int maxDomains,
     required DateTime expiresAt,
+    String? tier,
   }) {
+    final tierDisplay = _formatTier(tier);
+    final domainsDisplay = maxDomains == 0 || maxDomains == -1 ? 'Unlimited' : '$maxDomains';
     return '''
 Welcome to Yaimbo!
 
@@ -292,8 +305,9 @@ Thank you for purchasing Yaimbo! Here's your license key:
 $licenseKey
 
 License Details:
-- Type: ${_formatLicenseType(licenseType)}
-- Max Domains: $maxDomains
+- Plan: $tierDisplay
+- Billing: ${_formatLicenseType(licenseType)}
+- Max Domains: $domainsDisplay
 - Expires: ${_formatDate(expiresAt)}
 
 How to Activate:
@@ -481,8 +495,27 @@ $htmlBody
         return 'Yearly Subscription';
       case 'trial':
         return 'Trial License';
+      case 'free':
+        return 'Free (Forever)';
       default:
         return type;
+    }
+  }
+
+  String _formatTier(String? tier) {
+    switch (tier) {
+      case 'free':
+        return 'Free';
+      case 'personal':
+        return 'Personal';
+      case 'professional':
+        return 'Professional';
+      case 'business':
+        return 'Business';
+      case 'agency':
+        return 'Agency';
+      default:
+        return tier ?? 'Professional';
     }
   }
 }
