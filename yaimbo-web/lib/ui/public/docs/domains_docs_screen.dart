@@ -87,29 +87,19 @@ class DomainsDocsScreen extends StatelessWidget {
                     style: theme.textTheme.bodyLarge,
                   ),
                   const SizedBox(height: 32),
+                  Text(
+                    'Registration Flow',
+                    style: theme.textTheme.titleLarge?.copyWith(
+                      fontWeight: FontWeight.bold,
+                    ),
+                  ),
+                  const SizedBox(height: 16),
+                  _buildRegistrationFlowDiagram(context),
+                  const SizedBox(height: 24),
                   _buildDocSection(
                     context,
-                    title: 'Registration Flow',
+                    title: 'Domain Format Rules',
                     content: '''
-```
-1. Tenant requests domain registration
-            │
-            ▼
-2. Check domain availability
-   - fh:domain:{domain} must not exist
-            │
-            ▼
-3. Register domain atomically
-   - SET fh:domain:{domain} {tenant_id} NX
-   - SADD fh:tenant:{id}:domains {domain}
-            │
-            ▼
-4. Domain pending verification
-   - Traffic will not route until verified
-   - (or verification can be skipped for internal use)
-```
-
-**Domain Format Rules:**
 - Must be a valid hostname
 - Case-insensitive (stored lowercase)
 - Cannot be an IP address
@@ -169,34 +159,14 @@ This method verifies by checking that the domain resolves to your Yaimbo instanc
 ''',
                   ),
                   const SizedBox(height: 24),
-                  _buildDocSection(
-                    context,
-                    title: 'Verification Process',
-                    content: '''
-```
-1. Initiate verification
-   - Generate unique token
-   - Store at fh:domain:{domain}:verify:token
-   - Token expires in 24 hours
-            │
-            ▼
-2. Add DNS record
-   - CNAME or A record as instructed
-   - Allow time for DNS propagation
-            │
-            ▼
-3. Check verification status
-   - Query DNS via Google DNS-over-HTTPS
-   - Verify record matches expected value
-            │
-            ▼
-4. Mark as verified
-   - SADD fh:tenant:{id}:domains:verified {domain}
-   - SET fh:domain:{domain}:verified_at {timestamp}
-   - Domain now active for routing
-```
-''',
+                  Text(
+                    'Verification Process',
+                    style: theme.textTheme.titleLarge?.copyWith(
+                      fontWeight: FontWeight.bold,
+                    ),
                   ),
+                  const SizedBox(height: 16),
+                  _buildVerificationProcessDiagram(context),
                 ],
               ),
             ),
@@ -258,35 +228,19 @@ This method verifies by checking that the domain resolves to your Yaimbo instanc
                     ),
                   ),
                   const SizedBox(height: 24),
+                  Text(
+                    'How ACME Works',
+                    style: theme.textTheme.titleLarge?.copyWith(
+                      fontWeight: FontWeight.bold,
+                    ),
+                  ),
+                  const SizedBox(height: 16),
+                  _buildAcmeFlowDiagram(context),
+                  const SizedBox(height: 24),
                   _buildDocSection(
                     context,
-                    title: 'How ACME Works',
+                    title: 'ACME Requirements',
                     content: '''
-```
-1. Request certificate
-   - Provide email for notifications
-   - Choose production or staging
-            │
-            ▼
-2. HTTP-01 Challenge
-   - ACME server requests:
-     http://{domain}/.well-known/acme-challenge/{token}
-   - Yaimbo responds with proof
-            │
-            ▼
-3. Certificate Issued
-   - Stored in Redis encrypted
-   - Loaded into TLS context
-   - Auto-renewal 30 days before expiry
-            │
-            ▼
-4. Certificate Active
-   - Status: "active"
-   - Expiry tracked
-   - Renewal scheduled
-```
-
-**ACME Requirements:**
 - Domain must be publicly accessible on port 80
 - DNS must resolve to Yaimbo server
 - Email required for expiry notifications
@@ -391,38 +345,36 @@ Upload your own certificates for:
                     style: theme.textTheme.bodyLarge,
                   ),
                   const SizedBox(height: 32),
-                  _buildDocSection(
-                    context,
-                    title: 'Transfer Process',
-                    content: '''
-```
-1. Super-admin initiates transfer
-   - From tenant: "acme"
-   - To tenant: "newco"
-   - Domain: "api.acme.com"
-            │
-            ▼
-2. Update domain ownership
-   - SET fh:domain:api.acme.com "newco"
-   - SREM fh:tenant:acme:domains api.acme.com
-   - SADD fh:tenant:newco:domains api.acme.com
-            │
-            ▼
-3. Transfer verification status
-   - Move from acme:domains:verified to newco:domains:verified
-            │
-            ▼
-4. Notify via pub/sub
-   - {"action":"domain_changed","domain":"api.acme.com"}
-            │
-            ▼
-5. Routes using domain must be updated
-   - Old tenant's routes with this host no longer match
-   - New tenant can create routes for this domain
-```
-
-**Important:** TLS certificates remain with the domain during transfer.
-''',
+                  Text(
+                    'Transfer Process',
+                    style: theme.textTheme.titleLarge?.copyWith(
+                      fontWeight: FontWeight.bold,
+                    ),
+                  ),
+                  const SizedBox(height: 16),
+                  _buildTransferProcessDiagram(context),
+                  const SizedBox(height: 16),
+                  Container(
+                    padding: const EdgeInsets.all(12),
+                    decoration: BoxDecoration(
+                      color: Colors.blue.withAlpha(20),
+                      borderRadius: BorderRadius.circular(8),
+                      border: Border.all(color: Colors.blue.withAlpha(50)),
+                    ),
+                    child: Row(
+                      children: [
+                        Icon(Icons.info_outline, color: Colors.blue.shade700, size: 20),
+                        const SizedBox(width: 12),
+                        Expanded(
+                          child: Text(
+                            'TLS certificates remain with the domain during transfer.',
+                            style: theme.textTheme.bodyMedium?.copyWith(
+                              color: Colors.blue.shade700,
+                            ),
+                          ),
+                        ),
+                      ],
+                    ),
                   ),
                 ],
               ),
@@ -508,6 +460,305 @@ Upload your own certificates for:
               ),
               tableCellsPadding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
             ),
+          ),
+        ],
+      ),
+    );
+  }
+
+  Widget _buildRegistrationFlowDiagram(BuildContext context) {
+    final theme = Theme.of(context);
+    final isDark = theme.brightness == Brightness.dark;
+    final boxColor = isDark ? const Color(0xFF1E293B) : const Color(0xFFF1F5F9);
+    final borderColor = theme.colorScheme.outline.withAlpha(50);
+
+    return Container(
+      padding: const EdgeInsets.all(24),
+      decoration: BoxDecoration(
+        color: boxColor,
+        borderRadius: BorderRadius.circular(12),
+        border: Border.all(color: borderColor),
+      ),
+      child: Column(
+        children: [
+          _buildFlowStep(
+            context,
+            number: '1',
+            title: 'Request Registration',
+            description: 'Tenant requests domain registration',
+            icon: Icons.add_circle_outline,
+            color: Colors.blue,
+          ),
+          _buildFlowArrow(context),
+          _buildFlowStep(
+            context,
+            number: '2',
+            title: 'Check Availability',
+            description: 'fh:domain:{domain} must not exist',
+            icon: Icons.search,
+            color: Colors.orange,
+          ),
+          _buildFlowArrow(context),
+          _buildFlowStep(
+            context,
+            number: '3',
+            title: 'Register Atomically',
+            description: 'SET fh:domain:{domain} {tenant_id} NX',
+            icon: Icons.lock_outline,
+            color: Colors.purple,
+          ),
+          _buildFlowArrow(context),
+          _buildFlowStep(
+            context,
+            number: '4',
+            title: 'Pending Verification',
+            description: 'Traffic will not route until verified',
+            icon: Icons.hourglass_empty,
+            color: Colors.amber,
+          ),
+        ],
+      ),
+    );
+  }
+
+  Widget _buildVerificationProcessDiagram(BuildContext context) {
+    final theme = Theme.of(context);
+    final isDark = theme.brightness == Brightness.dark;
+    final boxColor = isDark ? const Color(0xFF1E293B) : const Color(0xFFF1F5F9);
+    final borderColor = theme.colorScheme.outline.withAlpha(50);
+
+    return Container(
+      padding: const EdgeInsets.all(24),
+      decoration: BoxDecoration(
+        color: boxColor,
+        borderRadius: BorderRadius.circular(12),
+        border: Border.all(color: borderColor),
+      ),
+      child: Column(
+        children: [
+          _buildFlowStep(
+            context,
+            number: '1',
+            title: 'Initiate Verification',
+            description: 'Generate token (24h expiry)',
+            icon: Icons.generating_tokens,
+            color: Colors.blue,
+          ),
+          _buildFlowArrow(context),
+          _buildFlowStep(
+            context,
+            number: '2',
+            title: 'Add DNS Record',
+            description: 'CNAME or A record',
+            icon: Icons.dns,
+            color: Colors.orange,
+          ),
+          _buildFlowArrow(context),
+          _buildFlowStep(
+            context,
+            number: '3',
+            title: 'Check Status',
+            description: 'Query via Google DNS-over-HTTPS',
+            icon: Icons.fact_check,
+            color: Colors.purple,
+          ),
+          _buildFlowArrow(context),
+          _buildFlowStep(
+            context,
+            number: '4',
+            title: 'Mark Verified',
+            description: 'Domain active for routing',
+            icon: Icons.verified,
+            color: Colors.green,
+          ),
+        ],
+      ),
+    );
+  }
+
+  Widget _buildAcmeFlowDiagram(BuildContext context) {
+    final theme = Theme.of(context);
+    final isDark = theme.brightness == Brightness.dark;
+    final boxColor = isDark ? const Color(0xFF1E293B) : const Color(0xFFF1F5F9);
+    final borderColor = theme.colorScheme.outline.withAlpha(50);
+
+    return Container(
+      padding: const EdgeInsets.all(24),
+      decoration: BoxDecoration(
+        color: boxColor,
+        borderRadius: BorderRadius.circular(12),
+        border: Border.all(color: borderColor),
+      ),
+      child: Column(
+        children: [
+          _buildFlowStep(
+            context,
+            number: '1',
+            title: 'Request Certificate',
+            description: 'Provide email, choose environment',
+            icon: Icons.mail_outline,
+            color: Colors.blue,
+          ),
+          _buildFlowArrow(context),
+          _buildFlowStep(
+            context,
+            number: '2',
+            title: 'HTTP-01 Challenge',
+            description: '/.well-known/acme-challenge/{token}',
+            icon: Icons.security,
+            color: Colors.orange,
+          ),
+          _buildFlowArrow(context),
+          _buildFlowStep(
+            context,
+            number: '3',
+            title: 'Certificate Issued',
+            description: 'Stored encrypted, auto-renewal enabled',
+            icon: Icons.workspace_premium,
+            color: Colors.purple,
+          ),
+          _buildFlowArrow(context),
+          _buildFlowStep(
+            context,
+            number: '4',
+            title: 'Certificate Active',
+            description: 'Expiry tracked, renewal scheduled',
+            icon: Icons.check_circle,
+            color: Colors.green,
+          ),
+        ],
+      ),
+    );
+  }
+
+  Widget _buildTransferProcessDiagram(BuildContext context) {
+    final theme = Theme.of(context);
+    final isDark = theme.brightness == Brightness.dark;
+    final boxColor = isDark ? const Color(0xFF1E293B) : const Color(0xFFF1F5F9);
+    final borderColor = theme.colorScheme.outline.withAlpha(50);
+
+    return Container(
+      padding: const EdgeInsets.all(24),
+      decoration: BoxDecoration(
+        color: boxColor,
+        borderRadius: BorderRadius.circular(12),
+        border: Border.all(color: borderColor),
+      ),
+      child: Column(
+        children: [
+          _buildFlowStep(
+            context,
+            number: '1',
+            title: 'Initiate Transfer',
+            description: 'Super-admin specifies from/to tenants',
+            icon: Icons.admin_panel_settings,
+            color: Colors.blue,
+          ),
+          _buildFlowArrow(context),
+          _buildFlowStep(
+            context,
+            number: '2',
+            title: 'Update Ownership',
+            description: 'Atomic Redis operations',
+            icon: Icons.swap_horiz,
+            color: Colors.orange,
+          ),
+          _buildFlowArrow(context),
+          _buildFlowStep(
+            context,
+            number: '3',
+            title: 'Transfer Verification',
+            description: 'Move verified status to new tenant',
+            icon: Icons.verified_user,
+            color: Colors.purple,
+          ),
+          _buildFlowArrow(context),
+          _buildFlowStep(
+            context,
+            number: '4',
+            title: 'Notify via Pub/Sub',
+            description: 'domain_changed event published',
+            icon: Icons.campaign,
+            color: Colors.teal,
+          ),
+          _buildFlowArrow(context),
+          _buildFlowStep(
+            context,
+            number: '5',
+            title: 'Update Routes',
+            description: 'New tenant can create routes',
+            icon: Icons.route,
+            color: Colors.green,
+          ),
+        ],
+      ),
+    );
+  }
+
+  Widget _buildFlowStep(
+    BuildContext context, {
+    required String number,
+    required String title,
+    required String description,
+    required IconData icon,
+    required Color color,
+  }) {
+    final theme = Theme.of(context);
+
+    return Row(
+      children: [
+        Container(
+          width: 32,
+          height: 32,
+          decoration: BoxDecoration(
+            color: color.withAlpha(30),
+            borderRadius: BorderRadius.circular(16),
+          ),
+          child: Center(
+            child: Text(
+              number,
+              style: TextStyle(
+                color: color,
+                fontWeight: FontWeight.bold,
+              ),
+            ),
+          ),
+        ),
+        const SizedBox(width: 16),
+        Icon(icon, color: color, size: 24),
+        const SizedBox(width: 12),
+        Expanded(
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Text(
+                title,
+                style: theme.textTheme.titleSmall?.copyWith(
+                  fontWeight: FontWeight.bold,
+                ),
+              ),
+              Text(
+                description,
+                style: theme.textTheme.bodySmall?.copyWith(
+                  color: theme.colorScheme.onSurface.withAlpha(180),
+                ),
+              ),
+            ],
+          ),
+        ),
+      ],
+    );
+  }
+
+  Widget _buildFlowArrow(BuildContext context) {
+    return Padding(
+      padding: const EdgeInsets.only(left: 15, top: 8, bottom: 8),
+      child: Row(
+        children: [
+          Container(
+            width: 2,
+            height: 24,
+            color: Theme.of(context).colorScheme.outline.withAlpha(100),
           ),
         ],
       ),

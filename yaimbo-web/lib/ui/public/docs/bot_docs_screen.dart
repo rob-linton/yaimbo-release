@@ -410,42 +410,14 @@ All whitelist entries are checked **before** bot detection, ensuring whitelisted
                     ),
                   ),
                   const SizedBox(height: 24),
-                  _buildDocSection(
-                    context,
-                    title: 'How It Works',
-                    content: '''
-```
-Bot detected
-      │
-      ▼
-┌─────────────────────────┐
-│  Increment block count  │
-│  for source IP          │
-└───────────┬─────────────┘
-            │
-            ▼
-┌─────────────────────────┐
-│  Check threshold        │
-│  Default: 25 blocks     │
-└───────────┬─────────────┘
-            │
-     ┌──────┴──────┐
-     │             │
-     ▼             ▼
-  Below         At/Above
-    │              │
-    │              ▼
-    │     ┌─────────────────────────┐
-    │     │  Add IP to blocklist    │
-    │     │  Duration: 24 hours     │
-    │     └─────────────────────────┘
-    │
-    ▼
-  Block request,
-  continue counting
-```
-''',
+                  Text(
+                    'How It Works',
+                    style: theme.textTheme.titleLarge?.copyWith(
+                      fontWeight: FontWeight.bold,
+                    ),
                   ),
+                  const SizedBox(height: 16),
+                  _buildAutoBlockDiagram(context),
                   const SizedBox(height: 24),
                   _buildDocSection(
                     context,
@@ -780,6 +752,182 @@ The auto-block feature prevents persistent automated attacks while allowing occa
             ),
           ),
         ],
+      ),
+    );
+  }
+
+  Widget _buildAutoBlockDiagram(BuildContext context) {
+    final theme = Theme.of(context);
+    final isDark = theme.brightness == Brightness.dark;
+    final boxColor = isDark ? const Color(0xFF1E293B) : const Color(0xFFF1F5F9);
+    final borderColor = theme.colorScheme.outline.withAlpha(50);
+
+    return Container(
+      padding: const EdgeInsets.all(24),
+      decoration: BoxDecoration(
+        color: boxColor,
+        borderRadius: BorderRadius.circular(12),
+        border: Border.all(color: borderColor),
+      ),
+      child: Column(
+        children: [
+          _buildAutoBlockStep(
+            context,
+            icon: Icons.smart_toy,
+            title: 'Bot Detected',
+            subtitle: 'Signature match triggered',
+            color: Colors.red,
+          ),
+          _buildFlowArrow(context),
+          _buildAutoBlockStep(
+            context,
+            icon: Icons.add_circle,
+            title: 'Increment Block Count',
+            subtitle: 'Per source IP counter',
+            color: Colors.orange,
+          ),
+          _buildFlowArrow(context),
+          _buildAutoBlockStep(
+            context,
+            icon: Icons.analytics,
+            title: 'Check Threshold',
+            subtitle: 'Default: 25 blocks',
+            color: Colors.purple,
+          ),
+          const SizedBox(height: 16),
+          Row(
+            children: [
+              Expanded(
+                child: Column(
+                  children: [
+                    Container(
+                      padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 8),
+                      decoration: BoxDecoration(
+                        color: Colors.amber.withAlpha(30),
+                        borderRadius: BorderRadius.circular(20),
+                        border: Border.all(color: Colors.amber.withAlpha(100)),
+                      ),
+                      child: Row(
+                        mainAxisSize: MainAxisSize.min,
+                        children: [
+                          Icon(Icons.trending_down, color: Colors.amber.shade700, size: 16),
+                          const SizedBox(width: 8),
+                          Text('Below', style: TextStyle(color: Colors.amber.shade700, fontWeight: FontWeight.bold)),
+                        ],
+                      ),
+                    ),
+                    const SizedBox(height: 8),
+                    Icon(Icons.arrow_downward, color: Colors.amber.shade400, size: 20),
+                    const SizedBox(height: 8),
+                    Text(
+                      'Block request\nContinue counting',
+                      style: theme.textTheme.bodySmall,
+                      textAlign: TextAlign.center,
+                    ),
+                  ],
+                ),
+              ),
+              Container(
+                width: 1,
+                height: 100,
+                color: borderColor,
+              ),
+              Expanded(
+                child: Column(
+                  children: [
+                    Container(
+                      padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 8),
+                      decoration: BoxDecoration(
+                        color: Colors.red.withAlpha(30),
+                        borderRadius: BorderRadius.circular(20),
+                        border: Border.all(color: Colors.red.withAlpha(100)),
+                      ),
+                      child: Row(
+                        mainAxisSize: MainAxisSize.min,
+                        children: [
+                          Icon(Icons.trending_up, color: Colors.red.shade700, size: 16),
+                          const SizedBox(width: 8),
+                          Text('At/Above', style: TextStyle(color: Colors.red.shade700, fontWeight: FontWeight.bold)),
+                        ],
+                      ),
+                    ),
+                    const SizedBox(height: 8),
+                    Icon(Icons.arrow_downward, color: Colors.red.shade400, size: 20),
+                    const SizedBox(height: 8),
+                    Text(
+                      'Add to blocklist\n(24 hours)',
+                      style: theme.textTheme.bodySmall,
+                      textAlign: TextAlign.center,
+                    ),
+                  ],
+                ),
+              ),
+            ],
+          ),
+        ],
+      ),
+    );
+  }
+
+  Widget _buildAutoBlockStep(
+    BuildContext context, {
+    required IconData icon,
+    required String title,
+    required String subtitle,
+    required Color color,
+  }) {
+    final theme = Theme.of(context);
+
+    return Container(
+      padding: const EdgeInsets.all(16),
+      decoration: BoxDecoration(
+        color: theme.colorScheme.surface,
+        borderRadius: BorderRadius.circular(8),
+        border: Border.all(color: color.withAlpha(100)),
+      ),
+      child: Row(
+        children: [
+          Container(
+            padding: const EdgeInsets.all(8),
+            decoration: BoxDecoration(
+              color: color.withAlpha(30),
+              borderRadius: BorderRadius.circular(8),
+            ),
+            child: Icon(icon, color: color, size: 24),
+          ),
+          const SizedBox(width: 16),
+          Expanded(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text(
+                  title,
+                  style: theme.textTheme.titleSmall?.copyWith(
+                    fontWeight: FontWeight.bold,
+                  ),
+                ),
+                const SizedBox(height: 4),
+                Text(
+                  subtitle,
+                  style: theme.textTheme.bodySmall?.copyWith(
+                    color: theme.colorScheme.onSurface.withAlpha(180),
+                  ),
+                ),
+              ],
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+
+  Widget _buildFlowArrow(BuildContext context) {
+    return Padding(
+      padding: const EdgeInsets.symmetric(vertical: 8),
+      child: Icon(
+        Icons.arrow_downward,
+        color: Theme.of(context).colorScheme.outline.withAlpha(150),
+        size: 20,
       ),
     );
   }

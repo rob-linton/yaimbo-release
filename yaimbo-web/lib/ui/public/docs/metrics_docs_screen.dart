@@ -130,37 +130,20 @@ class MetricsDocsScreen extends StatelessWidget {
                     ),
                   ),
                   const SizedBox(height: 24),
-                  _buildDocSection(
-                    context,
-                    title: 'Collection Flow',
-                    content: '''
-```
-Request arrives
-      │
-      ▼
-┌─────────────────────────────────────────────┐
-│  Hot Path (< 1\u03BCs per request)               │
-│  - Atomic increment: connections gauge      │
-│  - Atomic increment: RPS counter            │
-│  - Proxy to upstream                        │
-│  - Atomic record: status, latency, bytes    │
-│  - Atomic decrement: connections gauge      │
-└──────────────────────┬──────────────────────┘
-                       │
-        (No Redis calls in hot path)
-                       │
-                       ▼
-┌─────────────────────────────────────────────┐
-│  Background Flush Task (every 100ms)        │
-│  - Compute deltas since last flush          │
-│  - INCRBY counters to Redis (multi-instance)│
-│  - SET per-instance gauges with 30s TTL     │
-│  - ~89 Redis commands per flush             │
-└─────────────────────────────────────────────┘
-```
-
-All in-memory operations use atomic counters - no locks, no contention.
-''',
+                  Text(
+                    'Collection Flow',
+                    style: theme.textTheme.titleLarge?.copyWith(
+                      fontWeight: FontWeight.bold,
+                    ),
+                  ),
+                  const SizedBox(height: 24),
+                  _buildMetricsFlowDiagram(context),
+                  const SizedBox(height: 16),
+                  Text(
+                    'All in-memory operations use atomic counters - no locks, no contention.',
+                    style: theme.textTheme.bodyMedium?.copyWith(
+                      color: theme.colorScheme.onSurface.withAlpha(180),
+                    ),
                   ),
                 ],
               ),
@@ -606,6 +589,211 @@ Last 100 entries retained per tenant.
           ),
         ],
       ),
+    );
+  }
+
+  Widget _buildMetricsFlowDiagram(BuildContext context) {
+    final theme = Theme.of(context);
+    final isDark = theme.brightness == Brightness.dark;
+    final boxColor = isDark ? const Color(0xFF1E293B) : const Color(0xFFF1F5F9);
+    final borderColor = theme.colorScheme.outline.withAlpha(100);
+    final primaryColor = theme.colorScheme.primary;
+
+    return Center(
+      child: ConstrainedBox(
+        constraints: const BoxConstraints(maxWidth: 550),
+        child: Column(
+          children: [
+            // Step 1: Request arrives
+            Container(
+              width: double.infinity,
+              padding: const EdgeInsets.symmetric(vertical: 16, horizontal: 20),
+              decoration: BoxDecoration(
+                color: primaryColor,
+                borderRadius: BorderRadius.circular(12),
+              ),
+              child: Row(
+                mainAxisAlignment: MainAxisAlignment.center,
+                children: [
+                  const Icon(Icons.input, color: Colors.white, size: 24),
+                  const SizedBox(width: 12),
+                  Text(
+                    'Request Arrives',
+                    style: theme.textTheme.titleMedium?.copyWith(
+                      fontWeight: FontWeight.bold,
+                      color: Colors.white,
+                    ),
+                  ),
+                ],
+              ),
+            ),
+            _buildFlowArrow(context),
+
+            // Step 2: Hot Path
+            Container(
+              width: double.infinity,
+              padding: const EdgeInsets.all(20),
+              decoration: BoxDecoration(
+                color: boxColor,
+                borderRadius: BorderRadius.circular(12),
+                border: Border.all(color: borderColor),
+              ),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Row(
+                    children: [
+                      Icon(Icons.bolt, color: Colors.amber, size: 24),
+                      const SizedBox(width: 12),
+                      Text(
+                        'Hot Path',
+                        style: theme.textTheme.titleMedium?.copyWith(
+                          fontWeight: FontWeight.bold,
+                        ),
+                      ),
+                      const Spacer(),
+                      Container(
+                        padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
+                        decoration: BoxDecoration(
+                          color: Colors.green.withAlpha(25),
+                          borderRadius: BorderRadius.circular(8),
+                        ),
+                        child: Text(
+                          '< 1μs',
+                          style: theme.textTheme.bodySmall?.copyWith(
+                            color: Colors.green,
+                            fontWeight: FontWeight.bold,
+                            fontFamily: 'monospace',
+                          ),
+                        ),
+                      ),
+                    ],
+                  ),
+                  const SizedBox(height: 16),
+                  _buildMetricStep(context, Icons.add_circle_outline, 'Atomic increment: connections gauge'),
+                  const SizedBox(height: 8),
+                  _buildMetricStep(context, Icons.speed, 'Atomic increment: RPS counter'),
+                  const SizedBox(height: 8),
+                  _buildMetricStep(context, Icons.send, 'Proxy to upstream'),
+                  const SizedBox(height: 8),
+                  _buildMetricStep(context, Icons.analytics, 'Atomic record: status, latency, bytes'),
+                  const SizedBox(height: 8),
+                  _buildMetricStep(context, Icons.remove_circle_outline, 'Atomic decrement: connections gauge'),
+                ],
+              ),
+            ),
+
+            // No Redis note
+            Padding(
+              padding: const EdgeInsets.symmetric(vertical: 12),
+              child: Container(
+                padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 8),
+                decoration: BoxDecoration(
+                  color: Colors.green.withAlpha(25),
+                  borderRadius: BorderRadius.circular(20),
+                  border: Border.all(color: Colors.green.withAlpha(100)),
+                ),
+                child: Row(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    Icon(Icons.check_circle, color: Colors.green, size: 18),
+                    const SizedBox(width: 8),
+                    Text(
+                      'No Redis calls in hot path',
+                      style: theme.textTheme.bodyMedium?.copyWith(
+                        color: Colors.green,
+                        fontWeight: FontWeight.w500,
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+            ),
+
+            _buildFlowArrow(context),
+
+            // Step 3: Background Flush
+            Container(
+              width: double.infinity,
+              padding: const EdgeInsets.all(20),
+              decoration: BoxDecoration(
+                color: boxColor,
+                borderRadius: BorderRadius.circular(12),
+                border: Border.all(color: borderColor),
+              ),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Row(
+                    children: [
+                      Icon(Icons.schedule, color: primaryColor, size: 24),
+                      const SizedBox(width: 12),
+                      Text(
+                        'Background Flush Task',
+                        style: theme.textTheme.titleMedium?.copyWith(
+                          fontWeight: FontWeight.bold,
+                        ),
+                      ),
+                      const Spacer(),
+                      Container(
+                        padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
+                        decoration: BoxDecoration(
+                          color: primaryColor.withAlpha(25),
+                          borderRadius: BorderRadius.circular(8),
+                        ),
+                        child: Text(
+                          'every 100ms',
+                          style: theme.textTheme.bodySmall?.copyWith(
+                            color: primaryColor,
+                            fontWeight: FontWeight.bold,
+                          ),
+                        ),
+                      ),
+                    ],
+                  ),
+                  const SizedBox(height: 16),
+                  _buildMetricStep(context, Icons.calculate, 'Compute deltas since last flush'),
+                  const SizedBox(height: 8),
+                  _buildMetricStep(context, Icons.add, 'INCRBY counters to Redis (multi-instance)'),
+                  const SizedBox(height: 8),
+                  _buildMetricStep(context, Icons.timer, 'SET per-instance gauges with 30s TTL'),
+                  const SizedBox(height: 8),
+                  _buildMetricStep(context, Icons.storage, '~89 Redis commands per flush'),
+                ],
+              ),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+
+  Widget _buildFlowArrow(BuildContext context) {
+    final theme = Theme.of(context);
+    return Padding(
+      padding: const EdgeInsets.symmetric(vertical: 6),
+      child: Icon(
+        Icons.arrow_downward,
+        color: theme.colorScheme.outline,
+        size: 24,
+      ),
+    );
+  }
+
+  Widget _buildMetricStep(BuildContext context, IconData icon, String text) {
+    final theme = Theme.of(context);
+
+    return Row(
+      children: [
+        Icon(icon, size: 18, color: theme.colorScheme.primary.withAlpha(180)),
+        const SizedBox(width: 12),
+        Expanded(
+          child: Text(
+            text,
+            style: theme.textTheme.bodyMedium,
+          ),
+        ),
+      ],
     );
   }
 }

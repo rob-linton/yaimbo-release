@@ -199,53 +199,14 @@ class DosDocsScreen extends StatelessWidget {
                     ),
                   ),
                   const SizedBox(height: 24),
-                  _buildDocSection(
-                    context,
-                    title: 'Request Flow',
-                    content: '''
-```
-Request arrives
-      │
-      ▼
-┌─────────────────────────────────────────────┐
-│  Global Whitelist Check (<10ns)             │
-│  - If IP/CIDR whitelisted → bypass all      │
-└──────────────────────┬──────────────────────┘
-                       │
-                       ▼
-┌─────────────────────────────────────────────┐
-│  Penalty Level Check (<50ns)                │
-│  - Level 0-4 with multipliers               │
-│  - Level 4 = 90% rate reduction             │
-└──────────────────────┬──────────────────────┘
-                       │
-                       ▼
-┌─────────────────────────────────────────────┐
-│  Sliding Window Rate Check (<200ns)         │
-│  - Lock-free atomic counters                │
-│  - Per-IP burst + sustained limits          │
-│  - Per-tenant aggregate limit               │
-└──────────────────────┬──────────────────────┘
-                       │
-                       ▼
-┌─────────────────────────────────────────────┐
-│  Adaptive Threshold Check (<100ns)          │
-│  - Compare to EMA baseline                  │
-│  - Disabled during active attacks           │
-└──────────────────────┬──────────────────────┘
-                       │
-                       ▼
-┌─────────────────────────────────────────────┐
-│  Request Fingerprinting (<100ns)            │
-│  - Path normalization                       │
-│  - Behavioral clustering                    │
-└──────────────────────┬──────────────────────┘
-                       │
-                       ▼
-      Allow / Throttle / Block
-```
-''',
+                  Text(
+                    'Request Flow',
+                    style: theme.textTheme.titleLarge?.copyWith(
+                      fontWeight: FontWeight.bold,
+                    ),
                   ),
+                  const SizedBox(height: 24),
+                  _buildRequestFlowDiagram(context),
                 ],
               ),
             ),
@@ -749,6 +710,245 @@ This prevents attackers from "training" your baseline higher.
             description,
             style: theme.textTheme.bodyMedium?.copyWith(
               color: theme.colorScheme.onSurface.withAlpha(180),
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+
+  Widget _buildRequestFlowDiagram(BuildContext context) {
+    final theme = Theme.of(context);
+    final isDark = theme.brightness == Brightness.dark;
+    final boxColor = isDark ? const Color(0xFF1E293B) : const Color(0xFFF1F5F9);
+    final borderColor = theme.colorScheme.outline.withAlpha(100);
+    final primaryColor = theme.colorScheme.primary;
+
+    return Center(
+      child: ConstrainedBox(
+        constraints: const BoxConstraints(maxWidth: 550),
+        child: Column(
+          children: [
+            // Step 1: Request arrives
+            _buildFlowStepBox(
+              context,
+              icon: Icons.input,
+              title: 'Request Arrives',
+              color: primaryColor,
+              isHeader: true,
+            ),
+            _buildFlowArrow(context),
+
+            // Step 2: Global Whitelist Check
+            _buildFlowStepBox(
+              context,
+              icon: Icons.verified_user,
+              title: 'Global Whitelist Check',
+              subtitle: 'If IP/CIDR whitelisted → bypass all',
+              timing: '<10ns',
+              boxColor: boxColor,
+              borderColor: borderColor,
+            ),
+            _buildFlowArrow(context),
+
+            // Step 3: Penalty Level Check
+            _buildFlowStepBox(
+              context,
+              icon: Icons.gavel,
+              title: 'Penalty Level Check',
+              subtitle: 'Level 0-4 with multipliers (Level 4 = 90% rate reduction)',
+              timing: '<50ns',
+              boxColor: boxColor,
+              borderColor: borderColor,
+            ),
+            _buildFlowArrow(context),
+
+            // Step 4: Sliding Window Rate Check
+            _buildFlowStepBox(
+              context,
+              icon: Icons.speed,
+              title: 'Sliding Window Rate Check',
+              subtitle: 'Lock-free atomic counters, per-IP burst + sustained limits',
+              timing: '<200ns',
+              boxColor: boxColor,
+              borderColor: borderColor,
+            ),
+            _buildFlowArrow(context),
+
+            // Step 5: Adaptive Threshold Check
+            _buildFlowStepBox(
+              context,
+              icon: Icons.auto_graph,
+              title: 'Adaptive Threshold Check',
+              subtitle: 'Compare to EMA baseline, disabled during active attacks',
+              timing: '<100ns',
+              boxColor: boxColor,
+              borderColor: borderColor,
+            ),
+            _buildFlowArrow(context),
+
+            // Step 6: Request Fingerprinting
+            _buildFlowStepBox(
+              context,
+              icon: Icons.fingerprint,
+              title: 'Request Fingerprinting',
+              subtitle: 'Path normalization, behavioral clustering',
+              timing: '<100ns',
+              boxColor: boxColor,
+              borderColor: borderColor,
+            ),
+            _buildFlowArrow(context),
+
+            // Step 7: Action
+            Container(
+              width: double.infinity,
+              padding: const EdgeInsets.all(16),
+              decoration: BoxDecoration(
+                color: boxColor,
+                borderRadius: BorderRadius.circular(12),
+                border: Border.all(color: borderColor),
+              ),
+              child: Row(
+                mainAxisAlignment: MainAxisAlignment.spaceEvenly,
+                children: [
+                  _buildActionChip(context, 'Allow', Icons.check_circle, Colors.green),
+                  _buildActionChip(context, 'Throttle', Icons.slow_motion_video, Colors.orange),
+                  _buildActionChip(context, 'Block', Icons.block, Colors.red),
+                ],
+              ),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+
+  Widget _buildFlowStepBox(
+    BuildContext context, {
+    required IconData icon,
+    required String title,
+    String? subtitle,
+    String? timing,
+    Color? color,
+    Color? boxColor,
+    Color? borderColor,
+    bool isHeader = false,
+  }) {
+    final theme = Theme.of(context);
+    final primaryColor = theme.colorScheme.primary;
+
+    if (isHeader) {
+      return Container(
+        width: double.infinity,
+        padding: const EdgeInsets.symmetric(vertical: 16, horizontal: 20),
+        decoration: BoxDecoration(
+          color: color ?? primaryColor,
+          borderRadius: BorderRadius.circular(12),
+        ),
+        child: Row(
+          mainAxisAlignment: MainAxisAlignment.center,
+          children: [
+            Icon(icon, color: Colors.white, size: 24),
+            const SizedBox(width: 12),
+            Text(
+              title,
+              style: theme.textTheme.titleMedium?.copyWith(
+                fontWeight: FontWeight.bold,
+                color: Colors.white,
+              ),
+            ),
+          ],
+        ),
+      );
+    }
+
+    return Container(
+      width: double.infinity,
+      padding: const EdgeInsets.all(16),
+      decoration: BoxDecoration(
+        color: boxColor,
+        borderRadius: BorderRadius.circular(12),
+        border: Border.all(color: borderColor ?? theme.colorScheme.outline.withAlpha(100)),
+      ),
+      child: Row(
+        children: [
+          Icon(icon, color: primaryColor, size: 24),
+          const SizedBox(width: 12),
+          Expanded(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text(
+                  title,
+                  style: theme.textTheme.titleSmall?.copyWith(
+                    fontWeight: FontWeight.bold,
+                  ),
+                ),
+                if (subtitle != null) ...[
+                  const SizedBox(height: 4),
+                  Text(
+                    subtitle,
+                    style: theme.textTheme.bodySmall?.copyWith(
+                      color: theme.colorScheme.onSurface.withAlpha(180),
+                    ),
+                  ),
+                ],
+              ],
+            ),
+          ),
+          if (timing != null)
+            Container(
+              padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
+              decoration: BoxDecoration(
+                color: primaryColor.withAlpha(25),
+                borderRadius: BorderRadius.circular(8),
+              ),
+              child: Text(
+                timing,
+                style: theme.textTheme.bodySmall?.copyWith(
+                  color: primaryColor,
+                  fontWeight: FontWeight.bold,
+                  fontFamily: 'monospace',
+                ),
+              ),
+            ),
+        ],
+      ),
+    );
+  }
+
+  Widget _buildFlowArrow(BuildContext context) {
+    final theme = Theme.of(context);
+    return Padding(
+      padding: const EdgeInsets.symmetric(vertical: 6),
+      child: Icon(
+        Icons.arrow_downward,
+        color: theme.colorScheme.outline,
+        size: 24,
+      ),
+    );
+  }
+
+  Widget _buildActionChip(BuildContext context, String label, IconData icon, Color color) {
+    final theme = Theme.of(context);
+
+    return Container(
+      padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 10),
+      decoration: BoxDecoration(
+        color: color.withAlpha(25),
+        borderRadius: BorderRadius.circular(20),
+        border: Border.all(color: color.withAlpha(100)),
+      ),
+      child: Row(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          Icon(icon, color: color, size: 18),
+          const SizedBox(width: 8),
+          Text(
+            label,
+            style: theme.textTheme.bodyMedium?.copyWith(
+              color: color,
+              fontWeight: FontWeight.bold,
             ),
           ),
         ],

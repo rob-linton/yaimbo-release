@@ -365,41 +365,19 @@ Presets automatically:
                     style: theme.textTheme.bodyLarge,
                   ),
                   const SizedBox(height: 32),
+                  Text(
+                    'How It Works',
+                    style: theme.textTheme.titleLarge?.copyWith(
+                      fontWeight: FontWeight.bold,
+                    ),
+                  ),
+                  const SizedBox(height: 24),
+                  _buildAnomalyScoringDiagram(context),
+                  const SizedBox(height: 32),
                   _buildDocSection(
                     context,
-                    title: 'How It Works',
+                    title: '',
                     content: '''
-```
-Request arrives
-    │
-    ▼
-┌───────────────────┐
-│  Evaluate Rules   │
-│  - Each match     │
-│    adds to score  │
-│  - Critical: +5   │
-│  - Warning: +3    │
-│  - Notice: +2     │
-└─────────┬─────────┘
-          │
-          ▼
-┌───────────────────┐
-│  Check Threshold  │
-│  Default: 5       │
-│  - Below: Allow   │
-│  - Above: Action  │
-└─────────┬─────────┘
-          │
-          ▼
-    ┌─────┴─────┐
-    │   Mode    │
-    ├───────────┤
-    │ Block     │ → 403 Forbidden
-    │ Warn      │ → Log & Allow
-    │ Off       │ → No Action
-    └───────────┘
-```
-
 This approach:
 - Reduces false positives from single rule matches
 - Allows legitimate requests with minor anomalies
@@ -745,6 +723,307 @@ This approach:
               color: theme.colorScheme.onSurface.withAlpha(180),
             ),
             textAlign: TextAlign.center,
+          ),
+        ],
+      ),
+    );
+  }
+
+  Widget _buildAnomalyScoringDiagram(BuildContext context) {
+    final theme = Theme.of(context);
+    final isDark = theme.brightness == Brightness.dark;
+    final boxColor = isDark ? const Color(0xFF1E293B) : const Color(0xFFF1F5F9);
+    final borderColor = theme.colorScheme.outline.withAlpha(100);
+    final primaryColor = theme.colorScheme.primary;
+
+    return Center(
+      child: ConstrainedBox(
+        constraints: const BoxConstraints(maxWidth: 500),
+        child: Column(
+          children: [
+            // Step 1: Request arrives
+            _buildFlowBox(
+              context,
+              icon: Icons.input,
+              title: 'Request Arrives',
+              color: primaryColor,
+              isHeader: true,
+            ),
+            _buildFlowArrow(context),
+
+            // Step 2: Evaluate Rules
+            Container(
+              width: double.infinity,
+              padding: const EdgeInsets.all(20),
+              decoration: BoxDecoration(
+                color: boxColor,
+                borderRadius: BorderRadius.circular(12),
+                border: Border.all(color: borderColor),
+              ),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Row(
+                    children: [
+                      Icon(Icons.rule, color: primaryColor, size: 24),
+                      const SizedBox(width: 12),
+                      Text(
+                        'Evaluate Rules',
+                        style: theme.textTheme.titleMedium?.copyWith(
+                          fontWeight: FontWeight.bold,
+                        ),
+                      ),
+                    ],
+                  ),
+                  const SizedBox(height: 16),
+                  Text(
+                    'Each matching rule adds to the anomaly score:',
+                    style: theme.textTheme.bodyMedium,
+                  ),
+                  const SizedBox(height: 12),
+                  _buildScoreRow(context, 'Critical', '+5', Colors.red),
+                  const SizedBox(height: 8),
+                  _buildScoreRow(context, 'Warning', '+3', Colors.orange),
+                  const SizedBox(height: 8),
+                  _buildScoreRow(context, 'Notice', '+2', Colors.blue),
+                ],
+              ),
+            ),
+            _buildFlowArrow(context),
+
+            // Step 3: Check Threshold
+            Container(
+              width: double.infinity,
+              padding: const EdgeInsets.all(20),
+              decoration: BoxDecoration(
+                color: boxColor,
+                borderRadius: BorderRadius.circular(12),
+                border: Border.all(color: borderColor),
+              ),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Row(
+                    children: [
+                      Icon(Icons.compare_arrows, color: primaryColor, size: 24),
+                      const SizedBox(width: 12),
+                      Text(
+                        'Check Threshold',
+                        style: theme.textTheme.titleMedium?.copyWith(
+                          fontWeight: FontWeight.bold,
+                        ),
+                      ),
+                      const Spacer(),
+                      Container(
+                        padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 4),
+                        decoration: BoxDecoration(
+                          color: primaryColor.withAlpha(25),
+                          borderRadius: BorderRadius.circular(12),
+                        ),
+                        child: Text(
+                          'Default: 5',
+                          style: theme.textTheme.bodySmall?.copyWith(
+                            color: primaryColor,
+                            fontWeight: FontWeight.bold,
+                          ),
+                        ),
+                      ),
+                    ],
+                  ),
+                  const SizedBox(height: 16),
+                  Row(
+                    children: [
+                      Expanded(
+                        child: Container(
+                          padding: const EdgeInsets.all(12),
+                          decoration: BoxDecoration(
+                            color: Colors.green.withAlpha(25),
+                            borderRadius: BorderRadius.circular(8),
+                            border: Border.all(color: Colors.green.withAlpha(100)),
+                          ),
+                          child: Column(
+                            children: [
+                              Icon(Icons.check_circle, color: Colors.green, size: 20),
+                              const SizedBox(height: 4),
+                              Text('Below', style: theme.textTheme.bodySmall?.copyWith(fontWeight: FontWeight.bold)),
+                              Text('Allow', style: theme.textTheme.bodySmall),
+                            ],
+                          ),
+                        ),
+                      ),
+                      const SizedBox(width: 16),
+                      Expanded(
+                        child: Container(
+                          padding: const EdgeInsets.all(12),
+                          decoration: BoxDecoration(
+                            color: Colors.orange.withAlpha(25),
+                            borderRadius: BorderRadius.circular(8),
+                            border: Border.all(color: Colors.orange.withAlpha(100)),
+                          ),
+                          child: Column(
+                            children: [
+                              Icon(Icons.warning, color: Colors.orange, size: 20),
+                              const SizedBox(height: 4),
+                              Text('Above', style: theme.textTheme.bodySmall?.copyWith(fontWeight: FontWeight.bold)),
+                              Text('Take Action', style: theme.textTheme.bodySmall),
+                            ],
+                          ),
+                        ),
+                      ),
+                    ],
+                  ),
+                ],
+              ),
+            ),
+            _buildFlowArrow(context),
+
+            // Step 4: Mode Actions
+            Container(
+              width: double.infinity,
+              padding: const EdgeInsets.all(20),
+              decoration: BoxDecoration(
+                color: boxColor,
+                borderRadius: BorderRadius.circular(12),
+                border: Border.all(color: borderColor),
+              ),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Row(
+                    children: [
+                      Icon(Icons.settings, color: primaryColor, size: 24),
+                      const SizedBox(width: 12),
+                      Text(
+                        'Action Based on Mode',
+                        style: theme.textTheme.titleMedium?.copyWith(
+                          fontWeight: FontWeight.bold,
+                        ),
+                      ),
+                    ],
+                  ),
+                  const SizedBox(height: 16),
+                  _buildModeRow(context, 'Block', '403 Forbidden', Icons.block, Colors.red),
+                  const SizedBox(height: 8),
+                  _buildModeRow(context, 'Warn', 'Log & Allow', Icons.visibility, Colors.orange),
+                  const SizedBox(height: 8),
+                  _buildModeRow(context, 'Off', 'No Action', Icons.do_not_disturb_off, Colors.grey),
+                ],
+              ),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+
+  Widget _buildFlowBox(
+    BuildContext context, {
+    required IconData icon,
+    required String title,
+    required Color color,
+    bool isHeader = false,
+  }) {
+    final theme = Theme.of(context);
+
+    return Container(
+      width: double.infinity,
+      padding: const EdgeInsets.symmetric(vertical: 16, horizontal: 20),
+      decoration: BoxDecoration(
+        color: isHeader ? color : color.withAlpha(25),
+        borderRadius: BorderRadius.circular(12),
+        border: isHeader ? null : Border.all(color: color.withAlpha(100)),
+      ),
+      child: Row(
+        mainAxisAlignment: MainAxisAlignment.center,
+        children: [
+          Icon(icon, color: isHeader ? Colors.white : color, size: 24),
+          const SizedBox(width: 12),
+          Text(
+            title,
+            style: theme.textTheme.titleMedium?.copyWith(
+              fontWeight: FontWeight.bold,
+              color: isHeader ? Colors.white : color,
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+
+  Widget _buildFlowArrow(BuildContext context) {
+    final theme = Theme.of(context);
+    return Padding(
+      padding: const EdgeInsets.symmetric(vertical: 8),
+      child: Icon(
+        Icons.arrow_downward,
+        color: theme.colorScheme.outline,
+        size: 28,
+      ),
+    );
+  }
+
+  Widget _buildScoreRow(BuildContext context, String label, String score, Color color) {
+    final theme = Theme.of(context);
+
+    return Row(
+      children: [
+        Container(
+          width: 12,
+          height: 12,
+          decoration: BoxDecoration(
+            color: color,
+            borderRadius: BorderRadius.circular(3),
+          ),
+        ),
+        const SizedBox(width: 12),
+        Text(label, style: theme.textTheme.bodyMedium),
+        const Spacer(),
+        Container(
+          padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
+          decoration: BoxDecoration(
+            color: color.withAlpha(25),
+            borderRadius: BorderRadius.circular(8),
+          ),
+          child: Text(
+            score,
+            style: theme.textTheme.bodyMedium?.copyWith(
+              fontWeight: FontWeight.bold,
+              color: color,
+            ),
+          ),
+        ),
+      ],
+    );
+  }
+
+  Widget _buildModeRow(BuildContext context, String mode, String result, IconData icon, Color color) {
+    final theme = Theme.of(context);
+
+    return Container(
+      padding: const EdgeInsets.symmetric(vertical: 10, horizontal: 12),
+      decoration: BoxDecoration(
+        color: color.withAlpha(15),
+        borderRadius: BorderRadius.circular(8),
+      ),
+      child: Row(
+        children: [
+          Icon(icon, color: color, size: 20),
+          const SizedBox(width: 12),
+          Text(
+            mode,
+            style: theme.textTheme.bodyMedium?.copyWith(
+              fontWeight: FontWeight.bold,
+            ),
+          ),
+          const Spacer(),
+          Icon(Icons.arrow_forward, color: theme.colorScheme.outline, size: 16),
+          const SizedBox(width: 8),
+          Text(
+            result,
+            style: theme.textTheme.bodyMedium?.copyWith(
+              color: color,
+              fontWeight: FontWeight.w500,
+            ),
           ),
         ],
       ),

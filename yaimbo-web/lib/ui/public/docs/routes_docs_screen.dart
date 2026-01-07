@@ -228,39 +228,14 @@ Traffic distribution with these weights:
                     style: theme.textTheme.bodyLarge,
                   ),
                   const SizedBox(height: 32),
-                  _buildDocSection(
-                    context,
-                    title: 'Health State Machine',
-                    content: '''
-```
-                    ┌─────────────┐
-                    │   HEALTHY   │◄────────────────┐
-                    └──────┬──────┘                 │
-                           │                        │
-                    request fails              health check
-                    + health check fails        succeeds
-                           │                        │
-                           ▼                        │
-                    ┌─────────────┐                 │
-         ┌─────────►│  SUSPECTED  │─────────────────┘
-         │          └──────┬──────┘
-         │                 │
-    health check      consecutive
-    succeeds          failures (3)
-         │                 │
-         │                 ▼
-         │          ┌─────────────┐
-         └──────────│    DEAD     │
-                    └─────────────┘
-                           │
-                    after cooldown (30s)
-                    try health check
-                           │
-                           ▼
-                    back to SUSPECTED
-```
-''',
+                  Text(
+                    'Health State Machine',
+                    style: theme.textTheme.titleLarge?.copyWith(
+                      fontWeight: FontWeight.bold,
+                    ),
                   ),
+                  const SizedBox(height: 24),
+                  _buildHealthStateDiagram(context),
                   const SizedBox(height: 24),
                   _buildDocSection(
                     context,
@@ -298,29 +273,19 @@ Health checks are only performed if `health_check_path` is configured for the ro
                     ),
                   ),
                   const SizedBox(height: 24),
+                  Text(
+                    'Request Flow with Failover',
+                    style: theme.textTheme.titleLarge?.copyWith(
+                      fontWeight: FontWeight.bold,
+                    ),
+                  ),
+                  const SizedBox(height: 24),
+                  _buildFailoverDiagram(context),
+                  const SizedBox(height: 24),
                   _buildDocSection(
                     context,
-                    title: 'Request Flow with Failover',
+                    title: '',
                     content: '''
-```
-1. Request arrives
-2. Select upstream (round-robin, skip DEAD)
-3. Send request
-   ├─ SUCCESS → mark healthy, return response
-   └─ FAILURE (connection error)
-       │
-       ▼
-4. Immediate health check on failed upstream
-   ├─ PASS → mark HEALTHY, return original error
-   └─ FAIL → mark SUSPECTED/DEAD
-       │
-       ▼
-5. Select next available upstream
-6. Retry request (max 1 retry by default)
-   ├─ SUCCESS → return response
-   └─ FAILURE → return 502 Bad Gateway
-```
-
 **Key Points:**
 - Request bodies are buffered to enable retries
 - `max_body_size` limits buffering (default 10MB)
@@ -509,6 +474,333 @@ WebSocket connections are stateful and pinned to a single upstream. If that upst
             ),
           ),
         ],
+      ),
+    );
+  }
+
+  Widget _buildHealthStateDiagram(BuildContext context) {
+    final theme = Theme.of(context);
+    final isDark = theme.brightness == Brightness.dark;
+    final boxColor = isDark ? const Color(0xFF1E293B) : const Color(0xFFF1F5F9);
+
+    return Center(
+      child: ConstrainedBox(
+        constraints: const BoxConstraints(maxWidth: 500),
+        child: Column(
+          children: [
+            // HEALTHY state
+            _buildStateBox(context, 'HEALTHY', Colors.green, Icons.check_circle),
+            const SizedBox(height: 8),
+            Row(
+              children: [
+                Expanded(
+                  child: Column(
+                    children: [
+                      Icon(Icons.arrow_downward, color: Colors.red.withAlpha(180), size: 20),
+                      Container(
+                        padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
+                        child: Text(
+                          'Request fails +\nhealth check fails',
+                          style: theme.textTheme.bodySmall?.copyWith(
+                            color: Colors.red,
+                          ),
+                          textAlign: TextAlign.center,
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+                const SizedBox(width: 40),
+                Expanded(
+                  child: Column(
+                    children: [
+                      Icon(Icons.arrow_upward, color: Colors.green.withAlpha(180), size: 20),
+                      Container(
+                        padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
+                        child: Text(
+                          'Health check\nsucceeds',
+                          style: theme.textTheme.bodySmall?.copyWith(
+                            color: Colors.green,
+                          ),
+                          textAlign: TextAlign.center,
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+              ],
+            ),
+            const SizedBox(height: 8),
+
+            // SUSPECTED state
+            _buildStateBox(context, 'SUSPECTED', Colors.orange, Icons.warning),
+            const SizedBox(height: 8),
+            Row(
+              children: [
+                Expanded(
+                  child: Column(
+                    children: [
+                      Icon(Icons.arrow_downward, color: Colors.red.withAlpha(180), size: 20),
+                      Container(
+                        padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
+                        child: Text(
+                          'Consecutive\nfailures (3)',
+                          style: theme.textTheme.bodySmall?.copyWith(
+                            color: Colors.red,
+                          ),
+                          textAlign: TextAlign.center,
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+                const SizedBox(width: 40),
+                Expanded(
+                  child: Column(
+                    children: [
+                      Icon(Icons.arrow_upward, color: Colors.green.withAlpha(180), size: 20),
+                      Container(
+                        padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
+                        child: Text(
+                          'Health check\nsucceeds',
+                          style: theme.textTheme.bodySmall?.copyWith(
+                            color: Colors.green,
+                          ),
+                          textAlign: TextAlign.center,
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+              ],
+            ),
+            const SizedBox(height: 8),
+
+            // DEAD state
+            _buildStateBox(context, 'DEAD', Colors.red, Icons.cancel),
+            const SizedBox(height: 12),
+
+            // Cooldown note
+            Container(
+              padding: const EdgeInsets.all(12),
+              decoration: BoxDecoration(
+                color: boxColor,
+                borderRadius: BorderRadius.circular(8),
+                border: Border.all(color: theme.colorScheme.outline.withAlpha(50)),
+              ),
+              child: Row(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  Icon(Icons.timer, color: theme.colorScheme.primary, size: 18),
+                  const SizedBox(width: 8),
+                  Text(
+                    'After 30s cooldown → retry health check → back to SUSPECTED',
+                    style: theme.textTheme.bodySmall,
+                  ),
+                ],
+              ),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+
+  Widget _buildStateBox(BuildContext context, String label, Color color, IconData icon) {
+    final theme = Theme.of(context);
+
+    return Container(
+      width: double.infinity,
+      padding: const EdgeInsets.symmetric(vertical: 16, horizontal: 20),
+      decoration: BoxDecoration(
+        color: color.withAlpha(25),
+        borderRadius: BorderRadius.circular(12),
+        border: Border.all(color: color.withAlpha(100)),
+      ),
+      child: Row(
+        mainAxisAlignment: MainAxisAlignment.center,
+        children: [
+          Icon(icon, color: color, size: 24),
+          const SizedBox(width: 12),
+          Text(
+            label,
+            style: theme.textTheme.titleMedium?.copyWith(
+              fontWeight: FontWeight.bold,
+              color: color,
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+
+  Widget _buildFailoverDiagram(BuildContext context) {
+    final theme = Theme.of(context);
+    final isDark = theme.brightness == Brightness.dark;
+    final boxColor = isDark ? const Color(0xFF1E293B) : const Color(0xFFF1F5F9);
+    final borderColor = theme.colorScheme.outline.withAlpha(100);
+    final primaryColor = theme.colorScheme.primary;
+
+    return Center(
+      child: ConstrainedBox(
+        constraints: const BoxConstraints(maxWidth: 550),
+        child: Column(
+          children: [
+            _buildFailoverStep(context, '1', 'Request arrives', Icons.input, primaryColor, boxColor, borderColor),
+            _buildFlowArrow(context),
+            _buildFailoverStep(context, '2', 'Select upstream (round-robin, skip DEAD)', Icons.shuffle, primaryColor, boxColor, borderColor),
+            _buildFlowArrow(context),
+            _buildFailoverStep(context, '3', 'Send request', Icons.send, primaryColor, boxColor, borderColor),
+
+            // Branch
+            const SizedBox(height: 12),
+            Row(
+              children: [
+                Expanded(
+                  child: Container(
+                    padding: const EdgeInsets.all(12),
+                    decoration: BoxDecoration(
+                      color: Colors.green.withAlpha(25),
+                      borderRadius: BorderRadius.circular(8),
+                      border: Border.all(color: Colors.green.withAlpha(100)),
+                    ),
+                    child: Column(
+                      children: [
+                        Icon(Icons.check_circle, color: Colors.green, size: 20),
+                        const SizedBox(height: 4),
+                        Text('SUCCESS', style: theme.textTheme.bodySmall?.copyWith(fontWeight: FontWeight.bold, color: Colors.green)),
+                        Text('Mark healthy, return response', style: theme.textTheme.bodySmall, textAlign: TextAlign.center),
+                      ],
+                    ),
+                  ),
+                ),
+                const SizedBox(width: 12),
+                Expanded(
+                  child: Container(
+                    padding: const EdgeInsets.all(12),
+                    decoration: BoxDecoration(
+                      color: Colors.red.withAlpha(25),
+                      borderRadius: BorderRadius.circular(8),
+                      border: Border.all(color: Colors.red.withAlpha(100)),
+                    ),
+                    child: Column(
+                      children: [
+                        Icon(Icons.error, color: Colors.red, size: 20),
+                        const SizedBox(height: 4),
+                        Text('FAILURE', style: theme.textTheme.bodySmall?.copyWith(fontWeight: FontWeight.bold, color: Colors.red)),
+                        Text('Connection error', style: theme.textTheme.bodySmall, textAlign: TextAlign.center),
+                      ],
+                    ),
+                  ),
+                ),
+              ],
+            ),
+            _buildFlowArrow(context),
+
+            _buildFailoverStep(context, '4', 'Immediate health check on failed upstream', Icons.health_and_safety, primaryColor, boxColor, borderColor),
+            _buildFlowArrow(context),
+            _buildFailoverStep(context, '5', 'Select next available upstream', Icons.swap_horiz, primaryColor, boxColor, borderColor),
+            _buildFlowArrow(context),
+            _buildFailoverStep(context, '6', 'Retry request (max 1 retry default)', Icons.refresh, primaryColor, boxColor, borderColor),
+
+            // Final outcomes
+            const SizedBox(height: 12),
+            Row(
+              children: [
+                Expanded(
+                  child: Container(
+                    padding: const EdgeInsets.all(12),
+                    decoration: BoxDecoration(
+                      color: Colors.green.withAlpha(25),
+                      borderRadius: BorderRadius.circular(8),
+                      border: Border.all(color: Colors.green.withAlpha(100)),
+                    ),
+                    child: Column(
+                      children: [
+                        Icon(Icons.check_circle, color: Colors.green, size: 20),
+                        const SizedBox(height: 4),
+                        Text('SUCCESS', style: theme.textTheme.bodySmall?.copyWith(fontWeight: FontWeight.bold, color: Colors.green)),
+                        Text('Return response', style: theme.textTheme.bodySmall),
+                      ],
+                    ),
+                  ),
+                ),
+                const SizedBox(width: 12),
+                Expanded(
+                  child: Container(
+                    padding: const EdgeInsets.all(12),
+                    decoration: BoxDecoration(
+                      color: Colors.red.withAlpha(25),
+                      borderRadius: BorderRadius.circular(8),
+                      border: Border.all(color: Colors.red.withAlpha(100)),
+                    ),
+                    child: Column(
+                      children: [
+                        Icon(Icons.error, color: Colors.red, size: 20),
+                        const SizedBox(height: 4),
+                        Text('FAILURE', style: theme.textTheme.bodySmall?.copyWith(fontWeight: FontWeight.bold, color: Colors.red)),
+                        Text('502 Bad Gateway', style: theme.textTheme.bodySmall),
+                      ],
+                    ),
+                  ),
+                ),
+              ],
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+
+  Widget _buildFailoverStep(BuildContext context, String number, String text, IconData icon, Color primaryColor, Color boxColor, Color borderColor) {
+    final theme = Theme.of(context);
+
+    return Container(
+      width: double.infinity,
+      padding: const EdgeInsets.all(14),
+      decoration: BoxDecoration(
+        color: boxColor,
+        borderRadius: BorderRadius.circular(10),
+        border: Border.all(color: borderColor),
+      ),
+      child: Row(
+        children: [
+          Container(
+            width: 28,
+            height: 28,
+            decoration: BoxDecoration(
+              color: primaryColor,
+              borderRadius: BorderRadius.circular(14),
+            ),
+            child: Center(
+              child: Text(
+                number,
+                style: const TextStyle(color: Colors.white, fontWeight: FontWeight.bold, fontSize: 14),
+              ),
+            ),
+          ),
+          const SizedBox(width: 12),
+          Icon(icon, color: primaryColor, size: 20),
+          const SizedBox(width: 10),
+          Expanded(
+            child: Text(
+              text,
+              style: theme.textTheme.bodyMedium,
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+
+  Widget _buildFlowArrow(BuildContext context) {
+    final theme = Theme.of(context);
+    return Padding(
+      padding: const EdgeInsets.symmetric(vertical: 4),
+      child: Icon(
+        Icons.arrow_downward,
+        color: theme.colorScheme.outline,
+        size: 20,
       ),
     );
   }
