@@ -155,7 +155,7 @@ Enterprise pricing is negotiated individually. Custom terms may apply.''',
 The Service and its original content, features, and functionality are owned by Yaimbo and are protected by international copyright, trademark, and other intellectual property laws.
 
 **Open Source Components**
-Yaimbo includes open source components licensed under their respective licenses. The core proxy engine is open source and available on GitHub.
+Yaimbo includes open source components licensed under their respective licenses (OWASP CRS, various Rust crates, Flutter packages). Attribution and license information is available upon request.
 
 **Your Content**
 You retain ownership of any content you configure through the Service (domain configurations, routes, rules). We claim no intellectual property rights over your configurations.''',
