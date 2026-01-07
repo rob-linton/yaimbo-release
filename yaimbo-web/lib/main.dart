@@ -34,11 +34,15 @@ class _YaimboWebAppState extends ConsumerState<YaimboWebApp> {
     }
   }
 
+  // Brand colors for splash screen
+  static const _primaryColor = Color(0xFF8B5CF6);
+  static const _darkBg = Color(0xFF1A1A2E);
+
   @override
   Widget build(BuildContext context) {
     final router = ref.watch(routerProvider);
 
-    // Show loading indicator while initializing auth
+    // Show branded splash screen while initializing auth
     if (!_initialized) {
       return MaterialApp(
         title: 'Yaimbo',
@@ -46,9 +50,42 @@ class _YaimboWebAppState extends ConsumerState<YaimboWebApp> {
         theme: _buildLightTheme(),
         darkTheme: _buildDarkTheme(),
         themeMode: ThemeMode.system,
-        home: const Scaffold(
+        home: Scaffold(
+          backgroundColor: _darkBg,
           body: Center(
-            child: CircularProgressIndicator(),
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                // Yaimbo logo (purple Y in rounded square)
+                Container(
+                  width: 64,
+                  height: 64,
+                  decoration: BoxDecoration(
+                    color: _primaryColor,
+                    borderRadius: BorderRadius.circular(12),
+                  ),
+                  child: const Center(
+                    child: Text(
+                      'Y',
+                      style: TextStyle(
+                        color: Colors.white,
+                        fontSize: 36,
+                        fontWeight: FontWeight.bold,
+                      ),
+                    ),
+                  ),
+                ),
+                const SizedBox(height: 24),
+                const SizedBox(
+                  width: 24,
+                  height: 24,
+                  child: CircularProgressIndicator(
+                    strokeWidth: 2,
+                    color: _primaryColor,
+                  ),
+                ),
+              ],
+            ),
           ),
         ),
       );
