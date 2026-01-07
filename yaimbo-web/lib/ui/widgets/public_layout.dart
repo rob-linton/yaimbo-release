@@ -222,6 +222,7 @@ class PublicLayout extends StatelessWidget {
                 _FooterLink(label: 'About', path: '/about'),
                 _FooterLink(label: 'Privacy', path: '/privacy'),
                 _FooterLink(label: 'Terms', path: '/terms'),
+                _FooterLink(label: 'Contact', path: '/contact'),
                 const SizedBox(width: 8),
                 Container(
                   height: 16,

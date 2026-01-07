@@ -10,6 +10,7 @@ import 'ui/public/install_screen.dart';
 import 'ui/public/about_screen.dart';
 import 'ui/public/privacy_screen.dart';
 import 'ui/public/terms_screen.dart';
+import 'ui/public/contact_screen.dart';
 import 'ui/public/docs/waf_docs_screen.dart';
 import 'ui/public/docs/dos_docs_screen.dart';
 import 'ui/public/docs/bot_docs_screen.dart';
@@ -99,6 +100,11 @@ final routerProvider = Provider<GoRouter>((ref) {
         path: '/terms',
         name: 'terms',
         builder: (context, state) => const TermsScreen(),
+      ),
+      GoRoute(
+        path: '/contact',
+        name: 'contact',
+        builder: (context, state) => const ContactScreen(),
       ),
       GoRoute(
         path: '/docs',
