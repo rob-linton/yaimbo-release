@@ -143,7 +143,7 @@ class _SidebarState extends ConsumerState<Sidebar> {
             child: Row(
               children: [
                 SvgPicture.asset(
-                  isDark ? 'assets/yaimbo-logo-dark.svg' : 'assets/yaimbo-logo-light.svg',
+                  'assets/yaimbo-logo.svg',
                   width: 28,
                   height: 28,
                 ),

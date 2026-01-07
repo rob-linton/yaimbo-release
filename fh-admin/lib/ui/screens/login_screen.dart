@@ -73,7 +73,7 @@ class _LoginScreenState extends ConsumerState<LoginScreen> {
               children: [
                 // Logo/Title
                 SvgPicture.asset(
-                  isDark ? 'assets/yaimbo-logo-dark.svg' : 'assets/yaimbo-logo-light.svg',
+                  'assets/yaimbo-logo.svg',
                   width: 80,
                   height: 80,
                 ),

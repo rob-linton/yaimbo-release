@@ -1,5 +1,5 @@
 <p align="center">
-  <img src="assets/logo/yaimbo-logo-dark.svg" alt="Yaimbo" width="120" height="120">
+  <img src="assets/logo/yaimbo-logo.svg" alt="Yaimbo" width="120" height="120">
 </p>
 
 # Yaimbo

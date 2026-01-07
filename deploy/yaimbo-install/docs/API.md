@@ -1,5 +1,5 @@
 <p align="center">
-  <img src="../assets/logo/yaimbo-logo-dark.svg" alt="Yaimbo" width="80" height="80">
+  <img src="../assets/logo/yaimbo-logo.svg" alt="Yaimbo" width="80" height="80">
 </p>
 
 # Yaimbo REST API Reference
