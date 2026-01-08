@@ -205,18 +205,19 @@ class DeveloperStateNotifier extends StateNotifier<DeveloperState> {
   }
 
   /// Generate a new license
+  /// Uses tier system: free, personal, professional, business, agency
   Future<Map<String, dynamic>?> generateLicense({
     required String email,
-    required int maxDomains,
-    required String type,
+    required String tier,
+    required String licenseType,
     int? expiresInDays,
     bool sendEmail = true,
   }) async {
     try {
       return await _api.generateLicense(
         email: email,
-        maxDomains: maxDomains,
-        type: type,
+        tier: tier,
+        licenseType: licenseType,
         expiresInDays: expiresInDays,
         sendEmail: sendEmail,
       );

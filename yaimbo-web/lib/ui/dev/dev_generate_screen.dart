@@ -18,13 +18,22 @@ class DevGenerateScreen extends ConsumerStatefulWidget {
 class _DevGenerateScreenState extends ConsumerState<DevGenerateScreen> {
   final _formKey = GlobalKey<FormState>();
   final _emailController = TextEditingController();
-  final _domainsController = TextEditingController(text: '10');
   final _daysController = TextEditingController();
 
-  String _selectedType = 'yearly';
+  String _selectedTier = 'professional';
+  String _selectedBillingPeriod = 'yearly';
   bool _sendEmail = true;
   bool _isGenerating = false;
   Map<String, dynamic>? _generatedLicense;
+
+  // Tier specifications
+  static const _tierSpecs = {
+    'free': {'domains': 1, 'tenants': 1, 'api': false},
+    'personal': {'domains': 3, 'tenants': 1, 'api': false},
+    'professional': {'domains': 10, 'tenants': 2, 'api': true},
+    'business': {'domains': 50, 'tenants': 5, 'api': true},
+    'agency': {'domains': 0, 'tenants': 0, 'api': true}, // 0 = unlimited
+  };
 
   @override
   void initState() {
@@ -37,7 +46,6 @@ class _DevGenerateScreenState extends ConsumerState<DevGenerateScreen> {
   @override
   void dispose() {
     _emailController.dispose();
-    _domainsController.dispose();
     _daysController.dispose();
     super.dispose();
   }
@@ -52,8 +60,8 @@ class _DevGenerateScreenState extends ConsumerState<DevGenerateScreen> {
 
     final result = await ref.read(developerStateProvider.notifier).generateLicense(
       email: _emailController.text.trim(),
-      maxDomains: int.parse(_domainsController.text),
-      type: _selectedType,
+      tier: _selectedTier,
+      licenseType: _selectedTier == 'free' ? 'free' : _selectedBillingPeriod,
       expiresInDays: _daysController.text.isNotEmpty ? int.tryParse(_daysController.text) : null,
       sendEmail: _sendEmail,
     );
@@ -120,48 +128,75 @@ class _DevGenerateScreenState extends ConsumerState<DevGenerateScreen> {
               ),
               const SizedBox(height: 16),
 
-              // Max domains
-              TextFormField(
-                controller: _domainsController,
-                decoration: const InputDecoration(
-                  labelText: 'Max Domains',
-                  hintText: '10',
-                  prefixIcon: Icon(Icons.domain),
-                  border: OutlineInputBorder(),
-                ),
-                keyboardType: TextInputType.number,
-                inputFormatters: [FilteringTextInputFormatter.digitsOnly],
-                validator: (value) {
-                  if (value == null || value.isEmpty) {
-                    return 'Max domains is required';
-                  }
-                  final num = int.tryParse(value);
-                  if (num == null || num < 1) {
-                    return 'Must be at least 1';
-                  }
-                  return null;
-                },
-              ),
-              const SizedBox(height: 16),
-
-              // License type
+              // Tier selection
               DropdownButtonFormField<String>(
-                value: _selectedType,
+                value: _selectedTier,
                 decoration: const InputDecoration(
-                  labelText: 'License Type',
-                  prefixIcon: Icon(Icons.category),
+                  labelText: 'Tier',
+                  prefixIcon: Icon(Icons.workspace_premium),
                   border: OutlineInputBorder(),
                 ),
                 items: const [
-                  DropdownMenuItem(value: 'trial', child: Text('Trial (14 days)')),
-                  DropdownMenuItem(value: 'monthly', child: Text('Monthly (30 days)')),
-                  DropdownMenuItem(value: 'yearly', child: Text('Yearly (365 days)')),
+                  DropdownMenuItem(value: 'free', child: Text('Free')),
+                  DropdownMenuItem(value: 'personal', child: Text('Personal')),
+                  DropdownMenuItem(value: 'professional', child: Text('Professional')),
+                  DropdownMenuItem(value: 'business', child: Text('Business')),
+                  DropdownMenuItem(value: 'agency', child: Text('Agency')),
                 ],
                 onChanged: (value) {
-                  setState(() => _selectedType = value!);
+                  setState(() {
+                    _selectedTier = value!;
+                    // Reset billing period when switching to free tier
+                    if (value == 'free') {
+                      _selectedBillingPeriod = 'free';
+                    } else if (_selectedBillingPeriod == 'free') {
+                      _selectedBillingPeriod = 'yearly';
+                    }
+                  });
                 },
               ),
+              const SizedBox(height: 8),
+
+              // Tier info card
+              Card(
+                color: Colors.blue[50],
+                child: Padding(
+                  padding: const EdgeInsets.all(12),
+                  child: Row(
+                    children: [
+                      Icon(Icons.info_outline, color: Colors.blue[700], size: 20),
+                      const SizedBox(width: 8),
+                      Expanded(
+                        child: Text(
+                          _getTierDescription(_selectedTier),
+                          style: TextStyle(color: Colors.blue[700], fontSize: 13),
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+              ),
               const SizedBox(height: 16),
+
+              // Billing period (hidden for free tier)
+              if (_selectedTier != 'free')
+                DropdownButtonFormField<String>(
+                  value: _selectedBillingPeriod,
+                  decoration: const InputDecoration(
+                    labelText: 'Billing Period',
+                    prefixIcon: Icon(Icons.calendar_month),
+                    border: OutlineInputBorder(),
+                  ),
+                  items: const [
+                    DropdownMenuItem(value: 'monthly', child: Text('Monthly (30 days)')),
+                    DropdownMenuItem(value: 'yearly', child: Text('Yearly (365 days)')),
+                  ],
+                  onChanged: (value) {
+                    setState(() => _selectedBillingPeriod = value!);
+                  },
+                ),
+              if (_selectedTier != 'free')
+                const SizedBox(height: 16),
 
               // Custom expiry (optional)
               TextFormField(
@@ -337,5 +372,27 @@ class _DevGenerateScreenState extends ConsumerState<DevGenerateScreen> {
         ],
       ),
     );
+  }
+
+  String _getTierDescription(String tier) {
+    final spec = _tierSpecs[tier]!;
+    final domains = spec['domains'] as int;
+    final tenants = spec['tenants'] as int;
+    final api = spec['api'] as bool;
+
+    switch (tier) {
+      case 'free':
+        return '1 domain, 1 tenant, dashboard only. Never expires.';
+      case 'personal':
+        return '3 domains, 1 tenant, dashboard only.';
+      case 'professional':
+        return '10 domains, 2 tenants, full API access.';
+      case 'business':
+        return '50 domains, 5 tenants, full API access.';
+      case 'agency':
+        return 'Unlimited domains & tenants, full API access. Usage-based billing.';
+      default:
+        return '${domains == 0 ? "Unlimited" : domains} domains, ${tenants == 0 ? "Unlimited" : tenants} tenants${api ? ", API access" : ""}.';
+    }
   }
 }

@@ -264,7 +264,10 @@ final routerProvider = Provider<GoRouter>((ref) {
           GoRoute(
             path: 'generate',
             name: 'dev-generate',
-            builder: (context, state) => const DevGenerateScreen(),
+            builder: (context, state) {
+              final email = state.uri.queryParameters['email'];
+              return DevGenerateScreen(prefilledEmail: email);
+            },
           ),
         ],
       ),

@@ -380,17 +380,18 @@ class ApiService {
   }
 
   /// Generate a new license (developer)
+  /// Uses tier system: free, personal, professional, business, agency
   Future<Map<String, dynamic>> generateLicense({
     required String email,
-    required int maxDomains,
-    required String type,
+    required String tier,
+    required String licenseType,
     int? expiresInDays,
     bool sendEmail = true,
   }) async {
-    final body = {
+    final body = <String, dynamic>{
       'email': email,
-      'max_domains': maxDomains,
-      'type': type,
+      'tier': tier,
+      'license_type': licenseType,
       'send_email': sendEmail,
     };
     if (expiresInDays != null) {
