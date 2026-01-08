@@ -145,6 +145,19 @@ if [ ! -d "server/.dart_tool" ]; then
     (cd server && dart pub get)
 fi
 
+# Kill any existing server on the port
+kill_existing_server() {
+    local port=$1
+    local pid=$(lsof -ti tcp:$port 2>/dev/null)
+    if [ -n "$pid" ]; then
+        echo -e "${YELLOW}Killing existing server on port $port (PID: $pid)...${NC}"
+        kill $pid 2>/dev/null || true
+        sleep 1
+    fi
+}
+
+kill_existing_server $PORT
+
 if [ "$DEV_MODE" = "true" ]; then
     # Development mode: run Flutter with hot reload and backend separately
     FLUTTER_PORT="${FLUTTER_PORT:-3001}"
