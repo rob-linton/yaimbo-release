@@ -149,10 +149,10 @@ class _DevLicensesScreenState extends ConsumerState<DevLicensesScreen> {
     // Tier and limits
     final tier = license['tier'] as String? ?? 'professional';
     final type = license['type'] as String? ?? 'monthly';
-    final maxDomains = license['max_domains'] as int? ?? 0;
-    final maxTenants = license['max_tenants'] as int? ?? 0;
-    final domainsUsed = license['domains_used'] as int?;
-    final tenantsUsed = license['tenants_used'] as int?;
+    final maxDomains = _parseInt(license['max_domains']);
+    final maxTenants = _parseInt(license['max_tenants']);
+    final domainsUsed = _parseIntOrNull(license['domains_used']);
+    final tenantsUsed = _parseIntOrNull(license['tenants_used']);
 
     Color statusColor;
     switch (status) {
@@ -357,6 +357,22 @@ class _DevLicensesScreenState extends ConsumerState<DevLicensesScreen> {
 
   String _formatDate(DateTime date) {
     return '${date.year}-${date.month.toString().padLeft(2, '0')}-${date.day.toString().padLeft(2, '0')}';
+  }
+
+  /// Safely parse an int from either int or String (PostgreSQL may return strings)
+  int _parseInt(dynamic value) {
+    if (value == null) return 0;
+    if (value is int) return value;
+    if (value is String) return int.tryParse(value) ?? 0;
+    return 0;
+  }
+
+  /// Parse an optional int (returns null if value is null)
+  int? _parseIntOrNull(dynamic value) {
+    if (value == null) return null;
+    if (value is int) return value;
+    if (value is String) return int.tryParse(value);
+    return null;
   }
 
   void _confirmRevoke(BuildContext context, String licenseId) {

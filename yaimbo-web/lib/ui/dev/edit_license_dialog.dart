@@ -22,12 +22,20 @@ class _EditLicenseDialogState extends ConsumerState<EditLicenseDialog> {
   late String _status;
   bool _isLoading = false;
 
+  /// Safely parse an int from either int or String (PostgreSQL may return strings)
+  static int _parseInt(dynamic value, int defaultValue) {
+    if (value == null) return defaultValue;
+    if (value is int) return value;
+    if (value is String) return int.tryParse(value) ?? defaultValue;
+    return defaultValue;
+  }
+
   @override
   void initState() {
     super.initState();
     _tier = widget.license['tier'] as String? ?? 'professional';
-    _maxDomains = widget.license['max_domains'] as int? ?? 10;
-    _maxTenants = widget.license['max_tenants'] as int? ?? 2;
+    _maxDomains = _parseInt(widget.license['max_domains'], 10);
+    _maxTenants = _parseInt(widget.license['max_tenants'], 2);
     _apiAccess = widget.license['api_access'] as bool? ?? true;
     _expiresAt = DateTime.parse(widget.license['expires_at'] as String);
     _status = widget.license['status'] as String? ?? 'active';

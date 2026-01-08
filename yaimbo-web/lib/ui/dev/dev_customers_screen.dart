@@ -77,8 +77,8 @@ class _DevCustomersScreenState extends ConsumerState<DevCustomersScreen> {
 
   Widget _buildCustomerTile(BuildContext context, Map<String, dynamic> customer) {
     final email = customer['email'] as String? ?? 'Unknown';
-    final licenseCount = customer['license_count'] as int? ?? 0;
-    final activeLicenseCount = customer['active_license_count'] as int? ?? 0;
+    final licenseCount = _parseInt(customer['license_count']);
+    final activeLicenseCount = _parseInt(customer['active_license_count']);
     final createdAt = DateTime.parse(customer['created_at'] as String);
     final isDeveloper = customer['is_developer'] as bool? ?? false;
 
@@ -119,6 +119,14 @@ class _DevCustomersScreenState extends ConsumerState<DevCustomersScreen> {
 
   String _formatDate(DateTime date) {
     return '${date.year}-${date.month.toString().padLeft(2, '0')}-${date.day.toString().padLeft(2, '0')}';
+  }
+
+  /// Safely parse an int from either int or String (PostgreSQL may return strings)
+  int _parseInt(dynamic value) {
+    if (value == null) return 0;
+    if (value is int) return value;
+    if (value is String) return int.tryParse(value) ?? 0;
+    return 0;
   }
 
   void _showCustomerDetails(BuildContext context, Map<String, dynamic> customer) {
