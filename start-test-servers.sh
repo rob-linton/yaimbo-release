@@ -87,6 +87,14 @@ fi
 echo -e "  ${GREEN}Redis is running${NC}"
 echo ""
 
+# Kill any existing test servers
+echo -e "${YELLOW}Killing any existing test servers...${NC}"
+pkill -f "backend-go.*--port 800[12]" 2>/dev/null || true
+pkill -f "fh-client" 2>/dev/null || true
+sleep 1
+echo -e "  ${GREEN}Done${NC}"
+echo ""
+
 # Initialize PID file
 > "$PID_FILE"
 
