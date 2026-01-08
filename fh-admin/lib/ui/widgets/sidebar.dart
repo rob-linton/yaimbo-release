@@ -4,6 +4,7 @@ import 'package:flutter_svg/flutter_svg.dart';
 import 'package:go_router/go_router.dart';
 
 import '../../providers/auth_provider.dart';
+import '../../providers/tenant_branding_provider.dart';
 import '../../version.dart';
 import '../theme/app_theme.dart';
 import 'profile_dialog.dart';
@@ -74,6 +75,7 @@ class _SidebarState extends ConsumerState<Sidebar> {
     AuthState authState,
   ) async {
     final apiClient = ref.read(apiClientProvider);
+    final branding = ref.read(currentBrandingProvider);
 
     // Fetch current email
     String? currentEmail;
@@ -91,18 +93,28 @@ class _SidebarState extends ConsumerState<Sidebar> {
 
     if (!context.mounted) return;
 
-    await showProfileDialog(
+    final result = await showProfileDialog(
       context: context,
       apiClient: apiClient,
       isSuperAdmin: authState.isSuperAdmin,
       tenantId: authState.isSuperAdmin ? null : authState.tenantId,
       currentEmail: currentEmail,
+      currentDisplayName: branding.displayName == defaultBrandingName
+          ? null
+          : branding.displayName,
+      currentColorKey: branding.colorKey,
     );
+
+    // Reload branding if changes were saved
+    if (result == true && context.mounted) {
+      ref.read(tenantBrandingProvider.notifier).reload();
+    }
   }
 
   @override
   Widget build(BuildContext context) {
     final authState = ref.watch(authProvider);
+    final branding = ref.watch(currentBrandingProvider);
     final isDark = Theme.of(context).brightness == Brightness.dark;
     final currentPath = GoRouterState.of(context).uri.path;
 
@@ -142,16 +154,36 @@ class _SidebarState extends ConsumerState<Sidebar> {
             ),
             child: Row(
               children: [
-                SvgPicture.asset(
-                  'assets/yaimbo-logo.svg',
-                  width: 28,
-                  height: 28,
-                ),
+                // Show SVG logo for Yaimbo, letter avatar for custom branding
+                if (branding.displayName == defaultBrandingName)
+                  SvgPicture.asset(
+                    'assets/yaimbo-logo.svg',
+                    width: 28,
+                    height: 28,
+                  )
+                else
+                  Container(
+                    width: 28,
+                    height: 28,
+                    decoration: BoxDecoration(
+                      color: branding.color,
+                      borderRadius: BorderRadius.circular(6),
+                    ),
+                    alignment: Alignment.center,
+                    child: Text(
+                      branding.avatarLetter,
+                      style: const TextStyle(
+                        color: Colors.white,
+                        fontSize: 16,
+                        fontWeight: FontWeight.bold,
+                      ),
+                    ),
+                  ),
                 if (!widget.isCollapsed) ...[
                   const SizedBox(width: 12),
                   Expanded(
                     child: Text(
-                      'Yaimbo',
+                      branding.displayName,
                       style: Theme.of(context).textTheme.titleLarge?.copyWith(
                             fontWeight: FontWeight.bold,
                           ),
@@ -176,6 +208,7 @@ class _SidebarState extends ConsumerState<Sidebar> {
                         (item.route != '/' && currentPath.startsWith(item.route)),
                     isCollapsed: widget.isCollapsed,
                     isDark: isDark,
+                    accentColor: branding.color,
                   ),
               ],
             ),
@@ -207,13 +240,13 @@ class _SidebarState extends ConsumerState<Sidebar> {
                           children: [
                             CircleAvatar(
                               radius: 16,
-                              backgroundColor: AppTheme.primary.withAlpha(50),
+                              backgroundColor: branding.color.withAlpha(50),
                               child: Text(
                                 _getInitials(authState),
                                 style: TextStyle(
                                   fontSize: 12,
                                   fontWeight: FontWeight.w600,
-                                  color: AppTheme.primary,
+                                  color: branding.color,
                                 ),
                               ),
                             ),
@@ -298,6 +331,7 @@ class _SidebarState extends ConsumerState<Sidebar> {
                         isSelected: false,
                         isCollapsed: widget.isCollapsed,
                         isDark: isDark,
+                        accentColor: branding.color,
                         onTap: () async {
                           await ref.read(authProvider.notifier).logout();
                           if (context.mounted) {
@@ -356,6 +390,7 @@ class _SidebarState extends ConsumerState<Sidebar> {
     required bool isSelected,
     required bool isCollapsed,
     required bool isDark,
+    required Color accentColor,
     VoidCallback? onTap,
   }) {
     return Padding(
@@ -364,9 +399,7 @@ class _SidebarState extends ConsumerState<Sidebar> {
         vertical: 2,
       ),
       child: Material(
-        color: isSelected
-            ? AppTheme.primary.withAlpha(25)
-            : Colors.transparent,
+        color: isSelected ? accentColor.withAlpha(25) : Colors.transparent,
         borderRadius: BorderRadius.circular(8),
         child: InkWell(
           onTap: onTap ?? () => context.go(item.route),
@@ -385,7 +418,7 @@ class _SidebarState extends ConsumerState<Sidebar> {
                   item.icon,
                   size: 22,
                   color: isSelected
-                      ? AppTheme.primary
+                      ? accentColor
                       : isDark
                           ? AppTheme.darkTextSecondary
                           : AppTheme.lightTextSecondary,
@@ -399,7 +432,7 @@ class _SidebarState extends ConsumerState<Sidebar> {
                         fontWeight:
                             isSelected ? FontWeight.w600 : FontWeight.normal,
                         color: isSelected
-                            ? AppTheme.primary
+                            ? accentColor
                             : isDark
                                 ? AppTheme.darkText
                                 : AppTheme.lightText,

@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 
+import '../../providers/tenant_branding_provider.dart';
 import '../../services/api_client.dart';
 import '../theme/app_theme.dart';
 
@@ -10,6 +11,8 @@ Future<bool?> showProfileDialog({
   required bool isSuperAdmin,
   String? tenantId,
   String? currentEmail,
+  String? currentDisplayName,
+  String? currentColorKey,
 }) {
   return showDialog<bool>(
     context: context,
@@ -18,6 +21,8 @@ Future<bool?> showProfileDialog({
       isSuperAdmin: isSuperAdmin,
       tenantId: tenantId,
       currentEmail: currentEmail,
+      currentDisplayName: currentDisplayName,
+      currentColorKey: currentColorKey,
     ),
   );
 }
@@ -27,6 +32,8 @@ class ProfileDialog extends StatefulWidget {
   final bool isSuperAdmin;
   final String? tenantId;
   final String? currentEmail;
+  final String? currentDisplayName;
+  final String? currentColorKey;
 
   const ProfileDialog({
     super.key,
@@ -34,6 +41,8 @@ class ProfileDialog extends StatefulWidget {
     required this.isSuperAdmin,
     this.tenantId,
     this.currentEmail,
+    this.currentDisplayName,
+    this.currentColorKey,
   });
 
   @override
@@ -42,6 +51,10 @@ class ProfileDialog extends StatefulWidget {
 
 class _ProfileDialogState extends State<ProfileDialog> {
   final _formKey = GlobalKey<FormState>();
+
+  // Branding
+  late final TextEditingController _displayNameController;
+  late String _selectedColorKey;
 
   // Email
   late final TextEditingController _emailController;
@@ -59,17 +72,22 @@ class _ProfileDialogState extends State<ProfileDialog> {
   String? _success;
 
   // Track what changed
+  bool _brandingChanged = false;
   bool _emailChanged = false;
   bool _passwordChanged = false;
 
   @override
   void initState() {
     super.initState();
+    _displayNameController =
+        TextEditingController(text: widget.currentDisplayName ?? '');
+    _selectedColorKey = widget.currentColorKey ?? defaultBrandingColorKey;
     _emailController = TextEditingController(text: widget.currentEmail ?? '');
   }
 
   @override
   void dispose() {
+    _displayNameController.dispose();
     _emailController.dispose();
     _currentPasswordController.dispose();
     _newPasswordController.dispose();
@@ -89,15 +107,47 @@ class _ProfileDialogState extends State<ProfileDialog> {
     try {
       bool anySuccess = false;
 
+      // Update branding if changed (tenant users only)
+      if (!widget.isSuperAdmin && widget.tenantId != null) {
+        final newDisplayName = _displayNameController.text.trim();
+        final displayNameDiffers =
+            newDisplayName != (widget.currentDisplayName ?? '');
+        final colorDiffers =
+            _selectedColorKey != (widget.currentColorKey ?? defaultBrandingColorKey);
+
+        if (displayNameDiffers || colorDiffers) {
+          // First get current metadata
+          final result = await widget.apiClient.getTenant(widget.tenantId!);
+          final currentMetadata =
+              (result['metadata'] as Map<String, dynamic>?)
+                      ?.map((k, v) => MapEntry(k, v.toString())) ??
+                  {};
+
+          // Update branding fields
+          final newMetadata = Map<String, String>.from(currentMetadata);
+          newMetadata['display_name'] = newDisplayName;
+          newMetadata['theme_color'] = _selectedColorKey;
+
+          // Save to server
+          await widget.apiClient
+              .updateTenant(widget.tenantId!, {'metadata': newMetadata});
+
+          _brandingChanged = true;
+          anySuccess = true;
+        }
+      }
+
       // Update email if changed
       final newEmail = _emailController.text.trim();
       final emailDiffers = newEmail != (widget.currentEmail ?? '');
 
       if (emailDiffers) {
         if (widget.isSuperAdmin) {
-          await widget.apiClient.updateAdminProfile(email: newEmail.isEmpty ? null : newEmail);
+          await widget.apiClient
+              .updateAdminProfile(email: newEmail.isEmpty ? null : newEmail);
         } else if (widget.tenantId != null) {
-          await widget.apiClient.updateTenantProfile(widget.tenantId!, email: newEmail.isEmpty ? null : newEmail);
+          await widget.apiClient.updateTenantProfile(widget.tenantId!,
+              email: newEmail.isEmpty ? null : newEmail);
         }
         _emailChanged = true;
         anySuccess = true;
@@ -111,7 +161,8 @@ class _ProfileDialogState extends State<ProfileDialog> {
         if (widget.isSuperAdmin) {
           await widget.apiClient.updateAdminPassword(currentPwd, newPwd);
         } else if (widget.tenantId != null) {
-          await widget.apiClient.changeTenantPassword(widget.tenantId!, currentPwd, newPwd);
+          await widget.apiClient
+              .changeTenantPassword(widget.tenantId!, currentPwd, newPwd);
         }
         _passwordChanged = true;
         anySuccess = true;
@@ -153,14 +204,62 @@ class _ProfileDialogState extends State<ProfileDialog> {
   }
 
   String _getSuccessMessage() {
-    if (_emailChanged && _passwordChanged) {
-      return 'Email and password updated successfully';
-    } else if (_emailChanged) {
-      return 'Email updated successfully';
-    } else if (_passwordChanged) {
-      return 'Password updated successfully';
+    final changes = <String>[];
+    if (_brandingChanged) changes.add('branding');
+    if (_emailChanged) changes.add('email');
+    if (_passwordChanged) changes.add('password');
+
+    if (changes.isEmpty) return 'Profile updated successfully';
+    if (changes.length == 1) return '${_capitalize(changes[0])} updated successfully';
+    if (changes.length == 2) {
+      return '${_capitalize(changes[0])} and ${changes[1]} updated successfully';
     }
     return 'Profile updated successfully';
+  }
+
+  String _capitalize(String s) {
+    if (s.isEmpty) return s;
+    return s[0].toUpperCase() + s.substring(1);
+  }
+
+  Widget _buildColorPalette(bool isDark) {
+    return Wrap(
+      spacing: 8,
+      runSpacing: 8,
+      children: brandingColors.entries.map((entry) {
+        final isSelected = entry.key == _selectedColorKey;
+        return InkWell(
+          onTap: () => setState(() => _selectedColorKey = entry.key),
+          borderRadius: BorderRadius.circular(20),
+          child: Container(
+            width: 36,
+            height: 36,
+            decoration: BoxDecoration(
+              color: entry.value,
+              shape: BoxShape.circle,
+              border: isSelected
+                  ? Border.all(
+                      color: isDark ? Colors.white : Colors.black,
+                      width: 2,
+                    )
+                  : null,
+              boxShadow: isSelected
+                  ? [
+                      BoxShadow(
+                        color: entry.value.withAlpha(100),
+                        blurRadius: 8,
+                        spreadRadius: 2,
+                      )
+                    ]
+                  : null,
+            ),
+            child: isSelected
+                ? const Icon(Icons.check, color: Colors.white, size: 18)
+                : null,
+          ),
+        );
+      }).toList(),
+    );
   }
 
   @override
@@ -179,7 +278,7 @@ class _ProfileDialogState extends State<ProfileDialog> {
         ],
       ),
       content: ConstrainedBox(
-        constraints: const BoxConstraints(maxWidth: 400, maxHeight: 500),
+        constraints: const BoxConstraints(maxWidth: 400, maxHeight: 600),
         child: SingleChildScrollView(
           child: Form(
             key: _formKey,
@@ -237,6 +336,76 @@ class _ProfileDialogState extends State<ProfileDialog> {
                   const SizedBox(height: 16),
                 ],
 
+                // Branding section (tenant users only)
+                if (!widget.isSuperAdmin && widget.tenantId != null) ...[
+                  Text(
+                    'Branding',
+                    style: TextStyle(
+                      fontWeight: FontWeight.w600,
+                      color: isDark ? AppTheme.darkText : AppTheme.lightText,
+                    ),
+                  ),
+                  const SizedBox(height: 4),
+                  Text(
+                    'Customize how your dashboard appears',
+                    style: TextStyle(
+                      fontSize: 12,
+                      color: isDark
+                          ? AppTheme.darkTextSecondary
+                          : AppTheme.lightTextSecondary,
+                    ),
+                  ),
+                  const SizedBox(height: 12),
+                  TextFormField(
+                    controller: _displayNameController,
+                    decoration: InputDecoration(
+                      labelText: 'Display Name',
+                      hintText: 'Enter organization name',
+                      prefixIcon: const Icon(Icons.business),
+                      helperText:
+                          'Shown in the sidebar and used for your logo',
+                    ),
+                  ),
+                  const SizedBox(height: 16),
+                  Text(
+                    'Theme Color',
+                    style: TextStyle(
+                      fontSize: 13,
+                      color: isDark ? AppTheme.darkText : AppTheme.lightText,
+                    ),
+                  ),
+                  const SizedBox(height: 8),
+                  _buildColorPalette(isDark),
+                  const SizedBox(height: 24),
+                  Row(
+                    children: [
+                      Expanded(
+                          child: Divider(
+                              color: isDark
+                                  ? AppTheme.darkBorder
+                                  : AppTheme.lightBorder)),
+                      Padding(
+                        padding: const EdgeInsets.symmetric(horizontal: 12),
+                        child: Text(
+                          'Account',
+                          style: TextStyle(
+                            color: isDark
+                                ? AppTheme.darkTextSecondary
+                                : AppTheme.lightTextSecondary,
+                            fontSize: 12,
+                          ),
+                        ),
+                      ),
+                      Expanded(
+                          child: Divider(
+                              color: isDark
+                                  ? AppTheme.darkBorder
+                                  : AppTheme.lightBorder)),
+                    ],
+                  ),
+                  const SizedBox(height: 16),
+                ],
+
                 // Email section
                 Text(
                   'Email Address',
@@ -255,7 +424,8 @@ class _ProfileDialogState extends State<ProfileDialog> {
                   keyboardType: TextInputType.emailAddress,
                   validator: (value) {
                     if (value != null && value.isNotEmpty) {
-                      final emailRegex = RegExp(r'^[\w-\.]+@([\w-]+\.)+[\w-]{2,4}$');
+                      final emailRegex =
+                          RegExp(r'^[\w-\.]+@([\w-]+\.)+[\w-]{2,4}$');
                       if (!emailRegex.hasMatch(value)) {
                         return 'Please enter a valid email address';
                       }
