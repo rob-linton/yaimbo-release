@@ -1,10 +1,14 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:flutter_web_plugins/url_strategy.dart';
 
 import 'providers/auth_provider.dart';
 import 'router.dart';
 
 void main() {
+  // Use path-based URLs (e.g., /verify-email) instead of hash-based (/#/verify-email)
+  // This ensures deep links work correctly when navigating directly to URLs
+  usePathUrlStrategy();
   runApp(const ProviderScope(child: YaimboWebApp()));
 }
 
@@ -16,81 +20,67 @@ class YaimboWebApp extends ConsumerStatefulWidget {
 }
 
 class _YaimboWebAppState extends ConsumerState<YaimboWebApp> {
-  bool _initialized = false;
-
   @override
   void initState() {
     super.initState();
     // Defer initialization to after the first frame to avoid setState during build
     WidgetsBinding.instance.addPostFrameCallback((_) {
-      _initializeAuth();
+      ref.read(authStateProvider.notifier).initialize();
     });
-  }
-
-  Future<void> _initializeAuth() async {
-    await ref.read(authStateProvider.notifier).initialize();
-    if (mounted) {
-      setState(() => _initialized = true);
-    }
   }
 
   // Brand colors for splash screen
   static const _primaryColor = Color(0xFF8B5CF6);
   static const _darkBg = Color(0xFF1A1A2E);
 
+  Widget _buildSplashScreen() {
+    return Scaffold(
+      backgroundColor: _darkBg,
+      body: Center(
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            // Yaimbo logo (purple Y in rounded square)
+            Container(
+              width: 64,
+              height: 64,
+              decoration: BoxDecoration(
+                color: _primaryColor,
+                borderRadius: BorderRadius.circular(12),
+              ),
+              child: const Center(
+                child: Text(
+                  'Y',
+                  style: TextStyle(
+                    color: Colors.white,
+                    fontSize: 36,
+                    fontWeight: FontWeight.bold,
+                  ),
+                ),
+              ),
+            ),
+            const SizedBox(height: 24),
+            const SizedBox(
+              width: 24,
+              height: 24,
+              child: CircularProgressIndicator(
+                strokeWidth: 2,
+                color: _primaryColor,
+              ),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+
   @override
   Widget build(BuildContext context) {
     final router = ref.watch(routerProvider);
+    final authState = ref.watch(authStateProvider);
 
-    // Show branded splash screen while initializing auth
-    if (!_initialized) {
-      return MaterialApp(
-        title: 'Yaimbo',
-        debugShowCheckedModeBanner: false,
-        theme: _buildLightTheme(),
-        darkTheme: _buildDarkTheme(),
-        themeMode: ThemeMode.system,
-        home: Scaffold(
-          backgroundColor: _darkBg,
-          body: Center(
-            child: Column(
-              mainAxisSize: MainAxisSize.min,
-              children: [
-                // Yaimbo logo (purple Y in rounded square)
-                Container(
-                  width: 64,
-                  height: 64,
-                  decoration: BoxDecoration(
-                    color: _primaryColor,
-                    borderRadius: BorderRadius.circular(12),
-                  ),
-                  child: const Center(
-                    child: Text(
-                      'Y',
-                      style: TextStyle(
-                        color: Colors.white,
-                        fontSize: 36,
-                        fontWeight: FontWeight.bold,
-                      ),
-                    ),
-                  ),
-                ),
-                const SizedBox(height: 24),
-                const SizedBox(
-                  width: 24,
-                  height: 24,
-                  child: CircularProgressIndicator(
-                    strokeWidth: 2,
-                    color: _primaryColor,
-                  ),
-                ),
-              ],
-            ),
-          ),
-        ),
-      );
-    }
-
+    // Always use MaterialApp.router to preserve URL during initialization
+    // Show splash overlay while auth is initializing
     return MaterialApp.router(
       title: 'Yaimbo - Intelligent Reverse Proxy',
       debugShowCheckedModeBanner: false,
@@ -98,6 +88,13 @@ class _YaimboWebAppState extends ConsumerState<YaimboWebApp> {
       darkTheme: _buildDarkTheme(),
       themeMode: ThemeMode.system,
       routerConfig: router,
+      builder: (context, child) {
+        // Show splash screen overlay while initializing
+        if (!authState.isInitialized) {
+          return _buildSplashScreen();
+        }
+        return child ?? const SizedBox();
+      },
     );
   }
 

@@ -15,6 +15,7 @@ final apiServiceProvider = Provider<ApiService>((ref) {
 class AuthState {
   final bool isAuthenticated;
   final bool isLoading;
+  final bool isInitialized;
   final String? userId;
   final String? email;
   final String? token;
@@ -26,6 +27,7 @@ class AuthState {
   const AuthState({
     this.isAuthenticated = false,
     this.isLoading = false,
+    this.isInitialized = false,
     this.userId,
     this.email,
     this.token,
@@ -38,6 +40,7 @@ class AuthState {
   AuthState copyWith({
     bool? isAuthenticated,
     bool? isLoading,
+    bool? isInitialized,
     String? userId,
     String? email,
     String? token,
@@ -49,6 +52,7 @@ class AuthState {
     return AuthState(
       isAuthenticated: isAuthenticated ?? this.isAuthenticated,
       isLoading: isLoading ?? this.isLoading,
+      isInitialized: isInitialized ?? this.isInitialized,
       userId: userId ?? this.userId,
       email: email ?? this.email,
       token: token ?? this.token,
@@ -63,6 +67,7 @@ class AuthState {
     return AuthState(
       isAuthenticated: isAuthenticated,
       isLoading: isLoading,
+      isInitialized: isInitialized,
       userId: userId,
       email: email,
       token: token,
@@ -77,6 +82,7 @@ class AuthState {
     return AuthState(
       isAuthenticated: isAuthenticated,
       isLoading: isLoading,
+      isInitialized: isInitialized,
       userId: userId,
       email: email,
       token: token,
@@ -107,18 +113,19 @@ class AuthStateNotifier extends StateNotifier<AuthState> {
         state = AuthState(
           isAuthenticated: true,
           isLoading: false,
+          isInitialized: true,
           userId: userInfo.customer.id,
           email: userInfo.customer.email,
           token: _api.token,
           isDeveloper: userInfo.customer.isDeveloper,
         );
       } else {
-        state = const AuthState(isLoading: false);
+        state = const AuthState(isLoading: false, isInitialized: true);
       }
     } catch (e) {
       // Token invalid or expired
       await _api.clearToken();
-      state = const AuthState(isLoading: false);
+      state = const AuthState(isLoading: false, isInitialized: true);
     }
   }
 
@@ -136,6 +143,7 @@ class AuthStateNotifier extends StateNotifier<AuthState> {
       if (response.verificationRequired) {
         state = AuthState(
           isLoading: false,
+          isInitialized: true,
           verificationRequired: true,
           pendingVerificationEmail: response.email ?? email,
         );
@@ -146,6 +154,7 @@ class AuthStateNotifier extends StateNotifier<AuthState> {
         state = AuthState(
           isAuthenticated: true,
           isLoading: false,
+          isInitialized: true,
           userId: response.customer!.id,
           email: response.customer!.email,
           token: response.token,
@@ -182,6 +191,7 @@ class AuthStateNotifier extends StateNotifier<AuthState> {
       if (response.verificationRequired) {
         state = AuthState(
           isLoading: false,
+          isInitialized: true,
           verificationRequired: true,
           pendingVerificationEmail: response.email ?? email,
           error: response.error,
@@ -193,6 +203,7 @@ class AuthStateNotifier extends StateNotifier<AuthState> {
         state = AuthState(
           isAuthenticated: true,
           isLoading: false,
+          isInitialized: true,
           userId: response.customer!.id,
           email: response.customer!.email,
           token: response.token,
@@ -218,7 +229,7 @@ class AuthStateNotifier extends StateNotifier<AuthState> {
   /// Logout
   Future<void> logout() async {
     await _api.logout();
-    state = const AuthState();
+    state = const AuthState(isInitialized: true);
   }
 
   /// Verify email with token
@@ -232,6 +243,7 @@ class AuthStateNotifier extends StateNotifier<AuthState> {
         state = AuthState(
           isAuthenticated: true,
           isLoading: false,
+          isInitialized: true,
           userId: response.customer!.id,
           email: response.customer!.email,
           token: response.token,
@@ -317,7 +329,7 @@ class AuthStateNotifier extends StateNotifier<AuthState> {
 
     try {
       await _api.deleteAccount();
-      state = const AuthState(); // Reset to logged out state
+      state = const AuthState(isInitialized: true); // Reset to logged out state
       return true;
     } on ApiException catch (e) {
       state = state.copyWith(isLoading: false, error: e.message);

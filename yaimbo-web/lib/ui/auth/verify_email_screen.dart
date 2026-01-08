@@ -21,7 +21,10 @@ class _VerifyEmailScreenState extends ConsumerState<VerifyEmailScreen> {
   @override
   void initState() {
     super.initState();
-    _verifyEmail();
+    // Defer verification to after the first frame to avoid modifying provider during build
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      _verifyEmail();
+    });
   }
 
   Future<void> _verifyEmail() async {
