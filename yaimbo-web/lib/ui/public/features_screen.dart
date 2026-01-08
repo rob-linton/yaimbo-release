@@ -252,75 +252,133 @@ class FeaturesScreen extends StatelessWidget {
         borderRadius: BorderRadius.circular(16),
         border: Border.all(color: theme.colorScheme.outline.withAlpha(50)),
       ),
-      child: Stack(
-        children: [
-          // Tenant boxes
-          Positioned(
-            left: 30,
-            top: 40,
-            child: _buildTenantBox(context, 'Tenant A', Colors.blue),
-          ),
-          Positioned(
-            right: 30,
-            top: 40,
-            child: _buildTenantBox(context, 'Tenant B', Colors.green),
-          ),
-          Positioned(
-            left: 30,
-            bottom: 40,
-            child: _buildTenantBox(context, 'Tenant C', Colors.orange),
-          ),
-          Positioned(
-            right: 30,
-            bottom: 40,
-            child: _buildTenantBox(context, 'Tenant D', Colors.purple),
-          ),
-          // Center proxy
-          Center(
-            child: Container(
-              padding: const EdgeInsets.all(20),
-              decoration: BoxDecoration(
-                color: theme.colorScheme.primary,
-                shape: BoxShape.circle,
-                boxShadow: [
-                  BoxShadow(
-                    color: theme.colorScheme.primary.withAlpha(100),
-                    blurRadius: 20,
-                    spreadRadius: 5,
+      child: CustomPaint(
+        painter: _ConnectionLinePainter(
+          color: isDark ? Colors.white.withAlpha(30) : Colors.black.withAlpha(20),
+        ),
+        child: Stack(
+          children: [
+            // Tenant boxes with stats
+            Positioned(
+              left: 20,
+              top: 30,
+              child: _buildTenantBox(context, 'Acme Corp', Colors.blue, '12 routes', '2.4K RPS'),
+            ),
+            Positioned(
+              right: 20,
+              top: 30,
+              child: _buildTenantBox(context, 'TechStart', Colors.green, '8 routes', '890 RPS'),
+            ),
+            Positioned(
+              left: 20,
+              bottom: 30,
+              child: _buildTenantBox(context, 'DataFlow', Colors.orange, '24 routes', '5.1K RPS'),
+            ),
+            Positioned(
+              right: 20,
+              bottom: 30,
+              child: _buildTenantBox(context, 'CloudAPI', Colors.purple, '6 routes', '1.2K RPS'),
+            ),
+            // Center proxy hub
+            Center(
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  Container(
+                    padding: const EdgeInsets.all(18),
+                    decoration: BoxDecoration(
+                      color: theme.colorScheme.primary,
+                      shape: BoxShape.circle,
+                      boxShadow: [
+                        BoxShadow(
+                          color: theme.colorScheme.primary.withAlpha(100),
+                          blurRadius: 20,
+                          spreadRadius: 5,
+                        ),
+                      ],
+                    ),
+                    child: const Icon(Icons.hub, color: Colors.white, size: 28),
+                  ),
+                  const SizedBox(height: 8),
+                  Container(
+                    padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
+                    decoration: BoxDecoration(
+                      color: theme.colorScheme.primary.withAlpha(30),
+                      borderRadius: BorderRadius.circular(12),
+                    ),
+                    child: Text(
+                      'Yaimbo Proxy',
+                      style: TextStyle(
+                        fontSize: 10,
+                        fontWeight: FontWeight.w600,
+                        color: theme.colorScheme.primary,
+                      ),
+                    ),
                   ),
                 ],
               ),
-              child: const Icon(Icons.hub, color: Colors.white, size: 32),
             ),
+          ],
+        ),
+      ),
+    );
+  }
+
+  Widget _buildTenantBox(BuildContext context, String label, Color color, String routes, String rps) {
+    return Container(
+      padding: const EdgeInsets.all(10),
+      decoration: BoxDecoration(
+        color: color.withAlpha(25),
+        borderRadius: BorderRadius.circular(8),
+        border: Border.all(color: color.withAlpha(80)),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          Row(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              Icon(Icons.business, color: color, size: 14),
+              const SizedBox(width: 6),
+              Text(
+                label,
+                style: TextStyle(
+                  color: color,
+                  fontWeight: FontWeight.w600,
+                  fontSize: 11,
+                ),
+              ),
+            ],
+          ),
+          const SizedBox(height: 6),
+          Row(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              _buildTenantStat(Icons.route, routes, color),
+              const SizedBox(width: 8),
+              _buildTenantStat(Icons.speed, rps, color),
+            ],
           ),
         ],
       ),
     );
   }
 
-  Widget _buildTenantBox(BuildContext context, String label, Color color) {
-    return Container(
-      padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
-      decoration: BoxDecoration(
-        color: color.withAlpha(30),
-        borderRadius: BorderRadius.circular(8),
-        border: Border.all(color: color.withAlpha(100)),
-      ),
-      child: Row(
-        mainAxisSize: MainAxisSize.min,
-        children: [
-          Icon(Icons.business, color: color, size: 18),
-          const SizedBox(width: 8),
-          Text(
-            label,
-            style: TextStyle(
-              color: color,
-              fontWeight: FontWeight.w600,
-              fontSize: 12,
-            ),
+  Widget _buildTenantStat(IconData icon, String value, Color color) {
+    return Row(
+      mainAxisSize: MainAxisSize.min,
+      children: [
+        Icon(icon, size: 10, color: color.withAlpha(150)),
+        const SizedBox(width: 3),
+        Text(
+          value,
+          style: TextStyle(
+            fontSize: 9,
+            color: color.withAlpha(180),
           ),
-        ],
-      ),
+        ),
+      ],
     );
   }
 
@@ -337,74 +395,152 @@ class FeaturesScreen extends StatelessWidget {
       ),
       child: Stack(
         children: [
-          // Shield in center
+          // Shield in center with OWASP badge
           Center(
-            child: Container(
-              padding: const EdgeInsets.all(30),
-              decoration: BoxDecoration(
-                color: Colors.green.withAlpha(30),
-                shape: BoxShape.circle,
-              ),
-              child: Container(
-                padding: const EdgeInsets.all(20),
-                decoration: BoxDecoration(
-                  color: Colors.green.withAlpha(50),
-                  shape: BoxShape.circle,
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                Container(
+                  padding: const EdgeInsets.all(24),
+                  decoration: BoxDecoration(
+                    color: Colors.green.withAlpha(30),
+                    shape: BoxShape.circle,
+                  ),
+                  child: Container(
+                    padding: const EdgeInsets.all(16),
+                    decoration: BoxDecoration(
+                      color: Colors.green.withAlpha(50),
+                      shape: BoxShape.circle,
+                    ),
+                    child: Icon(
+                      Icons.shield,
+                      size: 48,
+                      color: isDark ? Colors.green[300] : Colors.green[700],
+                    ),
+                  ),
                 ),
-                child: Icon(
-                  Icons.shield,
-                  size: 60,
-                  color: isDark ? Colors.green[300] : Colors.green[700],
+                const SizedBox(height: 8),
+                Container(
+                  padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
+                  decoration: BoxDecoration(
+                    color: isDark ? Colors.green.withAlpha(40) : Colors.green.withAlpha(30),
+                    borderRadius: BorderRadius.circular(8),
+                  ),
+                  child: Text(
+                    'OWASP CRS 4.x',
+                    style: TextStyle(
+                      fontSize: 10,
+                      fontWeight: FontWeight.w600,
+                      color: isDark ? Colors.green[300] : Colors.green[700],
+                    ),
+                  ),
                 ),
-              ),
+              ],
             ),
           ),
-          // Blocked threats
+          // Blocked threats (left side)
           Positioned(
-            left: 30,
+            left: 15,
+            top: 35,
+            child: _buildThreatIndicator(context, 'SQL Injection', Icons.close, Colors.red, 'Score: 25'),
+          ),
+          Positioned(
+            left: 20,
+            top: 85,
+            child: _buildThreatIndicator(context, 'XSS Attack', Icons.close, Colors.red, 'Score: 20'),
+          ),
+          Positioned(
+            left: 10,
+            bottom: 85,
+            child: _buildThreatIndicator(context, 'Path Traversal', Icons.close, Colors.red, 'Score: 15'),
+          ),
+          Positioned(
+            left: 25,
+            bottom: 35,
+            child: _buildThreatIndicator(context, 'RCE Attempt', Icons.close, Colors.red, 'Score: 30'),
+          ),
+          // Allowed traffic (right side)
+          Positioned(
+            right: 20,
             top: 50,
-            child: _buildThreatIndicator(context, 'SQL Injection', Icons.close, Colors.red),
+            child: _buildThreatIndicator(context, 'GET /api/users', Icons.check, Colors.green, 'Score: 0'),
           ),
           Positioned(
-            right: 30,
-            top: 80,
-            child: _buildThreatIndicator(context, 'XSS Attack', Icons.close, Colors.red),
+            right: 15,
+            top: 100,
+            child: _buildThreatIndicator(context, 'POST /login', Icons.check, Colors.green, 'Score: 2'),
           ),
           Positioned(
-            left: 40,
-            bottom: 60,
-            child: _buildThreatIndicator(context, 'Path Traversal', Icons.close, Colors.red),
+            right: 25,
+            bottom: 70,
+            child: _buildThreatIndicator(context, 'GET /products', Icons.check, Colors.green, 'Score: 0'),
           ),
-          // Allowed traffic
+          // Anomaly threshold indicator
           Positioned(
-            right: 40,
-            bottom: 50,
-            child: _buildThreatIndicator(context, 'Valid Request', Icons.check, Colors.green),
+            right: 20,
+            bottom: 25,
+            child: Container(
+              padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
+              decoration: BoxDecoration(
+                color: isDark ? Colors.amber.withAlpha(30) : Colors.amber.withAlpha(40),
+                borderRadius: BorderRadius.circular(6),
+                border: Border.all(color: Colors.amber.withAlpha(80)),
+              ),
+              child: Row(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  Icon(Icons.warning_amber, size: 12, color: isDark ? Colors.amber[300] : Colors.amber[700]),
+                  const SizedBox(width: 4),
+                  Text(
+                    'Threshold: 5',
+                    style: TextStyle(
+                      fontSize: 9,
+                      fontWeight: FontWeight.w500,
+                      color: isDark ? Colors.amber[300] : Colors.amber[700],
+                    ),
+                  ),
+                ],
+              ),
+            ),
           ),
         ],
       ),
     );
   }
 
-  Widget _buildThreatIndicator(BuildContext context, String label, IconData icon, Color color) {
+  Widget _buildThreatIndicator(BuildContext context, String label, IconData icon, Color color, String score) {
     return Container(
-      padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
+      padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 5),
       decoration: BoxDecoration(
-        color: color.withAlpha(25),
-        borderRadius: BorderRadius.circular(16),
-        border: Border.all(color: color.withAlpha(80)),
+        color: color.withAlpha(20),
+        borderRadius: BorderRadius.circular(6),
+        border: Border.all(color: color.withAlpha(60)),
       ),
-      child: Row(
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
         mainAxisSize: MainAxisSize.min,
         children: [
-          Icon(icon, color: color, size: 14),
-          const SizedBox(width: 6),
+          Row(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              Icon(icon, color: color, size: 12),
+              const SizedBox(width: 4),
+              Text(
+                label,
+                style: TextStyle(
+                  color: color,
+                  fontWeight: FontWeight.w500,
+                  fontSize: 10,
+                ),
+              ),
+            ],
+          ),
+          const SizedBox(height: 2),
           Text(
-            label,
+            score,
             style: TextStyle(
-              color: color,
-              fontWeight: FontWeight.w500,
-              fontSize: 11,
+              color: color.withAlpha(180),
+              fontSize: 8,
             ),
           ),
         ],
@@ -423,92 +559,164 @@ class FeaturesScreen extends StatelessWidget {
         borderRadius: BorderRadius.circular(16),
         border: Border.all(color: theme.colorScheme.outline.withAlpha(50)),
       ),
-      padding: const EdgeInsets.all(20),
+      padding: const EdgeInsets.all(16),
       child: Column(
         mainAxisAlignment: MainAxisAlignment.spaceEvenly,
         children: [
-          // Incoming traffic
+          // Incoming traffic with RPS
+          Row(
+            mainAxisAlignment: MainAxisAlignment.center,
+            children: [
+              Container(
+                padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
+                decoration: BoxDecoration(
+                  color: Colors.blue.withAlpha(40),
+                  borderRadius: BorderRadius.circular(8),
+                ),
+                child: Row(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    Icon(Icons.cloud, color: isDark ? Colors.blue[200] : Colors.blue[700], size: 16),
+                    const SizedBox(width: 6),
+                    Text(
+                      '9.5K RPS',
+                      style: TextStyle(
+                        color: isDark ? Colors.blue[200] : Colors.blue[700],
+                        fontWeight: FontWeight.w600,
+                        fontSize: 12,
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+            ],
+          ),
+          // Arrow down
+          Icon(Icons.arrow_downward, color: isDark ? Colors.blue[200] : Colors.blue[600], size: 18),
+          // Load balancer with buffered requests indicator
+          Column(
+            children: [
+              Container(
+                padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 8),
+                decoration: BoxDecoration(
+                  color: theme.colorScheme.primary,
+                  borderRadius: BorderRadius.circular(8),
+                  boxShadow: [
+                    BoxShadow(
+                      color: theme.colorScheme.primary.withAlpha(80),
+                      blurRadius: 12,
+                    ),
+                  ],
+                ),
+                child: const Row(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    Icon(Icons.shuffle, color: Colors.white, size: 16),
+                    SizedBox(width: 6),
+                    Text(
+                      'Yaimbo',
+                      style: TextStyle(
+                        color: Colors.white,
+                        fontWeight: FontWeight.bold,
+                        fontSize: 12,
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+              const SizedBox(height: 6),
+              Container(
+                padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
+                decoration: BoxDecoration(
+                  color: Colors.green.withAlpha(30),
+                  borderRadius: BorderRadius.circular(4),
+                ),
+                child: Text(
+                  'Requests buffered for failover',
+                  style: TextStyle(
+                    fontSize: 8,
+                    color: isDark ? Colors.green[300] : Colors.green[700],
+                  ),
+                ),
+              ),
+            ],
+          ),
+          // Weighted arrows to backends
+          Row(
+            mainAxisAlignment: MainAxisAlignment.center,
+            children: [
+              _buildWeightedArrow(context, '50%', true),
+              const SizedBox(width: 20),
+              _buildWeightedArrow(context, '50%', true),
+              const SizedBox(width: 20),
+              _buildWeightedArrow(context, '0%', false),
+            ],
+          ),
+          // Backend servers with more detail
+          Row(
+            mainAxisAlignment: MainAxisAlignment.spaceEvenly,
+            children: [
+              _buildServerBox(context, 'backend-1', Colors.green, true, '4.8K RPS'),
+              _buildServerBox(context, 'backend-2', Colors.green, true, '4.7K RPS'),
+              _buildServerBox(context, 'backend-3', Colors.red, false, 'Upgrading'),
+            ],
+          ),
+          // Failover indicator
           Container(
-            padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 8),
+            padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
             decoration: BoxDecoration(
-              color: Colors.blue.withAlpha(40),
-              borderRadius: BorderRadius.circular(8),
+              color: Colors.orange.withAlpha(30),
+              borderRadius: BorderRadius.circular(6),
+              border: Border.all(color: Colors.orange.withAlpha(60)),
             ),
             child: Row(
               mainAxisSize: MainAxisSize.min,
               children: [
-                Icon(Icons.cloud, color: isDark ? Colors.blue[200] : Colors.blue[700], size: 18),
-                const SizedBox(width: 8),
+                Icon(Icons.autorenew, size: 12, color: isDark ? Colors.orange[300] : Colors.orange[700]),
+                const SizedBox(width: 4),
                 Text(
-                  'Incoming Traffic',
+                  'Server 3 requests auto-rerouted to healthy servers',
                   style: TextStyle(
-                    color: isDark ? Colors.blue[200] : Colors.blue[700],
-                    fontWeight: FontWeight.w600,
-                    fontSize: 13,
+                    fontSize: 9,
+                    color: isDark ? Colors.orange[300] : Colors.orange[700],
                   ),
                 ),
               ],
             ),
-          ),
-          // Arrow down
-          Icon(Icons.arrow_downward, color: isDark ? Colors.blue[200] : Colors.blue[600], size: 20),
-          // Load balancer
-          Container(
-            padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 10),
-            decoration: BoxDecoration(
-              color: theme.colorScheme.primary,
-              borderRadius: BorderRadius.circular(8),
-              boxShadow: [
-                BoxShadow(
-                  color: theme.colorScheme.primary.withAlpha(80),
-                  blurRadius: 12,
-                ),
-              ],
-            ),
-            child: const Row(
-              mainAxisSize: MainAxisSize.min,
-              children: [
-                Icon(Icons.shuffle, color: Colors.white, size: 18),
-                SizedBox(width: 8),
-                Text(
-                  'Load Balancer',
-                  style: TextStyle(
-                    color: Colors.white,
-                    fontWeight: FontWeight.bold,
-                    fontSize: 13,
-                  ),
-                ),
-              ],
-            ),
-          ),
-          // Arrows to backends
-          Row(
-            mainAxisAlignment: MainAxisAlignment.center,
-            children: [
-              Icon(Icons.arrow_downward, color: isDark ? Colors.blue[200] : Colors.blue[600], size: 18),
-              const SizedBox(width: 40),
-              Icon(Icons.arrow_downward, color: isDark ? Colors.blue[200] : Colors.blue[600], size: 18),
-              const SizedBox(width: 40),
-              Icon(Icons.arrow_downward, color: isDark ? Colors.blue[200] : Colors.blue[600], size: 18),
-            ],
-          ),
-          // Backend servers
-          Row(
-            mainAxisAlignment: MainAxisAlignment.spaceEvenly,
-            children: [
-              _buildServerBox(context, 'Server 1', Colors.green, true),
-              _buildServerBox(context, 'Server 2', Colors.green, true),
-              _buildServerBox(context, 'Server 3', Colors.red, false),
-            ],
           ),
         ],
       ),
     );
   }
 
-  Widget _buildServerBox(BuildContext context, String label, Color statusColor, bool healthy) {
+  Widget _buildWeightedArrow(BuildContext context, String weight, bool active) {
+    final isDark = Theme.of(context).brightness == Brightness.dark;
+    final color = active
+        ? (isDark ? Colors.blue[200]! : Colors.blue[600]!)
+        : (isDark ? Colors.red[300]! : Colors.red[400]!);
+
+    return Column(
+      children: [
+        Text(
+          weight,
+          style: TextStyle(
+            fontSize: 9,
+            fontWeight: FontWeight.w600,
+            color: color,
+          ),
+        ),
+        Icon(
+          active ? Icons.arrow_downward : Icons.block,
+          color: color,
+          size: 16,
+        ),
+      ],
+    );
+  }
+
+  Widget _buildServerBox(BuildContext context, String label, Color statusColor, bool healthy, String detail) {
     return Container(
-      padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+      padding: const EdgeInsets.all(8),
       decoration: BoxDecoration(
         color: statusColor.withAlpha(20),
         borderRadius: BorderRadius.circular(8),
@@ -516,22 +724,29 @@ class FeaturesScreen extends StatelessWidget {
       ),
       child: Column(
         children: [
-          Icon(Icons.dns, color: statusColor, size: 20),
-          const SizedBox(height: 4),
+          Icon(Icons.dns, color: statusColor, size: 18),
+          const SizedBox(height: 3),
           Text(
             label,
             style: TextStyle(
-              fontSize: 10,
+              fontSize: 9,
               fontWeight: FontWeight.w600,
               color: statusColor,
             ),
           ),
           const SizedBox(height: 2),
-          Text(
-            healthy ? 'Healthy' : 'Down',
-            style: TextStyle(
-              fontSize: 9,
-              color: statusColor.withAlpha(180),
+          Container(
+            padding: const EdgeInsets.symmetric(horizontal: 4, vertical: 1),
+            decoration: BoxDecoration(
+              color: statusColor.withAlpha(30),
+              borderRadius: BorderRadius.circular(4),
+            ),
+            child: Text(
+              detail,
+              style: TextStyle(
+                fontSize: 8,
+                color: statusColor,
+              ),
             ),
           ),
         ],
@@ -550,22 +765,24 @@ class FeaturesScreen extends StatelessWidget {
         borderRadius: BorderRadius.circular(16),
         border: Border.all(color: theme.colorScheme.outline.withAlpha(50)),
       ),
-      padding: const EdgeInsets.all(24),
+      padding: const EdgeInsets.all(16),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          // Metric cards row
+          // Top row - Key metrics
           Row(
             children: [
-              Expanded(child: _buildMetricCard(context, '12.4K', 'RPS', Colors.blue)),
-              const SizedBox(width: 12),
-              Expanded(child: _buildMetricCard(context, '23ms', 'Latency', Colors.green)),
-              const SizedBox(width: 12),
-              Expanded(child: _buildMetricCard(context, '0.02%', 'Errors', Colors.orange)),
+              Expanded(child: _buildMetricCard(context, '12.4K', 'RPS', Colors.blue, '+12%')),
+              const SizedBox(width: 8),
+              Expanded(child: _buildMetricCard(context, '23ms', 'P50', Colors.green, '-5%')),
+              const SizedBox(width: 8),
+              Expanded(child: _buildMetricCard(context, '89ms', 'P99', Colors.purple, '-2%')),
+              const SizedBox(width: 8),
+              Expanded(child: _buildMetricCard(context, '0.02%', 'Errors', Colors.orange, null)),
             ],
           ),
-          const SizedBox(height: 20),
-          // Mini chart visualization
+          const SizedBox(height: 12),
+          // Chart area with time labels
           Expanded(
             child: Container(
               width: double.infinity,
@@ -573,33 +790,98 @@ class FeaturesScreen extends StatelessWidget {
                 color: isDark ? Colors.white.withAlpha(10) : Colors.white.withAlpha(150),
                 borderRadius: BorderRadius.circular(8),
               ),
-              padding: const EdgeInsets.all(16),
-              child: CustomPaint(
-                painter: _ChartPainter(
-                  color: isDark ? Colors.purple[200]! : Colors.purple[400]!,
-                ),
+              padding: const EdgeInsets.fromLTRB(8, 12, 8, 4),
+              child: Column(
+                children: [
+                  // Live indicator
+                  Row(
+                    children: [
+                      Container(
+                        width: 6,
+                        height: 6,
+                        decoration: const BoxDecoration(
+                          color: Colors.green,
+                          shape: BoxShape.circle,
+                        ),
+                      ),
+                      const SizedBox(width: 4),
+                      Text(
+                        'Live',
+                        style: TextStyle(
+                          fontSize: 9,
+                          color: isDark ? Colors.green[300] : Colors.green[700],
+                          fontWeight: FontWeight.w500,
+                        ),
+                      ),
+                      const Spacer(),
+                      Text(
+                        'Last 5 minutes',
+                        style: TextStyle(
+                          fontSize: 9,
+                          color: isDark ? Colors.white54 : Colors.black45,
+                        ),
+                      ),
+                    ],
+                  ),
+                  const SizedBox(height: 8),
+                  Expanded(
+                    child: CustomPaint(
+                      painter: _MultiLineChartPainter(
+                        isDark: isDark,
+                      ),
+                    ),
+                  ),
+                  const SizedBox(height: 4),
+                  // Time labels
+                  Row(
+                    mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                    children: [
+                      Text('-5m', style: TextStyle(fontSize: 8, color: isDark ? Colors.white38 : Colors.black38)),
+                      Text('-4m', style: TextStyle(fontSize: 8, color: isDark ? Colors.white38 : Colors.black38)),
+                      Text('-3m', style: TextStyle(fontSize: 8, color: isDark ? Colors.white38 : Colors.black38)),
+                      Text('-2m', style: TextStyle(fontSize: 8, color: isDark ? Colors.white38 : Colors.black38)),
+                      Text('-1m', style: TextStyle(fontSize: 8, color: isDark ? Colors.white38 : Colors.black38)),
+                      Text('now', style: TextStyle(fontSize: 8, color: isDark ? Colors.white38 : Colors.black38)),
+                    ],
+                  ),
+                ],
               ),
             ),
+          ),
+          const SizedBox(height: 10),
+          // Bottom row - Status codes
+          Row(
+            mainAxisAlignment: MainAxisAlignment.spaceEvenly,
+            children: [
+              _buildStatusCodePill(context, '2xx', '98.5%', Colors.green),
+              _buildStatusCodePill(context, '3xx', '1.2%', Colors.blue),
+              _buildStatusCodePill(context, '4xx', '0.28%', Colors.orange),
+              _buildStatusCodePill(context, '5xx', '0.02%', Colors.red),
+            ],
           ),
         ],
       ),
     );
   }
 
-  Widget _buildMetricCard(BuildContext context, String value, String label, Color color) {
+  Widget _buildMetricCard(BuildContext context, String value, String label, Color color, String? change) {
+    final isDark = Theme.of(context).brightness == Brightness.dark;
+    final isPositive = change != null && change.startsWith('+');
+    final isNegative = change != null && change.startsWith('-');
+
     return Container(
-      padding: const EdgeInsets.all(12),
+      padding: const EdgeInsets.all(8),
       decoration: BoxDecoration(
-        color: color.withAlpha(25),
-        borderRadius: BorderRadius.circular(8),
-        border: Border.all(color: color.withAlpha(60)),
+        color: color.withAlpha(20),
+        borderRadius: BorderRadius.circular(6),
+        border: Border.all(color: color.withAlpha(50)),
       ),
       child: Column(
         children: [
           Text(
             value,
             style: TextStyle(
-              fontSize: 18,
+              fontSize: 14,
               fontWeight: FontWeight.bold,
               color: color,
             ),
@@ -608,8 +890,56 @@ class FeaturesScreen extends StatelessWidget {
           Text(
             label,
             style: TextStyle(
-              fontSize: 10,
+              fontSize: 9,
               color: color.withAlpha(180),
+            ),
+          ),
+          if (change != null) ...[
+            const SizedBox(height: 2),
+            Text(
+              change,
+              style: TextStyle(
+                fontSize: 8,
+                fontWeight: FontWeight.w500,
+                color: isPositive
+                    ? (isDark ? Colors.green[300] : Colors.green[700])
+                    : isNegative
+                        ? (isDark ? Colors.green[300] : Colors.green[700])
+                        : (isDark ? Colors.white54 : Colors.black54),
+              ),
+            ),
+          ],
+        ],
+      ),
+    );
+  }
+
+  Widget _buildStatusCodePill(BuildContext context, String code, String percent, Color color) {
+    return Container(
+      padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
+      decoration: BoxDecoration(
+        color: color.withAlpha(20),
+        borderRadius: BorderRadius.circular(12),
+        border: Border.all(color: color.withAlpha(50)),
+      ),
+      child: Row(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          Container(
+            width: 6,
+            height: 6,
+            decoration: BoxDecoration(
+              color: color,
+              shape: BoxShape.circle,
+            ),
+          ),
+          const SizedBox(width: 4),
+          Text(
+            '$code: $percent',
+            style: TextStyle(
+              fontSize: 9,
+              fontWeight: FontWeight.w500,
+              color: color,
             ),
           ),
         ],
@@ -628,59 +958,55 @@ class FeaturesScreen extends StatelessWidget {
         borderRadius: BorderRadius.circular(16),
         border: Border.all(color: theme.colorScheme.outline.withAlpha(50)),
       ),
-      child: Stack(
+      padding: const EdgeInsets.all(16),
+      child: Row(
         children: [
-          // Certificate visual
-          Center(
+          // Left side - Certificate card
+          Expanded(
+            flex: 3,
             child: Container(
-              width: 180,
-              padding: const EdgeInsets.all(20),
+              padding: const EdgeInsets.all(14),
               decoration: BoxDecoration(
-                color: isDark ? Colors.white.withAlpha(15) : Colors.white.withAlpha(200),
-                borderRadius: BorderRadius.circular(12),
+                color: isDark ? Colors.white.withAlpha(10) : Colors.white.withAlpha(180),
+                borderRadius: BorderRadius.circular(10),
                 border: Border.all(
-                  color: isDark ? Colors.amber.withAlpha(100) : Colors.amber.withAlpha(150),
-                  width: 2,
+                  color: isDark ? Colors.amber.withAlpha(80) : Colors.amber.withAlpha(120),
+                  width: 1.5,
                 ),
-                boxShadow: [
-                  BoxShadow(
-                    color: Colors.amber.withAlpha(30),
-                    blurRadius: 20,
-                  ),
-                ],
               ),
               child: Column(
-                mainAxisSize: MainAxisSize.min,
+                mainAxisAlignment: MainAxisAlignment.center,
                 children: [
                   Icon(
                     Icons.workspace_premium,
-                    size: 48,
+                    size: 36,
                     color: isDark ? Colors.amber[300] : Colors.amber[700],
                   ),
-                  const SizedBox(height: 12),
+                  const SizedBox(height: 8),
                   Text(
                     'TLS Certificate',
                     style: TextStyle(
                       fontWeight: FontWeight.bold,
+                      fontSize: 13,
                       color: isDark ? Colors.amber[200] : Colors.amber[800],
                     ),
                   ),
                   const SizedBox(height: 8),
                   Container(
-                    padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 4),
+                    padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 3),
                     decoration: BoxDecoration(
                       color: Colors.green.withAlpha(30),
-                      borderRadius: BorderRadius.circular(12),
+                      borderRadius: BorderRadius.circular(10),
                     ),
                     child: Row(
                       mainAxisSize: MainAxisSize.min,
                       children: [
-                        Icon(Icons.check_circle, color: Colors.green[600], size: 14),
+                        Icon(Icons.check_circle, color: Colors.green[600], size: 12),
                         const SizedBox(width: 4),
                         Text(
                           'Valid',
                           style: TextStyle(
-                            fontSize: 12,
+                            fontSize: 10,
                             color: Colors.green[600],
                             fontWeight: FontWeight.w500,
                           ),
@@ -688,29 +1014,137 @@ class FeaturesScreen extends StatelessWidget {
                       ],
                     ),
                   ),
+                  const SizedBox(height: 10),
+                  // Certificate details
+                  _buildCertDetail(context, 'Domain', '*.acme.com'),
+                  _buildCertDetail(context, 'Issuer', "Let's Encrypt"),
+                  _buildCertDetail(context, 'Expires', '89 days'),
                   const SizedBox(height: 8),
-                  Text(
-                    '*.example.com',
-                    style: TextStyle(
-                      fontSize: 11,
-                      color: isDark ? Colors.white60 : Colors.black54,
+                  // Auto-renew badge
+                  Container(
+                    padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
+                    decoration: BoxDecoration(
+                      color: Colors.blue.withAlpha(30),
+                      borderRadius: BorderRadius.circular(6),
+                    ),
+                    child: Row(
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        Icon(Icons.autorenew, size: 10, color: isDark ? Colors.blue[300] : Colors.blue[700]),
+                        const SizedBox(width: 4),
+                        Text(
+                          'Auto-renew enabled',
+                          style: TextStyle(
+                            fontSize: 8,
+                            color: isDark ? Colors.blue[300] : Colors.blue[700],
+                          ),
+                        ),
+                      ],
                     ),
                   ),
                 ],
               ),
             ),
           ),
-          // Lock icon
-          Positioned(
-            right: 30,
-            top: 30,
-            child: Container(
-              padding: const EdgeInsets.all(12),
-              decoration: BoxDecoration(
-                color: Colors.green.withAlpha(30),
-                shape: BoxShape.circle,
-              ),
-              child: Icon(Icons.lock, color: Colors.green[600], size: 24),
+          const SizedBox(width: 12),
+          // Right side - Domain list
+          Expanded(
+            flex: 2,
+            child: Column(
+              mainAxisAlignment: MainAxisAlignment.center,
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text(
+                  'Protected Domains',
+                  style: TextStyle(
+                    fontSize: 10,
+                    fontWeight: FontWeight.w600,
+                    color: isDark ? Colors.white70 : Colors.black54,
+                  ),
+                ),
+                const SizedBox(height: 8),
+                _buildDomainRow(context, 'api.acme.com', true),
+                _buildDomainRow(context, 'app.acme.com', true),
+                _buildDomainRow(context, 'www.acme.com', true),
+                _buildDomainRow(context, 'admin.acme.com', true),
+                const SizedBox(height: 12),
+                // SNI support badge
+                Container(
+                  padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
+                  decoration: BoxDecoration(
+                    color: Colors.purple.withAlpha(30),
+                    borderRadius: BorderRadius.circular(6),
+                    border: Border.all(color: Colors.purple.withAlpha(50)),
+                  ),
+                  child: Row(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      Icon(Icons.lan, size: 10, color: isDark ? Colors.purple[300] : Colors.purple[700]),
+                      const SizedBox(width: 4),
+                      Text(
+                        'SNI Multi-Domain',
+                        style: TextStyle(
+                          fontSize: 8,
+                          fontWeight: FontWeight.w500,
+                          color: isDark ? Colors.purple[300] : Colors.purple[700],
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+              ],
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+
+  Widget _buildCertDetail(BuildContext context, String label, String value) {
+    final isDark = Theme.of(context).brightness == Brightness.dark;
+    return Padding(
+      padding: const EdgeInsets.symmetric(vertical: 2),
+      child: Row(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          Text(
+            '$label: ',
+            style: TextStyle(
+              fontSize: 9,
+              color: isDark ? Colors.white38 : Colors.black38,
+            ),
+          ),
+          Text(
+            value,
+            style: TextStyle(
+              fontSize: 9,
+              fontWeight: FontWeight.w500,
+              color: isDark ? Colors.white70 : Colors.black54,
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+
+  Widget _buildDomainRow(BuildContext context, String domain, bool secure) {
+    final isDark = Theme.of(context).brightness == Brightness.dark;
+    return Padding(
+      padding: const EdgeInsets.symmetric(vertical: 3),
+      child: Row(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          Icon(
+            Icons.lock,
+            size: 10,
+            color: Colors.green[600],
+          ),
+          const SizedBox(width: 4),
+          Text(
+            domain,
+            style: TextStyle(
+              fontSize: 9,
+              color: isDark ? Colors.white70 : Colors.black54,
             ),
           ),
         ],
@@ -729,115 +1163,233 @@ class FeaturesScreen extends StatelessWidget {
         borderRadius: BorderRadius.circular(16),
         border: Border.all(color: theme.colorScheme.outline.withAlpha(50)),
       ),
-      child: Stack(
+      padding: const EdgeInsets.all(16),
+      child: Row(
         children: [
-          // Shield barrier
-          Center(
-            child: Container(
-              width: 200,
-              height: 140,
-              decoration: BoxDecoration(
-                color: Colors.blue.withAlpha(isDark ? 40 : 50),
-                borderRadius: BorderRadius.circular(100),
-                border: Border.all(
-                  color: Colors.blue.withAlpha(100),
-                  width: 2,
+          // Left side - Attack attempts
+          Expanded(
+            child: Column(
+              mainAxisAlignment: MainAxisAlignment.center,
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text(
+                  'Blocked Attacks',
+                  style: TextStyle(
+                    fontSize: 10,
+                    fontWeight: FontWeight.w600,
+                    color: isDark ? Colors.red[300] : Colors.red[700],
+                  ),
                 ),
-              ),
-              child: Center(
-                child: Column(
-                  mainAxisSize: MainAxisSize.min,
-                  children: [
-                    Icon(
-                      Icons.shield,
-                      size: 48,
-                      color: isDark ? Colors.blue[200] : Colors.blue[600],
-                    ),
-                    const SizedBox(height: 4),
-                    Text(
-                      'Protected',
-                      style: TextStyle(
-                        color: isDark ? Colors.blue[200] : Colors.blue[700],
-                        fontWeight: FontWeight.bold,
+                const SizedBox(height: 8),
+                _buildAttackRow(context, 'HTTP Flood', '2.4K/s', Icons.waves),
+                _buildAttackRow(context, 'Slowloris', '156/s', Icons.hourglass_bottom),
+                _buildAttackRow(context, 'Burst Attack', '890/s', Icons.flash_on),
+                _buildAttackRow(context, 'Bot Traffic', '1.2K/s', Icons.smart_toy),
+                const SizedBox(height: 10),
+                // Blocked counter
+                Container(
+                  padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
+                  decoration: BoxDecoration(
+                    color: Colors.red.withAlpha(30),
+                    borderRadius: BorderRadius.circular(6),
+                    border: Border.all(color: Colors.red.withAlpha(50)),
+                  ),
+                  child: Row(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      Icon(Icons.block, size: 12, color: isDark ? Colors.red[300] : Colors.red[700]),
+                      const SizedBox(width: 4),
+                      Text(
+                        '4.7K blocked/sec',
+                        style: TextStyle(
+                          fontSize: 9,
+                          fontWeight: FontWeight.w600,
+                          color: isDark ? Colors.red[300] : Colors.red[700],
+                        ),
                       ),
-                    ),
-                  ],
+                    ],
+                  ),
                 ),
-              ),
+              ],
             ),
           ),
-          // Blocked attacks (left side)
-          Positioned(
-            left: 20,
-            top: 40,
-            child: _buildAttackArrow(context, '→', Colors.red),
+          // Center - Shield
+          Expanded(
+            child: Column(
+              mainAxisAlignment: MainAxisAlignment.center,
+              children: [
+                Container(
+                  padding: const EdgeInsets.all(20),
+                  decoration: BoxDecoration(
+                    color: Colors.blue.withAlpha(isDark ? 40 : 50),
+                    shape: BoxShape.circle,
+                    border: Border.all(
+                      color: Colors.blue.withAlpha(100),
+                      width: 2,
+                    ),
+                  ),
+                  child: Icon(
+                    Icons.shield,
+                    size: 40,
+                    color: isDark ? Colors.blue[200] : Colors.blue[600],
+                  ),
+                ),
+                const SizedBox(height: 8),
+                Text(
+                  'DoS Shield',
+                  style: TextStyle(
+                    fontSize: 11,
+                    fontWeight: FontWeight.bold,
+                    color: isDark ? Colors.blue[200] : Colors.blue[700],
+                  ),
+                ),
+                const SizedBox(height: 4),
+                Container(
+                  padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
+                  decoration: BoxDecoration(
+                    color: Colors.green.withAlpha(30),
+                    borderRadius: BorderRadius.circular(10),
+                  ),
+                  child: Text(
+                    'Active',
+                    style: TextStyle(
+                      fontSize: 9,
+                      fontWeight: FontWeight.w500,
+                      color: Colors.green[600],
+                    ),
+                  ),
+                ),
+              ],
+            ),
           ),
-          Positioned(
-            left: 10,
-            top: 100,
-            child: _buildAttackArrow(context, '→', Colors.red),
-          ),
-          Positioned(
-            left: 25,
-            bottom: 60,
-            child: _buildAttackArrow(context, '→', Colors.red),
-          ),
-          // Blocked indicator
-          Positioned(
-            left: 60,
-            top: 130,
-            child: Icon(Icons.block, color: Colors.red.withAlpha(180), size: 28),
-          ),
-          // Allowed traffic (right side)
-          Positioned(
-            right: 30,
-            top: 100,
-            child: _buildAllowedTraffic(context),
+          // Right side - Rate limits & allowed traffic
+          Expanded(
+            child: Column(
+              mainAxisAlignment: MainAxisAlignment.center,
+              crossAxisAlignment: CrossAxisAlignment.end,
+              children: [
+                Text(
+                  'Rate Limits',
+                  style: TextStyle(
+                    fontSize: 10,
+                    fontWeight: FontWeight.w600,
+                    color: isDark ? Colors.white70 : Colors.black54,
+                  ),
+                ),
+                const SizedBox(height: 8),
+                _buildRateLimitRow(context, 'Per IP', '100/s', 0.45),
+                _buildRateLimitRow(context, 'Per IP/min', '1000', 0.62),
+                _buildRateLimitRow(context, 'Tenant', '10K/s', 0.78),
+                const SizedBox(height: 10),
+                // Allowed counter
+                Container(
+                  padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
+                  decoration: BoxDecoration(
+                    color: Colors.green.withAlpha(30),
+                    borderRadius: BorderRadius.circular(6),
+                    border: Border.all(color: Colors.green.withAlpha(50)),
+                  ),
+                  child: Row(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      Icon(Icons.check_circle, size: 12, color: Colors.green[600]),
+                      const SizedBox(width: 4),
+                      Text(
+                        '12.4K allowed/sec',
+                        style: TextStyle(
+                          fontSize: 9,
+                          fontWeight: FontWeight.w600,
+                          color: Colors.green[600],
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+              ],
+            ),
           ),
         ],
       ),
     );
   }
 
-  Widget _buildAttackArrow(BuildContext context, String arrow, Color color) {
-    return Container(
-      padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
-      decoration: BoxDecoration(
-        color: color.withAlpha(30),
-        borderRadius: BorderRadius.circular(4),
-      ),
+  Widget _buildAttackRow(BuildContext context, String name, String rate, IconData icon) {
+    final isDark = Theme.of(context).brightness == Brightness.dark;
+    return Padding(
+      padding: const EdgeInsets.symmetric(vertical: 3),
       child: Row(
         mainAxisSize: MainAxisSize.min,
         children: [
-          Icon(Icons.bug_report, color: color, size: 14),
-          const SizedBox(width: 4),
+          Icon(icon, size: 12, color: isDark ? Colors.red[300] : Colors.red[600]),
+          const SizedBox(width: 6),
           Text(
-            arrow,
-            style: TextStyle(color: color, fontWeight: FontWeight.bold),
+            name,
+            style: TextStyle(
+              fontSize: 9,
+              color: isDark ? Colors.white70 : Colors.black54,
+            ),
+          ),
+          const SizedBox(width: 6),
+          Container(
+            padding: const EdgeInsets.symmetric(horizontal: 4, vertical: 1),
+            decoration: BoxDecoration(
+              color: Colors.red.withAlpha(20),
+              borderRadius: BorderRadius.circular(4),
+            ),
+            child: Text(
+              rate,
+              style: TextStyle(
+                fontSize: 8,
+                fontWeight: FontWeight.w500,
+                color: isDark ? Colors.red[300] : Colors.red[700],
+              ),
+            ),
           ),
         ],
       ),
     );
   }
 
-  Widget _buildAllowedTraffic(BuildContext context) {
-    return Container(
-      padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
-      decoration: BoxDecoration(
-        color: Colors.green.withAlpha(30),
-        borderRadius: BorderRadius.circular(8),
-        border: Border.all(color: Colors.green.withAlpha(80)),
-      ),
-      child: Column(
+  Widget _buildRateLimitRow(BuildContext context, String label, String limit, double usage) {
+    final isDark = Theme.of(context).brightness == Brightness.dark;
+    return Padding(
+      padding: const EdgeInsets.symmetric(vertical: 3),
+      child: Row(
+        mainAxisSize: MainAxisSize.min,
         children: [
-          Icon(Icons.check_circle, color: Colors.green[600], size: 20),
-          const SizedBox(height: 4),
           Text(
-            'Allowed',
+            '$label: ',
             style: TextStyle(
-              fontSize: 10,
-              color: Colors.green[600],
-              fontWeight: FontWeight.w600,
+              fontSize: 9,
+              color: isDark ? Colors.white54 : Colors.black38,
+            ),
+          ),
+          Text(
+            limit,
+            style: TextStyle(
+              fontSize: 9,
+              fontWeight: FontWeight.w500,
+              color: isDark ? Colors.white70 : Colors.black54,
+            ),
+          ),
+          const SizedBox(width: 6),
+          // Mini usage bar
+          Container(
+            width: 30,
+            height: 4,
+            decoration: BoxDecoration(
+              color: isDark ? Colors.white.withAlpha(30) : Colors.black.withAlpha(20),
+              borderRadius: BorderRadius.circular(2),
+            ),
+            child: FractionallySizedBox(
+              alignment: Alignment.centerLeft,
+              widthFactor: usage,
+              child: Container(
+                decoration: BoxDecoration(
+                  color: usage > 0.7 ? Colors.orange : Colors.green,
+                  borderRadius: BorderRadius.circular(2),
+                ),
+              ),
             ),
           ),
         ],
@@ -846,31 +1398,56 @@ class FeaturesScreen extends StatelessWidget {
   }
 }
 
-class _ChartPainter extends CustomPainter {
-  final Color color;
+class _MultiLineChartPainter extends CustomPainter {
+  final bool isDark;
 
-  _ChartPainter({required this.color});
+  _MultiLineChartPainter({required this.isDark});
 
   @override
   void paint(Canvas canvas, Size size) {
+    // RPS line (blue)
+    _drawLine(
+      canvas,
+      size,
+      isDark ? Colors.blue[300]! : Colors.blue[500]!,
+      [0.6, 0.55, 0.65, 0.58, 0.7, 0.62, 0.68, 0.72, 0.65, 0.75],
+    );
+
+    // Latency line (green)
+    _drawLine(
+      canvas,
+      size,
+      isDark ? Colors.green[300]! : Colors.green[500]!,
+      [0.3, 0.35, 0.28, 0.32, 0.25, 0.3, 0.27, 0.22, 0.28, 0.24],
+    );
+
+    // Errors line (orange, at bottom)
+    _drawLine(
+      canvas,
+      size,
+      isDark ? Colors.orange[300]! : Colors.orange[500]!,
+      [0.08, 0.06, 0.09, 0.05, 0.07, 0.04, 0.06, 0.05, 0.03, 0.04],
+    );
+  }
+
+  void _drawLine(Canvas canvas, Size size, Color color, List<double> values) {
     final paint = Paint()
       ..color = color
       ..strokeWidth = 2
-      ..style = PaintingStyle.stroke;
+      ..style = PaintingStyle.stroke
+      ..strokeCap = StrokeCap.round;
 
     final fillPaint = Paint()
-      ..color = color.withAlpha(50)
+      ..color = color.withAlpha(30)
       ..style = PaintingStyle.fill;
 
     final path = Path();
     final fillPath = Path();
 
-    // Generate a simple wave pattern
     final points = <Offset>[];
-    for (var i = 0; i <= 10; i++) {
-      final x = i * size.width / 10;
-      final y = size.height * 0.5 +
-          (i % 2 == 0 ? -20 : 20) * (1 + (i / 10));
+    for (var i = 0; i < values.length; i++) {
+      final x = i * size.width / (values.length - 1);
+      final y = size.height * (1 - values[i]);
       points.add(Offset(x, y));
     }
 
@@ -888,6 +1465,37 @@ class _ChartPainter extends CustomPainter {
 
     canvas.drawPath(fillPath, fillPaint);
     canvas.drawPath(path, paint);
+  }
+
+  @override
+  bool shouldRepaint(covariant CustomPainter oldDelegate) => false;
+}
+
+class _ConnectionLinePainter extends CustomPainter {
+  final Color color;
+
+  _ConnectionLinePainter({required this.color});
+
+  @override
+  void paint(Canvas canvas, Size size) {
+    final paint = Paint()
+      ..color = color
+      ..strokeWidth = 1.5
+      ..style = PaintingStyle.stroke;
+
+    final center = Offset(size.width / 2, size.height / 2);
+
+    // Draw lines from corners to center
+    final corners = [
+      Offset(size.width * 0.22, size.height * 0.22),
+      Offset(size.width * 0.78, size.height * 0.22),
+      Offset(size.width * 0.22, size.height * 0.78),
+      Offset(size.width * 0.78, size.height * 0.78),
+    ];
+
+    for (final corner in corners) {
+      canvas.drawLine(corner, center, paint);
+    }
   }
 
   @override
