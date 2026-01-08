@@ -128,7 +128,7 @@ Future<void> main(List<String> args) async {
   if (db != null) {
     // Construct base URL for email verification links
     final baseUrl = Platform.environment['BASE_URL'] ??
-        (isDev ? 'http://localhost:3000' : 'http://$host:$port');
+        (isDev ? 'http://localhost:3001' : 'http://$host:$port');
 
     final authHandlers = AuthHandlers(
       db: db,

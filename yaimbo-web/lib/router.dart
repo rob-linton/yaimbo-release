@@ -33,14 +33,41 @@ import 'ui/dev/dev_analytics_screen.dart';
 import 'ui/dev/dev_generate_screen.dart';
 import 'providers/auth_provider.dart';
 
+/// Notifier that triggers GoRouter refresh when auth state changes.
+/// This avoids recreating the router on every state change which would
+/// reset navigation to initialLocation.
+class GoRouterRefreshNotifier extends ChangeNotifier {
+  GoRouterRefreshNotifier(Ref ref) {
+    ref.listen<AuthState>(authStateProvider, (previous, current) {
+      // Notify router to re-evaluate redirects when auth state changes
+      notifyListeners();
+    });
+  }
+}
+
+/// Provider for the refresh notifier
+final _routerRefreshProvider = Provider<GoRouterRefreshNotifier>((ref) {
+  return GoRouterRefreshNotifier(ref);
+});
+
+/// Provider for accessing auth state in redirect callback
+final _authStateForRouterProvider = Provider<AuthState>((ref) {
+  return ref.watch(authStateProvider);
+});
+
 /// Router provider for the application
 final routerProvider = Provider<GoRouter>((ref) {
-  final authState = ref.watch(authStateProvider);
+  final refreshNotifier = ref.watch(_routerRefreshProvider);
 
   return GoRouter(
     initialLocation: '/',
     debugLogDiagnostics: true,
+    refreshListenable: refreshNotifier,
     redirect: (context, state) {
+      // Read auth state fresh each time redirect is called
+      final container = ProviderScope.containerOf(context);
+      final authState = container.read(_authStateForRouterProvider);
+
       final isLoggedIn = authState.isAuthenticated;
       final isDeveloper = authState.isDeveloper;
       final verificationRequired = authState.verificationRequired;
