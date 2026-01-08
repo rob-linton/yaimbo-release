@@ -92,15 +92,9 @@ class _TenantListScreenState extends ConsumerState<TenantListScreen> {
                     child: TextField(
                       controller: _searchController,
                       decoration: InputDecoration(
+                        labelText: 'Search',
                         hintText: 'Search by tenant ID...',
                         prefixIcon: const Icon(Icons.search),
-                        border: OutlineInputBorder(
-                          borderRadius: BorderRadius.circular(8),
-                        ),
-                        contentPadding: const EdgeInsets.symmetric(
-                          horizontal: 16,
-                          vertical: 12,
-                        ),
                         suffixIcon: _searchController.text.isNotEmpty
                             ? IconButton(
                                 icon: const Icon(Icons.clear),
@@ -126,15 +120,9 @@ class _TenantListScreenState extends ConsumerState<TenantListScreen> {
                   Expanded(
                     child: DropdownButtonFormField<TenantStatus>(
                       initialValue: tenantListState.statusFilter,
-                      decoration: InputDecoration(
+                      decoration: const InputDecoration(
                         labelText: 'Status',
-                        border: OutlineInputBorder(
-                          borderRadius: BorderRadius.circular(8),
-                        ),
-                        contentPadding: const EdgeInsets.symmetric(
-                          horizontal: 16,
-                          vertical: 12,
-                        ),
+                        hintText: 'Filter by status',
                       ),
                       items: TenantStatus.values.map((status) {
                         return DropdownMenuItem(

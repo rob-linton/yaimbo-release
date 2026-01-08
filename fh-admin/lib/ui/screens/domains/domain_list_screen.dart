@@ -93,15 +93,9 @@ class _DomainListScreenState extends ConsumerState<DomainListScreen> {
                     child: TextField(
                       controller: _searchController,
                       decoration: InputDecoration(
+                        labelText: 'Search',
                         hintText: 'Search domains...',
                         prefixIcon: const Icon(Icons.search),
-                        border: OutlineInputBorder(
-                          borderRadius: BorderRadius.circular(8),
-                        ),
-                        contentPadding: const EdgeInsets.symmetric(
-                          horizontal: 16,
-                          vertical: 12,
-                        ),
                         suffixIcon: _searchController.text.isNotEmpty
                             ? IconButton(
                                 icon: const Icon(Icons.clear),
@@ -123,15 +117,9 @@ class _DomainListScreenState extends ConsumerState<DomainListScreen> {
                   Expanded(
                     child: DropdownButtonFormField<DomainFilter>(
                       initialValue: domainState.filter,
-                      decoration: InputDecoration(
+                      decoration: const InputDecoration(
                         labelText: 'Status',
-                        border: OutlineInputBorder(
-                          borderRadius: BorderRadius.circular(8),
-                        ),
-                        contentPadding: const EdgeInsets.symmetric(
-                          horizontal: 16,
-                          vertical: 12,
-                        ),
+                        hintText: 'Select status',
                       ),
                       items: DomainFilter.values.map((filter) {
                         return DropdownMenuItem(
@@ -362,13 +350,10 @@ class _DomainListScreenState extends ConsumerState<DomainListScreen> {
                   children: [
                     TextFormField(
                       controller: domainController,
-                      decoration: InputDecoration(
+                      decoration: const InputDecoration(
                         labelText: 'Domain Name',
                         hintText: 'example.com',
-                        border: OutlineInputBorder(
-                          borderRadius: BorderRadius.circular(8),
-                        ),
-                        prefixIcon: const Icon(Icons.dns),
+                        prefixIcon: Icon(Icons.dns),
                       ),
                       validator: (value) {
                         if (value == null || value.isEmpty) {
@@ -386,14 +371,11 @@ class _DomainListScreenState extends ConsumerState<DomainListScreen> {
                     if (isSuperAdmin) ...[
                       const SizedBox(height: 16),
                       DropdownButtonFormField<String>(
-                        decoration: InputDecoration(
+                        decoration: const InputDecoration(
                           labelText: 'Tenant',
-                          border: OutlineInputBorder(
-                            borderRadius: BorderRadius.circular(8),
-                          ),
-                          prefixIcon: const Icon(Icons.business),
+                          hintText: 'Select tenant',
+                          prefixIcon: Icon(Icons.business),
                         ),
-                        hint: const Text('Select tenant'),
                         items: tenantIds.map((id) => DropdownMenuItem(
                           value: id,
                           child: Text(id),
@@ -1693,12 +1675,11 @@ class _TlsManagementDialogState extends ConsumerState<_TlsManagementDialog> {
         const SizedBox(height: 12),
         TextField(
           controller: _emailController,
-          decoration: InputDecoration(
+          decoration: const InputDecoration(
             labelText: 'Email Address',
             hintText: 'admin@example.com',
             helperText: 'Used for expiry notifications and account recovery',
-            border: OutlineInputBorder(borderRadius: BorderRadius.circular(8)),
-            prefixIcon: const Icon(Icons.email_outlined),
+            prefixIcon: Icon(Icons.email_outlined),
           ),
           keyboardType: TextInputType.emailAddress,
         ),
@@ -2104,31 +2085,28 @@ class _TlsManagementDialogState extends ConsumerState<_TlsManagementDialog> {
         ],
         TextField(
           controller: _certController,
-          decoration: InputDecoration(
+          decoration: const InputDecoration(
             labelText: 'Certificate (PEM)',
             hintText: '-----BEGIN CERTIFICATE-----\n...',
-            border: OutlineInputBorder(borderRadius: BorderRadius.circular(8)),
           ),
           maxLines: 4,
         ),
         const SizedBox(height: 12),
         TextField(
           controller: _keyController,
-          decoration: InputDecoration(
+          decoration: const InputDecoration(
             labelText: 'Private Key (PEM)',
             hintText: '-----BEGIN PRIVATE KEY-----\n...',
-            border: OutlineInputBorder(borderRadius: BorderRadius.circular(8)),
           ),
           maxLines: 4,
         ),
         const SizedBox(height: 12),
         TextField(
           controller: _chainController,
-          decoration: InputDecoration(
+          decoration: const InputDecoration(
             labelText: 'Certificate Chain (Optional)',
             hintText: '-----BEGIN CERTIFICATE-----\n...',
             helperText: 'Intermediate certificates if needed',
-            border: OutlineInputBorder(borderRadius: BorderRadius.circular(8)),
           ),
           maxLines: 3,
         ),

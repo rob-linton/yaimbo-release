@@ -113,7 +113,6 @@ class _DevGenerateScreenState extends ConsumerState<DevGenerateScreen> {
                   labelText: 'Customer Email',
                   hintText: 'customer@example.com',
                   prefixIcon: Icon(Icons.email),
-                  border: OutlineInputBorder(),
                 ),
                 keyboardType: TextInputType.emailAddress,
                 validator: (value) {
@@ -133,8 +132,8 @@ class _DevGenerateScreenState extends ConsumerState<DevGenerateScreen> {
                 value: _selectedTier,
                 decoration: const InputDecoration(
                   labelText: 'Tier',
+                  hintText: 'Select tier',
                   prefixIcon: Icon(Icons.workspace_premium),
-                  border: OutlineInputBorder(),
                 ),
                 items: const [
                   DropdownMenuItem(value: 'free', child: Text('Free')),
@@ -184,8 +183,8 @@ class _DevGenerateScreenState extends ConsumerState<DevGenerateScreen> {
                   value: _selectedBillingPeriod,
                   decoration: const InputDecoration(
                     labelText: 'Billing Period',
+                    hintText: 'Select billing period',
                     prefixIcon: Icon(Icons.calendar_month),
-                    border: OutlineInputBorder(),
                   ),
                   items: const [
                     DropdownMenuItem(value: 'monthly', child: Text('Monthly (30 days)')),
@@ -205,7 +204,6 @@ class _DevGenerateScreenState extends ConsumerState<DevGenerateScreen> {
                   labelText: 'Custom Expiry (days)',
                   hintText: 'Leave empty for default',
                   prefixIcon: Icon(Icons.calendar_today),
-                  border: OutlineInputBorder(),
                   helperText: 'Override the default expiry based on license type',
                 ),
                 keyboardType: TextInputType.number,

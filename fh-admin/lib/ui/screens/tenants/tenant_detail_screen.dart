@@ -1362,15 +1362,9 @@ class _ConfigFieldEditor extends StatelessWidget {
             child: TextFormField(
               initialValue: value,
               decoration: InputDecoration(
+                labelText: field.label,
                 hintText: field.defaultValue,
                 suffixText: field.unit,
-                border: OutlineInputBorder(
-                  borderRadius: BorderRadius.circular(8),
-                ),
-                contentPadding: const EdgeInsets.symmetric(
-                  horizontal: 12,
-                  vertical: 12,
-                ),
               ),
               keyboardType: TextInputType.number,
               onChanged: onChanged,
@@ -1545,15 +1539,9 @@ class _QuotaFieldEditor extends StatelessWidget {
             child: TextFormField(
               initialValue: value,
               decoration: InputDecoration(
+                labelText: field.label,
                 hintText: field.defaultValue,
                 suffixText: field.unit,
-                border: OutlineInputBorder(
-                  borderRadius: BorderRadius.circular(8),
-                ),
-                contentPadding: const EdgeInsets.symmetric(
-                  horizontal: 12,
-                  vertical: 12,
-                ),
               ),
               keyboardType: TextInputType.number,
               onChanged: onChanged,

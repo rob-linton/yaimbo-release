@@ -534,15 +534,9 @@ class _BlockRulesScreenState extends ConsumerState<BlockRulesScreen> {
                   ? const LinearProgressIndicator()
                   : DropdownButtonFormField<String>(
                       initialValue: _selectedTenantId,
-                      decoration: InputDecoration(
+                      decoration: const InputDecoration(
+                        labelText: 'Tenant',
                         hintText: 'Select a tenant',
-                        border: OutlineInputBorder(
-                          borderRadius: BorderRadius.circular(8),
-                        ),
-                        contentPadding: const EdgeInsets.symmetric(
-                          horizontal: 16,
-                          vertical: 12,
-                        ),
                       ),
                       items: tenantsState.tenantIds.map((tenantId) {
                         return DropdownMenuItem(
@@ -1572,8 +1566,8 @@ class _AddBlockRuleDialogState extends State<_AddBlockRuleDialog> {
                       TextField(
                         controller: _reasonController,
                         decoration: InputDecoration(
+                          labelText: 'Reason',
                           hintText: _getDefaultReason(),
-                          border: const OutlineInputBorder(),
                         ),
                         maxLines: 2,
                       ),
@@ -1767,8 +1761,8 @@ class _AddBlockRuleDialogState extends State<_AddBlockRuleDialog> {
         TextField(
           controller: _ipController,
           decoration: const InputDecoration(
+            labelText: 'IP Address',
             hintText: 'e.g., 192.168.1.100 or 2001:db8::1',
-            border: OutlineInputBorder(),
             prefixIcon: Icon(Icons.pin_drop),
           ),
           onChanged: (_) => setState(() {}),
@@ -1801,8 +1795,8 @@ class _AddBlockRuleDialogState extends State<_AddBlockRuleDialog> {
         TextField(
           controller: _ipController,
           decoration: const InputDecoration(
+            labelText: 'CIDR Range',
             hintText: 'e.g., 192.168.0.0/24 or 2001:db8::/32',
-            border: OutlineInputBorder(),
             prefixIcon: Icon(Icons.lan),
           ),
           onChanged: (_) => setState(() {}),
@@ -1871,8 +1865,8 @@ class _AddBlockRuleDialogState extends State<_AddBlockRuleDialog> {
         TextField(
           controller: _countrySearchController,
           decoration: InputDecoration(
+            labelText: 'Country',
             hintText: 'Search countries...',
-            border: const OutlineInputBorder(),
             prefixIcon: const Icon(Icons.search),
             suffixIcon: _selectedCountry != null
                 ? Chip(
@@ -1956,8 +1950,8 @@ class _AddBlockRuleDialogState extends State<_AddBlockRuleDialog> {
         TextField(
           controller: _asnSearchController,
           decoration: InputDecoration(
+            labelText: 'ASN',
             hintText: 'Search cloud providers, hosting companies...',
-            border: const OutlineInputBorder(),
             prefixIcon: const Icon(Icons.search),
             suffixIcon: _selectedAsn != null
                 ? Chip(
@@ -2028,8 +2022,8 @@ class _AddBlockRuleDialogState extends State<_AddBlockRuleDialog> {
         TextField(
           controller: _uaPatternController,
           decoration: const InputDecoration(
+            labelText: 'User-Agent Pattern',
             hintText: 'e.g., *bot*, curl/*, python-requests/*',
-            border: OutlineInputBorder(),
             prefixIcon: Icon(Icons.smart_toy),
           ),
           onChanged: (_) => setState(() {}),
@@ -2117,8 +2111,8 @@ class _AddBlockRuleDialogState extends State<_AddBlockRuleDialog> {
         TextField(
           controller: _headerNameController,
           decoration: const InputDecoration(
+            labelText: 'Header Name',
             hintText: 'e.g., Accept-Language, X-Forwarded-For',
-            border: OutlineInputBorder(),
             prefixIcon: Icon(Icons.code),
           ),
           onChanged: (_) => setState(() {}),
@@ -2136,7 +2130,8 @@ class _AddBlockRuleDialogState extends State<_AddBlockRuleDialog> {
         DropdownButtonFormField<HeaderCondition>(
           value: _headerCondition,
           decoration: const InputDecoration(
-            border: OutlineInputBorder(),
+            labelText: 'Condition',
+            hintText: 'Select condition',
           ),
           items: HeaderCondition.values.map((c) {
             return DropdownMenuItem(
@@ -2164,10 +2159,10 @@ class _AddBlockRuleDialogState extends State<_AddBlockRuleDialog> {
           TextField(
             controller: _headerValueController,
             decoration: InputDecoration(
+              labelText: 'Header Value',
               hintText: _headerCondition == HeaderCondition.regex
                   ? 'e.g., ^bot.*'
                   : 'e.g., suspicious-value',
-              border: const OutlineInputBorder(),
             ),
             onChanged: (_) => setState(() {}),
           ),
@@ -2452,10 +2447,10 @@ class _AddWhitelistDialogState extends State<_AddWhitelistDialog> {
             TextField(
               controller: _valueController,
               decoration: InputDecoration(
+                labelText: _type == 'ip' ? 'IP Address' : 'CIDR Range',
                 hintText: _type == 'ip'
                     ? 'e.g., 192.168.1.100 or 2001:db8::1'
                     : 'e.g., 10.0.0.0/8 or 192.168.0.0/16',
-                border: const OutlineInputBorder(),
                 prefixIcon: Icon(
                   _type == 'ip' ? Icons.pin_drop : Icons.lan,
                   color: _type == 'ip' ? Colors.green : Colors.orange,
@@ -2493,8 +2488,8 @@ class _AddWhitelistDialogState extends State<_AddWhitelistDialog> {
             TextField(
               controller: _noteController,
               decoration: const InputDecoration(
+                labelText: 'Note',
                 hintText: 'e.g., Office IP, Internal network',
-                border: OutlineInputBorder(),
               ),
             ),
             const SizedBox(height: 24),

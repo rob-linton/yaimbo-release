@@ -184,11 +184,9 @@ class _InputDialogState extends State<_InputDialog> {
             TextField(
               controller: _controller,
               decoration: InputDecoration(
+                labelText: 'Input',
                 hintText: widget.hintText,
                 errorText: _error,
-                border: OutlineInputBorder(
-                  borderRadius: BorderRadius.circular(8),
-                ),
               ),
               autofocus: true,
               onSubmitted: (_) => _submit(),

@@ -198,12 +198,10 @@ class _CommandPaletteDialogState extends State<CommandPaletteDialog> {
               child: TextField(
                 controller: _controller,
                 focusNode: _focusNode,
-                decoration: InputDecoration(
+                decoration: const InputDecoration(
+                  labelText: 'Command',
                   hintText: 'Type a command...',
-                  prefixIcon: const Icon(Icons.search),
-                  border: OutlineInputBorder(
-                    borderRadius: BorderRadius.circular(8),
-                  ),
+                  prefixIcon: Icon(Icons.search),
                 ),
                 onChanged: _filter,
                 onSubmitted: (_) {

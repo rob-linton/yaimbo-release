@@ -151,15 +151,9 @@ class _OwaspRulesScreenState extends ConsumerState<OwaspRulesScreen> {
                   ? const LinearProgressIndicator()
                   : DropdownButtonFormField<String>(
                       initialValue: _selectedTenantId,
-                      decoration: InputDecoration(
+                      decoration: const InputDecoration(
+                        labelText: 'Tenant',
                         hintText: 'Select a tenant',
-                        border: OutlineInputBorder(
-                          borderRadius: BorderRadius.circular(8),
-                        ),
-                        contentPadding: const EdgeInsets.symmetric(
-                          horizontal: 16,
-                          vertical: 12,
-                        ),
                       ),
                       items: tenantsState.tenantIds.map((tenantId) {
                         return DropdownMenuItem(
@@ -2534,10 +2528,6 @@ class _OwaspRulesScreenState extends ConsumerState<OwaspRulesScreen> {
                           },
                         )
                       : null,
-                  border: OutlineInputBorder(
-                    borderRadius: BorderRadius.circular(8),
-                  ),
-                  contentPadding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
                   isDense: true,
                 ),
                 onChanged: (value) {
@@ -3439,11 +3429,9 @@ class _OwaspRulesScreenState extends ConsumerState<OwaspRulesScreen> {
                           width: 120,
                           child: DropdownButtonFormField<String>(
                             initialValue: methodController.text,
-                            decoration: InputDecoration(
+                            decoration: const InputDecoration(
                               labelText: 'Method',
-                              border: OutlineInputBorder(
-                                borderRadius: BorderRadius.circular(8),
-                              ),
+                              hintText: 'Select method',
                             ),
                             items: ['GET', 'POST', 'PUT', 'DELETE', 'PATCH']
                                 .map((m) => DropdownMenuItem(value: m, child: Text(m)))
@@ -3457,12 +3445,9 @@ class _OwaspRulesScreenState extends ConsumerState<OwaspRulesScreen> {
                         Expanded(
                           child: TextField(
                             controller: pathController,
-                            decoration: InputDecoration(
+                            decoration: const InputDecoration(
                               labelText: 'Path',
                               hintText: '/api/users',
-                              border: OutlineInputBorder(
-                                borderRadius: BorderRadius.circular(8),
-                              ),
                             ),
                           ),
                         ),
@@ -3473,13 +3458,10 @@ class _OwaspRulesScreenState extends ConsumerState<OwaspRulesScreen> {
                     // Query string
                     TextField(
                       controller: queryController,
-                      decoration: InputDecoration(
+                      decoration: const InputDecoration(
                         labelText: 'Query String (optional)',
                         hintText: "id=1' OR '1'='1",
                         helperText: 'Enter attack payloads to test detection',
-                        border: OutlineInputBorder(
-                          borderRadius: BorderRadius.circular(8),
-                        ),
                       ),
                     ),
                     const SizedBox(height: 16),
@@ -3488,12 +3470,9 @@ class _OwaspRulesScreenState extends ConsumerState<OwaspRulesScreen> {
                     TextField(
                       controller: bodyController,
                       maxLines: 3,
-                      decoration: InputDecoration(
+                      decoration: const InputDecoration(
                         labelText: 'Request Body (optional)',
                         hintText: '{"username": "<script>alert(1)</script>"}',
-                        border: OutlineInputBorder(
-                          borderRadius: BorderRadius.circular(8),
-                        ),
                       ),
                     ),
                     const SizedBox(height: 20),
@@ -3790,14 +3769,11 @@ class _OwaspRulesScreenState extends ConsumerState<OwaspRulesScreen> {
                 Expanded(
                   child: TextField(
                     controller: whitelistController,
-                    decoration: InputDecoration(
+                    decoration: const InputDecoration(
                       hintText: '/api/webhooks/*',
                       labelText: 'Path pattern',
                       helperText: 'Use * for wildcards (e.g., /api/internal/*)',
-                      border: OutlineInputBorder(
-                        borderRadius: BorderRadius.circular(8),
-                      ),
-                      prefixIcon: const Icon(Icons.link, size: 20),
+                      prefixIcon: Icon(Icons.link, size: 20),
                     ),
                     onSubmitted: (value) {
                       if (value.isNotEmpty) {

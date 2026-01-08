@@ -134,7 +134,7 @@ class _EditLicenseDialogState extends ConsumerState<EditLicenseDialog> {
                 initialValue: _tier,
                 decoration: const InputDecoration(
                   labelText: 'Tier',
-                  border: OutlineInputBorder(),
+                  hintText: 'Select tier',
                 ),
                 items: const [
                   DropdownMenuItem(value: 'free', child: Text('Free')),
@@ -190,7 +190,6 @@ class _EditLicenseDialogState extends ConsumerState<EditLicenseDialog> {
                       decoration: InputDecoration(
                         labelText: 'Max Domains',
                         helperText: _tier == 'agency' ? '0 = Unlimited' : null,
-                        border: const OutlineInputBorder(),
                       ),
                       keyboardType: TextInputType.number,
                       validator: (value) {
@@ -212,7 +211,6 @@ class _EditLicenseDialogState extends ConsumerState<EditLicenseDialog> {
                       decoration: InputDecoration(
                         labelText: 'Max Tenants',
                         helperText: _tier == 'agency' ? '0 = Unlimited' : null,
-                        border: const OutlineInputBorder(),
                       ),
                       keyboardType: TextInputType.number,
                       validator: (value) {
@@ -247,7 +245,7 @@ class _EditLicenseDialogState extends ConsumerState<EditLicenseDialog> {
                 initialValue: _status,
                 decoration: const InputDecoration(
                   labelText: 'Status',
-                  border: OutlineInputBorder(),
+                  hintText: 'Select status',
                 ),
                 items: const [
                   DropdownMenuItem(value: 'active', child: Text('Active')),
@@ -268,7 +266,6 @@ class _EditLicenseDialogState extends ConsumerState<EditLicenseDialog> {
                     child: InputDecorator(
                       decoration: const InputDecoration(
                         labelText: 'Expires At',
-                        border: OutlineInputBorder(),
                       ),
                       child: InkWell(
                         onTap: () async {

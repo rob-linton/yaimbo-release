@@ -194,15 +194,9 @@ class _MetricsDashboardScreenState
                   ? const LinearProgressIndicator()
                   : DropdownButtonFormField<String>(
                       initialValue: _selectedTenantId,
-                      decoration: InputDecoration(
+                      decoration: const InputDecoration(
+                        labelText: 'Tenant',
                         hintText: 'Select a tenant',
-                        border: OutlineInputBorder(
-                          borderRadius: BorderRadius.circular(8),
-                        ),
-                        contentPadding: const EdgeInsets.symmetric(
-                          horizontal: 16,
-                          vertical: 12,
-                        ),
                       ),
                       items: [
                         // Global option at the top

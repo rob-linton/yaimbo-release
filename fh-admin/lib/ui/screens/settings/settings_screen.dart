@@ -316,15 +316,9 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen>
                         ? const LinearProgressIndicator()
                         : DropdownButtonFormField<String>(
                             initialValue: _selectedTenantId,
-                            decoration: InputDecoration(
+                            decoration: const InputDecoration(
+                              labelText: 'View',
                               hintText: 'Select a view',
-                              border: OutlineInputBorder(
-                                borderRadius: BorderRadius.circular(8),
-                              ),
-                              contentPadding: const EdgeInsets.symmetric(
-                                horizontal: 16,
-                                vertical: 12,
-                              ),
                             ),
                             items: [
                               // Default Settings option (always first)
@@ -1333,8 +1327,7 @@ class _GeoIpDatabaseCardState extends ConsumerState<_GeoIpDatabaseCard> {
                     decoration: const InputDecoration(
                       labelText: 'Account ID',
                       hintText: 'Your MaxMind account ID',
-                      border: OutlineInputBorder(),
-                      contentPadding: EdgeInsets.symmetric(horizontal: 12, vertical: 12),
+                      prefixIcon: Icon(Icons.account_circle),
                     ),
                     onChanged: (_) => setState(() => _credentialsDirty = true),
                   ),
@@ -1346,8 +1339,7 @@ class _GeoIpDatabaseCardState extends ConsumerState<_GeoIpDatabaseCard> {
                     decoration: InputDecoration(
                       labelText: 'License Key',
                       hintText: state.hasLicenseKey ? '••••••••' : 'Your MaxMind license key',
-                      border: const OutlineInputBorder(),
-                      contentPadding: const EdgeInsets.symmetric(horizontal: 12, vertical: 12),
+                      prefixIcon: const Icon(Icons.key),
                       suffixIcon: IconButton(
                         icon: Icon(_obscureLicenseKey ? Icons.visibility_off : Icons.visibility),
                         onPressed: () => setState(() => _obscureLicenseKey = !_obscureLicenseKey),
@@ -1456,8 +1448,7 @@ class _GeoIpDatabaseCardState extends ConsumerState<_GeoIpDatabaseCard> {
                     decoration: const InputDecoration(
                       labelText: 'IP Address',
                       hintText: 'e.g., 8.8.8.8',
-                      border: OutlineInputBorder(),
-                      contentPadding: EdgeInsets.symmetric(horizontal: 12, vertical: 12),
+                      prefixIcon: Icon(Icons.search),
                     ),
                   ),
                 ),
@@ -1928,13 +1919,9 @@ class _CrsDatabaseCardState extends ConsumerState<_CrsDatabaseCard> {
                 Expanded(
                   child: DropdownButtonFormField<String>(
                     initialValue: _selectedVersion,
-                    decoration: InputDecoration(
+                    decoration: const InputDecoration(
                       labelText: 'CRS Version',
                       hintText: 'Select version to download',
-                      border: OutlineInputBorder(
-                        borderRadius: BorderRadius.circular(8),
-                      ),
-                      contentPadding: const EdgeInsets.symmetric(horizontal: 12, vertical: 12),
                     ),
                     items: state.releases
                         .where((r) => !r.prerelease)
@@ -2821,7 +2808,8 @@ class _UserManagementCardState extends ConsumerState<_UserManagementCard> {
                 controller: usernameController,
                 decoration: const InputDecoration(
                   labelText: 'Username',
-                  border: OutlineInputBorder(),
+                  hintText: 'Enter username',
+                  prefixIcon: Icon(Icons.person),
                 ),
               ),
               const SizedBox(height: 16),
@@ -2829,7 +2817,8 @@ class _UserManagementCardState extends ConsumerState<_UserManagementCard> {
                 controller: passwordController,
                 decoration: const InputDecoration(
                   labelText: 'Password',
-                  border: OutlineInputBorder(),
+                  hintText: 'Enter password',
+                  prefixIcon: Icon(Icons.lock),
                 ),
                 obscureText: true,
               ),
@@ -2838,7 +2827,7 @@ class _UserManagementCardState extends ConsumerState<_UserManagementCard> {
                 initialValue: selectedRole,
                 decoration: const InputDecoration(
                   labelText: 'Role',
-                  border: OutlineInputBorder(),
+                  hintText: 'Select role',
                 ),
                 items: const [
                   DropdownMenuItem(value: 'operator', child: Text('Operator (View + IP Blocks)')),
@@ -2920,7 +2909,8 @@ class _UserManagementCardState extends ConsumerState<_UserManagementCard> {
           controller: passwordController,
           decoration: const InputDecoration(
             labelText: 'New Password',
-            border: OutlineInputBorder(),
+            hintText: 'Enter new password',
+            prefixIcon: Icon(Icons.lock),
           ),
           obscureText: true,
         ),
@@ -3258,8 +3248,7 @@ class _SuperAdminPlanCardState extends ConsumerState<_SuperAdminPlanCard> {
             initialValue: plans.any((p) => p.id == currentPlanId) ? currentPlanId : null,
             decoration: const InputDecoration(
               labelText: 'Current Plan',
-              border: OutlineInputBorder(),
-              contentPadding: EdgeInsets.symmetric(horizontal: 12, vertical: 12),
+              hintText: 'Select a plan',
             ),
             items: plans.map((plan) {
               return DropdownMenuItem<String>(
@@ -3679,7 +3668,6 @@ class _DoSDefaultsCardState extends ConsumerState<_DoSDefaultsCard> {
                       labelText: 'Per-IP Burst Limit',
                       helperText: 'Max requests per second per IP',
                       suffixText: 'req/s',
-                      border: OutlineInputBorder(),
                     ),
                     keyboardType: TextInputType.number,
                     enabled: !state.isLoading,
@@ -3696,7 +3684,6 @@ class _DoSDefaultsCardState extends ConsumerState<_DoSDefaultsCard> {
                       labelText: 'Per-IP Sustained Limit',
                       helperText: 'Max requests per minute per IP',
                       suffixText: 'req/min',
-                      border: OutlineInputBorder(),
                     ),
                     keyboardType: TextInputType.number,
                     enabled: !state.isLoading,
@@ -3713,7 +3700,6 @@ class _DoSDefaultsCardState extends ConsumerState<_DoSDefaultsCard> {
                       labelText: 'Tenant Limit',
                       helperText: 'Max RPS for entire tenant',
                       suffixText: 'req/s',
-                      border: OutlineInputBorder(),
                     ),
                     keyboardType: TextInputType.number,
                     enabled: !state.isLoading,
@@ -3790,7 +3776,6 @@ class _DoSDefaultsCardState extends ConsumerState<_DoSDefaultsCard> {
                     decoration: const InputDecoration(
                       labelText: 'Slowloris Threshold',
                       helperText: 'Slow connections',
-                      border: OutlineInputBorder(),
                     ),
                     keyboardType: TextInputType.number,
                     enabled: !state.isLoading && slowlorisEnabled,
@@ -3818,7 +3803,6 @@ class _DoSDefaultsCardState extends ConsumerState<_DoSDefaultsCard> {
                     decoration: const InputDecoration(
                       labelText: 'Auto-Block Threshold',
                       helperText: 'Violations before block',
-                      border: OutlineInputBorder(),
                     ),
                     keyboardType: TextInputType.number,
                     enabled: !state.isLoading,
@@ -3836,7 +3820,6 @@ class _DoSDefaultsCardState extends ConsumerState<_DoSDefaultsCard> {
                       labelText: 'Auto-Block Duration',
                       helperText: 'Duration in seconds',
                       suffixText: 'sec',
-                      border: OutlineInputBorder(),
                     ),
                     keyboardType: TextInputType.number,
                     enabled: !state.isLoading,
@@ -4363,12 +4346,10 @@ class _LicenseManagementCardState extends ConsumerState<_LicenseManagementCard> 
               child: TextField(
                 controller: _licenseKeyController,
                 maxLines: 3,
-                decoration: InputDecoration(
+                decoration: const InputDecoration(
+                  labelText: 'License Key',
                   hintText: 'Paste license key here...',
-                  border: OutlineInputBorder(
-                    borderRadius: BorderRadius.circular(8),
-                  ),
-                  contentPadding: const EdgeInsets.all(12),
+                  alignLabelWithHint: true,
                 ),
                 style: const TextStyle(fontSize: 13, fontFamily: 'monospace'),
               ),
@@ -4420,12 +4401,10 @@ class _LicenseManagementCardState extends ConsumerState<_LicenseManagementCard> 
             Expanded(
               child: TextField(
                 controller: _licenseIdController,
-                decoration: InputDecoration(
+                decoration: const InputDecoration(
+                  labelText: 'License ID',
                   hintText: 'Enter license ID (e.g., abc123-def456-...)',
-                  border: OutlineInputBorder(
-                    borderRadius: BorderRadius.circular(8),
-                  ),
-                  contentPadding: const EdgeInsets.symmetric(horizontal: 12, vertical: 14),
+                  prefixIcon: Icon(Icons.vpn_key),
                 ),
                 style: const TextStyle(fontSize: 13, fontFamily: 'monospace'),
               ),
@@ -4483,13 +4462,10 @@ class _LicenseManagementCardState extends ConsumerState<_LicenseManagementCard> 
         else
           TextField(
             controller: _portalEmailController,
-            decoration: InputDecoration(
+            decoration: const InputDecoration(
+              labelText: 'Email',
               hintText: 'Email address',
-              prefixIcon: const Icon(Icons.email_outlined, size: 18),
-              border: OutlineInputBorder(
-                borderRadius: BorderRadius.circular(8),
-              ),
-              contentPadding: const EdgeInsets.symmetric(horizontal: 12, vertical: 14),
+              prefixIcon: Icon(Icons.email_outlined),
             ),
             keyboardType: TextInputType.emailAddress,
           ),
@@ -4501,13 +4477,10 @@ class _LicenseManagementCardState extends ConsumerState<_LicenseManagementCard> 
               child: TextField(
                 controller: _portalPasswordController,
                 obscureText: true,
-                decoration: InputDecoration(
-                  hintText: 'Password',
-                  prefixIcon: const Icon(Icons.lock_outline, size: 18),
-                  border: OutlineInputBorder(
-                    borderRadius: BorderRadius.circular(8),
-                  ),
-                  contentPadding: const EdgeInsets.symmetric(horizontal: 12, vertical: 14),
+                decoration: const InputDecoration(
+                  labelText: 'Password',
+                  hintText: 'Enter your portal password',
+                  prefixIcon: Icon(Icons.lock_outline),
                 ),
                 onSubmitted: (_) {
                   if (_portalEmailController.text.isNotEmpty && _portalPasswordController.text.isNotEmpty) {
@@ -4791,20 +4764,14 @@ class _LicenseManagementCardState extends ConsumerState<_LicenseManagementCard> 
                       color: isDark ? AppTheme.darkText : AppTheme.lightText,
                     ),
                     decoration: InputDecoration(
+                      labelText: 'Phone-Home URL',
                       hintText: 'https://portal.yaimbo.example.com/api/phone-home',
                       hintStyle: TextStyle(
                         color: isDark
                             ? AppTheme.darkTextSecondary
                             : AppTheme.lightTextSecondary,
                       ),
-                      isDense: true,
-                      contentPadding: const EdgeInsets.symmetric(
-                        horizontal: 12,
-                        vertical: 10,
-                      ),
-                      border: OutlineInputBorder(
-                        borderRadius: BorderRadius.circular(6),
-                      ),
+                      prefixIcon: const Icon(Icons.cloud_upload_outlined),
                     ),
                   ),
                 ),

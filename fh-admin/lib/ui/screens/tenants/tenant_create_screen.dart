@@ -197,14 +197,11 @@ class _TenantCreateScreenState extends ConsumerState<TenantCreateScreen> {
       children: [
         TextFormField(
           controller: _idController,
-          decoration: InputDecoration(
+          decoration: const InputDecoration(
             labelText: 'Tenant ID',
             hintText: 'e.g., acme-corp',
             helperText: 'Must be lowercase letters, numbers, and hyphens only',
-            border: OutlineInputBorder(
-              borderRadius: BorderRadius.circular(8),
-            ),
-            prefixIcon: const Icon(Icons.badge_outlined),
+            prefixIcon: Icon(Icons.badge_outlined),
           ),
           textInputAction: TextInputAction.next,
           validator: _validateTenantId,
@@ -295,26 +292,20 @@ class _TenantCreateScreenState extends ConsumerState<TenantCreateScreen> {
       children: [
         TextFormField(
           controller: _companyNameController,
-          decoration: InputDecoration(
+          decoration: const InputDecoration(
             labelText: 'Company Name',
             hintText: 'e.g., Acme Corporation',
-            border: OutlineInputBorder(
-              borderRadius: BorderRadius.circular(8),
-            ),
-            prefixIcon: const Icon(Icons.business),
+            prefixIcon: Icon(Icons.business),
           ),
           textInputAction: TextInputAction.next,
         ),
         const SizedBox(height: 16),
         TextFormField(
           controller: _contactEmailController,
-          decoration: InputDecoration(
+          decoration: const InputDecoration(
             labelText: 'Contact Email',
             hintText: 'e.g., admin@acme.com',
-            border: OutlineInputBorder(
-              borderRadius: BorderRadius.circular(8),
-            ),
-            prefixIcon: const Icon(Icons.email_outlined),
+            prefixIcon: Icon(Icons.email_outlined),
           ),
           textInputAction: TextInputAction.next,
           validator: (value) {
@@ -331,12 +322,9 @@ class _TenantCreateScreenState extends ConsumerState<TenantCreateScreen> {
         const SizedBox(height: 16),
         DropdownButtonFormField<String>(
           initialValue: _selectedPlan,
-          decoration: InputDecoration(
+          decoration: const InputDecoration(
             labelText: 'Tenant Plan',
-            border: OutlineInputBorder(
-              borderRadius: BorderRadius.circular(8),
-            ),
-            prefixIcon: const Icon(Icons.workspace_premium),
+            prefixIcon: Icon(Icons.workspace_premium),
           ),
           items: plansState.isLoading
               ? [const DropdownMenuItem(value: 'free', child: Text('Loading...'))]

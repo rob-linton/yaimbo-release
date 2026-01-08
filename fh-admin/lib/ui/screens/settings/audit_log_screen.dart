@@ -124,15 +124,9 @@ class _AuditLogScreenState extends ConsumerState<AuditLogScreen> {
                   ? const LinearProgressIndicator()
                   : DropdownButtonFormField<String>(
                       initialValue: _selectedTenantId,
-                      decoration: InputDecoration(
+                      decoration: const InputDecoration(
+                        labelText: 'Tenant',
                         hintText: 'Select a tenant',
-                        border: OutlineInputBorder(
-                          borderRadius: BorderRadius.circular(8),
-                        ),
-                        contentPadding: const EdgeInsets.symmetric(
-                          horizontal: 16,
-                          vertical: 12,
-                        ),
                       ),
                       items: tenantListState.tenantIds.map((id) {
                         return DropdownMenuItem(

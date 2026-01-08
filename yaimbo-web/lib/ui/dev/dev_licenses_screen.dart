@@ -68,13 +68,10 @@ class _DevLicensesScreenState extends ConsumerState<DevLicensesScreen> {
                 Expanded(
                   child: TextField(
                     controller: _searchController,
-                    decoration: InputDecoration(
+                    decoration: const InputDecoration(
+                      labelText: 'Search',
                       hintText: 'Search by email or license ID...',
-                      prefixIcon: const Icon(Icons.search),
-                      border: OutlineInputBorder(
-                        borderRadius: BorderRadius.circular(8),
-                      ),
-                      contentPadding: const EdgeInsets.symmetric(horizontal: 16),
+                      prefixIcon: Icon(Icons.search),
                     ),
                     onSubmitted: (_) => _search(),
                   ),

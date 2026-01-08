@@ -229,15 +229,9 @@ class _ConnectionsScreenState extends ConsumerState<ConnectionsScreen> {
                   ? const LinearProgressIndicator()
                   : DropdownButtonFormField<String>(
                       initialValue: _selectedTenantId,
-                      decoration: InputDecoration(
+                      decoration: const InputDecoration(
+                        labelText: 'Tenant',
                         hintText: 'Select a tenant',
-                        border: OutlineInputBorder(
-                          borderRadius: BorderRadius.circular(8),
-                        ),
-                        contentPadding: const EdgeInsets.symmetric(
-                          horizontal: 16,
-                          vertical: 12,
-                        ),
                       ),
                       items: tenantsState.tenantIds.map((tenantId) {
                         return DropdownMenuItem(
@@ -3269,7 +3263,6 @@ class _BlockDialogState extends State<_BlockDialog> {
             decoration: const InputDecoration(
               labelText: 'Reason (optional)',
               hintText: 'Why is this IP being blocked?',
-              border: OutlineInputBorder(),
             ),
             maxLines: 2,
           ),
@@ -3377,7 +3370,6 @@ class _PermanentBlockDialogState extends State<_PermanentBlockDialog> {
             decoration: const InputDecoration(
               labelText: 'Reason',
               hintText: 'Why is this IP being blocked?',
-              border: OutlineInputBorder(),
             ),
             maxLines: 2,
           ),

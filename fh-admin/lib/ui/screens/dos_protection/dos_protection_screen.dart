@@ -129,15 +129,9 @@ class _DosProtectionScreenState extends ConsumerState<DosProtectionScreen> {
                   ? const LinearProgressIndicator()
                   : DropdownButtonFormField<String>(
                       initialValue: _selectedTenantId,
-                      decoration: InputDecoration(
+                      decoration: const InputDecoration(
+                        labelText: 'Tenant',
                         hintText: 'Select a tenant',
-                        border: OutlineInputBorder(
-                          borderRadius: BorderRadius.circular(8),
-                        ),
-                        contentPadding: const EdgeInsets.symmetric(
-                          horizontal: 16,
-                          vertical: 12,
-                        ),
                       ),
                       items: tenantsState.tenantIds.map((tenantId) {
                         return DropdownMenuItem(
@@ -1207,7 +1201,6 @@ class _DosProtectionScreenState extends ConsumerState<DosProtectionScreen> {
                 decoration: const InputDecoration(
                   labelText: 'IP Address',
                   hintText: 'e.g., 192.168.1.100',
-                  border: OutlineInputBorder(),
                 ),
                 autofocus: true,
               ),
@@ -1216,7 +1209,7 @@ class _DosProtectionScreenState extends ConsumerState<DosProtectionScreen> {
                 controller: reasonController,
                 decoration: const InputDecoration(
                   labelText: 'Reason',
-                  border: OutlineInputBorder(),
+                  hintText: 'Reason for blocking',
                 ),
               ),
               const SizedBox(height: 16),
@@ -1224,7 +1217,7 @@ class _DosProtectionScreenState extends ConsumerState<DosProtectionScreen> {
                 initialValue: durationHours,
                 decoration: const InputDecoration(
                   labelText: 'Duration',
-                  border: OutlineInputBorder(),
+                  hintText: 'Select duration',
                 ),
                 items: const [
                   DropdownMenuItem(value: 1, child: Text('1 hour')),

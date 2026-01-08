@@ -141,15 +141,9 @@ class _BotProtectionScreenState extends ConsumerState<BotProtectionScreen> {
                   ? const LinearProgressIndicator()
                   : DropdownButtonFormField<String>(
                       initialValue: _selectedTenantId,
-                      decoration: InputDecoration(
+                      decoration: const InputDecoration(
+                        labelText: 'Tenant',
                         hintText: 'Select a tenant',
-                        border: OutlineInputBorder(
-                          borderRadius: BorderRadius.circular(8),
-                        ),
-                        contentPadding: const EdgeInsets.symmetric(
-                          horizontal: 16,
-                          vertical: 12,
-                        ),
                       ),
                       items: tenantsState.tenantIds.map((tenantId) {
                         return DropdownMenuItem(
@@ -1644,7 +1638,7 @@ class _BotProtectionScreenState extends ConsumerState<BotProtectionScreen> {
               initialValue: 'path',
               decoration: const InputDecoration(
                 labelText: 'Type',
-                border: OutlineInputBorder(),
+                hintText: 'Select type',
               ),
               items: const [
                 DropdownMenuItem(value: 'path', child: Text('Path')),
@@ -1660,7 +1654,6 @@ class _BotProtectionScreenState extends ConsumerState<BotProtectionScreen> {
               decoration: const InputDecoration(
                 labelText: 'Pattern',
                 hintText: 'e.g., /api/health or Googlebot*',
-                border: OutlineInputBorder(),
               ),
               autofocus: true,
             ),

@@ -541,8 +541,8 @@ class _PlanDialogState extends State<_PlanDialog> {
               TextField(
                 controller: _featuresController,
                 decoration: const InputDecoration(
+                  labelText: 'Features',
                   hintText: 'Basic routing\nSSL/TLS termination\nCommunity support',
-                  border: OutlineInputBorder(),
                 ),
                 maxLines: 5,
               ),

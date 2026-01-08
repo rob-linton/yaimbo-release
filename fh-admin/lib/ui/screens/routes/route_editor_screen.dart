@@ -128,13 +128,10 @@ class _RouteEditorScreenState extends ConsumerState<RouteEditorScreen> {
                             // Route ID
                             TextFormField(
                               controller: _idController,
-                              decoration: InputDecoration(
+                              decoration: const InputDecoration(
                                 labelText: 'Route ID',
                                 hintText: 'e.g., api-v1',
-                                border: OutlineInputBorder(
-                                  borderRadius: BorderRadius.circular(8),
-                                ),
-                                prefixIcon: const Icon(Icons.tag),
+                                prefixIcon: Icon(Icons.tag),
                               ),
                               enabled: editorState.isNew,
                               validator: (value) {
@@ -159,13 +156,10 @@ class _RouteEditorScreenState extends ConsumerState<RouteEditorScreen> {
                                 Expanded(
                                   child: TextFormField(
                                     controller: _hostController,
-                                    decoration: InputDecoration(
+                                    decoration: const InputDecoration(
                                       labelText: 'Host',
                                       hintText: '* or example.com',
-                                      border: OutlineInputBorder(
-                                        borderRadius: BorderRadius.circular(8),
-                                      ),
-                                      prefixIcon: const Icon(Icons.dns),
+                                      prefixIcon: Icon(Icons.dns),
                                     ),
                                     validator: (value) {
                                       if (value == null || value.isEmpty) {
@@ -184,13 +178,10 @@ class _RouteEditorScreenState extends ConsumerState<RouteEditorScreen> {
                                 Expanded(
                                   child: TextFormField(
                                     controller: _pathPrefixController,
-                                    decoration: InputDecoration(
+                                    decoration: const InputDecoration(
                                       labelText: 'Path Prefix',
                                       hintText: '/',
-                                      border: OutlineInputBorder(
-                                        borderRadius: BorderRadius.circular(8),
-                                      ),
-                                      prefixIcon: const Icon(Icons.folder),
+                                      prefixIcon: Icon(Icons.folder),
                                     ),
                                     validator: (value) {
                                       if (value == null || value.isEmpty) {
@@ -397,13 +388,10 @@ class _RouteEditorScreenState extends ConsumerState<RouteEditorScreen> {
                                   flex: 2,
                                   child: TextFormField(
                                     controller: _healthCheckPathController,
-                                    decoration: InputDecoration(
+                                    decoration: const InputDecoration(
                                       labelText: 'Health Check Path',
                                       hintText: '/health',
-                                      border: OutlineInputBorder(
-                                        borderRadius: BorderRadius.circular(8),
-                                      ),
-                                      prefixIcon: const Icon(Icons.favorite),
+                                      prefixIcon: Icon(Icons.favorite),
                                     ),
                                     onChanged: (value) {
                                       ref
@@ -417,13 +405,10 @@ class _RouteEditorScreenState extends ConsumerState<RouteEditorScreen> {
                                 Expanded(
                                   child: TextFormField(
                                     controller: _healthCheckIntervalController,
-                                    decoration: InputDecoration(
+                                    decoration: const InputDecoration(
                                       labelText: 'Interval (seconds)',
                                       hintText: '30',
-                                      border: OutlineInputBorder(
-                                        borderRadius: BorderRadius.circular(8),
-                                      ),
-                                      prefixIcon: const Icon(Icons.timer),
+                                      prefixIcon: Icon(Icons.timer),
                                     ),
                                     keyboardType: TextInputType.number,
                                     onChanged: (value) {
@@ -492,13 +477,10 @@ class _RouteEditorScreenState extends ConsumerState<RouteEditorScreen> {
               children: [
                 TextFormField(
                   controller: urlController,
-                  decoration: InputDecoration(
+                  decoration: const InputDecoration(
                     labelText: 'URL',
                     hintText: 'http://localhost:8080',
-                    border: OutlineInputBorder(
-                      borderRadius: BorderRadius.circular(8),
-                    ),
-                    prefixIcon: const Icon(Icons.link),
+                    prefixIcon: Icon(Icons.link),
                   ),
                   validator: (value) {
                     if (value == null || value.isEmpty) {
@@ -514,13 +496,10 @@ class _RouteEditorScreenState extends ConsumerState<RouteEditorScreen> {
                 const SizedBox(height: 16),
                 TextFormField(
                   controller: weightController,
-                  decoration: InputDecoration(
+                  decoration: const InputDecoration(
                     labelText: 'Weight',
                     hintText: '100',
-                    border: OutlineInputBorder(
-                      borderRadius: BorderRadius.circular(8),
-                    ),
-                    prefixIcon: const Icon(Icons.balance),
+                    prefixIcon: Icon(Icons.balance),
                   ),
                   keyboardType: TextInputType.number,
                   validator: (value) {
