@@ -163,7 +163,7 @@ class _PricingScreenState extends State<PricingScreen> {
                                 'Everything in Personal',
                                 'Full REST API access',
                                 'Multi-tenant management',
-                                'CI/CD integration',
+                                'API-driven automation',
                               ],
                               ctaText: 'Start Professional',
                               isPopular: true,
@@ -270,7 +270,7 @@ class _PricingScreenState extends State<PricingScreen> {
                             'Everything in Personal',
                             'Full REST API access',
                             'Multi-tenant management',
-                            'CI/CD integration',
+                            'API-driven automation',
                           ],
                           ctaText: 'Start Professional',
                           isPopular: true,
@@ -747,7 +747,7 @@ class _PricingScreenState extends State<PricingScreen> {
       ),
       (
         'What is API access?',
-        'API access lets you manage your Yaimbo configuration programmatically via REST API. This enables CI/CD integration, automation, and custom tooling. Free and Personal plans use the dashboard only.'
+        'API access lets you manage your Yaimbo configuration programmatically via REST API. This enables automation, scripting, and custom tooling. Free and Personal plans use the dashboard only.'
       ),
       (
         'How does the Agency tier billing work?',
