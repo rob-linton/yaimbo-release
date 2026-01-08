@@ -156,7 +156,18 @@ kill_existing_server() {
     fi
 }
 
+# Kill any existing stripe listen processes
+kill_existing_stripe() {
+    local pids=$(pgrep -f "stripe listen" 2>/dev/null)
+    if [ -n "$pids" ]; then
+        echo -e "${YELLOW}Killing existing Stripe listener(s)...${NC}"
+        pkill -f "stripe listen" 2>/dev/null || true
+        sleep 1
+    fi
+}
+
 kill_existing_server $PORT
+kill_existing_stripe
 
 if [ "$DEV_MODE" = "true" ]; then
     # Development mode: run Flutter with hot reload and backend separately
@@ -166,9 +177,22 @@ if [ "$DEV_MODE" = "true" ]; then
     echo ""
     echo -e "Starting backend server on port $PORT..."
     echo -e "Starting Flutter dev server on port $FLUTTER_PORT..."
+
+    # Start Stripe webhook listener if Stripe CLI is available
+    STRIPE_PID=""
+    if command -v stripe &> /dev/null && [ -n "$STRIPE_WEBHOOK_SECRET" ]; then
+        echo -e "Starting Stripe webhook listener..."
+        stripe listen --forward-to "localhost:$PORT/api/webhooks/stripe" &
+        STRIPE_PID=$!
+        sleep 2
+    elif [ -n "$STRIPE_WEBHOOK_SECRET" ]; then
+        echo -e "${YELLOW}Warning: Stripe CLI not installed. Webhooks won't work locally.${NC}"
+        echo -e "${YELLOW}Install with: brew install stripe/stripe-cli/stripe${NC}"
+    fi
+
     echo ""
     echo -e "${GREEN}Access the app at: http://localhost:$FLUTTER_PORT${NC}"
-    echo -e "${YELLOW}Press Ctrl+C to stop both servers${NC}"
+    echo -e "${YELLOW}Press Ctrl+C to stop all servers${NC}"
     echo ""
 
     # Start backend in background
@@ -180,7 +204,7 @@ if [ "$DEV_MODE" = "true" ]; then
     BACKEND_PID=$!
 
     # Cleanup on exit
-    trap "kill $BACKEND_PID 2>/dev/null; exit" INT TERM
+    trap "kill $BACKEND_PID 2>/dev/null; [ -n \"\$STRIPE_PID\" ] && kill \$STRIPE_PID 2>/dev/null; exit" INT TERM
 
     # Wait for backend to start
     sleep 2
@@ -188,8 +212,9 @@ if [ "$DEV_MODE" = "true" ]; then
     # Start Flutter dev server
     flutter run -d chrome --web-port=$FLUTTER_PORT
 
-    # If Flutter exits, kill backend
+    # If Flutter exits, kill backend and stripe
     kill $BACKEND_PID 2>/dev/null
+    [ -n "$STRIPE_PID" ] && kill $STRIPE_PID 2>/dev/null
 else
     # Production mode: build Flutter and serve from backend
     echo -e "${YELLOW}Building Flutter web app...${NC}"
