@@ -117,8 +117,8 @@ class _DevAnalyticsScreenState extends ConsumerState<DevAnalyticsScreen> {
             children: [
               _buildMetricCard('Active Instances', '${usage['active_instances'] ?? 0}', Colors.orange),
               _buildMetricCard('Domains In Use', '${usage['domains_in_use'] ?? 0}', Colors.teal),
-              _buildMetricCard('Total Requests', _formatNumber(usage['total_requests'] as int? ?? 0), Colors.cyan),
-              _buildMetricCard('Data Transfer', _formatBytes((usage['total_bytes_in'] as int? ?? 0) + (usage['total_bytes_out'] as int? ?? 0)), Colors.indigo),
+              _buildMetricCard('Total Requests', _formatNumber(_parseInt(usage['total_requests'])), Colors.cyan),
+              _buildMetricCard('Data Transfer', _formatBytes(_parseInt(usage['total_bytes_in']) + _parseInt(usage['total_bytes_out'])), Colors.indigo),
             ],
           ),
           const SizedBox(height: 24),
@@ -151,9 +151,9 @@ class _DevAnalyticsScreenState extends ConsumerState<DevAnalyticsScreen> {
                         child: Row(
                           children: [
                             Expanded(flex: 2, child: Text(data['date'] as String? ?? '')),
-                            Expanded(child: Text(_formatNumber(data['requests'] as int? ?? 0), textAlign: TextAlign.right)),
-                            Expanded(child: Text(_formatBytes(data['bytes_in'] as int? ?? 0), textAlign: TextAlign.right)),
-                            Expanded(child: Text(_formatBytes(data['bytes_out'] as int? ?? 0), textAlign: TextAlign.right)),
+                            Expanded(child: Text(_formatNumber(_parseInt(data['requests'])), textAlign: TextAlign.right)),
+                            Expanded(child: Text(_formatBytes(_parseInt(data['bytes_in'])), textAlign: TextAlign.right)),
+                            Expanded(child: Text(_formatBytes(_parseInt(data['bytes_out'])), textAlign: TextAlign.right)),
                             Expanded(child: Text('${data['instances'] ?? 0}', textAlign: TextAlign.right)),
                           ],
                         ),
@@ -216,13 +216,13 @@ class _DevAnalyticsScreenState extends ConsumerState<DevAnalyticsScreen> {
     if (timeSeries.isEmpty) return const SizedBox();
 
     final data = timeSeries.take(14).toList();
-    final maxRequests = data.map((d) => (d as Map)['requests'] as int? ?? 0).reduce((a, b) => a > b ? a : b);
+    final maxRequests = data.map((d) => _parseInt((d as Map)['requests'])).reduce((a, b) => a > b ? a : b);
 
     return Row(
       crossAxisAlignment: CrossAxisAlignment.end,
       children: data.map((day) {
         final dayData = day as Map<String, dynamic>;
-        final requests = dayData['requests'] as int? ?? 0;
+        final requests = _parseInt(dayData['requests']);
         final height = maxRequests > 0 ? (requests / maxRequests * 160) : 0.0;
         final date = dayData['date'] as String? ?? '';
 
@@ -274,5 +274,13 @@ class _DevAnalyticsScreenState extends ConsumerState<DevAnalyticsScreen> {
       return '${(bytes / 1024).toStringAsFixed(1)} KB';
     }
     return '$bytes B';
+  }
+
+  /// Safely parse an int from either int or String
+  int _parseInt(dynamic value) {
+    if (value == null) return 0;
+    if (value is int) return value;
+    if (value is String) return int.tryParse(value) ?? 0;
+    return 0;
   }
 }
