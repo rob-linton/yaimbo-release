@@ -168,6 +168,105 @@ class EmailService {
     await redisService.del('fh:license:email_sent:expired');
   }
 
+  /// Send tenant invitation email
+  ///
+  /// Sends an email with a magic link to verify email and set password.
+  /// Returns true if sent successfully, false otherwise.
+  Future<bool> sendTenantInvitation({
+    required String tenantId,
+    required String email,
+    required String inviteUrl,
+    String? companyName,
+  }) async {
+    final config = await getSmtpConfig();
+    if (config == null || !config.isConfigured) return false;
+
+    try {
+      final smtpServer = _createSmtpServer(config);
+      final message = Message()
+        ..from = Address(config.fromAddress, config.fromName ?? 'Yaimbo')
+        ..recipients.add(email)
+        ..subject = "You've been invited to Yaimbo"
+        ..html = _buildInvitationHtml(inviteUrl, companyName)
+        ..text = _buildInvitationText(inviteUrl, companyName);
+
+      await send(message, smtpServer);
+      return true;
+    } catch (e) {
+      return false;
+    }
+  }
+
+  /// Build HTML email for tenant invitation
+  String _buildInvitationHtml(String inviteUrl, String? companyName) {
+    final greeting = companyName != null && companyName.isNotEmpty
+        ? 'Welcome, $companyName!'
+        : 'Welcome to Yaimbo!';
+
+    return '''
+<!DOCTYPE html>
+<html>
+<head>
+  <meta charset="utf-8">
+  <style>
+    body { font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif; line-height: 1.6; color: #333; }
+    .container { max-width: 600px; margin: 0 auto; padding: 20px; }
+    .header { background: #1a1a2e; color: white; padding: 20px; text-align: center; border-radius: 8px 8px 0 0; }
+    .content { background: #f8f9fa; padding: 30px; border-radius: 0 0 8px 8px; }
+    .button { display: inline-block; background: #007bff; color: white; padding: 14px 28px; text-decoration: none; border-radius: 6px; font-weight: 600; margin: 20px 0; }
+    .button:hover { background: #0056b3; }
+    .footer { text-align: center; color: #6c757d; font-size: 12px; margin-top: 20px; }
+    .note { background: #e9ecef; padding: 12px; border-radius: 4px; font-size: 14px; margin-top: 20px; }
+  </style>
+</head>
+<body>
+  <div class="container">
+    <div class="header">
+      <h1>$greeting</h1>
+    </div>
+    <div class="content">
+      <p>You've been set up as a tenant on Yaimbo.</p>
+      <p>Click the button below to verify your email address and set your password:</p>
+      <p style="text-align: center;">
+        <a href="$inviteUrl" class="button">Get Started</a>
+      </p>
+      <div class="note">
+        <strong>Note:</strong> This link expires in 72 hours. If you didn't expect this invitation, you can safely ignore this email.
+      </div>
+    </div>
+    <div class="footer">
+      <p>This is an automated message from Yaimbo.</p>
+    </div>
+  </div>
+</body>
+</html>
+''';
+  }
+
+  /// Build plain text email for tenant invitation
+  String _buildInvitationText(String inviteUrl, String? companyName) {
+    final greeting = companyName != null && companyName.isNotEmpty
+        ? 'Welcome, $companyName!'
+        : 'Welcome to Yaimbo!';
+
+    return '''
+$greeting
+
+You've been set up as a tenant on Yaimbo.
+
+Click the link below to verify your email address and set your password:
+
+$inviteUrl
+
+This link expires in 72 hours.
+
+If you didn't expect this invitation, you can safely ignore this email.
+
+---
+This is an automated message from Yaimbo.
+''';
+  }
+
   /// Create SMTP server from config
   SmtpServer _createSmtpServer(SmtpConfig config) {
     if (config.ssl) {

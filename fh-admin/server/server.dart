@@ -25,6 +25,7 @@ import 'handlers/setup_handlers.dart';
 import 'handlers/tls_handlers.dart';
 import 'handlers/dns_handlers.dart';
 import 'handlers/license_handlers.dart';
+import 'handlers/invite_handlers.dart';
 import 'middleware/cors_middleware.dart';
 import 'services/license_service.dart';
 import 'services/license_fetch_service.dart';
@@ -116,6 +117,7 @@ Future<void> startServer(ServerConfig config) async {
     redisService: redisService,
     authService: authService,
     licenseService: licenseService,
+    emailService: emailService,
   );
   final domainHandlers = DomainHandlers(
     redisService: redisService,
@@ -184,6 +186,11 @@ Future<void> startServer(ServerConfig config) async {
     licenseFetchService: licenseFetchService,
     phoneHomeService: phoneHomeService,
   );
+  final inviteHandlers = InviteHandlers(
+    redisService: redisService,
+    authService: authService,
+    emailService: emailService,
+  );
 
   // Initialize GeoIP state (reset stale loading states from crashed sessions)
   await geoipHandlers.initialize();
@@ -212,6 +219,9 @@ Future<void> startServer(ServerConfig config) async {
   apiRouter.post('/api/auth/login', authHandlers.login);
   apiRouter.post('/api/auth/logout', authHandlers.logout);
   apiRouter.get('/api/auth/session', authHandlers.getSession);
+
+  // Invite validation (no auth required - this is the login mechanism for invites)
+  apiRouter.post('/api/auth/invite/validate', inviteHandlers.validateInvite);
 
   // Health/status routes (no auth required)
   Future<Response> healthHandler(Request request) async {
@@ -252,6 +262,11 @@ Future<void> startServer(ServerConfig config) async {
   protectedRouter.put('/api/tenants/<id>/password/change', tenantHandlers.changePassword);
   protectedRouter.put('/api/tenants/<id>/status', tenantHandlers.updateStatus);
   protectedRouter.put('/api/tenants/<id>/enabled', tenantHandlers.updateEnabled);
+
+  // Tenant invitation routes (super-admin only)
+  protectedRouter.post('/api/tenants/<id>/invite', inviteHandlers.sendInvite);
+  protectedRouter.get('/api/tenants/<id>/invite/status', inviteHandlers.getInviteStatus);
+  protectedRouter.post('/api/auth/set-password', inviteHandlers.setPassword);
 
   // Domain routes
   protectedRouter.get('/api/domains', domainHandlers.list);

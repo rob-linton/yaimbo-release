@@ -200,6 +200,29 @@ class AuthNotifier extends StateNotifier<AuthState> {
     }
   }
 
+  /// Refresh session from server (e.g., after invite validation or password set)
+  Future<void> refreshSession() async {
+    final token = html.window.localStorage['fh_admin_token'];
+    if (token == null || token.isEmpty) return;
+
+    try {
+      final session = await apiClient.getSession();
+      state = AuthState(
+        isAuthenticated: true,
+        tenantId: session['tenant_id'] as String?,
+        isSuperAdmin: session['is_super_admin'] as bool? ?? false,
+        role: session['role'] as String?,
+        userId: session['user_id'] as String?,
+        username: session['username'] as String?,
+      );
+    } catch (_) {
+      // If refresh fails, clear the session
+      html.window.localStorage.remove('fh_admin_token');
+      apiClient.setToken(null);
+      state = const AuthState();
+    }
+  }
+
   Future<void> logout() async {
     try {
       await apiClient.logout();

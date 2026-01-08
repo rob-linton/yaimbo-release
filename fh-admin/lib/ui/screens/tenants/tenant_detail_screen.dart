@@ -423,13 +423,83 @@ class _TenantDetailScreenState extends ConsumerState<TenantDetailScreen>
 }
 
 // Overview Tab
-class _OverviewTab extends StatelessWidget {
+class _OverviewTab extends ConsumerStatefulWidget {
   final Tenant tenant;
 
   const _OverviewTab({required this.tenant});
 
   @override
+  ConsumerState<_OverviewTab> createState() => _OverviewTabState();
+}
+
+class _OverviewTabState extends ConsumerState<_OverviewTab> {
+  Map<String, dynamic>? _inviteStatus;
+  bool _isLoadingStatus = true;
+  bool _isResending = false;
+  String? _resendError;
+  String? _resendSuccess;
+
+  @override
+  void initState() {
+    super.initState();
+    _loadInviteStatus();
+  }
+
+  Future<void> _loadInviteStatus() async {
+    final authState = ref.read(authProvider);
+    if (!authState.isSuperAdmin) {
+      setState(() => _isLoadingStatus = false);
+      return;
+    }
+
+    try {
+      final apiClient = ref.read(apiClientProvider);
+      final status = await apiClient.get('/api/tenants/${widget.tenant.id}/invite/status');
+      setState(() {
+        _inviteStatus = status;
+        _isLoadingStatus = false;
+      });
+    } catch (e) {
+      setState(() => _isLoadingStatus = false);
+    }
+  }
+
+  Future<void> _resendInvite() async {
+    setState(() {
+      _isResending = true;
+      _resendError = null;
+      _resendSuccess = null;
+    });
+
+    try {
+      final apiClient = ref.read(apiClientProvider);
+      final result = await apiClient.post('/api/tenants/${widget.tenant.id}/invite');
+
+      if (result['success'] == true) {
+        setState(() {
+          _resendSuccess = 'Invitation email sent successfully';
+          _isResending = false;
+        });
+        // Reload status
+        _loadInviteStatus();
+      } else {
+        setState(() {
+          _resendError = result['error'] as String? ?? 'Failed to send invitation';
+          _isResending = false;
+        });
+      }
+    } catch (e) {
+      setState(() {
+        _resendError = e.toString().replaceAll(RegExp(r'ApiException\(\d+\): '), '');
+        _isResending = false;
+      });
+    }
+  }
+
+  @override
   Widget build(BuildContext context) {
+    final authState = ref.watch(authProvider);
+
     return SingleChildScrollView(
       padding: const EdgeInsets.all(24),
       child: Column(
@@ -442,31 +512,46 @@ class _OverviewTab extends StatelessWidget {
             children: [
               _StatCard(
                 title: 'Routes',
-                value: tenant.routeCount.toString(),
+                value: widget.tenant.routeCount.toString(),
                 icon: Icons.route,
                 color: AppTheme.primary,
               ),
               _StatCard(
                 title: 'Domains',
-                value: tenant.domainCount.toString(),
+                value: widget.tenant.domainCount.toString(),
                 icon: Icons.dns,
                 color: AppTheme.info,
               ),
               _StatCard(
                 title: 'Plan',
-                value: tenant.plan,
+                value: widget.tenant.plan,
                 icon: Icons.workspace_premium,
                 color: AppTheme.warning,
               ),
               _StatCard(
                 title: 'Password',
-                value: tenant.hasPassword ? 'Set' : 'Not set',
+                value: widget.tenant.hasPassword ? 'Set' : 'Not set',
                 icon: Icons.lock,
-                color: tenant.hasPassword ? AppTheme.success : AppTheme.error,
+                color: widget.tenant.hasPassword ? AppTheme.success : AppTheme.error,
               ),
             ],
           ),
           const SizedBox(height: 24),
+
+          // Invitation status card (super-admin only)
+          if (authState.isSuperAdmin) ...[
+            _InviteStatusCard(
+              tenant: widget.tenant,
+              inviteStatus: _inviteStatus,
+              isLoading: _isLoadingStatus,
+              isResending: _isResending,
+              error: _resendError,
+              success: _resendSuccess,
+              onResend: _resendInvite,
+              onRefresh: _loadInviteStatus,
+            ),
+            const SizedBox(height: 24),
+          ],
 
           // Details card
           Card(
@@ -484,26 +569,26 @@ class _OverviewTab extends StatelessWidget {
                   const SizedBox(height: 16),
                   _DetailRow(
                     label: 'Tenant ID',
-                    value: tenant.id,
+                    value: widget.tenant.id,
                     isCode: true,
                   ),
                   _DetailRow(
                     label: 'Status',
-                    value: tenant.status,
+                    value: widget.tenant.status,
                   ),
                   _DetailRow(
                     label: 'Enabled',
-                    value: tenant.enabled ? 'Yes' : 'No',
+                    value: widget.tenant.enabled ? 'Yes' : 'No',
                   ),
-                  if (tenant.createdAtDateTime != null)
+                  if (widget.tenant.createdAtDateTime != null)
                     _DetailRow(
                       label: 'Created',
-                      value: _formatDate(tenant.createdAtDateTime!),
+                      value: _formatDate(widget.tenant.createdAtDateTime!),
                     ),
-                  if (tenant.contactEmail != null)
+                  if (widget.tenant.contactEmail != null)
                     _DetailRow(
                       label: 'Contact Email',
-                      value: tenant.contactEmail!,
+                      value: widget.tenant.contactEmail!,
                     ),
                 ],
               ),
@@ -517,6 +602,266 @@ class _OverviewTab extends StatelessWidget {
   String _formatDate(DateTime date) {
     return '${date.year}-${date.month.toString().padLeft(2, '0')}-${date.day.toString().padLeft(2, '0')} '
         '${date.hour.toString().padLeft(2, '0')}:${date.minute.toString().padLeft(2, '0')}';
+  }
+}
+
+class _InviteStatusCard extends StatelessWidget {
+  final Tenant tenant;
+  final Map<String, dynamic>? inviteStatus;
+  final bool isLoading;
+  final bool isResending;
+  final String? error;
+  final String? success;
+  final VoidCallback onResend;
+  final VoidCallback onRefresh;
+
+  const _InviteStatusCard({
+    required this.tenant,
+    required this.inviteStatus,
+    required this.isLoading,
+    required this.isResending,
+    this.error,
+    this.success,
+    required this.onResend,
+    required this.onRefresh,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    final inviteSentAt = inviteStatus?['invite_sent_at'] as int?;
+    final emailVerifiedAt = inviteStatus?['email_verified_at'] as int?;
+    final passwordSet = inviteStatus?['password_set'] as bool? ?? tenant.hasPassword;
+    final hasActiveToken = inviteStatus?['has_pending_invite'] as bool? ?? false;
+
+    final isFullyOnboarded = emailVerifiedAt != null && passwordSet;
+
+    return Card(
+      child: Padding(
+        padding: const EdgeInsets.all(20),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Row(
+              children: [
+                Text(
+                  'Invitation Status',
+                  style: Theme.of(context).textTheme.titleMedium?.copyWith(
+                        fontWeight: FontWeight.bold,
+                      ),
+                ),
+                const Spacer(),
+                if (isLoading)
+                  const SizedBox(
+                    width: 16,
+                    height: 16,
+                    child: CircularProgressIndicator(strokeWidth: 2),
+                  )
+                else
+                  IconButton(
+                    icon: const Icon(Icons.refresh, size: 18),
+                    onPressed: onRefresh,
+                    tooltip: 'Refresh status',
+                  ),
+              ],
+            ),
+            const SizedBox(height: 16),
+
+            if (isLoading)
+              const Center(child: Text('Loading invitation status...'))
+            else ...[
+              // Status rows
+              _InviteStatusRow(
+                label: 'Invitation Sent',
+                value: inviteSentAt != null
+                    ? _formatTimestamp(inviteSentAt)
+                    : 'Not sent',
+                icon: inviteSentAt != null
+                    ? Icons.check_circle
+                    : Icons.circle_outlined,
+                color: inviteSentAt != null ? AppTheme.success : Colors.grey,
+              ),
+              _InviteStatusRow(
+                label: 'Email Verified',
+                value: emailVerifiedAt != null
+                    ? _formatTimestamp(emailVerifiedAt)
+                    : 'Pending',
+                icon: emailVerifiedAt != null
+                    ? Icons.check_circle
+                    : Icons.circle_outlined,
+                color: emailVerifiedAt != null ? AppTheme.success : Colors.grey,
+              ),
+              _InviteStatusRow(
+                label: 'Password Set',
+                value: passwordSet ? 'Yes' : 'Pending',
+                icon: passwordSet ? Icons.check_circle : Icons.circle_outlined,
+                color: passwordSet ? AppTheme.success : Colors.grey,
+              ),
+              if (hasActiveToken) ...[
+                const SizedBox(height: 8),
+                Container(
+                  padding: const EdgeInsets.all(8),
+                  decoration: BoxDecoration(
+                    color: AppTheme.info.withAlpha(25),
+                    borderRadius: BorderRadius.circular(8),
+                  ),
+                  child: Row(
+                    children: [
+                      Icon(Icons.timer, size: 16, color: AppTheme.info),
+                      const SizedBox(width: 8),
+                      Text(
+                        'Active invitation link (valid for 72 hours)',
+                        style: TextStyle(
+                          fontSize: 12,
+                          color: AppTheme.info,
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+              ],
+
+              // Success/Error messages
+              if (success != null) ...[
+                const SizedBox(height: 16),
+                Container(
+                  padding: const EdgeInsets.all(12),
+                  decoration: BoxDecoration(
+                    color: AppTheme.success.withAlpha(25),
+                    borderRadius: BorderRadius.circular(8),
+                  ),
+                  child: Row(
+                    children: [
+                      Icon(Icons.check_circle, color: AppTheme.success, size: 18),
+                      const SizedBox(width: 8),
+                      Expanded(
+                        child: Text(
+                          success!,
+                          style: TextStyle(color: AppTheme.success),
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+              ],
+              if (error != null) ...[
+                const SizedBox(height: 16),
+                Container(
+                  padding: const EdgeInsets.all(12),
+                  decoration: BoxDecoration(
+                    color: AppTheme.error.withAlpha(25),
+                    borderRadius: BorderRadius.circular(8),
+                  ),
+                  child: Row(
+                    children: [
+                      Icon(Icons.error_outline, color: AppTheme.error, size: 18),
+                      const SizedBox(width: 8),
+                      Expanded(
+                        child: Text(
+                          error!,
+                          style: TextStyle(color: AppTheme.error),
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+              ],
+
+              // Resend button (only show if not fully onboarded)
+              if (!isFullyOnboarded) ...[
+                const SizedBox(height: 16),
+                SizedBox(
+                  width: double.infinity,
+                  child: OutlinedButton.icon(
+                    onPressed: isResending ? null : onResend,
+                    icon: isResending
+                        ? const SizedBox(
+                            width: 16,
+                            height: 16,
+                            child: CircularProgressIndicator(strokeWidth: 2),
+                          )
+                        : const Icon(Icons.send),
+                    label: Text(
+                      inviteSentAt != null ? 'Resend Invitation' : 'Send Invitation',
+                    ),
+                  ),
+                ),
+              ] else ...[
+                const SizedBox(height: 16),
+                Container(
+                  padding: const EdgeInsets.all(12),
+                  decoration: BoxDecoration(
+                    color: AppTheme.success.withAlpha(25),
+                    borderRadius: BorderRadius.circular(8),
+                  ),
+                  child: Row(
+                    children: [
+                      Icon(Icons.check_circle, color: AppTheme.success),
+                      const SizedBox(width: 12),
+                      Text(
+                        'Tenant onboarding complete',
+                        style: TextStyle(
+                          color: AppTheme.success,
+                          fontWeight: FontWeight.w500,
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+              ],
+            ],
+          ],
+        ),
+      ),
+    );
+  }
+
+  String _formatTimestamp(int timestamp) {
+    final date = DateTime.fromMillisecondsSinceEpoch(timestamp * 1000);
+    return '${date.year}-${date.month.toString().padLeft(2, '0')}-${date.day.toString().padLeft(2, '0')} '
+        '${date.hour.toString().padLeft(2, '0')}:${date.minute.toString().padLeft(2, '0')}';
+  }
+}
+
+class _InviteStatusRow extends StatelessWidget {
+  final String label;
+  final String value;
+  final IconData icon;
+  final Color color;
+
+  const _InviteStatusRow({
+    required this.label,
+    required this.value,
+    required this.icon,
+    required this.color,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    final isDark = Theme.of(context).brightness == Brightness.dark;
+
+    return Padding(
+      padding: const EdgeInsets.symmetric(vertical: 6),
+      child: Row(
+        children: [
+          Icon(icon, size: 18, color: color),
+          const SizedBox(width: 12),
+          SizedBox(
+            width: 120,
+            child: Text(
+              label,
+              style: TextStyle(
+                color: isDark
+                    ? AppTheme.darkTextSecondary
+                    : AppTheme.lightTextSecondary,
+              ),
+            ),
+          ),
+          Expanded(
+            child: Text(value),
+          ),
+        ],
+      ),
+    );
   }
 }
 

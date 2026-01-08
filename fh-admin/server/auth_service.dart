@@ -360,6 +360,123 @@ class AuthService {
     return digest.toString();
   }
 
+  // ============================================
+  // Tenant Invitation & Onboarding Methods
+  // ============================================
+
+  /// Generate a secure invite token for a tenant
+  /// Token is stored with 72h TTL
+  /// Returns the token string
+  Future<String> generateInviteToken(String tenantId) async {
+    // Generate secure random token (32 bytes = 64 hex chars)
+    final random = Random.secure();
+    final bytes = List<int>.generate(32, (_) => random.nextInt(256));
+    final token = bytes.map((b) => b.toRadixString(16).padLeft(2, '0')).join();
+
+    // Store token with tenant ID lookup (72 hours TTL)
+    final tokenKey = 'fh:invite:token:$token';
+    await redisService.set(tokenKey, tenantId);
+    await redisService.expire(tokenKey, 72 * 60 * 60); // 72 hours
+
+    // Store invite metadata on tenant
+    final now = DateTime.now().millisecondsSinceEpoch ~/ 1000;
+    await redisService.set('fh:tenant:$tenantId:invite:token', token);
+    await redisService.set('fh:tenant:$tenantId:invite:sent_at', now.toString());
+
+    return token;
+  }
+
+  /// Validate an invite token
+  /// Returns tenant ID if valid, marks email as verified, issues JWT
+  /// Returns null if token is invalid or expired
+  Future<Map<String, dynamic>?> validateInviteToken(String token) async {
+    final tokenKey = 'fh:invite:token:$token';
+    final tenantId = await redisService.get(tokenKey);
+
+    if (tenantId == null) {
+      return null; // Token invalid or expired
+    }
+
+    // Check if tenant exists
+    final exists = await redisService.sismember('fh:tenants', tenantId);
+    if (!exists) {
+      return null;
+    }
+
+    // Mark email as verified
+    final now = DateTime.now().millisecondsSinceEpoch ~/ 1000;
+    await redisService.set('fh:tenant:$tenantId:email:verified_at', now.toString());
+
+    // Delete the token (single-use)
+    await redisService.del(tokenKey);
+    await redisService.del('fh:tenant:$tenantId:invite:token');
+
+    // Enable the tenant
+    await redisService.set('fh:tenant:$tenantId:enabled', 'true');
+
+    // Create a session for the tenant with must_set_password flag
+    final session = AuthSession(
+      tenantId: tenantId,
+      isSuperAdmin: false,
+      role: TenantRole.admin,
+      createdAt: DateTime.now(),
+      expiresAt: DateTime.now().add(const Duration(hours: 1)), // Short session for password setup
+    );
+
+    final jwt = _createToken(session);
+
+    // Check if password has been set
+    final passwordSet = await redisService.get('fh:tenant:$tenantId:password_set');
+    final mustSetPassword = passwordSet != 'true';
+
+    return {
+      'token': jwt,
+      'tenant_id': tenantId,
+      'must_set_password': mustSetPassword,
+    };
+  }
+
+  /// Set initial password for a tenant (during onboarding)
+  /// Only works if password_set is not 'true'
+  /// Returns true on success
+  Future<bool> setInitialPassword(String tenantId, String password) async {
+    // Check if password was already set by user
+    final passwordSet = await redisService.get('fh:tenant:$tenantId:password_set');
+    if (passwordSet == 'true') {
+      return false; // Password already set - must use change password flow
+    }
+
+    // Hash and store password
+    final hash = hashPassword(password);
+    await redisService.set('fh:tenant:$tenantId:password', hash);
+
+    // Mark password as set by user
+    await redisService.set('fh:tenant:$tenantId:password_set', 'true');
+
+    return true;
+  }
+
+  /// Get invite status for a tenant
+  Future<Map<String, dynamic>> getInviteStatus(String tenantId) async {
+    final sentAt = await redisService.get('fh:tenant:$tenantId:invite:sent_at');
+    final verifiedAt = await redisService.get('fh:tenant:$tenantId:email:verified_at');
+    final passwordSet = await redisService.get('fh:tenant:$tenantId:password_set');
+    final pendingToken = await redisService.get('fh:tenant:$tenantId:invite:token');
+
+    return {
+      'invite_sent_at': sentAt != null ? int.tryParse(sentAt) : null,
+      'email_verified_at': verifiedAt != null ? int.tryParse(verifiedAt) : null,
+      'password_set': passwordSet == 'true',
+      'has_pending_invite': pendingToken != null,
+    };
+  }
+
+  /// Check if tenant must set password (for route guards)
+  Future<bool> mustSetPassword(String tenantId) async {
+    final passwordSet = await redisService.get('fh:tenant:$tenantId:password_set');
+    return passwordSet != 'true';
+  }
+
   /// Verify API key and return session
   /// Returns null if key is invalid or tenant is disabled
   /// Tenant API keys get operator-level access (read + IP blocking)

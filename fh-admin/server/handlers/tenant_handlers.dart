@@ -6,16 +6,19 @@ import '../auth_service.dart';
 import '../redis_service.dart';
 import '../middleware/auth_middleware.dart';
 import '../services/license_service.dart';
+import '../services/email_service.dart';
 
 class TenantHandlers {
   final RedisService redisService;
   final AuthService authService;
   final LicenseService? licenseService;
+  final EmailService? emailService;
 
   TenantHandlers({
     required this.redisService,
     required this.authService,
     this.licenseService,
+    this.emailService,
   });
 
   /// GET /api/tenants - List all tenants (super-admin) or own tenant (tenant-admin)
@@ -51,6 +54,9 @@ class TenantHandlers {
   }
 
   /// POST /api/tenants - Create tenant (super-admin only)
+  ///
+  /// Password is optional - tenants set their own password via invitation email.
+  /// If SMTP is configured and email is provided, an invitation is automatically sent.
   Future<Response> create(Request request) async {
     final accessCheck = checkSuperAdmin(request);
     if (accessCheck != null) return accessCheck;
@@ -84,16 +90,21 @@ class TenantHandlers {
       }
 
       // Create tenant with defaults
+      // Tenant starts disabled - they'll be enabled after accepting invitation
       final now = DateTime.now().millisecondsSinceEpoch ~/ 1000;
       await redisService.sadd('fh:tenants', tenantId);
-      await redisService.set('fh:tenant:$tenantId:enabled', 'true');
-      await redisService.set('fh:tenant:$tenantId:status', json['status'] ?? 'active');
+      await redisService.set('fh:tenant:$tenantId:enabled', 'false');
+      await redisService.set('fh:tenant:$tenantId:status', json['status'] ?? 'pending');
       await redisService.set('fh:tenant:$tenantId:created_at', now.toString());
       await redisService.set('fh:tenant:$tenantId:updated_at', now.toString());
 
-      // Set password if provided
-      if (json['password'] != null) {
+      // Set password if provided (for backward compatibility / manual setup)
+      // If password is set, tenant is enabled immediately
+      if (json['password'] != null && (json['password'] as String).isNotEmpty) {
         await authService.setTenantPassword(tenantId, json['password'] as String);
+        await redisService.set('fh:tenant:$tenantId:password_set', 'true');
+        await redisService.set('fh:tenant:$tenantId:enabled', 'true');
+        await redisService.set('fh:tenant:$tenantId:status', 'active');
       }
 
       // Set metadata if provided
@@ -135,8 +146,53 @@ class TenantHandlers {
 
       // Routes hash will be created when first route is added (no initialization needed)
 
+      // Auto-send invitation if:
+      // 1. No password was set (invitation flow)
+      // 2. Email is provided in metadata
+      // 3. SMTP is configured
+      String? invitationStatus;
+      final metadata = json['metadata'] as Map<String, dynamic>?;
+      final email = metadata?['email'] as String?;
+      final hasPassword = json['password'] != null && (json['password'] as String).isNotEmpty;
+
+      if (!hasPassword && email != null && email.isNotEmpty && emailService != null) {
+        final smtpConfig = await emailService!.getSmtpConfig();
+        if (smtpConfig != null && smtpConfig.isConfigured) {
+          // Generate invite token
+          final token = await authService.generateInviteToken(tenantId);
+
+          // Build invite URL from request
+          final host = request.requestedUri.host;
+          final port = request.requestedUri.port;
+          final scheme = request.headers['x-forwarded-proto'] ?? request.requestedUri.scheme;
+          final baseUrl = port == 80 || port == 443 || port == 8888
+              ? '$scheme://$host'
+              : '$scheme://$host:$port';
+          final inviteUrl = '$baseUrl/_admin/invite/$token';
+
+          // Get company name for personalized email
+          final companyName = metadata?['company_name'] as String?;
+
+          // Send invitation email
+          final sent = await emailService!.sendTenantInvitation(
+            tenantId: tenantId,
+            email: email,
+            inviteUrl: inviteUrl,
+            companyName: companyName,
+          );
+
+          invitationStatus = sent ? 'sent' : 'failed';
+        } else {
+          invitationStatus = 'smtp_not_configured';
+        }
+      }
+
       return Response.ok(
-        jsonEncode({'id': tenantId, 'created': true}),
+        jsonEncode({
+          'id': tenantId,
+          'created': true,
+          if (invitationStatus != null) 'invitation': invitationStatus,
+        }),
         headers: {'content-type': 'application/json'},
       );
     } catch (e) {

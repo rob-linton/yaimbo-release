@@ -25,6 +25,8 @@ import 'ui/screens/owasp/owasp_rules_screen.dart';
 import 'ui/screens/admin/raw_key_browser_screen.dart';
 import 'ui/screens/settings/settings_screen.dart';
 import 'ui/screens/settings/audit_log_screen.dart';
+import 'ui/screens/auth/invite_screen.dart';
+import 'ui/screens/auth/set_password_screen.dart';
 import 'ui/theme/app_theme.dart';
 import 'ui/widgets/sidebar.dart';
 import 'ui/widgets/tls_warning_banner.dart';
@@ -58,13 +60,20 @@ final routerProvider = Provider<GoRouter>((ref) {
       // Read (not watch) the auth state in redirect
       final authState = ref.read(authProvider);
       final isLoggedIn = authState.isAuthenticated;
-      final isLoginRoute = state.matchedLocation == '/login';
+      final path = state.matchedLocation;
 
-      if (!isLoggedIn && !isLoginRoute) {
+      // Routes that don't require authentication
+      final isPublicRoute = path == '/login' ||
+          path.startsWith('/invite/') ||
+          path == '/set-password';
+
+      // If not logged in and not on a public route, redirect to login
+      if (!isLoggedIn && !isPublicRoute) {
         return '/login';
       }
 
-      if (isLoggedIn && isLoginRoute) {
+      // If logged in and on login page, redirect to home
+      if (isLoggedIn && path == '/login') {
         return '/';
       }
 
@@ -74,6 +83,17 @@ final routerProvider = Provider<GoRouter>((ref) {
       GoRoute(
         path: '/login',
         builder: (context, state) => const LoginScreen(),
+      ),
+      GoRoute(
+        path: '/invite/:token',
+        builder: (context, state) {
+          final token = state.pathParameters['token']!;
+          return InviteScreen(token: token);
+        },
+      ),
+      GoRoute(
+        path: '/set-password',
+        builder: (context, state) => const SetPasswordScreen(),
       ),
       ShellRoute(
         builder: (context, state, child) => MainShell(child: child),

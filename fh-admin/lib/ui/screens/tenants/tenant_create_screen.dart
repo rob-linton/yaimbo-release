@@ -16,21 +16,15 @@ class TenantCreateScreen extends ConsumerStatefulWidget {
 class _TenantCreateScreenState extends ConsumerState<TenantCreateScreen> {
   final _formKey = GlobalKey<FormState>();
   final _idController = TextEditingController();
-  final _passwordController = TextEditingController();
-  final _confirmPasswordController = TextEditingController();
   final _companyNameController = TextEditingController();
   final _contactEmailController = TextEditingController();
 
   int _currentStep = 0;
   String _selectedPlan = 'free';
-  bool _obscurePassword = true;
-  bool _obscureConfirmPassword = true;
 
   @override
   void dispose() {
     _idController.dispose();
-    _passwordController.dispose();
-    _confirmPasswordController.dispose();
     _companyNameController.dispose();
     _contactEmailController.dispose();
     super.dispose();
@@ -81,7 +75,7 @@ class _TenantCreateScreenState extends ConsumerState<TenantCreateScreen> {
           ),
           const SizedBox(height: 8),
           Text(
-            'Set up a new tenant account with credentials and metadata',
+            'Set up a new tenant. They will receive an invitation email to set their password.',
             style: TextStyle(
               color: isDark
                   ? AppTheme.darkTextSecondary
@@ -133,7 +127,7 @@ class _TenantCreateScreenState extends ConsumerState<TenantCreateScreen> {
                         padding: const EdgeInsets.only(top: 24),
                         child: Row(
                           children: [
-                            if (_currentStep < 2)
+                            if (_currentStep < 1)
                               FilledButton(
                                 onPressed: details.onStepContinue,
                                 child: const Text('Continue'),
@@ -152,7 +146,7 @@ class _TenantCreateScreenState extends ConsumerState<TenantCreateScreen> {
                                           color: Colors.white,
                                         ),
                                       )
-                                    : const Text('Create Tenant'),
+                                    : const Text('Create & Send Invitation'),
                               ),
                             const SizedBox(width: 12),
                             if (_currentStep > 0)
@@ -176,26 +170,15 @@ class _TenantCreateScreenState extends ConsumerState<TenantCreateScreen> {
                         content: _buildStep1(),
                       ),
 
-                      // Step 2: Password
+                      // Step 2: Tenant Details
                       Step(
-                        title: const Text('Password'),
-                        subtitle: const Text('Set tenant login credentials'),
+                        title: const Text('Tenant Details'),
+                        subtitle: const Text('Contact information and plan'),
                         isActive: _currentStep >= 1,
                         state: _currentStep > 1
                             ? StepState.complete
                             : StepState.indexed,
                         content: _buildStep2(),
-                      ),
-
-                      // Step 3: Metadata
-                      Step(
-                        title: const Text('Metadata'),
-                        subtitle: const Text('Tenant information and plan'),
-                        isActive: _currentStep >= 2,
-                        state: _currentStep > 2
-                            ? StepState.complete
-                            : StepState.indexed,
-                        content: _buildStep3(),
                       ),
                     ],
                   ),
@@ -283,96 +266,6 @@ class _TenantCreateScreenState extends ConsumerState<TenantCreateScreen> {
   }
 
   Widget _buildStep2() {
-    return Column(
-      crossAxisAlignment: CrossAxisAlignment.start,
-      children: [
-        TextFormField(
-          controller: _passwordController,
-          decoration: InputDecoration(
-            labelText: 'Password',
-            hintText: 'Enter a secure password',
-            border: OutlineInputBorder(
-              borderRadius: BorderRadius.circular(8),
-            ),
-            prefixIcon: const Icon(Icons.lock_outline),
-            suffixIcon: IconButton(
-              icon: Icon(
-                _obscurePassword ? Icons.visibility : Icons.visibility_off,
-              ),
-              onPressed: () {
-                setState(() => _obscurePassword = !_obscurePassword);
-              },
-            ),
-          ),
-          obscureText: _obscurePassword,
-          textInputAction: TextInputAction.next,
-          validator: (value) {
-            if (value == null || value.isEmpty) {
-              return 'Password is required';
-            }
-            if (value.length < 8) {
-              return 'Password must be at least 8 characters';
-            }
-            return null;
-          },
-        ),
-        const SizedBox(height: 16),
-        TextFormField(
-          controller: _confirmPasswordController,
-          decoration: InputDecoration(
-            labelText: 'Confirm Password',
-            hintText: 'Re-enter the password',
-            border: OutlineInputBorder(
-              borderRadius: BorderRadius.circular(8),
-            ),
-            prefixIcon: const Icon(Icons.lock_outline),
-            suffixIcon: IconButton(
-              icon: Icon(
-                _obscureConfirmPassword
-                    ? Icons.visibility
-                    : Icons.visibility_off,
-              ),
-              onPressed: () {
-                setState(
-                    () => _obscureConfirmPassword = !_obscureConfirmPassword);
-              },
-            ),
-          ),
-          obscureText: _obscureConfirmPassword,
-          validator: (value) {
-            if (value != _passwordController.text) {
-              return 'Passwords do not match';
-            }
-            return null;
-          },
-        ),
-        const SizedBox(height: 16),
-        Card(
-          color: AppTheme.info.withAlpha(25),
-          child: Padding(
-            padding: const EdgeInsets.all(12),
-            child: Row(
-              children: [
-                Icon(Icons.info_outline, color: AppTheme.info, size: 20),
-                const SizedBox(width: 12),
-                Expanded(
-                  child: Text(
-                    'The password will be securely hashed before storage.',
-                    style: TextStyle(
-                      color: AppTheme.info,
-                      fontSize: 13,
-                    ),
-                  ),
-                ),
-              ],
-            ),
-          ),
-        ),
-      ],
-    );
-  }
-
-  Widget _buildStep3() {
     // Get plans from provider
     final plansState = ref.watch(plansManagementProvider);
 
@@ -464,6 +357,30 @@ class _TenantCreateScreenState extends ConsumerState<TenantCreateScreen> {
         ),
         const SizedBox(height: 24),
 
+        // Invitation info
+        Card(
+          color: AppTheme.info.withAlpha(25),
+          child: Padding(
+            padding: const EdgeInsets.all(12),
+            child: Row(
+              children: [
+                Icon(Icons.email_outlined, color: AppTheme.info, size: 20),
+                const SizedBox(width: 12),
+                Expanded(
+                  child: Text(
+                    'An invitation email will be sent to this address. The tenant will set their own password when they accept the invitation.',
+                    style: TextStyle(
+                      color: AppTheme.info,
+                      fontSize: 13,
+                    ),
+                  ),
+                ),
+              ],
+            ),
+          ),
+        ),
+        const SizedBox(height: 24),
+
         // Summary
         Card(
           child: Padding(
@@ -479,7 +396,6 @@ class _TenantCreateScreenState extends ConsumerState<TenantCreateScreen> {
                 ),
                 const SizedBox(height: 12),
                 _SummaryRow(label: 'Tenant ID', value: _idController.text),
-                _SummaryRow(label: 'Password', value: '••••••••'),
                 if (_companyNameController.text.isNotEmpty)
                   _SummaryRow(
                       label: 'Company', value: _companyNameController.text),
@@ -523,10 +439,8 @@ class _TenantCreateScreenState extends ConsumerState<TenantCreateScreen> {
       }
     } else if (_currentStep == 1) {
       if (_formKey.currentState?.validate() ?? false) {
-        setState(() => _currentStep++);
+        _createTenant();
       }
-    } else if (_currentStep == 2) {
-      _createTenant();
     }
   }
 
@@ -543,6 +457,9 @@ class _TenantCreateScreenState extends ConsumerState<TenantCreateScreen> {
 
     final metadata = <String, String>{
       'plan': _selectedPlan,
+      // Use 'email' for invitation emails (checked by backend)
+      'email': _contactEmailController.text,
+      // Also store as contact_email for display purposes
       'contact_email': _contactEmailController.text,
     };
 
@@ -552,7 +469,6 @@ class _TenantCreateScreenState extends ConsumerState<TenantCreateScreen> {
 
     final success = await ref.read(tenantCreateProvider.notifier).createTenant(
           id: _idController.text,
-          password: _passwordController.text,
           metadata: metadata,
         );
 
@@ -565,7 +481,7 @@ class _TenantCreateScreenState extends ConsumerState<TenantCreateScreen> {
 
       ScaffoldMessenger.of(context).showSnackBar(
         SnackBar(
-          content: Text('Tenant "${_idController.text}" created successfully'),
+          content: Text('Tenant "${_idController.text}" created. Invitation email sent.'),
           backgroundColor: AppTheme.success,
         ),
       );
