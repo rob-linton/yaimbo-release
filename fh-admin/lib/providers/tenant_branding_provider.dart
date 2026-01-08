@@ -12,7 +12,7 @@ const Map<String, Color> brandingColors = {
   'cyan': Color(0xFF06B6D4),
   'teal': Color(0xFF14B8A6),
   'green': Color(0xFF10B981),
-  'yellow': Color(0xFFEAB308),
+  'yellow': Color(0xFFCA8A04), // Darker for white text contrast
   'orange': Color(0xFFF97316),
   'red': Color(0xFFEF4444),
   'pink': Color(0xFFEC4899),

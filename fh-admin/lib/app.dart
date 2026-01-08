@@ -4,6 +4,7 @@ import 'package:go_router/go_router.dart';
 
 import 'providers/auth_provider.dart';
 import 'providers/setup_provider.dart';
+import 'providers/tenant_branding_provider.dart';
 import 'ui/screens/dashboard_screen.dart';
 import 'ui/screens/login_screen.dart';
 import 'ui/screens/setup_wizard_screen.dart';
@@ -180,6 +181,7 @@ class FhAdminApp extends ConsumerWidget {
     final router = ref.watch(routerProvider);
     final themeMode = ref.watch(themeModeProvider);
     final setupStatus = ref.watch(setupProvider);
+    final brandingColor = ref.watch(brandingColorProvider);
 
     // Show branded splash screen while checking setup status or restoring session
     // This prevents flashing the setup wizard on browser refresh
@@ -188,8 +190,8 @@ class FhAdminApp extends ConsumerWidget {
         title: 'Yaimbo',
         debugShowCheckedModeBanner: false,
         themeMode: themeMode,
-        theme: AppTheme.lightTheme,
-        darkTheme: AppTheme.darkTheme,
+        theme: AppTheme.buildLightTheme(brandingColor),
+        darkTheme: AppTheme.buildDarkTheme(brandingColor),
         home: const _SplashScreen(),
       );
     }
@@ -200,8 +202,8 @@ class FhAdminApp extends ConsumerWidget {
         title: 'Yaimbo',
         debugShowCheckedModeBanner: false,
         themeMode: themeMode,
-        theme: AppTheme.lightTheme,
-        darkTheme: AppTheme.darkTheme,
+        theme: AppTheme.buildLightTheme(brandingColor),
+        darkTheme: AppTheme.buildDarkTheme(brandingColor),
         home: SetupWizardScreen(
           key: const ValueKey('setup_wizard'),
           onSetupComplete: () {
@@ -217,8 +219,8 @@ class FhAdminApp extends ConsumerWidget {
       title: 'Yaimbo',
       debugShowCheckedModeBanner: false,
       themeMode: themeMode,
-      theme: AppTheme.lightTheme,
-      darkTheme: AppTheme.darkTheme,
+      theme: AppTheme.buildLightTheme(brandingColor),
+      darkTheme: AppTheme.buildDarkTheme(brandingColor),
       routerConfig: router,
     );
   }

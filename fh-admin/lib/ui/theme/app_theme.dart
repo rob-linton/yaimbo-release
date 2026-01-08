@@ -2,8 +2,8 @@ import 'package:flutter/material.dart';
 import 'package:google_fonts/google_fonts.dart';
 
 class AppTheme {
-  // Colors - Yaimbo purple theme
-  static const Color primary = Color(0xFF8B5CF6); // Yaimbo purple
+  // Colors - Yaimbo purple theme (defaults)
+  static const Color primary = Color(0xFF8B5CF6); // Yaimbo purple (default)
   static const Color primaryLight = Color(0xFFA78BFA);
   static const Color primaryDark = Color(0xFF7C3AED);
   static const Color accent = Color(0xFFFF3333); // Yaimbo red (logo dots)
@@ -29,13 +29,18 @@ class AppTheme {
   static const Color lightText = Color(0xFF0F172A);
   static const Color lightTextSecondary = Color(0xFF64748B);
 
-  static ThemeData darkTheme = ThemeData(
+  // Static theme instances (use default purple)
+  static ThemeData get darkTheme => buildDarkTheme(primary);
+  static ThemeData get lightTheme => buildLightTheme(primary);
+
+  /// Build dark theme with custom primary color
+  static ThemeData buildDarkTheme(Color primaryColor) => ThemeData(
     useMaterial3: true,
     brightness: Brightness.dark,
     colorScheme: ColorScheme.dark(
-      primary: primary,
+      primary: primaryColor,
       onPrimary: Colors.white,
-      secondary: primaryLight,
+      secondary: primaryColor.withAlpha(200),
       onSecondary: Colors.white,
       surface: darkSurface,
       error: error,
@@ -70,13 +75,13 @@ class AppTheme {
       ),
       focusedBorder: OutlineInputBorder(
         borderRadius: BorderRadius.circular(8),
-        borderSide: const BorderSide(color: primary, width: 2),
+        borderSide: BorderSide(color: primaryColor, width: 2),
       ),
       contentPadding: const EdgeInsets.symmetric(horizontal: 16, vertical: 14),
     ),
     elevatedButtonTheme: ElevatedButtonThemeData(
       style: ElevatedButton.styleFrom(
-        backgroundColor: primary,
+        backgroundColor: primaryColor,
         foregroundColor: Colors.white,
         padding: const EdgeInsets.symmetric(horizontal: 24, vertical: 14),
         shape: RoundedRectangleBorder(
@@ -86,7 +91,7 @@ class AppTheme {
     ),
     filledButtonTheme: FilledButtonThemeData(
       style: FilledButton.styleFrom(
-        backgroundColor: primary,
+        backgroundColor: primaryColor,
         foregroundColor: Colors.white,
         padding: const EdgeInsets.symmetric(horizontal: 24, vertical: 14),
         shape: RoundedRectangleBorder(
@@ -106,7 +111,7 @@ class AppTheme {
     ),
     textButtonTheme: TextButtonThemeData(
       style: TextButton.styleFrom(
-        foregroundColor: primary,
+        foregroundColor: primaryColor,
         padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 8),
       ),
     ),
@@ -123,13 +128,14 @@ class AppTheme {
     ),
   );
 
-  static ThemeData lightTheme = ThemeData(
+  /// Build light theme with custom primary color
+  static ThemeData buildLightTheme(Color primaryColor) => ThemeData(
     useMaterial3: true,
     brightness: Brightness.light,
     colorScheme: ColorScheme.light(
-      primary: primary,
+      primary: primaryColor,
       onPrimary: Colors.white,
-      secondary: primaryLight,
+      secondary: primaryColor.withAlpha(200),
       onSecondary: Colors.white,
       surface: lightSurface,
       error: error,
@@ -164,13 +170,13 @@ class AppTheme {
       ),
       focusedBorder: OutlineInputBorder(
         borderRadius: BorderRadius.circular(8),
-        borderSide: const BorderSide(color: primary, width: 2),
+        borderSide: BorderSide(color: primaryColor, width: 2),
       ),
       contentPadding: const EdgeInsets.symmetric(horizontal: 16, vertical: 14),
     ),
     elevatedButtonTheme: ElevatedButtonThemeData(
       style: ElevatedButton.styleFrom(
-        backgroundColor: primary,
+        backgroundColor: primaryColor,
         foregroundColor: Colors.white,
         padding: const EdgeInsets.symmetric(horizontal: 24, vertical: 14),
         shape: RoundedRectangleBorder(
@@ -180,7 +186,7 @@ class AppTheme {
     ),
     filledButtonTheme: FilledButtonThemeData(
       style: FilledButton.styleFrom(
-        backgroundColor: primary,
+        backgroundColor: primaryColor,
         foregroundColor: Colors.white,
         padding: const EdgeInsets.symmetric(horizontal: 24, vertical: 14),
         shape: RoundedRectangleBorder(
@@ -200,7 +206,7 @@ class AppTheme {
     ),
     textButtonTheme: TextButtonThemeData(
       style: TextButton.styleFrom(
-        foregroundColor: primary,
+        foregroundColor: primaryColor,
         padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 8),
       ),
     ),
