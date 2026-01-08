@@ -4484,8 +4484,7 @@ class _LicenseManagementCardState extends ConsumerState<_LicenseManagementCard> 
           TextField(
             controller: _portalEmailController,
             decoration: InputDecoration(
-              labelText: 'Portal Email',
-              hintText: 'Enter your license portal email',
+              hintText: 'Email address',
               prefixIcon: const Icon(Icons.email_outlined, size: 18),
               border: OutlineInputBorder(
                 borderRadius: BorderRadius.circular(8),
@@ -4503,8 +4502,7 @@ class _LicenseManagementCardState extends ConsumerState<_LicenseManagementCard> 
                 controller: _portalPasswordController,
                 obscureText: true,
                 decoration: InputDecoration(
-                  labelText: 'Portal Password',
-                  hintText: 'Enter your license portal password',
+                  hintText: 'Password',
                   prefixIcon: const Icon(Icons.lock_outline, size: 18),
                   border: OutlineInputBorder(
                     borderRadius: BorderRadius.circular(8),
