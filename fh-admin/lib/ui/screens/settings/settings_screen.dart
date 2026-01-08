@@ -3916,21 +3916,43 @@ class _LicenseManagementCard extends ConsumerStatefulWidget {
 class _LicenseManagementCardState extends ConsumerState<_LicenseManagementCard> {
   final _licenseKeyController = TextEditingController();
   final _licenseIdController = TextEditingController();
-  final _licenseEmailController = TextEditingController();
   final _phoneHomeUrlController = TextEditingController();
   bool _isUploading = false;
   bool _isActivating = false;
   bool _isRefreshing = false;
   bool _isEditingPhoneHomeUrl = false;
   bool _isLookingUp = false;
+  bool _isLoadingAdminEmail = true;
+  String? _adminEmail;
   List<Map<String, dynamic>>? _foundLicenses;
   String? _selectedLicenseId;
+
+  @override
+  void initState() {
+    super.initState();
+    _loadAdminEmail();
+  }
+
+  Future<void> _loadAdminEmail() async {
+    try {
+      final profile = await ref.read(apiClientProvider).getAdminProfile();
+      if (mounted) {
+        setState(() {
+          _adminEmail = profile['email'] as String?;
+          _isLoadingAdminEmail = false;
+        });
+      }
+    } catch (e) {
+      if (mounted) {
+        setState(() => _isLoadingAdminEmail = false);
+      }
+    }
+  }
 
   @override
   void dispose() {
     _licenseKeyController.dispose();
     _licenseIdController.dispose();
-    _licenseEmailController.dispose();
     _phoneHomeUrlController.dispose();
     super.dispose();
   }
@@ -4424,7 +4446,7 @@ class _LicenseManagementCardState extends ConsumerState<_LicenseManagementCard> 
         ),
         const SizedBox(height: 8),
         Text(
-          'Enter your email to find and activate your license. If you have exactly one license, it will be activated automatically.',
+          'Look up licenses associated with your admin email. If you have exactly one license, it will be activated automatically.',
           style: TextStyle(
             fontSize: 13,
             color: isDark ? AppTheme.darkTextSecondary : AppTheme.lightTextSecondary,
@@ -4434,22 +4456,47 @@ class _LicenseManagementCardState extends ConsumerState<_LicenseManagementCard> 
         Row(
           children: [
             Expanded(
-              child: TextField(
-                controller: _licenseEmailController,
-                decoration: InputDecoration(
-                  hintText: 'Enter your email address',
-                  border: OutlineInputBorder(
-                    borderRadius: BorderRadius.circular(8),
+              child: Container(
+                padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 14),
+                decoration: BoxDecoration(
+                  border: Border.all(
+                    color: isDark ? Colors.grey[700]! : Colors.grey[400]!,
                   ),
-                  contentPadding: const EdgeInsets.symmetric(horizontal: 12, vertical: 14),
+                  borderRadius: BorderRadius.circular(8),
+                  color: isDark ? Colors.grey[850] : Colors.grey[100],
                 ),
-                keyboardType: TextInputType.emailAddress,
-                style: const TextStyle(fontSize: 13),
+                child: _isLoadingAdminEmail
+                    ? const SizedBox(
+                        height: 16,
+                        width: 16,
+                        child: CircularProgressIndicator(strokeWidth: 2),
+                      )
+                    : Row(
+                        children: [
+                          Icon(
+                            Icons.email_outlined,
+                            size: 16,
+                            color: isDark ? AppTheme.darkTextSecondary : AppTheme.lightTextSecondary,
+                          ),
+                          const SizedBox(width: 8),
+                          Expanded(
+                            child: Text(
+                              _adminEmail ?? 'No admin email configured',
+                              style: TextStyle(
+                                fontSize: 13,
+                                color: _adminEmail != null
+                                    ? (isDark ? AppTheme.darkText : AppTheme.lightText)
+                                    : (isDark ? AppTheme.darkTextSecondary : AppTheme.lightTextSecondary),
+                              ),
+                            ),
+                          ),
+                        ],
+                      ),
               ),
             ),
             const SizedBox(width: 12),
             ElevatedButton.icon(
-              onPressed: _isLookingUp ? null : _lookupLicenseByEmail,
+              onPressed: (_isLookingUp || _adminEmail == null) ? null : _lookupLicenseByEmail,
               icon: _isLookingUp
                   ? const SizedBox(
                       width: 16,
@@ -4931,11 +4978,11 @@ class _LicenseManagementCardState extends ConsumerState<_LicenseManagementCard> 
   }
 
   Future<void> _lookupLicenseByEmail() async {
-    final email = _licenseEmailController.text.trim();
-    if (email.isEmpty) {
+    final email = _adminEmail;
+    if (email == null || email.isEmpty) {
       ScaffoldMessenger.of(context).showSnackBar(
         const SnackBar(
-          content: Text('Please enter an email address'),
+          content: Text('No admin email configured. Please set your email in Admin Profile.'),
           backgroundColor: AppTheme.warning,
         ),
       );
@@ -5026,7 +5073,6 @@ class _LicenseManagementCardState extends ConsumerState<_LicenseManagementCard> 
         );
 
         if (success) {
-          _licenseEmailController.clear();
           setState(() {
             _foundLicenses = null;
             _selectedLicenseId = null;

@@ -53,6 +53,7 @@ while [[ $# -gt 0 ]]; do
       echo "  REDIS_URL             Redis connection string"
       echo "  PORT                  Server port"
       echo "  DEV_MODE              Set to 'true' for development mode"
+      echo "  LICENSE_PORTAL_URL    License portal URL (default: http://localhost:8080 in dev)"
       exit 0
       ;;
     *)
@@ -90,6 +91,13 @@ else
         exit 1
     fi
     echo -e "${GREEN}✓ Redis connected${NC}"
+
+    # In dev mode, set the license portal URL to localhost
+    if [ "$DEV_MODE" = "true" ]; then
+        LICENSE_PORTAL_URL="${LICENSE_PORTAL_URL:-http://localhost:8080}"
+        redis-cli -h "$REDIS_HOST" -p "$REDIS_PORT" SET fh:license:portal_url "$LICENSE_PORTAL_URL" &> /dev/null
+        echo -e "${GREEN}✓ License portal URL set to $LICENSE_PORTAL_URL${NC}"
+    fi
 fi
 
 # Get dependencies if needed
