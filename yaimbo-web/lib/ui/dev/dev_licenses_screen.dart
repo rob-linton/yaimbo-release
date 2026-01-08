@@ -238,23 +238,23 @@ class _DevLicensesScreenState extends ConsumerState<DevLicensesScreen> {
             Row(
               children: [
                 // Domains
-                Icon(Icons.domain, size: 14, color: Colors.grey[600]),
+                Icon(Icons.domain, size: 14, color: Colors.grey[400]),
                 const SizedBox(width: 4),
                 Text(
                   domainsUsed != null
                       ? '$domainsUsed/${maxDomains == 0 ? "∞" : maxDomains}'
                       : maxDomains == 0 ? '∞' : '$maxDomains',
-                  style: TextStyle(fontSize: 12, color: Colors.grey[700]),
+                  style: TextStyle(fontSize: 12, color: Colors.grey[300]),
                 ),
                 const SizedBox(width: 12),
                 // Tenants
-                Icon(Icons.business, size: 14, color: Colors.grey[600]),
+                Icon(Icons.business, size: 14, color: Colors.grey[400]),
                 const SizedBox(width: 4),
                 Text(
                   tenantsUsed != null
                       ? '$tenantsUsed/${maxTenants == 0 ? "∞" : maxTenants}'
                       : maxTenants == 0 ? '∞' : '$maxTenants',
-                  style: TextStyle(fontSize: 12, color: Colors.grey[700]),
+                  style: TextStyle(fontSize: 12, color: Colors.grey[300]),
                 ),
               ],
             ),
