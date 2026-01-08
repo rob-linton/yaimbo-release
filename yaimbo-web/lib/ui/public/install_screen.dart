@@ -270,6 +270,65 @@ docker compose version    # Should show v2.x
               ),
             ),
 
+            // Production Setup (collapsed)
+            Container(
+              width: double.infinity,
+              padding: EdgeInsets.symmetric(
+                horizontal: isWide ? 80 : 24,
+                vertical: 60,
+              ),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Text(
+                    'Production Deployment',
+                    style: theme.textTheme.headlineMedium?.copyWith(
+                      fontWeight: FontWeight.bold,
+                    ),
+                  ),
+                  const SizedBox(height: 8),
+                  Text(
+                    'For production environments, use separate containers for independent scaling and updates.',
+                    style: theme.textTheme.bodyLarge?.copyWith(
+                      color: theme.colorScheme.onSurface.withOpacity(0.7),
+                    ),
+                  ),
+                  const SizedBox(height: 24),
+                  _buildOsInstallSection(
+                    context,
+                    title: 'Multi-Container Setup',
+                    content: '''
+The multi-container setup separates each service into its own container:
+
+- **yaimbo/proxy** - Rust reverse proxy (ports 80, 443)
+- **yaimbo/admin** - Admin dashboard and API server
+- **redis** - Configuration and metrics store
+- **yaimbo/backend** - Optional test backends
+
+**Benefits:**
+- Scale proxy and admin independently
+- Update services without affecting others
+- Better resource isolation
+- Production-ready health checks
+
+```bash
+# Use the multi-container compose file
+docker compose -f docker-compose.multi.yml up -d
+
+# View running containers
+docker compose -f docker-compose.multi.yml ps
+
+# View logs for a specific service
+docker compose -f docker-compose.multi.yml logs -f proxy
+```
+
+> **Note:** The multi-container setup uses the same `.env` file and setup wizard as the all-in-one container.
+''',
+                  ),
+                ],
+              ),
+            ),
+
             // First-Time Setup
             Container(
               width: double.infinity,
