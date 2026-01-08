@@ -413,111 +413,49 @@ If you have any questions, please contact our support team.
     }
 
     try {
-      // Production mode - send via SMTP
-      final socket = await _connectSmtp();
-      if (socket == null) return false;
+      // Production mode - send via SMTP using SmtpSession
+      final session = await _SmtpSession.connect(smtpConfig!);
+      if (session == null) return false;
 
-      await _smtpCommand(socket, null); // Read greeting
-      await _smtpCommand(socket, 'EHLO ${smtpConfig!.host}');
+      try {
+        await session.readResponse(); // Read greeting
+        await session.command('EHLO ${smtpConfig!.host}');
 
-      if (smtpConfig!.useTls) {
-        await _smtpCommand(socket, 'STARTTLS');
-        // Upgrade to TLS would happen here
+        if (smtpConfig!.username != null) {
+          await session.command('AUTH LOGIN');
+          await session.command(base64Encode(utf8.encode(smtpConfig!.username!)));
+          await session.command(base64Encode(utf8.encode(smtpConfig!.password ?? '')));
+        }
+
+        await session.command('MAIL FROM:<${smtpConfig!.fromEmail}>');
+        await session.command('RCPT TO:<$to>');
+        await session.command('DATA');
+
+        final message = _buildMimeMessage(
+          from: smtpConfig!.fromEmail,
+          fromName: smtpConfig!.fromName,
+          to: to,
+          subject: subject,
+          htmlBody: htmlBody,
+          textBody: textBody,
+        );
+
+        session.write(message);
+        session.write('\r\n.\r\n');
+        await session.readResponse();
+
+        await session.command('QUIT');
+        await session.close();
+
+        return true;
+      } catch (e) {
+        await session.close();
+        rethrow;
       }
-
-      if (smtpConfig!.username != null) {
-        await _smtpCommand(socket, 'AUTH LOGIN');
-        await _smtpCommand(socket, base64Encode(utf8.encode(smtpConfig!.username!)));
-        await _smtpCommand(socket, base64Encode(utf8.encode(smtpConfig!.password ?? '')));
-      }
-
-      await _smtpCommand(socket, 'MAIL FROM:<${smtpConfig!.fromEmail}>');
-      await _smtpCommand(socket, 'RCPT TO:<$to>');
-      await _smtpCommand(socket, 'DATA');
-
-      final message = _buildMimeMessage(
-        from: smtpConfig!.fromEmail,
-        fromName: smtpConfig!.fromName,
-        to: to,
-        subject: subject,
-        htmlBody: htmlBody,
-        textBody: textBody,
-      );
-
-      socket.write(message);
-      socket.write('\r\n.\r\n');
-      await _readResponse(socket);
-
-      await _smtpCommand(socket, 'QUIT');
-      await socket.close();
-
-      return true;
     } catch (e) {
       print('Email send error: $e');
       return false;
     }
-  }
-
-  Future<Socket?> _connectSmtp() async {
-    try {
-      if (smtpConfig!.useSsl) {
-        return await SecureSocket.connect(
-          smtpConfig!.host,
-          smtpConfig!.port,
-          timeout: const Duration(seconds: 30),
-        );
-      } else {
-        return await Socket.connect(
-          smtpConfig!.host,
-          smtpConfig!.port,
-          timeout: const Duration(seconds: 30),
-        );
-      }
-    } catch (e) {
-      print('SMTP connection error: $e');
-      return null;
-    }
-  }
-
-  Future<String> _smtpCommand(Socket socket, String? command) async {
-    if (command != null) {
-      socket.write('$command\r\n');
-    }
-    return await _readResponse(socket);
-  }
-
-  Future<String> _readResponse(Socket socket) async {
-    final completer = Completer<String>();
-    final buffer = <int>[];
-
-    late StreamSubscription<List<int>> subscription;
-    subscription = socket.listen(
-      (data) {
-        buffer.addAll(data);
-        final str = utf8.decode(buffer, allowMalformed: true);
-        if (str.contains('\r\n')) {
-          subscription.cancel();
-          completer.complete(str);
-        }
-      },
-      onError: (e) {
-        subscription.cancel();
-        completer.completeError(e);
-      },
-      onDone: () {
-        if (!completer.isCompleted) {
-          completer.complete(utf8.decode(buffer, allowMalformed: true));
-        }
-      },
-    );
-
-    return completer.future.timeout(
-      const Duration(seconds: 30),
-      onTimeout: () {
-        subscription.cancel();
-        return utf8.decode(buffer, allowMalformed: true);
-      },
-    );
   }
 
   String _buildMimeMessage({
@@ -625,5 +563,140 @@ class SmtpConfig {
       fromEmail: Platform.environment['SMTP_FROM_EMAIL'] ?? 'noreply@yaimbo.example.com',
       fromName: Platform.environment['SMTP_FROM_NAME'] ?? 'Yaimbo',
     );
+  }
+}
+
+/// SMTP session handler that uses a single stream subscription
+class _SmtpSession {
+  final Socket _socket;
+  final List<int> _buffer = [];
+  late final StreamSubscription<List<int>> _subscription;
+  Completer<String>? _pendingResponse;
+
+  _SmtpSession(this._socket) {
+    _subscription = _socket.listen(
+      (data) {
+        _buffer.addAll(data);
+        _tryComplete();
+      },
+      onError: (e) {
+        if (_pendingResponse != null && !_pendingResponse!.isCompleted) {
+          _pendingResponse!.completeError(e);
+        }
+      },
+      onDone: () {
+        if (_pendingResponse != null && !_pendingResponse!.isCompleted) {
+          _pendingResponse!.complete(utf8.decode(_buffer, allowMalformed: true));
+        }
+      },
+    );
+  }
+
+  void _tryComplete() {
+    if (_pendingResponse == null || _pendingResponse!.isCompleted) return;
+
+    final str = utf8.decode(_buffer, allowMalformed: true);
+    // SMTP responses end with \r\n
+    // Multi-line responses have hyphen after 3-digit code, final line has space
+    // e.g., "250-SIZE\r\n250-PIPELINING\r\n250 OK\r\n"
+    if (!str.contains('\r\n')) return;
+
+    // Check if we have a complete response (final line with space after code)
+    final lines = str.split('\r\n');
+    for (final line in lines) {
+      if (line.isEmpty) continue;
+      // Final line of response: 3 digits + space (e.g., "250 OK")
+      if (line.length >= 4 && RegExp(r'^\d{3} ').hasMatch(line)) {
+        _buffer.clear();
+        _pendingResponse!.complete(str);
+        return;
+      }
+      // Single line response without continuation
+      if (line.length >= 3 && RegExp(r'^\d{3}$').hasMatch(line.substring(0, 3)) &&
+          (line.length == 3 || line[3] == ' ')) {
+        _buffer.clear();
+        _pendingResponse!.complete(str);
+        return;
+      }
+    }
+
+    // Check if the last complete line indicates end of multi-line
+    final lastCompleteLineEnd = str.lastIndexOf('\r\n');
+    if (lastCompleteLineEnd > 0) {
+      final beforeLast = str.substring(0, lastCompleteLineEnd);
+      final lastLineStart = beforeLast.lastIndexOf('\r\n');
+      final lastLine = lastLineStart >= 0
+          ? beforeLast.substring(lastLineStart + 2)
+          : beforeLast;
+      if (lastLine.length >= 4 && RegExp(r'^\d{3} ').hasMatch(lastLine)) {
+        _buffer.clear();
+        _pendingResponse!.complete(str);
+      }
+    }
+  }
+
+  static Future<_SmtpSession?> connect(SmtpConfig config) async {
+    try {
+      print('SMTP: Connecting to ${config.host}:${config.port} (SSL: ${config.useSsl})');
+      Socket socket;
+      if (config.useSsl) {
+        socket = await SecureSocket.connect(
+          config.host,
+          config.port,
+          timeout: const Duration(seconds: 30),
+        );
+      } else {
+        socket = await Socket.connect(
+          config.host,
+          config.port,
+          timeout: const Duration(seconds: 30),
+        );
+      }
+      print('SMTP: Connected');
+      return _SmtpSession(socket);
+    } catch (e) {
+      print('SMTP connection error: $e');
+      return null;
+    }
+  }
+
+  Future<String> readResponse() async {
+    _pendingResponse = Completer<String>();
+    // Check if we already have buffered data
+    if (_buffer.isNotEmpty) {
+      _tryComplete();
+    }
+    // If already completed by buffered data, return immediately
+    if (_pendingResponse!.isCompleted) {
+      return _pendingResponse!.future;
+    }
+    return _pendingResponse!.future.timeout(
+      const Duration(seconds: 10),
+      onTimeout: () {
+        print('SMTP: Response timeout, buffer: ${utf8.decode(_buffer, allowMalformed: true)}');
+        final result = utf8.decode(_buffer, allowMalformed: true);
+        _buffer.clear();
+        return result;
+      },
+    );
+  }
+
+  Future<String> command(String cmd) async {
+    final displayCmd = cmd.length > 50 ? '${cmd.substring(0, 50)}...' : cmd;
+    print('SMTP> $displayCmd');
+    _socket.write('$cmd\r\n');
+    await _socket.flush();
+    final response = await readResponse();
+    print('SMTP< ${response.trim()}');
+    return response;
+  }
+
+  void write(String data) {
+    _socket.write(data);
+  }
+
+  Future<void> close() async {
+    await _subscription.cancel();
+    await _socket.close();
   }
 }

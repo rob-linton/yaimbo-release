@@ -67,11 +67,17 @@ class AuthHandlers {
       );
 
       // Send verification email
-      await emailService.sendVerificationEmail(
+      final emailSent = await emailService.sendVerificationEmail(
         toEmail: email,
         verificationToken: verificationToken,
         baseUrl: baseUrl,
       );
+
+      if (!emailSent) {
+        // Email failed to send - delete the customer we just created
+        await db.deleteCustomer(customer.id);
+        return _errorResponse(500, 'Unable to send verification email. Please try again later.');
+      }
 
       // Return success with verification_required flag (no JWT token)
       return Response.ok(
@@ -259,6 +265,41 @@ class AuthHandlers {
     }
   }
 
+  /// POST /api/auth/check-verification - Check if email is verified
+  Future<Response> checkVerificationStatus(Request request) async {
+    try {
+      final body = await request.readAsString();
+      final data = jsonDecode(body) as Map<String, dynamic>;
+
+      final email = (data['email'] as String?)?.trim().toLowerCase();
+
+      if (email == null || email.isEmpty) {
+        return _errorResponse(400, 'Email is required');
+      }
+
+      // Find customer by email
+      final customer = await db.getCustomerByEmail(email);
+      if (customer == null) {
+        // Don't reveal if account exists - just say not verified
+        return Response.ok(
+          jsonEncode({
+            'verified': false,
+          }),
+          headers: {'content-type': 'application/json'},
+        );
+      }
+
+      return Response.ok(
+        jsonEncode({
+          'verified': customer.emailVerified,
+        }),
+        headers: {'content-type': 'application/json'},
+      );
+    } catch (e) {
+      return _errorResponse(500, 'Failed to check verification status: $e');
+    }
+  }
+
   /// POST /api/auth/resend-verification - Resend verification email
   Future<Response> resendVerification(Request request) async {
     try {
@@ -305,11 +346,15 @@ class AuthHandlers {
       await db.recordVerificationResend(customer.id);
 
       // Send verification email
-      await emailService.sendVerificationEmail(
+      final emailSent = await emailService.sendVerificationEmail(
         toEmail: email,
         verificationToken: verificationToken,
         baseUrl: baseUrl,
       );
+
+      if (!emailSent) {
+        return _errorResponse(500, 'Unable to send verification email. Please try again later.');
+      }
 
       return Response.ok(
         jsonEncode({

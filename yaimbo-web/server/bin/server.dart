@@ -91,10 +91,20 @@ Future<void> main(List<String> args) async {
     print('WARNING: Stripe credentials not set, payment processing disabled');
   }
 
-  // Email service
+  // Email service - use SMTP if configured, even in dev mode
+  final smtpHost = Platform.environment['SMTP_HOST'];
+  SmtpConfig? smtpConfig;
+  if (smtpHost != null && smtpHost.isNotEmpty) {
+    smtpConfig = SmtpConfig.fromEnv();
+    print('SMTP configured: $smtpHost');
+  } else if (isDev) {
+    print('No SMTP configured, emails will print to console');
+  } else {
+    print('WARNING: No SMTP configured, emails will not be sent');
+  }
   final emailService = EmailService(
-    devMode: isDev,
-    smtpConfig: !isDev ? SmtpConfig.fromEnv() : null,
+    devMode: isDev && smtpConfig == null, // Only console mode if no SMTP
+    smtpConfig: smtpConfig,
   );
 
   // Create router
@@ -143,6 +153,7 @@ Future<void> main(List<String> args) async {
     router.post('/api/auth/refresh', authHandlers.refresh);
     router.post('/api/auth/verify-email', authHandlers.verifyEmail);
     router.post('/api/auth/resend-verification', authHandlers.resendVerification);
+    router.post('/api/auth/check-verification', authHandlers.checkVerificationStatus);
 
     // License API endpoints (require database)
     final licenseHandlers = LicenseHandlers(

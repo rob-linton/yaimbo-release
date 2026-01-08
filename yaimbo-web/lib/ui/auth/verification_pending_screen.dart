@@ -13,10 +13,13 @@ class VerificationPendingScreen extends ConsumerStatefulWidget {
 
 class _VerificationPendingScreenState extends ConsumerState<VerificationPendingScreen> {
   bool _resendSuccess = false;
+  bool _isCheckingStatus = false;
+  String? _statusError;
 
   Future<void> _handleResend() async {
     setState(() {
       _resendSuccess = false;
+      _statusError = null;
     });
 
     final success = await ref.read(authStateProvider.notifier).resendVerification();
@@ -25,6 +28,44 @@ class _VerificationPendingScreenState extends ConsumerState<VerificationPendingS
       setState(() {
         _resendSuccess = true;
       });
+    }
+  }
+
+  Future<void> _handleCheckStatus() async {
+    setState(() {
+      _isCheckingStatus = true;
+      _statusError = null;
+      _resendSuccess = false;
+    });
+
+    try {
+      final isVerified = await ref.read(authStateProvider.notifier).checkVerificationStatus();
+
+      if (mounted) {
+        if (isVerified) {
+          // Email is verified - redirect to login
+          ref.read(authStateProvider.notifier).clearVerification();
+          ScaffoldMessenger.of(context).showSnackBar(
+            const SnackBar(
+              content: Text('Email verified! Please log in.'),
+              backgroundColor: Colors.green,
+            ),
+          );
+          context.go('/login');
+        } else {
+          setState(() {
+            _statusError = 'Email not yet verified. Please check your inbox and click the verification link.';
+            _isCheckingStatus = false;
+          });
+        }
+      }
+    } catch (e) {
+      if (mounted) {
+        setState(() {
+          _statusError = 'Unable to check status: $e';
+          _isCheckingStatus = false;
+        });
+      }
     }
   }
 
@@ -165,10 +206,46 @@ class _VerificationPendingScreenState extends ConsumerState<VerificationPendingS
                   ),
                   const SizedBox(height: 16),
                 ],
+                if (_statusError != null) ...[
+                  Container(
+                    width: double.infinity,
+                    padding: const EdgeInsets.all(12),
+                    decoration: BoxDecoration(
+                      color: theme.colorScheme.errorContainer,
+                      borderRadius: BorderRadius.circular(8),
+                    ),
+                    child: Text(
+                      _statusError!,
+                      style: TextStyle(color: theme.colorScheme.onErrorContainer),
+                      textAlign: TextAlign.center,
+                    ),
+                  ),
+                  const SizedBox(height: 16),
+                ],
+                // Primary action: Check if verified
+                SizedBox(
+                  width: double.infinity,
+                  child: ElevatedButton.icon(
+                    onPressed: _isCheckingStatus ? null : _handleCheckStatus,
+                    icon: _isCheckingStatus
+                        ? const SizedBox(
+                            width: 16,
+                            height: 16,
+                            child: CircularProgressIndicator(strokeWidth: 2),
+                          )
+                        : const Icon(Icons.check_circle_outline),
+                    label: Text(_isCheckingStatus ? 'Checking...' : "I've Verified My Email"),
+                    style: ElevatedButton.styleFrom(
+                      padding: const EdgeInsets.symmetric(vertical: 14),
+                    ),
+                  ),
+                ),
+                const SizedBox(height: 12),
+                // Secondary action: Resend
                 SizedBox(
                   width: double.infinity,
                   child: OutlinedButton.icon(
-                    onPressed: authState.isLoading ? null : _handleResend,
+                    onPressed: (authState.isLoading || _isCheckingStatus) ? null : _handleResend,
                     icon: authState.isLoading
                         ? const SizedBox(
                             width: 16,

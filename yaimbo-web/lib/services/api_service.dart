@@ -127,6 +127,20 @@ class ApiService {
     throw ApiException.fromResponse(response);
   }
 
+  /// Check if email is verified
+  Future<bool> checkVerificationStatus(String email) async {
+    final response = await _post('/api/auth/check-verification', {
+      'email': email,
+    });
+
+    if (response.statusCode == 200) {
+      final data = jsonDecode(response.body) as Map<String, dynamic>;
+      return data['verified'] as bool? ?? false;
+    }
+
+    throw ApiException.fromResponse(response);
+  }
+
   /// Get current user info
   Future<UserInfo> getCurrentUser() async {
     final response = await _get('/api/auth/me');

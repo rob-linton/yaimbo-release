@@ -278,6 +278,29 @@ class AuthStateNotifier extends StateNotifier<AuthState> {
     }
   }
 
+  /// Check if email verification is complete
+  Future<bool> checkVerificationStatus() async {
+    final email = state.pendingVerificationEmail;
+    if (email == null) {
+      state = state.copyWith(error: 'No email address to check');
+      return false;
+    }
+
+    state = state.copyWith(isLoading: true, error: null);
+
+    try {
+      final isVerified = await _api.checkVerificationStatus(email);
+      state = state.copyWith(isLoading: false);
+      return isVerified;
+    } on ApiException catch (e) {
+      state = state.copyWith(isLoading: false, error: e.message);
+      return false;
+    } catch (e) {
+      state = state.copyWith(isLoading: false, error: 'Failed to check status: $e');
+      return false;
+    }
+  }
+
   /// Clear verification state (go back to login)
   void clearVerification() {
     state = state.clearVerification();
