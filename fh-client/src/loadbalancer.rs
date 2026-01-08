@@ -401,6 +401,17 @@ impl LoadBalancer {
         self.health_check_path.is_some()
     }
 
+    /// Find an upstream by its URL string (for sticky session lookup)
+    ///
+    /// Returns the upstream if found in this load balancer's pool.
+    /// Used to validate that a sticky session's stored upstream is still valid.
+    pub fn find_upstream_by_url(&self, url: &str) -> Option<Arc<Upstream>> {
+        self.upstreams
+            .iter()
+            .find(|u| u.url == url)
+            .map(Arc::clone)
+    }
+
     /// Get the number of upstreams
     #[allow(dead_code)]
     pub fn len(&self) -> usize {

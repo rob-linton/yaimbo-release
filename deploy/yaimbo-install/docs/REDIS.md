@@ -134,6 +134,8 @@ Fields: Configuration key-value pairs
 | `default_health_check_interval` | u64 | 10 | Default health check interval in seconds |
 | `max_retries` | u32 | 1 | Maximum retry attempts per request |
 | `max_body_size` | usize | 10485760 | Maximum request body size in bytes (10MB) |
+| `ws_sticky_enabled` | bool | false | Enable WebSocket sticky sessions |
+| `ws_sticky_ttl_seconds` | u64 | 300 | Sticky session TTL after disconnect (30-3600) |
 
 **Operations:**
 ```bash
@@ -677,6 +679,8 @@ Fields: Configuration key-value pairs
 | `default_health_check_interval` | u64 | 10 | Default health check interval in seconds |
 | `max_retries` | u32 | 1 | Maximum retry attempts per request |
 | `max_body_size` | usize | 10485760 | Maximum request body size in bytes (10MB) |
+| `ws_sticky_enabled` | bool | false | Enable WebSocket sticky sessions |
+| `ws_sticky_ttl_seconds` | u64 | 300 | Sticky session TTL after disconnect (30-3600) |
 
 **Precedence:**
 ```
@@ -1019,6 +1023,7 @@ Default channel: fh:routes:updates (configurable via routes_channel)
 | `tls_removed` | `domain` | Remove TLS certificate from in-memory store |
 | `tls_acme_request` | `domain`, `email` | Request new ACME/Let's Encrypt certificate |
 | `license_updated` | - | Reload license status from Redis (for header injection) |
+| `upstream_unhealthy` | `tenant_id`, `upstream_url` | Clear WebSocket sticky sessions for unhealthy upstream |
 | `reload` | `tenant_id` | (Legacy) Reload routes for specific tenant |
 | `reload_all` | - | Reload domain registry + clear all tenant caches |
 
@@ -1288,6 +1293,106 @@ Whitelist changes are published to `fh:routes:updates`:
 | `whitelist_removed` | `tenant_id`, `entry` | IP/CIDR removed from whitelist |
 
 **Note:** fh-client invalidates the tenant cache on these events, causing the whitelist to be reloaded on the next request.
+
+---
+
+## WebSocket Sticky Sessions
+
+WebSocket sticky sessions enable multi-instance fh-client deployments to maintain client-to-upstream affinity across reconnections. This feature stores routing state in Redis so any fh-client instance can route a reconnecting client to the same upstream server.
+
+### Configuration
+
+Enable via tenant config (see [Tenant Config](#fhtenanttenantidconfig-hash)):
+
+```bash
+# Enable sticky sessions with 5-minute TTL
+redis-cli HSET fh:tenant:acme:config \
+  ws_sticky_enabled "true" \
+  ws_sticky_ttl_seconds 300
+```
+
+### `fh:tenant:{tenant_id}:ws:sticky:{ip_hash}` (String)
+
+Maps a hashed client IP to an upstream server URL.
+
+```
+Type: STRING
+Value: upstream_url (e.g., "http://backend1:8080")
+TTL: ws_sticky_ttl_seconds (default 300s, refreshed during active connection)
+```
+
+**Key Generation:**
+The `ip_hash` is SHA-256(tenant_id + client_ip)[0:16] - a 16-character hex string.
+
+**Operations:**
+```bash
+# Check sticky mapping
+redis-cli GET fh:tenant:acme:ws:sticky:a1b2c3d4e5f6g7h8
+
+# Clear mapping (force re-selection on reconnect)
+redis-cli DEL fh:tenant:acme:ws:sticky:a1b2c3d4e5f6g7h8
+
+# Check TTL
+redis-cli TTL fh:tenant:acme:ws:sticky:a1b2c3d4e5f6g7h8
+```
+
+### `fh:tenant:{tenant_id}:ws:sticky:upstream:{url_hash}` (Set)
+
+Reverse index mapping an upstream URL to all client IPs routed to it. Used for efficient cleanup when an upstream becomes unhealthy.
+
+```
+Type: SET
+Members: ip_hashes routed to this upstream
+TTL: None (cleaned up when upstream removed or all IPs expire)
+```
+
+**Key Generation:**
+The `url_hash` is SHA-256(upstream_url)[0:16].
+
+**Operations:**
+```bash
+# List all IPs routed to an upstream
+redis-cli SMEMBERS fh:tenant:acme:ws:sticky:upstream:f8e7d6c5b4a39281
+
+# Check count
+redis-cli SCARD fh:tenant:acme:ws:sticky:upstream:f8e7d6c5b4a39281
+```
+
+### Sticky Session Flow
+
+1. **First WebSocket Connection:**
+   - Client connects with IP 192.168.1.100
+   - fh-client hashes: SHA-256("acme" + "192.168.1.100")[0:16] → "a1b2c3d4e5f6g7h8"
+   - Selects upstream via round-robin: http://backend1:8080
+   - Stores: `SET fh:tenant:acme:ws:sticky:a1b2c3d4e5f6g7h8 "http://backend1:8080" EX 300`
+   - Adds to reverse index: `SADD fh:tenant:acme:ws:sticky:upstream:f8e7d6... a1b2c3d4e5f6g7h8`
+
+2. **During Connection:**
+   - TTL refreshed every 60 seconds while WebSocket is active
+
+3. **Reconnection (within TTL):**
+   - Client reconnects (same or different fh-client instance)
+   - Looks up: `GET fh:tenant:acme:ws:sticky:a1b2c3d4e5f6g7h8`
+   - Finds "http://backend1:8080", validates upstream is Healthy
+   - Routes to same upstream, refreshes TTL
+
+4. **Upstream Becomes Unhealthy:**
+   - On next reconnect attempt, fh-client checks upstream health
+   - If Suspected or Dead: clears mapping, selects new upstream
+   - Mapping cleared: `DEL fh:tenant:acme:ws:sticky:a1b2c3d4e5f6g7h8`
+   - Removed from reverse index: `SREM fh:tenant:acme:ws:sticky:upstream:f8e7d6... a1b2c3d4e5f6g7h8`
+
+5. **TTL Expiration:**
+   - After 5 minutes of no reconnection, mapping auto-expires
+   - Next connection gets fresh upstream selection
+
+### Health Policy
+
+Sticky sessions only use **Healthy** upstreams. If the sticky upstream is:
+- **Healthy**: Use it, refresh TTL
+- **Suspected or Dead**: Clear mapping, select new healthy upstream
+
+This aggressive policy ensures clients always get routed to working backends.
 
 ---
 
@@ -2666,6 +2771,10 @@ fh:
     │ # Global IP Whitelist (bypasses ALL blocking)
     ├── whitelist                              # SET: Entries (ip:X, cidr:Y)
     ├── whitelist:metadata                     # HASH: Entry → JSON metadata
+    │
+    │ # WebSocket Sticky Sessions (per-tenant)
+    ├── ws:sticky:{ip_hash}                    # STRING: upstream_url (TTL: ws_sticky_ttl_seconds)
+    ├── ws:sticky:upstream:{url_hash}          # SET: ip_hashes routed to this upstream (for cleanup)
     │
     │ # Bot Protection (per-tenant configuration)
     ├── bot_protection:

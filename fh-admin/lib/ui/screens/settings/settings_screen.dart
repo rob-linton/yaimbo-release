@@ -29,6 +29,11 @@ const _requestLimitsFields = [
   'max_body_size',
 ];
 
+const _webSocketFields = [
+  'ws_sticky_enabled',
+  'ws_sticky_ttl_seconds',
+];
+
 /// Special value for "Default Settings" selection in dropdown
 const String _defaultsSelection = '__defaults__';
 
@@ -504,6 +509,16 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen>
             icon: Icons.data_usage,
             fieldKeys: _requestLimitsFields,
           ),
+          const SizedBox(height: 16),
+
+          _ConfigSectionCard(
+            tenantId: tenantId,
+            configState: configState,
+            isDark: isDark,
+            title: 'WebSocket Settings',
+            icon: Icons.sync_alt,
+            fieldKeys: _webSocketFields,
+          ),
         ],
       ),
     );
@@ -714,6 +729,15 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen>
                     title: 'Request Limits',
                     icon: Icons.data_usage,
                     fieldKeys: _requestLimitsFields,
+                  ),
+                  const SizedBox(height: 16),
+                  _ConfigSectionCard(
+                    tenantId: tenantId,
+                    configState: configState,
+                    isDark: isDark,
+                    title: 'WebSocket Settings',
+                    icon: Icons.sync_alt,
+                    fieldKeys: _webSocketFields,
                   ),
                 ],
               ),
@@ -929,6 +953,29 @@ class _ConfigFieldEditor extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    // Boolean fields use a Switch
+    if (field.isBoolean) {
+      final isEnabled = value.toLowerCase() == 'true';
+      return Padding(
+        padding: const EdgeInsets.only(bottom: 16),
+        child: SwitchListTile(
+          contentPadding: EdgeInsets.zero,
+          title: Text(field.label),
+          subtitle: Text(
+            field.description,
+            style: Theme.of(context).textTheme.bodySmall?.copyWith(
+                  color: Theme.of(context).hintColor,
+                ),
+          ),
+          value: isEnabled,
+          onChanged: (newValue) {
+            onChanged(newValue ? 'true' : 'false');
+          },
+        ),
+      );
+    }
+
+    // Numeric fields use TextFormField
     return Padding(
       padding: const EdgeInsets.only(bottom: 16),
       child: TextFormField(
@@ -961,6 +1008,29 @@ class _GlobalConfigFieldEditor extends ConsumerWidget {
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
+    // Boolean fields use a Switch
+    if (field.isBoolean) {
+      final isEnabled = value.toLowerCase() == 'true';
+      return Padding(
+        padding: const EdgeInsets.only(bottom: 16),
+        child: SwitchListTile(
+          contentPadding: EdgeInsets.zero,
+          title: Text(field.label),
+          subtitle: Text(
+            field.description,
+            style: Theme.of(context).textTheme.bodySmall?.copyWith(
+                  color: Theme.of(context).hintColor,
+                ),
+          ),
+          value: isEnabled,
+          onChanged: (newValue) {
+            ref.read(globalConfigDefaultsProvider.notifier).setValue(field.key, newValue ? 'true' : 'false');
+          },
+        ),
+      );
+    }
+
+    // Numeric fields use TextFormField
     return Padding(
       padding: const EdgeInsets.only(bottom: 16),
       child: TextFormField(

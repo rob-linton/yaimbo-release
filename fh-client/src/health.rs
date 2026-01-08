@@ -10,6 +10,14 @@ use tracing::{debug, info, warn};
 
 use crate::loadbalancer::{HealthStatus, LoadBalancer, Upstream};
 
+/// Result of an immediate health check
+pub struct HealthCheckResult {
+    /// Whether the upstream is healthy
+    pub healthy: bool,
+    /// If the upstream just transitioned to Dead, contains the upstream URL
+    pub became_dead: Option<String>,
+}
+
 /// HTTPS-capable connector type
 type HttpsConnector = hyper_rustls::HttpsConnector<HttpConnector>;
 
@@ -176,19 +184,28 @@ impl Default for HealthChecker {
 }
 
 /// Perform an immediate health check on a failed upstream and handle the result
-/// Returns true if the server is actually healthy (transient failure), false if unhealthy
+/// Returns HealthCheckResult with healthy status and whether the upstream transitioned to Dead
 pub async fn check_and_update_upstream(
     health_checker: &HealthChecker,
     upstream: &Arc<Upstream>,
     health_check_path: Option<&str>,
     check_timeout: Duration,
-) -> bool {
+) -> HealthCheckResult {
     // If no health check configured, assume unhealthy on failure
     let path = match health_check_path {
         Some(p) => p,
         None => {
-            upstream.mark_failure();
-            return false;
+            let status_before = upstream.status();
+            let new_status = upstream.mark_failure();
+            let became_dead = if status_before != HealthStatus::Dead && new_status == HealthStatus::Dead {
+                Some(upstream.url.clone())
+            } else {
+                None
+            };
+            return HealthCheckResult {
+                healthy: false,
+                became_dead,
+            };
         }
     };
 
@@ -203,14 +220,30 @@ pub async fn check_and_update_upstream(
             "Upstream {} passed immediate health check - transient failure",
             upstream.url
         );
-        true
+        HealthCheckResult {
+            healthy: true,
+            became_dead: None,
+        }
     } else {
         // Server is unhealthy - mark failure and potentially mark as dead
+        let status_before = upstream.status();
         let new_status = upstream.mark_failure();
         debug!(
             "Upstream {} failed immediate health check - new status: {}",
             upstream.url, new_status
         );
-        false
+
+        // Check if upstream just transitioned to Dead
+        let became_dead = if status_before != HealthStatus::Dead && new_status == HealthStatus::Dead {
+            warn!("Upstream {} transitioned to Dead", upstream.url);
+            Some(upstream.url.clone())
+        } else {
+            None
+        };
+
+        HealthCheckResult {
+            healthy: false,
+            became_dead,
+        }
     }
 }

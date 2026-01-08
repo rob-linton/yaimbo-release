@@ -129,6 +129,10 @@ pub struct CachedTenant {
     pub global_whitelist: Arc<GlobalWhitelist>,
     /// WAF configuration (OWASP CRS rules)
     pub waf_config: Option<Arc<CompiledWafConfig>>,
+    /// WebSocket sticky sessions enabled
+    pub ws_sticky_enabled: bool,
+    /// WebSocket sticky session TTL in seconds (default 300)
+    pub ws_sticky_ttl_secs: u64,
 }
 
 impl CachedTenant {
@@ -732,6 +736,23 @@ impl DynamicRoutes {
             self.dos_engine.set_config(tenant_id, dos_config);
         }
 
+        // Parse WebSocket sticky session config from tenant config
+        let ws_sticky_enabled = tenant_config
+            .get("ws_sticky_enabled")
+            .map(|v| v == "true")
+            .unwrap_or(false);
+        let ws_sticky_ttl_secs = tenant_config
+            .get("ws_sticky_ttl_seconds")
+            .and_then(|v| v.parse::<u64>().ok())
+            .unwrap_or(300); // Default 5 minutes
+
+        if ws_sticky_enabled {
+            info!(
+                "WebSocket sticky sessions enabled for tenant {} (ttl: {}s)",
+                tenant_id, ws_sticky_ttl_secs
+            );
+        }
+
         info!("Lazy-loaded {} routes for tenant {}", routes.len(), tenant_id);
 
         Ok(Some(CachedTenant {
@@ -745,6 +766,8 @@ impl DynamicRoutes {
             bot_protection,
             global_whitelist,
             waf_config,
+            ws_sticky_enabled,
+            ws_sticky_ttl_secs,
         }))
     }
 
@@ -1109,6 +1132,16 @@ impl DynamicRoutes {
         false
     }
 
+    /// Get WebSocket sticky session config for a tenant
+    ///
+    /// Returns (enabled, ttl_secs) tuple. Default is (false, 300).
+    pub fn get_ws_sticky_config(&self, tenant_id: &str) -> (bool, u64) {
+        if let Some(tenant) = self.tenant_cache.get(tenant_id) {
+            return (tenant.ws_sticky_enabled, tenant.ws_sticky_ttl_secs);
+        }
+        (false, 300)
+    }
+
     /// Get the shared WAF result cache
     pub fn waf_cache(&self) -> &WafResultCache {
         &self.waf_cache
@@ -1268,6 +1301,7 @@ impl DynamicRoutes {
             ip: Option<String>,
             reason: Option<String>,
             duration_secs: Option<u64>,
+            upstream_url: Option<String>,
         }
 
         match serde_json::from_str::<UpdateMessage>(payload) {
@@ -1487,6 +1521,19 @@ impl DynamicRoutes {
                         info!("Reloading license status");
                         if let Err(e) = self.license_status.load_from_redis(state.client()).await {
                             error!("Failed to reload license status: {}", e);
+                        }
+                    }
+
+                    // WebSocket sticky session cleanup (when upstream becomes unhealthy)
+                    "upstream_unhealthy" => {
+                        if let (Some(tenant_id), Some(upstream_url)) =
+                            (&msg.tenant_id, &msg.upstream_url)
+                        {
+                            state.clear_sticky_for_upstream(tenant_id, upstream_url).await;
+                            info!(
+                                "Cleared sticky sessions for unhealthy upstream: {} (tenant: {})",
+                                upstream_url, tenant_id
+                            );
                         }
                     }
 

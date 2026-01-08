@@ -45,6 +45,29 @@ class ConfigHandlers {
       final body = await request.readAsString();
       final json = jsonDecode(body) as Map<String, dynamic>;
 
+      // Validate WebSocket sticky session config
+      if (json.containsKey('ws_sticky_enabled')) {
+        final enabled = json['ws_sticky_enabled'];
+        if (enabled != 'true' && enabled != 'false' && enabled != true && enabled != false) {
+          return Response(400, body: jsonEncode({
+            'error': 'ws_sticky_enabled must be true or false'
+          }));
+        }
+        // Normalize to string
+        json['ws_sticky_enabled'] = enabled.toString();
+      }
+
+      if (json.containsKey('ws_sticky_ttl_seconds')) {
+        final ttlValue = json['ws_sticky_ttl_seconds'];
+        final ttl = ttlValue is int ? ttlValue : int.tryParse(ttlValue.toString());
+        if (ttl == null || ttl < 30 || ttl > 3600) {
+          return Response(400, body: jsonEncode({
+            'error': 'ws_sticky_ttl_seconds must be between 30 and 3600'
+          }));
+        }
+        json['ws_sticky_ttl_seconds'] = ttl.toString();
+      }
+
       // Update config hash
       await redisService.del('fh:tenant:$id:config');
       if (json.isNotEmpty) {
@@ -53,6 +76,12 @@ class ConfigHandlers {
           json.map((k, v) => MapEntry(k, v.toString())),
         );
       }
+
+      // Notify fh-client instances to reload tenant config
+      await redisService.publish(
+        'fh:routes:updates',
+        jsonEncode({'action': 'tenant_updated', 'tenant_id': id}),
+      );
 
       return Response.ok(
         jsonEncode({'updated': true}),

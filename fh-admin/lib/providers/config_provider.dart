@@ -77,6 +77,20 @@ class ConfigState {
       defaultValue: '10485760',
       unit: 'bytes',
     ),
+    'ws_sticky_enabled': ConfigField(
+      key: 'ws_sticky_enabled',
+      label: 'Enable Sticky Sessions',
+      description: 'Route WebSocket reconnects to the same upstream server',
+      defaultValue: 'false',
+      isBoolean: true,
+    ),
+    'ws_sticky_ttl_seconds': ConfigField(
+      key: 'ws_sticky_ttl_seconds',
+      label: 'Session TTL',
+      description: 'How long to remember client-to-upstream mapping after disconnect',
+      defaultValue: '300',
+      unit: 'seconds',
+    ),
   };
 }
 
@@ -86,6 +100,7 @@ class ConfigField {
   final String description;
   final String defaultValue;
   final String? unit;
+  final bool isBoolean;
 
   const ConfigField({
     required this.key,
@@ -93,6 +108,7 @@ class ConfigField {
     required this.description,
     required this.defaultValue,
     this.unit,
+    this.isBoolean = false,
   });
 }
 

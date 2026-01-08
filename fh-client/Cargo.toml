@@ -43,6 +43,8 @@ html-escape = "0.2"              # htmlEntityDecode transformation
 moka = { version = "0.12", features = ["sync"] }  # High-performance concurrent cache for request signature caching
 xxhash-rust = { version = "0.8", features = ["xxh3"] }  # Fast non-cryptographic hashing for request signatures
 libinjectionrs = "0.1"             # Pure Rust port of libinjection (no C deps)
+sha2 = "0.10"                      # SHA-256 for WebSocket sticky session IP hashing
+hex = "0.4"                        # Hex encoding for hash output
 quick-xml = "0.36"                   # Fast XML parsing for SOAP/XML body inspection
 
 [dev-dependencies]

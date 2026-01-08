@@ -36,6 +36,7 @@ pub struct ProxyResult {
     pub bytes_out: Option<u64>, // None if Content-Length not present (chunked/streaming)
     pub waf_block: Option<WafBlockInfo>, // Set if WAF Phase 2 blocked the request
     pub waf_warn: Option<WafBlockInfo>, // Set if WAF Phase 2 would block in warn mode
+    pub unhealthy_upstream: Option<String>, // Set if an upstream just transitioned to Dead
 }
 
 /// Type alias for HTTPS connector
@@ -285,6 +286,7 @@ impl ProxyClient {
                 bytes_out: Some(0), // Error responses have small known size
                 waf_block: None,
                 waf_warn: None,
+                unhealthy_upstream: None,
             }),
         };
 
@@ -361,6 +363,7 @@ impl ProxyClient {
                                 matched_data,
                             }),
                             waf_warn: None,
+                            unhealthy_upstream: None,
                         });
                     } else {
                         // Warn mode - log but continue, and capture warn info for metrics
@@ -413,6 +416,7 @@ impl ProxyClient {
                     bytes_out: Some(0),
                     waf_block: None,
                     waf_warn: waf_warn_info,
+                    unhealthy_upstream: None,
                 });
             }
         };
@@ -436,7 +440,7 @@ impl ProxyClient {
             Ok((response, bytes_out)) => {
                 // Success - mark upstream healthy and return
                 upstream.mark_success();
-                Ok(ProxyResult { response, bytes_in, bytes_out, waf_block: None, waf_warn: waf_warn_info })
+                Ok(ProxyResult { response, bytes_in, bytes_out, waf_block: None, waf_warn: waf_warn_info, unhealthy_upstream: None })
             }
             Err(e) => {
                 warn!(
@@ -445,7 +449,7 @@ impl ProxyClient {
                 );
 
                 // Perform immediate health check on the failed upstream
-                let health_ok = check_and_update_upstream(
+                let health_result = check_and_update_upstream(
                     &self.health_checker,
                     &upstream,
                     lb.health_check_path.as_deref(),
@@ -453,7 +457,10 @@ impl ProxyClient {
                 )
                 .await;
 
-                if health_ok {
+                // Track if any upstream became dead for pub/sub notification
+                let mut unhealthy_upstream = health_result.became_dead;
+
+                if health_result.healthy {
                     // Server is actually healthy - this was a transient failure
                     // Return the original error to the client
                     debug!(
@@ -479,6 +486,7 @@ impl ProxyClient {
                             bytes_out: Some(0),
                             waf_block: None,
                             waf_warn: waf_warn_info,
+                            unhealthy_upstream,
                         });
                     }
                 };
@@ -499,14 +507,22 @@ impl ProxyClient {
                 ).await {
                     Ok((response, bytes_out)) => {
                         next_upstream.mark_success();
-                        Ok(ProxyResult { response, bytes_in, bytes_out, waf_block: None, waf_warn: waf_warn_info })
+                        Ok(ProxyResult { response, bytes_in, bytes_out, waf_block: None, waf_warn: waf_warn_info, unhealthy_upstream })
                     }
                     Err(retry_err) => {
                         warn!(
                             "Retry to {} also failed: {}",
                             next_upstream.url, retry_err
                         );
-                        next_upstream.mark_failure();
+                        // Check if retry upstream also became dead
+                        let retry_status_before = next_upstream.status();
+                        let retry_new_status = next_upstream.mark_failure();
+                        if retry_status_before != crate::loadbalancer::HealthStatus::Dead
+                            && retry_new_status == crate::loadbalancer::HealthStatus::Dead
+                            && unhealthy_upstream.is_none()
+                        {
+                            unhealthy_upstream = Some(next_upstream.url.clone());
+                        }
 
                         Ok(ProxyResult {
                             response: error_response(StatusCode::BAD_GATEWAY, "All upstream servers failed"),
@@ -514,6 +530,7 @@ impl ProxyClient {
                             bytes_out: Some(0),
                             waf_block: None,
                             waf_warn: waf_warn_info,
+                            unhealthy_upstream,
                         })
                     }
                 }

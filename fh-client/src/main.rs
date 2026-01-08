@@ -1179,19 +1179,65 @@ async fn handle_request(
     // Check if this is a WebSocket upgrade request
     // Returns: (response, is_error, error_msg, upstream_url, bytes_in, bytes_out)
     let (mut response, is_error, error_msg, upstream_url, bytes_in, bytes_out) = if websocket::is_websocket_upgrade(&req) {
-        // For WebSocket, select a healthy upstream (prefers Healthy over Suspected, never Dead)
-        let upstream = match route.load_balancer.select_for_websocket() {
-            Some(u) => u,
-            None => {
-                warn!("No healthy upstream available for WebSocket connection");
-                // Decrement connection counter before early return
-                if let Some(ref state) = state {
-                    state.try_decrement_connections(&tenant_id);
+        // Get WebSocket sticky session config for this tenant
+        let (ws_sticky_enabled, ws_sticky_ttl_secs) = shared_routes.get_ws_sticky_config(&tenant_id);
+
+        // Select upstream - with sticky session support if enabled
+        let (upstream, sticky_ip_hash) = if ws_sticky_enabled {
+            // Use sticky session selection (checks Redis for existing mapping)
+            match state.as_ref() {
+                Some(s) => {
+                    match websocket::select_websocket_with_sticky(
+                        &route.load_balancer,
+                        s.as_ref(),
+                        &tenant_id,
+                        &client_ip,
+                        ws_sticky_ttl_secs,
+                    ).await {
+                        Some(result) => (result.upstream, Some(result.ip_hash)),
+                        None => {
+                            warn!("No healthy upstream available for WebSocket connection (sticky)");
+                            if let Some(ref state) = state {
+                                state.try_decrement_connections(&tenant_id);
+                            }
+                            return Ok(proxy::error_response(
+                                StatusCode::SERVICE_UNAVAILABLE,
+                                "No healthy upstream available for WebSocket",
+                            ));
+                        }
+                    }
                 }
-                return Ok(proxy::error_response(
-                    StatusCode::SERVICE_UNAVAILABLE,
-                    "No healthy upstream available for WebSocket",
-                ));
+                None => {
+                    // No Redis state - fall back to normal selection
+                    match route.load_balancer.select_for_websocket() {
+                        Some(u) => (u, None),
+                        None => {
+                            warn!("No healthy upstream available for WebSocket connection");
+                            if let Some(ref state) = state {
+                                state.try_decrement_connections(&tenant_id);
+                            }
+                            return Ok(proxy::error_response(
+                                StatusCode::SERVICE_UNAVAILABLE,
+                                "No healthy upstream available for WebSocket",
+                            ));
+                        }
+                    }
+                }
+            }
+        } else {
+            // Sticky sessions disabled - use normal selection
+            match route.load_balancer.select_for_websocket() {
+                Some(u) => (u, None),
+                None => {
+                    warn!("No healthy upstream available for WebSocket connection");
+                    if let Some(ref state) = state {
+                        state.try_decrement_connections(&tenant_id);
+                    }
+                    return Ok(proxy::error_response(
+                        StatusCode::SERVICE_UNAVAILABLE,
+                        "No healthy upstream available for WebSocket",
+                    ));
+                }
             }
         };
 
@@ -1256,6 +1302,31 @@ async fn handle_request(
                 state.try_increment_websocket_connections(&tenant_id_clone);
             }
 
+            // For sticky sessions: spawn TTL refresh task
+            let connection_closed = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
+            let connection_closed_refresh = connection_closed.clone();
+
+            if let (Some(ref state), Some(ref ip_hash)) = (&state_clone, &sticky_ip_hash) {
+                let state_for_refresh = state.clone();
+                let tenant_id_for_refresh = tenant_id_clone.clone();
+                let ip_hash_for_refresh = ip_hash.clone();
+                let ttl = ws_sticky_ttl_secs;
+
+                tokio::spawn(async move {
+                    let mut interval = tokio::time::interval(std::time::Duration::from_secs(60));
+                    loop {
+                        interval.tick().await;
+                        if connection_closed_refresh.load(std::sync::atomic::Ordering::Relaxed) {
+                            break;
+                        }
+                        // Refresh sticky session TTL
+                        state_for_refresh
+                            .refresh_ws_sticky_ttl(&tenant_id_for_refresh, &ip_hash_for_refresh, ttl)
+                            .await;
+                    }
+                });
+            }
+
             // Wait for the upgrade to complete (happens after response is sent)
             let result = match on_upgrade.await {
                 Ok(upgraded) => {
@@ -1265,6 +1336,9 @@ async fn handle_request(
                     Err(format!("Upgrade failed: {}", e).into())
                 }
             };
+
+            // Signal TTL refresh task to stop
+            connection_closed.store(true, std::sync::atomic::Ordering::Relaxed);
 
             // Decrement WebSocket counter
             upstream.decrement_websocket();
@@ -1298,7 +1372,19 @@ async fn handle_request(
         };
 
         match result {
-            Ok(proxy::ProxyResult { response, bytes_in, bytes_out, waf_block, waf_warn }) => {
+            Ok(proxy::ProxyResult { response, bytes_in, bytes_out, waf_block, waf_warn, unhealthy_upstream }) => {
+                // Publish pub/sub if an upstream transitioned to Dead
+                if let Some(ref upstream_url) = unhealthy_upstream {
+                    if let Some(ref rs) = state {
+                        let msg = serde_json::json!({
+                            "action": "upstream_unhealthy",
+                            "tenant_id": tenant_id,
+                            "upstream_url": upstream_url
+                        });
+                        rs.publish("fh:routes:updates", &msg.to_string()).await;
+                    }
+                }
+
                 // If WAF Phase 2 blocked, record metrics
                 if let Some(ref block_info) = waf_block {
                     if let Some(ref rs) = state {
