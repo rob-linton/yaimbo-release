@@ -179,10 +179,15 @@ GoRouter configuration with automatic auth redirects:
 |--------|----------|-------------|
 | GET | `/api/dev/overview` | Dashboard stats |
 | GET | `/api/dev/licenses` | List all licenses |
+| GET | `/api/dev/licenses/:id` | Get license details with analytics |
 | POST | `/api/dev/licenses` | Generate license |
+| PUT | `/api/dev/licenses/:id` | Update license (tier, limits, expiry, status) |
 | DELETE | `/api/dev/licenses/:id` | Revoke license |
+| POST | `/api/dev/licenses/:id/release` | Force release instance binding |
 | GET | `/api/dev/customers` | List customers |
+| GET | `/api/dev/customers/:id` | Get customer details with licenses |
 | GET | `/api/dev/analytics` | Usage analytics |
+| GET | `/api/dev/analytics/:licenseId` | Per-license analytics |
 
 ### Webhooks
 | Method | Endpoint | Description |
@@ -211,6 +216,7 @@ DATABASE_URL=postgres://user:pass@localhost:5432/yaimbo
 STRIPE_SECRET_KEY=sk_...
 STRIPE_WEBHOOK_SECRET=whsec_...
 STRIPE_PUBLISHABLE_KEY=pk_...
+DEV_PASSWORD=your-secure-dev-password  # Enables developer login with username "developer"
 
 # Frontend
 API_URL=http://localhost:8080

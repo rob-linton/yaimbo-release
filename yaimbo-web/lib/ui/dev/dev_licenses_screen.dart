@@ -4,6 +4,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 import '../../providers/developer_provider.dart';
 import 'dev_layout.dart';
+import 'edit_license_dialog.dart';
 
 /// Developer licenses management screen
 class DevLicensesScreen extends ConsumerStatefulWidget {
@@ -219,6 +220,12 @@ class _DevLicensesScreenState extends ConsumerState<DevLicensesScreen> {
                       },
                     ),
                     const SizedBox(width: 8),
+                    OutlinedButton.icon(
+                      icon: const Icon(Icons.edit, size: 16),
+                      label: const Text('Edit'),
+                      onPressed: () => _showEditDialog(context, license),
+                    ),
+                    const SizedBox(width: 8),
                     if (isBound)
                       OutlinedButton.icon(
                         icon: const Icon(Icons.link_off, size: 16),
@@ -321,6 +328,13 @@ class _DevLicensesScreenState extends ConsumerState<DevLicensesScreen> {
           ),
         ],
       ),
+    );
+  }
+
+  void _showEditDialog(BuildContext context, Map<String, dynamic> license) {
+    showDialog(
+      context: context,
+      builder: (context) => EditLicenseDialog(license: license),
     );
   }
 }

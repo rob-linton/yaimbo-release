@@ -424,6 +424,17 @@ class ApiService {
     }
   }
 
+  /// Update a license (developer)
+  Future<Map<String, dynamic>> updateLicense(String id, Map<String, dynamic> updates) async {
+    final response = await _put('/api/dev/licenses/$id', updates);
+
+    if (response.statusCode == 200) {
+      return jsonDecode(response.body) as Map<String, dynamic>;
+    }
+
+    throw ApiException.fromResponse(response);
+  }
+
   // ============== HTTP Helpers ==============
 
   Future<http.Response> _get(String path) async {
@@ -443,6 +454,15 @@ class ApiService {
   Future<http.Response> _delete(String path) async {
     final uri = Uri.parse('$baseUrl$path');
     return http.delete(uri, headers: _headers);
+  }
+
+  Future<http.Response> _put(String path, Map<String, dynamic> body) async {
+    final uri = Uri.parse('$baseUrl$path');
+    return http.put(
+      uri,
+      headers: _headers,
+      body: jsonEncode(body),
+    );
   }
 
   Map<String, String> get _headers {

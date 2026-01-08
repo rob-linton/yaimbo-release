@@ -386,6 +386,93 @@ class DeveloperHandlers {
     }
   }
 
+  /// PUT /api/dev/licenses/<id> - Update an existing license
+  Future<Response> updateLicense(Request request, String id) async {
+    try {
+      if (!await _checkDeveloper(request)) {
+        return _errorResponse(403, 'Developer access required');
+      }
+
+      final license = await db.getLicenseById(id);
+      if (license == null) {
+        return _errorResponse(404, 'License not found');
+      }
+
+      final body = jsonDecode(await request.readAsString()) as Map<String, dynamic>;
+
+      // Build updates map - only include provided fields
+      final updates = <String, dynamic>{};
+
+      if (body.containsKey('tier')) {
+        final tier = body['tier'] as String;
+        if (!['free', 'personal', 'professional', 'business', 'agency'].contains(tier)) {
+          return _errorResponse(400, 'Invalid tier. Must be: free, personal, professional, business, or agency');
+        }
+        updates['tier'] = tier;
+      }
+
+      if (body.containsKey('max_domains')) {
+        final maxDomains = body['max_domains'];
+        if (maxDomains is! int || maxDomains < 0) {
+          return _errorResponse(400, 'max_domains must be a non-negative integer');
+        }
+        updates['max_domains'] = maxDomains;
+      }
+
+      if (body.containsKey('max_tenants')) {
+        final maxTenants = body['max_tenants'];
+        if (maxTenants is! int || maxTenants < 0) {
+          return _errorResponse(400, 'max_tenants must be a non-negative integer');
+        }
+        updates['max_tenants'] = maxTenants;
+      }
+
+      if (body.containsKey('api_access')) {
+        final apiAccess = body['api_access'];
+        if (apiAccess is! bool) {
+          return _errorResponse(400, 'api_access must be a boolean');
+        }
+        updates['api_access'] = apiAccess;
+      }
+
+      if (body.containsKey('expires_at')) {
+        try {
+          final expiresAt = DateTime.parse(body['expires_at'] as String);
+          updates['expires_at'] = expiresAt;
+        } catch (e) {
+          return _errorResponse(400, 'expires_at must be a valid ISO 8601 date');
+        }
+      }
+
+      if (body.containsKey('status')) {
+        final status = body['status'] as String;
+        if (!['active', 'expired', 'revoked', 'pending'].contains(status)) {
+          return _errorResponse(400, 'Invalid status. Must be: active, expired, revoked, or pending');
+        }
+        updates['status'] = status;
+      }
+
+      if (updates.isEmpty) {
+        return _errorResponse(400, 'No valid fields to update');
+      }
+
+      final updated = await db.updateLicense(id, updates);
+      if (updated == null) {
+        return _errorResponse(500, 'Failed to update license');
+      }
+
+      return Response.ok(
+        jsonEncode({
+          'success': true,
+          'license': updated.toJson(),
+        }),
+        headers: {'content-type': 'application/json'},
+      );
+    } catch (e) {
+      return _errorResponse(500, 'Failed to update license: $e');
+    }
+  }
+
   /// GET /api/dev/customers - List all customers
   Future<Response> listCustomers(Request request) async {
     try {
@@ -615,6 +702,9 @@ class DeveloperHandlers {
   Future<bool> _checkDeveloper(Request request) async {
     final customerId = request.context['customerId'] as String?;
     if (customerId == null) return false;
+
+    // Synthetic developer account always has access
+    if (customerId == '__developer__') return true;
 
     final customer = await db.getCustomerById(customerId);
     return customer?.isDeveloper ?? false;

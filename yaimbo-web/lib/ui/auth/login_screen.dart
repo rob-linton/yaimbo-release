@@ -41,9 +41,15 @@ class _LoginScreenState extends ConsumerState<LoginScreen> {
 
       if (mounted) {
         if (success) {
-          // Redirect to portal or the requested page
-          final redirect = GoRouterState.of(context).uri.queryParameters['redirect'];
-          context.go(redirect ?? '/portal');
+          // Check if user is a developer - if so, redirect to /dev
+          final authState = ref.read(authStateProvider);
+          if (authState.isDeveloper) {
+            context.go('/dev');
+          } else {
+            // Redirect to portal or the requested page
+            final redirect = GoRouterState.of(context).uri.queryParameters['redirect'];
+            context.go(redirect ?? '/portal');
+          }
         } else {
           final authState = ref.read(authStateProvider);
           // Check if email verification is required
@@ -154,7 +160,8 @@ class _LoginScreenState extends ConsumerState<LoginScreen> {
                       if (value == null || value.isEmpty) {
                         return 'Please enter your email';
                       }
-                      if (!value.contains('@')) {
+                      // Allow "developer" as special username
+                      if (value.toLowerCase() != 'developer' && !value.contains('@')) {
                         return 'Please enter a valid email';
                       }
                       return null;

@@ -464,6 +464,54 @@ class DatabaseService {
     );
   }
 
+  /// Update license fields (for admin editing)
+  /// Supports updating: tier, max_domains, max_tenants, api_access, expires_at, status
+  Future<License?> updateLicense(String licenseId, Map<String, dynamic> updates) async {
+    if (updates.isEmpty) {
+      return getLicenseById(licenseId);
+    }
+
+    // Build dynamic UPDATE query - only update provided fields
+    final setClauses = <String>[];
+    final params = <String, dynamic>{'id': licenseId};
+
+    // Map of field names to their SQL column names and parameter handling
+    final fieldMappings = {
+      'tier': 'tier',
+      'max_domains': 'max_domains',
+      'max_tenants': 'max_tenants',
+      'api_access': 'api_access',
+      'expires_at': 'expires_at',
+      'status': 'status',
+    };
+
+    for (final entry in updates.entries) {
+      final column = fieldMappings[entry.key];
+      if (column != null) {
+        setClauses.add('$column = @${entry.key}');
+        // Handle status enum conversion
+        if (entry.key == 'status' && entry.value is LicenseStatus) {
+          params[entry.key] = (entry.value as LicenseStatus).name;
+        } else if (entry.key == 'status' && entry.value is String) {
+          params[entry.key] = entry.value;
+        } else {
+          params[entry.key] = entry.value;
+        }
+      }
+    }
+
+    if (setClauses.isEmpty) {
+      return getLicenseById(licenseId);
+    }
+
+    await _connection.execute(
+      Sql.named('UPDATE licenses SET ${setClauses.join(', ')} WHERE id = @id'),
+      parameters: params,
+    );
+
+    return getLicenseById(licenseId);
+  }
+
   /// Get license by Stripe subscription ID (for webhook handlers)
   Future<License?> getLicenseBySubscriptionId(String subscriptionId) async {
     final result = await _connection.execute(

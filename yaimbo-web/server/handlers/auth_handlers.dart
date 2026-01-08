@@ -15,6 +15,7 @@ class AuthHandlers {
   final String jwtSecret;
   final String baseUrl;
   final Duration tokenExpiry;
+  final String? devPassword;
 
   AuthHandlers({
     required this.db,
@@ -22,6 +23,7 @@ class AuthHandlers {
     required this.jwtSecret,
     required this.baseUrl,
     this.tokenExpiry = const Duration(days: 7),
+    this.devPassword,
   });
 
   /// POST /api/auth/register - Register new customer
@@ -94,7 +96,7 @@ class AuthHandlers {
     }
   }
 
-  /// POST /api/auth/login - Login customer
+  /// POST /api/auth/login - Login customer (includes developer account)
   Future<Response> login(Request request) async {
     try {
       final body = await request.readAsString();
@@ -109,6 +111,31 @@ class AuthHandlers {
       }
       if (password == null || password.isEmpty) {
         return _errorResponse(400, 'Password is required');
+      }
+
+      // Special case: developer account
+      if (email == 'developer') {
+        if (devPassword == null || devPassword!.isEmpty) {
+          return _errorResponse(401, 'Developer login not configured');
+        }
+        if (password != devPassword) {
+          return _errorResponse(401, 'Invalid email or password');
+        }
+        // Return developer token with synthetic ID
+        final token = _generateToken('__developer__', 'developer');
+        return Response.ok(
+          jsonEncode({
+            'success': true,
+            'customer': {
+              'id': '__developer__',
+              'email': 'developer',
+              'created_at': DateTime.now().toIso8601String(),
+              'is_developer': true,
+            },
+            'token': token,
+          }),
+          headers: {'content-type': 'application/json'},
+        );
       }
 
       // Find customer
@@ -164,6 +191,22 @@ class AuthHandlers {
         return _errorResponse(401, 'Not authenticated');
       }
 
+      // Handle synthetic developer account
+      if (customerId == '__developer__') {
+        return Response.ok(
+          jsonEncode({
+            'customer': {
+              'id': '__developer__',
+              'email': 'developer',
+              'created_at': DateTime.now().toIso8601String(),
+              'is_developer': true,
+            },
+            'licenses': [],
+          }),
+          headers: {'content-type': 'application/json'},
+        );
+      }
+
       final customer = await db.getCustomerById(customerId);
       if (customer == null) {
         return _errorResponse(404, 'Customer not found');
@@ -195,6 +238,18 @@ class AuthHandlers {
       final customerId = request.context['customerId'] as String?;
       if (customerId == null) {
         return _errorResponse(401, 'Not authenticated');
+      }
+
+      // Handle synthetic developer account
+      if (customerId == '__developer__') {
+        final token = _generateToken('__developer__', 'developer');
+        return Response.ok(
+          jsonEncode({
+            'success': true,
+            'token': token,
+          }),
+          headers: {'content-type': 'application/json'},
+        );
       }
 
       final customer = await db.getCustomerById(customerId);

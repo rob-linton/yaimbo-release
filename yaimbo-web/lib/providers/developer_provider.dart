@@ -251,6 +251,21 @@ class DeveloperStateNotifier extends StateNotifier<DeveloperState> {
     }
   }
 
+  /// Update a license
+  Future<bool> updateLicense(String licenseId, Map<String, dynamic> updates) async {
+    try {
+      await _api.updateLicense(licenseId, updates);
+      await loadLicenses(); // Refresh list
+      return true;
+    } on ApiException catch (e) {
+      state = state.copyWith(error: e.message);
+      return false;
+    } catch (e) {
+      state = state.copyWith(error: 'Failed to update license: $e');
+      return false;
+    }
+  }
+
   /// Clear error
   void clearError() {
     state = state.copyWith(error: null);

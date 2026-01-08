@@ -141,11 +141,13 @@ Future<void> main(List<String> args) async {
     final baseUrl = Platform.environment['BASE_URL'] ??
         (isDev ? 'http://localhost:3001' : 'http://$host:$port');
 
+    final devPassword = Platform.environment['DEV_PASSWORD'];
     final authHandlers = AuthHandlers(
       db: db,
       emailService: emailService,
       jwtSecret: jwtSecret,
       baseUrl: baseUrl,
+      devPassword: devPassword,
     );
     router.post('/api/auth/register', authHandlers.register);
     router.post('/api/auth/login', authHandlers.login);
@@ -198,6 +200,7 @@ Future<void> main(List<String> args) async {
     router.get('/api/dev/licenses', developerHandlers.listLicenses);
     router.get('/api/dev/licenses/<id>', developerHandlers.getLicense);
     router.post('/api/dev/licenses', developerHandlers.generateLicense);
+    router.put('/api/dev/licenses/<id>', developerHandlers.updateLicense);
     router.delete('/api/dev/licenses/<id>', developerHandlers.revokeLicense);
     router.post('/api/dev/licenses/<id>/release', developerHandlers.forceReleaseLicense);
     router.get('/api/dev/customers', developerHandlers.listCustomers);
