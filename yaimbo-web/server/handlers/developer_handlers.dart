@@ -489,7 +489,7 @@ class DeveloperHandlers {
       final customers = await db.getAllCustomers(limit: limit, offset: offset);
       final total = await db.getCustomerCount();
 
-      // Get license count per customer
+      // Get licenses for each customer (include full license data for inline display)
       final customersWithLicenses = await Future.wait(
         customers.map((c) async {
           final licenses = await db.getLicensesByCustomerId(c.id);
@@ -498,6 +498,7 @@ class DeveloperHandlers {
             ...c.toJson(),
             'license_count': licenses.length,
             'active_license_count': activeLicenses,
+            'licenses': licenses.map((l) => l.toJson()).toList(),
           };
         }),
       );

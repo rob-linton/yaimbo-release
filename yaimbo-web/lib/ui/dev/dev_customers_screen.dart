@@ -63,10 +63,10 @@ class _DevCustomersScreenState extends ConsumerState<DevCustomersScreen> {
                         : ListView.separated(
                             padding: const EdgeInsets.symmetric(horizontal: 16),
                             itemCount: state.customers.length,
-                            separatorBuilder: (_, __) => const Divider(height: 1),
+                            separatorBuilder: (context, index) => const SizedBox(height: 8),
                             itemBuilder: (context, index) {
                               final customer = state.customers[index];
-                              return _buildCustomerTile(context, customer);
+                              return _buildCustomerCard(context, customer);
                             },
                           ),
           ),
@@ -75,45 +75,254 @@ class _DevCustomersScreenState extends ConsumerState<DevCustomersScreen> {
     );
   }
 
-  Widget _buildCustomerTile(BuildContext context, Map<String, dynamic> customer) {
+  Widget _buildCustomerCard(BuildContext context, Map<String, dynamic> customer) {
     final email = customer['email'] as String? ?? 'Unknown';
     final licenseCount = _parseInt(customer['license_count']);
     final activeLicenseCount = _parseInt(customer['active_license_count']);
     final createdAt = DateTime.parse(customer['created_at'] as String);
     final isDeveloper = customer['is_developer'] as bool? ?? false;
+    final licenses = customer['licenses'] as List<dynamic>? ?? [];
 
-    return ListTile(
-      leading: CircleAvatar(
-        backgroundColor: isDeveloper ? Colors.purple : Colors.blue,
-        child: Icon(
-          isDeveloper ? Icons.admin_panel_settings : Icons.person,
-          color: Colors.white,
+    return Card(
+      child: ExpansionTile(
+        leading: CircleAvatar(
+          backgroundColor: isDeveloper ? Colors.purple : Colors.blue,
+          child: Icon(
+            isDeveloper ? Icons.admin_panel_settings : Icons.person,
+            color: Colors.white,
+          ),
         ),
-      ),
-      title: Row(
-        children: [
-          Text(email),
-          if (isDeveloper) ...[
-            const SizedBox(width: 8),
-            Container(
-              padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
-              decoration: BoxDecoration(
-                color: Colors.purple,
-                borderRadius: BorderRadius.circular(8),
+        title: Row(
+          children: [
+            Expanded(child: Text(email)),
+            if (isDeveloper)
+              Container(
+                margin: const EdgeInsets.only(left: 8),
+                padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
+                decoration: BoxDecoration(
+                  color: Colors.purple,
+                  borderRadius: BorderRadius.circular(8),
+                ),
+                child: const Text(
+                  'DEV',
+                  style: TextStyle(color: Colors.white, fontSize: 10, fontWeight: FontWeight.bold),
+                ),
               ),
-              child: const Text(
-                'DEV',
-                style: TextStyle(color: Colors.white, fontSize: 10, fontWeight: FontWeight.bold),
-              ),
+          ],
+        ),
+        subtitle: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            const SizedBox(height: 4),
+            Text(
+              'Joined ${_formatDate(createdAt)} • $activeLicenseCount active / $licenseCount total licenses',
             ),
           ],
+        ),
+        children: [
+          Padding(
+            padding: const EdgeInsets.all(16),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                // Customer details
+                _buildDetailRow('Customer ID', customer['id'] as String),
+                _buildDetailRow('Email', email),
+                _buildDetailRow('Created', _formatDate(createdAt)),
+                if (customer['stripe_customer_id'] != null)
+                  _buildDetailRow('Stripe ID', customer['stripe_customer_id'] as String),
+
+                const SizedBox(height: 16),
+                const Divider(),
+                const SizedBox(height: 8),
+
+                // Licenses section header
+                Row(
+                  children: [
+                    const Icon(Icons.vpn_key, size: 18),
+                    const SizedBox(width: 8),
+                    Text(
+                      'Licenses ($licenseCount)',
+                      style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 16),
+                    ),
+                  ],
+                ),
+                const SizedBox(height: 8),
+
+                // Licenses list
+                if (licenses.isEmpty)
+                  Padding(
+                    padding: const EdgeInsets.symmetric(vertical: 16),
+                    child: Text(
+                      'No licenses yet',
+                      style: TextStyle(color: Colors.grey[500], fontStyle: FontStyle.italic),
+                    ),
+                  )
+                else
+                  ...licenses.map((lic) => _buildLicenseRow(context, lic as Map<String, dynamic>)),
+
+                const SizedBox(height: 16),
+
+                // Actions
+                SizedBox(
+                  width: double.infinity,
+                  child: ElevatedButton.icon(
+                    icon: const Icon(Icons.add),
+                    label: const Text('Generate License for Customer'),
+                    onPressed: () {
+                      context.go('/dev/generate?email=${Uri.encodeComponent(email)}');
+                    },
+                  ),
+                ),
+              ],
+            ),
+          ),
         ],
       ),
-      subtitle: Text(
-        'Joined ${_formatDate(createdAt)} - $activeLicenseCount active / $licenseCount total licenses',
+    );
+  }
+
+  Widget _buildLicenseRow(BuildContext context, Map<String, dynamic> license) {
+    final tier = license['tier'] as String? ?? 'professional';
+    final status = license['status'] as String? ?? 'active';
+    final type = license['type'] as String? ?? 'monthly';
+    final expiresAt = DateTime.parse(license['expires_at'] as String);
+    final isBound = license['bound_instance_id'] != null;
+    final isExpired = DateTime.now().isAfter(expiresAt);
+
+    // Determine status color
+    Color statusColor;
+    String displayStatus = status;
+    if (status == 'active' && isExpired) {
+      statusColor = Colors.orange;
+      displayStatus = 'expired';
+    } else {
+      switch (status) {
+        case 'active':
+          statusColor = Colors.green;
+          break;
+        case 'expired':
+          statusColor = Colors.red;
+          break;
+        case 'revoked':
+          statusColor = Colors.grey;
+          break;
+        default:
+          statusColor = Colors.blue;
+      }
+    }
+
+    // Tier color
+    Color tierColor;
+    switch (tier) {
+      case 'free':
+        tierColor = Colors.grey;
+        break;
+      case 'personal':
+        tierColor = Colors.blue;
+        break;
+      case 'professional':
+        tierColor = Colors.purple;
+        break;
+      case 'business':
+        tierColor = Colors.orange;
+        break;
+      case 'agency':
+        tierColor = Colors.teal;
+        break;
+      default:
+        tierColor = Colors.grey;
+    }
+
+    return Container(
+      margin: const EdgeInsets.only(bottom: 8),
+      padding: const EdgeInsets.all(12),
+      decoration: BoxDecoration(
+        color: Colors.grey[900],
+        borderRadius: BorderRadius.circular(8),
+        border: Border.all(color: Colors.grey[700]!),
       ),
-      trailing: const Icon(Icons.chevron_right),
-      onTap: () => _showCustomerDetails(context, customer),
+      child: Row(
+        children: [
+          Icon(Icons.vpn_key, color: statusColor, size: 20),
+          const SizedBox(width: 12),
+          Expanded(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                // Tier and type
+                Row(
+                  children: [
+                    Container(
+                      padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
+                      decoration: BoxDecoration(
+                        color: tierColor.withValues(alpha: 0.2),
+                        borderRadius: BorderRadius.circular(4),
+                        border: Border.all(color: tierColor),
+                      ),
+                      child: Text(
+                        tier[0].toUpperCase() + tier.substring(1),
+                        style: TextStyle(color: tierColor, fontSize: 11, fontWeight: FontWeight.w500),
+                      ),
+                    ),
+                    const SizedBox(width: 6),
+                    Container(
+                      padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
+                      decoration: BoxDecoration(
+                        color: statusColor.withValues(alpha: 0.2),
+                        borderRadius: BorderRadius.circular(4),
+                        border: Border.all(color: statusColor),
+                      ),
+                      child: Text(
+                        displayStatus,
+                        style: TextStyle(color: statusColor, fontSize: 11),
+                      ),
+                    ),
+                    if (isBound) ...[
+                      const SizedBox(width: 6),
+                      Icon(Icons.link, size: 14, color: Colors.grey[400]),
+                      const SizedBox(width: 2),
+                      Text('bound', style: TextStyle(fontSize: 11, color: Colors.grey[400])),
+                    ],
+                  ],
+                ),
+                const SizedBox(height: 4),
+                // Expiry and billing type
+                Text(
+                  '${type == 'free' ? 'Free (never expires)' : 'Expires: ${_formatDate(expiresAt)}'} • ${type == 'yearly' ? 'Yearly' : type == 'monthly' ? 'Monthly' : 'Free'}',
+                  style: TextStyle(fontSize: 12, color: Colors.grey[400]),
+                ),
+              ],
+            ),
+          ),
+          IconButton(
+            icon: const Icon(Icons.open_in_new, size: 18),
+            tooltip: 'View in Licenses',
+            onPressed: () => context.go('/dev/licenses'),
+          ),
+        ],
+      ),
+    );
+  }
+
+  Widget _buildDetailRow(String label, String value) {
+    return Padding(
+      padding: const EdgeInsets.symmetric(vertical: 4),
+      child: Row(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          SizedBox(
+            width: 100,
+            child: Text(label, style: TextStyle(color: Colors.grey[500])),
+          ),
+          Expanded(
+            child: SelectableText(
+              value,
+              style: const TextStyle(fontFamily: 'monospace'),
+            ),
+          ),
+        ],
+      ),
     );
   }
 
@@ -127,92 +336,5 @@ class _DevCustomersScreenState extends ConsumerState<DevCustomersScreen> {
     if (value is int) return value;
     if (value is String) return int.tryParse(value) ?? 0;
     return 0;
-  }
-
-  void _showCustomerDetails(BuildContext context, Map<String, dynamic> customer) {
-    showModalBottomSheet(
-      context: context,
-      isScrollControlled: true,
-      builder: (context) => DraggableScrollableSheet(
-        initialChildSize: 0.6,
-        minChildSize: 0.4,
-        maxChildSize: 0.9,
-        expand: false,
-        builder: (context, scrollController) => SingleChildScrollView(
-          controller: scrollController,
-          child: Padding(
-            padding: const EdgeInsets.all(24),
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Row(
-                  children: [
-                    CircleAvatar(
-                      radius: 30,
-                      backgroundColor: Colors.blue,
-                      child: const Icon(Icons.person, size: 30, color: Colors.white),
-                    ),
-                    const SizedBox(width: 16),
-                    Expanded(
-                      child: Column(
-                        crossAxisAlignment: CrossAxisAlignment.start,
-                        children: [
-                          Text(
-                            customer['email'] as String? ?? 'Unknown',
-                            style: Theme.of(context).textTheme.titleLarge,
-                          ),
-                          Text(
-                            'Customer ID: ${customer['id']}',
-                            style: TextStyle(color: Colors.grey[600], fontSize: 12),
-                          ),
-                        ],
-                      ),
-                    ),
-                  ],
-                ),
-                const SizedBox(height: 24),
-                const Divider(),
-                const SizedBox(height: 16),
-                _buildInfoRow('Created', _formatDate(DateTime.parse(customer['created_at'] as String))),
-                _buildInfoRow('Total Licenses', '${customer['license_count']}'),
-                _buildInfoRow('Active Licenses', '${customer['active_license_count']}'),
-                if (customer['stripe_customer_id'] != null)
-                  _buildInfoRow('Stripe ID', customer['stripe_customer_id'] as String),
-                const SizedBox(height: 24),
-                SizedBox(
-                  width: double.infinity,
-                  child: ElevatedButton.icon(
-                    icon: const Icon(Icons.add),
-                    label: const Text('Generate License for Customer'),
-                    onPressed: () {
-                      Navigator.pop(context);
-                      context.go('/dev/generate?email=${Uri.encodeComponent(customer['email'] as String)}');
-                    },
-                  ),
-                ),
-              ],
-            ),
-          ),
-        ),
-      ),
-    );
-  }
-
-  Widget _buildInfoRow(String label, String value) {
-    return Padding(
-      padding: const EdgeInsets.symmetric(vertical: 8),
-      child: Row(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          SizedBox(
-            width: 120,
-            child: Text(label, style: TextStyle(color: Colors.grey[600])),
-          ),
-          Expanded(
-            child: SelectableText(value),
-          ),
-        ],
-      ),
-    );
   }
 }
