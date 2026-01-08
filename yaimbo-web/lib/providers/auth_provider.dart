@@ -20,6 +20,8 @@ class AuthState {
   final String? token;
   final bool isDeveloper;
   final String? error;
+  final bool verificationRequired;
+  final String? pendingVerificationEmail;
 
   const AuthState({
     this.isAuthenticated = false,
@@ -29,6 +31,8 @@ class AuthState {
     this.token,
     this.isDeveloper = false,
     this.error,
+    this.verificationRequired = false,
+    this.pendingVerificationEmail,
   });
 
   AuthState copyWith({
@@ -39,6 +43,8 @@ class AuthState {
     String? token,
     bool? isDeveloper,
     String? error,
+    bool? verificationRequired,
+    String? pendingVerificationEmail,
   }) {
     return AuthState(
       isAuthenticated: isAuthenticated ?? this.isAuthenticated,
@@ -48,6 +54,8 @@ class AuthState {
       token: token ?? this.token,
       isDeveloper: isDeveloper ?? this.isDeveloper,
       error: error,
+      verificationRequired: verificationRequired ?? this.verificationRequired,
+      pendingVerificationEmail: pendingVerificationEmail ?? this.pendingVerificationEmail,
     );
   }
 
@@ -60,6 +68,22 @@ class AuthState {
       token: token,
       isDeveloper: isDeveloper,
       error: null,
+      verificationRequired: verificationRequired,
+      pendingVerificationEmail: pendingVerificationEmail,
+    );
+  }
+
+  AuthState clearVerification() {
+    return AuthState(
+      isAuthenticated: isAuthenticated,
+      isLoading: isLoading,
+      userId: userId,
+      email: email,
+      token: token,
+      isDeveloper: isDeveloper,
+      error: error,
+      verificationRequired: false,
+      pendingVerificationEmail: null,
     );
   }
 }
@@ -108,6 +132,16 @@ class AuthStateNotifier extends StateNotifier<AuthState> {
     try {
       final response = await _api.register(email: email, password: password);
 
+      // Handle verification required response
+      if (response.verificationRequired) {
+        state = AuthState(
+          isLoading: false,
+          verificationRequired: true,
+          pendingVerificationEmail: response.email ?? email,
+        );
+        return true; // Registration succeeded, verification pending
+      }
+
       if (response.success && response.customer != null) {
         state = AuthState(
           isAuthenticated: true,
@@ -144,6 +178,17 @@ class AuthStateNotifier extends StateNotifier<AuthState> {
     try {
       final response = await _api.login(email: email, password: password);
 
+      // Handle verification required response
+      if (response.verificationRequired) {
+        state = AuthState(
+          isLoading: false,
+          verificationRequired: true,
+          pendingVerificationEmail: response.email ?? email,
+          error: response.error,
+        );
+        return false; // Login blocked due to unverified email
+      }
+
       if (response.success && response.customer != null) {
         state = AuthState(
           isAuthenticated: true,
@@ -176,6 +221,68 @@ class AuthStateNotifier extends StateNotifier<AuthState> {
     state = const AuthState();
   }
 
+  /// Verify email with token
+  Future<bool> verifyEmail(String token) async {
+    state = state.copyWith(isLoading: true, error: null);
+
+    try {
+      final response = await _api.verifyEmail(token);
+
+      if (response.success && response.customer != null) {
+        state = AuthState(
+          isAuthenticated: true,
+          isLoading: false,
+          userId: response.customer!.id,
+          email: response.customer!.email,
+          token: response.token,
+          verificationRequired: false,
+          pendingVerificationEmail: null,
+        );
+        return true;
+      } else {
+        state = state.copyWith(
+          isLoading: false,
+          error: response.error ?? 'Verification failed',
+        );
+        return false;
+      }
+    } on ApiException catch (e) {
+      state = state.copyWith(isLoading: false, error: e.message);
+      return false;
+    } catch (e) {
+      state = state.copyWith(isLoading: false, error: 'Verification failed: $e');
+      return false;
+    }
+  }
+
+  /// Resend verification email
+  Future<bool> resendVerification() async {
+    final email = state.pendingVerificationEmail;
+    if (email == null) {
+      state = state.copyWith(error: 'No email address to verify');
+      return false;
+    }
+
+    state = state.copyWith(isLoading: true, error: null);
+
+    try {
+      await _api.resendVerificationEmail(email);
+      state = state.copyWith(isLoading: false);
+      return true;
+    } on ApiException catch (e) {
+      state = state.copyWith(isLoading: false, error: e.message);
+      return false;
+    } catch (e) {
+      state = state.copyWith(isLoading: false, error: 'Failed to resend email: $e');
+      return false;
+    }
+  }
+
+  /// Clear verification state (go back to login)
+  void clearVerification() {
+    state = state.clearVerification();
+  }
+
   /// Clear error message
   void clearError() {
     state = state.clearError();
@@ -198,4 +305,14 @@ final isAuthenticatedProvider = Provider<bool>((ref) {
 /// Provider to check if user is a developer
 final isDeveloperProvider = Provider<bool>((ref) {
   return ref.watch(authStateProvider).isDeveloper;
+});
+
+/// Provider to check if email verification is required
+final verificationRequiredProvider = Provider<bool>((ref) {
+  return ref.watch(authStateProvider).verificationRequired;
+});
+
+/// Provider to get the pending verification email
+final pendingVerificationEmailProvider = Provider<String?>((ref) {
+  return ref.watch(authStateProvider).pendingVerificationEmail;
 });

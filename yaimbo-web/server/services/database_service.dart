@@ -60,7 +60,12 @@ class DatabaseService {
         password_hash VARCHAR(255),
         stripe_customer_id VARCHAR(255),
         created_at TIMESTAMP NOT NULL DEFAULT NOW(),
-        is_developer BOOLEAN DEFAULT FALSE
+        is_developer BOOLEAN DEFAULT FALSE,
+        email_verified BOOLEAN DEFAULT FALSE,
+        verification_token VARCHAR(255),
+        verification_token_expires_at TIMESTAMP,
+        verification_resend_count INT DEFAULT 0,
+        verification_resend_reset_at TIMESTAMP
       )
     ''');
 
@@ -94,6 +99,17 @@ class DatabaseService {
       EXCEPTION WHEN others THEN NULL; END \$\$
     ''');
 
+    // Migration: Add email verification columns to customers table (idempotent)
+    await _connection.execute('''
+      DO \$\$ BEGIN
+        ALTER TABLE customers ADD COLUMN IF NOT EXISTS email_verified BOOLEAN DEFAULT FALSE;
+        ALTER TABLE customers ADD COLUMN IF NOT EXISTS verification_token VARCHAR(255);
+        ALTER TABLE customers ADD COLUMN IF NOT EXISTS verification_token_expires_at TIMESTAMP;
+        ALTER TABLE customers ADD COLUMN IF NOT EXISTS verification_resend_count INT DEFAULT 0;
+        ALTER TABLE customers ADD COLUMN IF NOT EXISTS verification_resend_reset_at TIMESTAMP;
+      EXCEPTION WHEN others THEN NULL; END \$\$
+    ''');
+
     await _connection.execute('''
       CREATE TABLE IF NOT EXISTS instance_reports (
         id UUID PRIMARY KEY,
@@ -122,14 +138,17 @@ class DatabaseService {
     String? passwordHash,
     String? stripeCustomerId,
     bool isDeveloper = false,
+    bool emailVerified = false,
+    String? verificationToken,
+    DateTime? verificationTokenExpiresAt,
   }) async {
     final id = _uuid.v4();
     final now = DateTime.now();
 
     await _connection.execute(
       Sql.named('''
-        INSERT INTO customers (id, email, password_hash, stripe_customer_id, created_at, is_developer)
-        VALUES (@id, @email, @password_hash, @stripe_customer_id, @created_at, @is_developer)
+        INSERT INTO customers (id, email, password_hash, stripe_customer_id, created_at, is_developer, email_verified, verification_token, verification_token_expires_at)
+        VALUES (@id, @email, @password_hash, @stripe_customer_id, @created_at, @is_developer, @email_verified, @verification_token, @verification_token_expires_at)
       '''),
       parameters: {
         'id': id,
@@ -138,6 +157,9 @@ class DatabaseService {
         'stripe_customer_id': stripeCustomerId,
         'created_at': now,
         'is_developer': isDeveloper,
+        'email_verified': emailVerified,
+        'verification_token': verificationToken,
+        'verification_token_expires_at': verificationTokenExpiresAt,
       },
     );
 
@@ -148,6 +170,9 @@ class DatabaseService {
       createdAt: now,
       isDeveloper: isDeveloper,
       passwordHash: passwordHash,
+      emailVerified: emailVerified,
+      verificationToken: verificationToken,
+      verificationTokenExpiresAt: verificationTokenExpiresAt,
     );
   }
 
@@ -192,6 +217,108 @@ class DatabaseService {
       createdAt: map['created_at'] as DateTime,
       isDeveloper: map['is_developer'] as bool? ?? false,
       passwordHash: map['password_hash'] as String?,
+      emailVerified: map['email_verified'] as bool? ?? false,
+      verificationToken: map['verification_token'] as String?,
+      verificationTokenExpiresAt: map['verification_token_expires_at'] as DateTime?,
+    );
+  }
+
+  // ============== Email Verification Operations ==============
+
+  /// Get customer by verification token
+  Future<Customer?> getCustomerByVerificationToken(String token) async {
+    final result = await _connection.execute(
+      Sql.named('SELECT * FROM customers WHERE verification_token = @token'),
+      parameters: {'token': token},
+    );
+
+    if (result.isEmpty) return null;
+    return _customerFromRow(result.first);
+  }
+
+  /// Mark customer email as verified and clear token
+  Future<void> verifyCustomerEmail(String customerId) async {
+    await _connection.execute(
+      Sql.named('''
+        UPDATE customers
+        SET email_verified = TRUE,
+            verification_token = NULL,
+            verification_token_expires_at = NULL,
+            verification_resend_count = 0,
+            verification_resend_reset_at = NULL
+        WHERE id = @id
+      '''),
+      parameters: {'id': customerId},
+    );
+  }
+
+  /// Set verification token for a customer (used for initial registration and resend)
+  Future<void> setVerificationToken(String customerId, String token, DateTime expiresAt) async {
+    await _connection.execute(
+      Sql.named('''
+        UPDATE customers
+        SET verification_token = @token,
+            verification_token_expires_at = @expires_at
+        WHERE id = @id
+      '''),
+      parameters: {
+        'id': customerId,
+        'token': token,
+        'expires_at': expiresAt,
+      },
+    );
+  }
+
+  /// Check if customer can resend verification (rate limiting: max 3 per hour)
+  Future<bool> canResendVerification(String customerId) async {
+    final result = await _connection.execute(
+      Sql.named('''
+        SELECT verification_resend_count, verification_resend_reset_at
+        FROM customers WHERE id = @id
+      '''),
+      parameters: {'id': customerId},
+    );
+
+    if (result.isEmpty) return false;
+
+    final map = result.first.toColumnMap();
+    final resendCount = map['verification_resend_count'] as int? ?? 0;
+    final resetAt = map['verification_resend_reset_at'] as DateTime?;
+
+    // If reset time has passed, allow resend
+    if (resetAt == null || DateTime.now().isAfter(resetAt)) {
+      return true;
+    }
+
+    // Otherwise, check if under limit
+    return resendCount < 3;
+  }
+
+  /// Record a verification email resend (for rate limiting)
+  Future<void> recordVerificationResend(String customerId) async {
+    final now = DateTime.now();
+    final resetAt = now.add(const Duration(hours: 1));
+
+    await _connection.execute(
+      Sql.named('''
+        UPDATE customers SET
+          verification_resend_count = CASE
+            WHEN verification_resend_reset_at IS NULL OR verification_resend_reset_at < @now
+            THEN 1
+            ELSE verification_resend_count + 1
+          END,
+          verification_resend_reset_at = CASE
+            WHEN verification_resend_reset_at IS NULL OR verification_resend_reset_at < @now
+            THEN @reset_at
+            ELSE verification_resend_reset_at
+          END
+        WHERE id = @id
+      '''),
+      parameters: {
+        'id': customerId,
+        'now': now,
+        'reset_at': resetAt,
+      },
     );
   }
 

@@ -21,6 +21,8 @@ import 'ui/public/docs/metrics_docs_screen.dart';
 import 'ui/public/docs/connections_docs_screen.dart';
 import 'ui/auth/login_screen.dart';
 import 'ui/auth/register_screen.dart';
+import 'ui/auth/verification_pending_screen.dart';
+import 'ui/auth/verify_email_screen.dart';
 import 'ui/customer/dashboard_screen.dart';
 import 'ui/customer/licenses_screen.dart';
 import 'ui/customer/license_detail_screen.dart';
@@ -41,11 +43,21 @@ final routerProvider = Provider<GoRouter>((ref) {
     redirect: (context, state) {
       final isLoggedIn = authState.isAuthenticated;
       final isDeveloper = authState.isDeveloper;
+      final verificationRequired = authState.verificationRequired;
       final isAuthRoute =
           state.matchedLocation == '/login' ||
           state.matchedLocation == '/register';
+      final isVerificationRoute =
+          state.matchedLocation == '/verification-pending' ||
+          state.matchedLocation.startsWith('/verify-email');
       final isProtectedRoute = state.matchedLocation.startsWith('/portal');
       final isDevRoute = state.matchedLocation.startsWith('/dev');
+
+      // If verification is required, redirect to verification pending screen
+      // (unless already on a verification route)
+      if (verificationRequired && !isVerificationRoute && !isAuthRoute) {
+        return '/verification-pending';
+      }
 
       // Redirect to login if trying to access protected route while not logged in
       if ((isProtectedRoute || isDevRoute) && !isLoggedIn) {
@@ -164,6 +176,19 @@ final routerProvider = Provider<GoRouter>((ref) {
         path: '/register',
         name: 'register',
         builder: (context, state) => const RegisterScreen(),
+      ),
+      GoRoute(
+        path: '/verification-pending',
+        name: 'verification-pending',
+        builder: (context, state) => const VerificationPendingScreen(),
+      ),
+      GoRoute(
+        path: '/verify-email',
+        name: 'verify-email',
+        builder: (context, state) {
+          final token = state.uri.queryParameters['token'];
+          return VerifyEmailScreen(token: token);
+        },
       ),
 
       // Customer portal routes (protected)

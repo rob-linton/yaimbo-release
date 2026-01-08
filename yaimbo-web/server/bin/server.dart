@@ -126,14 +126,22 @@ Future<void> main(List<String> args) async {
 
   // Auth endpoints (require database)
   if (db != null) {
+    // Construct base URL for email verification links
+    final baseUrl = Platform.environment['BASE_URL'] ??
+        (isDev ? 'http://localhost:3000' : 'http://$host:$port');
+
     final authHandlers = AuthHandlers(
       db: db,
+      emailService: emailService,
       jwtSecret: jwtSecret,
+      baseUrl: baseUrl,
     );
     router.post('/api/auth/register', authHandlers.register);
     router.post('/api/auth/login', authHandlers.login);
     router.get('/api/auth/me', authHandlers.me);
     router.post('/api/auth/refresh', authHandlers.refresh);
+    router.post('/api/auth/verify-email', authHandlers.verifyEmail);
+    router.post('/api/auth/resend-verification', authHandlers.resendVerification);
 
     // License API endpoints (require database)
     final licenseHandlers = LicenseHandlers(

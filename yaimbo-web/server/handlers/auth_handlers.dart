@@ -3,18 +3,24 @@ import 'dart:convert';
 import 'package:shelf/shelf.dart';
 import 'package:dart_jsonwebtoken/dart_jsonwebtoken.dart';
 import 'package:dbcrypt/dbcrypt.dart';
+import 'package:uuid/uuid.dart';
 
 import '../services/database_service.dart';
+import '../services/email_service.dart';
 
 /// Auth handlers for customer authentication
 class AuthHandlers {
   final DatabaseService db;
+  final EmailService emailService;
   final String jwtSecret;
+  final String baseUrl;
   final Duration tokenExpiry;
 
   AuthHandlers({
     required this.db,
+    required this.emailService,
     required this.jwtSecret,
+    required this.baseUrl,
     this.tokenExpiry = const Duration(days: 7),
   });
 
@@ -47,24 +53,33 @@ class AuthHandlers {
       // Hash password
       final passwordHash = DBCrypt().hashpw(password, DBCrypt().gensalt());
 
-      // Create customer
+      // Generate verification token (24h expiry)
+      final verificationToken = const Uuid().v4();
+      final tokenExpiresAt = DateTime.now().add(const Duration(hours: 24));
+
+      // Create customer with verification token
       final customer = await db.createCustomer(
         email: email,
         passwordHash: passwordHash,
+        emailVerified: false,
+        verificationToken: verificationToken,
+        verificationTokenExpiresAt: tokenExpiresAt,
       );
 
-      // Generate JWT token
-      final token = _generateToken(customer.id, customer.email);
+      // Send verification email
+      await emailService.sendVerificationEmail(
+        toEmail: email,
+        verificationToken: verificationToken,
+        baseUrl: baseUrl,
+      );
 
+      // Return success with verification_required flag (no JWT token)
       return Response.ok(
         jsonEncode({
           'success': true,
-          'customer': {
-            'id': customer.id,
-            'email': customer.email,
-            'created_at': customer.createdAt.toIso8601String(),
-          },
-          'token': token,
+          'verification_required': true,
+          'email': customer.email,
+          'message': 'Please check your email to verify your account',
         }),
         headers: {'content-type': 'application/json'},
       );
@@ -100,6 +115,18 @@ class AuthHandlers {
       if (customer.passwordHash == null ||
           !DBCrypt().checkpw(password, customer.passwordHash!)) {
         return _errorResponse(401, 'Invalid email or password');
+      }
+
+      // Check if email is verified
+      if (!customer.emailVerified) {
+        return Response(403,
+          body: jsonEncode({
+            'error': 'Email not verified',
+            'verification_required': true,
+            'email': customer.email,
+          }),
+          headers: {'content-type': 'application/json'},
+        );
       }
 
       // Generate JWT token
@@ -184,6 +211,118 @@ class AuthHandlers {
     }
   }
 
+  /// POST /api/auth/verify-email - Verify email address with token
+  Future<Response> verifyEmail(Request request) async {
+    try {
+      final body = await request.readAsString();
+      final data = jsonDecode(body) as Map<String, dynamic>;
+
+      final token = data['token'] as String?;
+
+      if (token == null || token.isEmpty) {
+        return _errorResponse(400, 'Verification token is required');
+      }
+
+      // Find customer by verification token
+      final customer = await db.getCustomerByVerificationToken(token);
+      if (customer == null) {
+        return _errorResponse(400, 'Invalid or expired verification link');
+      }
+
+      // Check if token has expired
+      if (customer.verificationTokenExpiresAt != null &&
+          customer.verificationTokenExpiresAt!.isBefore(DateTime.now())) {
+        return _errorResponse(400, 'Verification link has expired. Please request a new one.');
+      }
+
+      // Mark email as verified
+      await db.verifyCustomerEmail(customer.id);
+
+      // Generate JWT token for immediate login
+      final jwtToken = _generateToken(customer.id, customer.email);
+
+      return Response.ok(
+        jsonEncode({
+          'success': true,
+          'message': 'Email verified successfully',
+          'customer': {
+            'id': customer.id,
+            'email': customer.email,
+            'created_at': customer.createdAt.toIso8601String(),
+          },
+          'token': jwtToken,
+        }),
+        headers: {'content-type': 'application/json'},
+      );
+    } catch (e) {
+      return _errorResponse(500, 'Email verification failed: $e');
+    }
+  }
+
+  /// POST /api/auth/resend-verification - Resend verification email
+  Future<Response> resendVerification(Request request) async {
+    try {
+      final body = await request.readAsString();
+      final data = jsonDecode(body) as Map<String, dynamic>;
+
+      final email = (data['email'] as String?)?.trim().toLowerCase();
+
+      if (email == null || email.isEmpty) {
+        return _errorResponse(400, 'Email is required');
+      }
+
+      // Find customer by email
+      final customer = await db.getCustomerByEmail(email);
+      if (customer == null) {
+        // Return success even if not found (prevent email enumeration)
+        return Response.ok(
+          jsonEncode({
+            'success': true,
+            'message': 'If an account exists with this email, a verification link has been sent',
+          }),
+          headers: {'content-type': 'application/json'},
+        );
+      }
+
+      // Check if already verified
+      if (customer.emailVerified) {
+        return _errorResponse(400, 'Email is already verified');
+      }
+
+      // Check rate limit (3 per hour)
+      if (!await db.canResendVerification(customer.id)) {
+        return _errorResponse(429, 'Too many verification emails sent. Please try again later.');
+      }
+
+      // Generate new verification token
+      final verificationToken = const Uuid().v4();
+      final tokenExpiresAt = DateTime.now().add(const Duration(hours: 24));
+
+      // Update token in database
+      await db.setVerificationToken(customer.id, verificationToken, tokenExpiresAt);
+
+      // Record the resend attempt for rate limiting
+      await db.recordVerificationResend(customer.id);
+
+      // Send verification email
+      await emailService.sendVerificationEmail(
+        toEmail: email,
+        verificationToken: verificationToken,
+        baseUrl: baseUrl,
+      );
+
+      return Response.ok(
+        jsonEncode({
+          'success': true,
+          'message': 'Verification email sent',
+        }),
+        headers: {'content-type': 'application/json'},
+      );
+    } catch (e) {
+      return _errorResponse(500, 'Failed to resend verification email: $e');
+    }
+  }
+
   String _generateToken(String customerId, String email) {
     final jwt = JWT({
       'sub': customerId,
@@ -215,6 +354,8 @@ Middleware authMiddleware(String jwtSecret) {
       final path = request.url.path;
       if (path.startsWith('api/auth/login') ||
           path.startsWith('api/auth/register') ||
+          path.startsWith('api/auth/verify-email') ||
+          path.startsWith('api/auth/resend-verification') ||
           path.startsWith('api/licenses/verify') ||
           path.startsWith('api/public-key') ||
           path.startsWith('api/webhooks') ||

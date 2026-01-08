@@ -147,6 +147,78 @@ class EmailService {
     );
   }
 
+  /// Send email verification link
+  Future<bool> sendVerificationEmail({
+    required String toEmail,
+    required String verificationToken,
+    required String baseUrl,
+  }) async {
+    final verifyUrl = '$baseUrl/verify-email?token=$verificationToken';
+    final subject = 'Verify Your Email Address';
+
+    final htmlBody = '''
+<!DOCTYPE html>
+<html>
+<head>
+  <style>
+    body { font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif; line-height: 1.6; color: #333; max-width: 600px; margin: 0 auto; padding: 20px; }
+    .header { background: linear-gradient(135deg, #667eea 0%, #764ba2 100%); color: white; padding: 30px; text-align: center; border-radius: 8px 8px 0 0; }
+    .content { background: #f9f9f9; padding: 30px; border-radius: 0 0 8px 8px; }
+    .btn { display: inline-block; background: #667eea; color: white; padding: 14px 28px; text-decoration: none; border-radius: 6px; margin: 20px 0; font-weight: 600; }
+    .btn:hover { background: #5a6fd6; }
+    .footer { text-align: center; margin-top: 20px; color: #666; font-size: 12px; }
+    .link-fallback { font-size: 12px; color: #666; word-break: break-all; margin-top: 20px; padding: 15px; background: #eee; border-radius: 4px; }
+  </style>
+</head>
+<body>
+  <div class="header">
+    <h1>Verify Your Email</h1>
+  </div>
+  <div class="content">
+    <p>Welcome to Yaimbo!</p>
+    <p>Please verify your email address to complete your registration and access your account.</p>
+    <p style="text-align: center;">
+      <a href="$verifyUrl" class="btn">Verify Email Address</a>
+    </p>
+    <p>This link will expire in 24 hours.</p>
+    <p>If you didn't create an account with Yaimbo, you can safely ignore this email.</p>
+    <div class="link-fallback">
+      <strong>Can't click the button?</strong> Copy and paste this link into your browser:<br>
+      $verifyUrl
+    </div>
+  </div>
+  <div class="footer">
+    <p>&copy; ${DateTime.now().year} Yaimbo. All rights reserved.</p>
+  </div>
+</body>
+</html>
+''';
+
+    final textBody = '''
+Verify Your Email Address
+
+Welcome to Yaimbo!
+
+Please verify your email address to complete your registration and access your account.
+
+Click this link to verify:
+$verifyUrl
+
+This link will expire in 24 hours.
+
+If you didn't create an account with Yaimbo, you can safely ignore this email.
+
+© ${DateTime.now().year} Yaimbo. All rights reserved.
+''';
+
+    return _sendEmail(
+      to: toEmail,
+      subject: subject,
+      htmlBody: htmlBody,
+      textBody: textBody,
+    );
+  }
+
   /// Send expiry warning email
   Future<bool> sendExpiryWarningEmail({
     required String toEmail,

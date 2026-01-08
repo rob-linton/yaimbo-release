@@ -82,7 +82,12 @@ CREATE TABLE customers (
   password_hash VARCHAR(255),
   stripe_customer_id VARCHAR(255),
   created_at TIMESTAMP NOT NULL DEFAULT NOW(),
-  is_developer BOOLEAN DEFAULT FALSE
+  is_developer BOOLEAN DEFAULT FALSE,
+  email_verified BOOLEAN DEFAULT FALSE,
+  verification_token VARCHAR(255),
+  verification_token_expires_at TIMESTAMP,
+  verification_resend_count INT DEFAULT 0,
+  verification_resend_reset_at TIMESTAMP
 );
 ```
 
@@ -94,6 +99,11 @@ CREATE TABLE customers (
 | `stripe_customer_id` | VARCHAR(255) | Stripe customer ID (cus_xxx) |
 | `created_at` | TIMESTAMP | Account creation time |
 | `is_developer` | BOOLEAN | Developer dashboard access |
+| `email_verified` | BOOLEAN | Whether email has been verified |
+| `verification_token` | VARCHAR(255) | Email verification token (UUID v4) |
+| `verification_token_expires_at` | TIMESTAMP | Token expiration (24 hours from creation) |
+| `verification_resend_count` | INT | Resend attempts in current hour |
+| `verification_resend_reset_at` | TIMESTAMP | When resend counter resets |
 
 ### licenses
 
@@ -339,7 +349,12 @@ CREATE TABLE IF NOT EXISTS customers (
   password_hash VARCHAR(255),
   stripe_customer_id VARCHAR(255),
   created_at TIMESTAMP NOT NULL DEFAULT NOW(),
-  is_developer BOOLEAN DEFAULT FALSE
+  is_developer BOOLEAN DEFAULT FALSE,
+  email_verified BOOLEAN DEFAULT FALSE,
+  verification_token VARCHAR(255),
+  verification_token_expires_at TIMESTAMP,
+  verification_resend_count INT DEFAULT 0,
+  verification_resend_reset_at TIMESTAMP
 );
 
 CREATE TABLE IF NOT EXISTS licenses (

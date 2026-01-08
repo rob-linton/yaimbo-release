@@ -80,6 +80,50 @@ class ApiService {
       return authResponse;
     }
 
+    // Handle 403 for unverified email
+    if (response.statusCode == 403) {
+      final data = jsonDecode(response.body) as Map<String, dynamic>;
+      if (data['verification_required'] == true) {
+        return AuthResponse(
+          success: false,
+          verificationRequired: true,
+          email: data['email'] as String?,
+          error: data['error'] as String?,
+        );
+      }
+    }
+
+    throw ApiException.fromResponse(response);
+  }
+
+  /// Verify email with token
+  Future<AuthResponse> verifyEmail(String token) async {
+    final response = await _post('/api/auth/verify-email', {
+      'token': token,
+    });
+
+    if (response.statusCode == 200) {
+      final data = jsonDecode(response.body) as Map<String, dynamic>;
+      final authResponse = AuthResponse.fromJson(data);
+      if (authResponse.token != null) {
+        await saveToken(authResponse.token!);
+      }
+      return authResponse;
+    }
+
+    throw ApiException.fromResponse(response);
+  }
+
+  /// Resend verification email
+  Future<void> resendVerificationEmail(String email) async {
+    final response = await _post('/api/auth/resend-verification', {
+      'email': email,
+    });
+
+    if (response.statusCode == 200) {
+      return;
+    }
+
     throw ApiException.fromResponse(response);
   }
 
@@ -418,12 +462,18 @@ class AuthResponse {
   final Customer? customer;
   final String? token;
   final String? error;
+  final bool verificationRequired;
+  final String? email;
+  final String? message;
 
   AuthResponse({
     required this.success,
     this.customer,
     this.token,
     this.error,
+    this.verificationRequired = false,
+    this.email,
+    this.message,
   });
 
   factory AuthResponse.fromJson(Map<String, dynamic> json) {
@@ -434,6 +484,9 @@ class AuthResponse {
           : null,
       token: json['token'] as String?,
       error: json['error'] as String?,
+      verificationRequired: json['verification_required'] as bool? ?? false,
+      email: json['email'] as String?,
+      message: json['message'] as String?,
     );
   }
 }

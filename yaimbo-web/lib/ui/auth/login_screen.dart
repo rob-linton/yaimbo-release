@@ -46,9 +46,14 @@ class _LoginScreenState extends ConsumerState<LoginScreen> {
           context.go(redirect ?? '/portal');
         } else {
           final authState = ref.read(authStateProvider);
-          setState(() {
-            _error = authState.error ?? 'Login failed';
-          });
+          // Check if email verification is required
+          if (authState.verificationRequired) {
+            context.go('/verification-pending');
+          } else {
+            setState(() {
+              _error = authState.error ?? 'Login failed';
+            });
+          }
         }
       }
     } catch (e) {

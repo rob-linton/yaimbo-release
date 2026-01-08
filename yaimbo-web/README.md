@@ -141,7 +141,9 @@ GoRouter configuration with automatic auth redirects:
 | `/docs` | Documentation | No |
 | `/login` | Login | No (redirect if authed) |
 | `/register` | Register | No (redirect if authed) |
-| `/portal` | Dashboard | Yes |
+| `/verification-pending` | Email Verification Pending | No |
+| `/verify-email` | Email Verification Handler | No |
+| `/portal` | Dashboard | Yes (verified email required) |
 | `/portal/licenses` | License List | Yes |
 | `/portal/licenses/:id` | License Detail | Yes |
 | `/dev` | Dev Overview | Yes (developer) |
@@ -155,10 +157,12 @@ GoRouter configuration with automatic auth redirects:
 ### Authentication
 | Method | Endpoint | Description |
 |--------|----------|-------------|
-| POST | `/api/auth/register` | Create customer account |
-| POST | `/api/auth/login` | Authenticate, get JWT |
+| POST | `/api/auth/register` | Create customer account (sends verification email) |
+| POST | `/api/auth/login` | Authenticate, get JWT (requires verified email) |
 | GET | `/api/auth/me` | Current user + licenses |
 | POST | `/api/auth/refresh` | Refresh JWT token |
+| POST | `/api/auth/verify-email` | Verify email with token |
+| POST | `/api/auth/resend-verification` | Resend verification email (rate limited) |
 
 ### Licenses
 | Method | Endpoint | Description |
@@ -253,7 +257,10 @@ customers (
   password_hash VARCHAR,
   stripe_customer_id VARCHAR,
   is_developer BOOLEAN,
-  created_at TIMESTAMP
+  created_at TIMESTAMP,
+  email_verified BOOLEAN,           -- Email verification status
+  verification_token VARCHAR,       -- Verification link token
+  verification_token_expires_at TIMESTAMP
 )
 
 licenses (

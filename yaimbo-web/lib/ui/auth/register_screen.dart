@@ -50,7 +50,13 @@ class _RegisterScreenState extends ConsumerState<RegisterScreen> {
 
       if (mounted) {
         if (success) {
-          context.go('/portal');
+          // Check if verification is required
+          final authState = ref.read(authStateProvider);
+          if (authState.verificationRequired) {
+            context.go('/verification-pending');
+          } else {
+            context.go('/portal');
+          }
         } else {
           final authState = ref.read(authStateProvider);
           setState(() {
@@ -219,7 +225,7 @@ class _RegisterScreenState extends ConsumerState<RegisterScreen> {
                                 text: 'Terms of Service',
                                 style: TextStyle(
                                   color: theme.colorScheme.primary,
-                                  decoration: TextDecoration.underline,
+                                  fontWeight: FontWeight.w500,
                                 ),
                               ),
                               const TextSpan(text: ' and '),
@@ -227,7 +233,7 @@ class _RegisterScreenState extends ConsumerState<RegisterScreen> {
                                 text: 'Privacy Policy',
                                 style: TextStyle(
                                   color: theme.colorScheme.primary,
-                                  decoration: TextDecoration.underline,
+                                  fontWeight: FontWeight.w500,
                                 ),
                               ),
                             ],
