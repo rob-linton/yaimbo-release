@@ -1,9 +1,11 @@
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 
 import '../../providers/auth_provider.dart';
 import '../../providers/license_provider.dart';
+import '../../services/api_service.dart';
 import 'customer_layout.dart';
 
 class CustomerDashboardScreen extends ConsumerStatefulWidget {
@@ -14,6 +16,11 @@ class CustomerDashboardScreen extends ConsumerStatefulWidget {
 }
 
 class _CustomerDashboardScreenState extends ConsumerState<CustomerDashboardScreen> {
+  bool _isCopyingKey = false;
+  bool _showLicenseKey = false;
+  String? _loadedLicenseKey;
+  String? _cachedLicenseId; // Track which license the cached key belongs to
+
   @override
   void initState() {
     super.initState();
@@ -29,6 +36,23 @@ class _CustomerDashboardScreenState extends ConsumerState<CustomerDashboardScree
     final authState = ref.watch(authStateProvider);
     final licenseState = ref.watch(licenseStateProvider);
 
+    // Get primary license to check if it changed
+    final activeLicenses = licenseState.activeLicenses;
+    final primaryLicense = activeLicenses.isNotEmpty
+        ? activeLicenses.first
+        : (licenseState.licenses.isNotEmpty ? licenseState.licenses.first : null);
+
+    // Reset cached key if the primary license changed
+    if (primaryLicense != null && _cachedLicenseId != primaryLicense.id) {
+      _loadedLicenseKey = null;
+      _showLicenseKey = false;
+      _cachedLicenseId = primaryLicense.id;
+    } else if (primaryLicense == null && _cachedLicenseId != null) {
+      _loadedLicenseKey = null;
+      _showLicenseKey = false;
+      _cachedLicenseId = null;
+    }
+
     return CustomerLayout(
       title: 'Dashboard',
       currentPath: '/portal',
@@ -43,9 +67,13 @@ class _CustomerDashboardScreenState extends ConsumerState<CustomerDashboardScree
                 color: theme.colorScheme.onSurface.withAlpha(180),
               ),
             ),
-            const SizedBox(height: 32),
+            const SizedBox(height: 24),
 
-                        // Error message
+            // Prominent license display card
+            _buildProminentLicenseCard(context, licenseState),
+            const SizedBox(height: 24),
+
+            // Error message
                         if (licenseState.error != null)
                           Container(
                             width: double.infinity,
@@ -408,5 +436,419 @@ class _CustomerDashboardScreenState extends ConsumerState<CustomerDashboardScree
         ),
       ),
     );
+  }
+
+  /// Build a prominent license card at the top of the dashboard
+  Widget _buildProminentLicenseCard(BuildContext context, LicenseState licenseState) {
+    final theme = Theme.of(context);
+
+    // Show loading state
+    if (licenseState.isLoading) {
+      return Container(
+        width: double.infinity,
+        padding: const EdgeInsets.all(24),
+        decoration: BoxDecoration(
+          gradient: LinearGradient(
+            colors: [
+              theme.colorScheme.primary.withAlpha(30),
+              theme.colorScheme.primary.withAlpha(10),
+            ],
+            begin: Alignment.topLeft,
+            end: Alignment.bottomRight,
+          ),
+          borderRadius: BorderRadius.circular(16),
+          border: Border.all(color: theme.colorScheme.primary.withAlpha(50)),
+        ),
+        child: const Center(
+          child: Padding(
+            padding: EdgeInsets.all(20),
+            child: CircularProgressIndicator(),
+          ),
+        ),
+      );
+    }
+
+    // Get the primary license (first active one, or first one if none active)
+    final activeLicenses = licenseState.activeLicenses;
+    final License? primaryLicense = activeLicenses.isNotEmpty
+        ? activeLicenses.first
+        : (licenseState.licenses.isNotEmpty ? licenseState.licenses.first : null);
+
+    // No license - show get started card
+    if (primaryLicense == null) {
+      return Container(
+        width: double.infinity,
+        padding: const EdgeInsets.all(24),
+        decoration: BoxDecoration(
+          gradient: LinearGradient(
+            colors: [
+              theme.colorScheme.primary.withAlpha(30),
+              theme.colorScheme.primary.withAlpha(10),
+            ],
+            begin: Alignment.topLeft,
+            end: Alignment.bottomRight,
+          ),
+          borderRadius: BorderRadius.circular(16),
+          border: Border.all(color: theme.colorScheme.primary.withAlpha(50)),
+        ),
+        child: Column(
+          children: [
+            Icon(
+              Icons.rocket_launch,
+              size: 48,
+              color: theme.colorScheme.primary,
+            ),
+            const SizedBox(height: 16),
+            Text(
+              'Get Started with Yaimbo',
+              style: theme.textTheme.headlineSmall?.copyWith(
+                fontWeight: FontWeight.bold,
+              ),
+            ),
+            const SizedBox(height: 8),
+            Text(
+              'Purchase a license to activate your Yaimbo instance',
+              style: theme.textTheme.bodyMedium?.copyWith(
+                color: theme.colorScheme.onSurface.withAlpha(180),
+              ),
+              textAlign: TextAlign.center,
+            ),
+            const SizedBox(height: 20),
+            ElevatedButton.icon(
+              onPressed: () => context.go('/pricing'),
+              icon: const Icon(Icons.shopping_cart),
+              label: const Text('View Plans'),
+              style: ElevatedButton.styleFrom(
+                padding: const EdgeInsets.symmetric(horizontal: 24, vertical: 12),
+              ),
+            ),
+          ],
+        ),
+      );
+    }
+
+    // Determine status color
+    final isExpired = primaryLicense.isExpired;
+    final statusColor = isExpired ? Colors.red : (primaryLicense.status == 'active' ? Colors.green : Colors.orange);
+    final daysLeft = primaryLicense.daysUntilExpiry;
+
+    return Container(
+      width: double.infinity,
+      decoration: BoxDecoration(
+        gradient: LinearGradient(
+          colors: [
+            theme.colorScheme.primary.withAlpha(25),
+            theme.colorScheme.primary.withAlpha(8),
+          ],
+          begin: Alignment.topLeft,
+          end: Alignment.bottomRight,
+        ),
+        borderRadius: BorderRadius.circular(16),
+        border: Border.all(color: theme.colorScheme.primary.withAlpha(50)),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          // Header with license type and status
+          Padding(
+            padding: const EdgeInsets.all(20),
+            child: Row(
+              children: [
+                Container(
+                  width: 56,
+                  height: 56,
+                  decoration: BoxDecoration(
+                    color: theme.colorScheme.primary.withAlpha(30),
+                    borderRadius: BorderRadius.circular(12),
+                  ),
+                  child: Icon(
+                    Icons.verified_user,
+                    color: theme.colorScheme.primary,
+                    size: 28,
+                  ),
+                ),
+                const SizedBox(width: 16),
+                Expanded(
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Row(
+                        children: [
+                          Text(
+                            'Your License',
+                            style: theme.textTheme.titleLarge?.copyWith(
+                              fontWeight: FontWeight.bold,
+                            ),
+                          ),
+                          const SizedBox(width: 12),
+                          Container(
+                            padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
+                            decoration: BoxDecoration(
+                              color: statusColor.withAlpha(30),
+                              borderRadius: BorderRadius.circular(20),
+                            ),
+                            child: Text(
+                              isExpired ? 'EXPIRED' : primaryLicense.status.toUpperCase(),
+                              style: TextStyle(
+                                color: statusColor,
+                                fontWeight: FontWeight.bold,
+                                fontSize: 11,
+                              ),
+                            ),
+                          ),
+                        ],
+                      ),
+                      const SizedBox(height: 4),
+                      Text(
+                        '${primaryLicense.type.toUpperCase()} Plan • ${primaryLicense.maxDomains} domain${primaryLicense.maxDomains != 1 ? 's' : ''}',
+                        style: theme.textTheme.bodyMedium?.copyWith(
+                          color: theme.colorScheme.onSurface.withAlpha(180),
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+                // Expiry badge
+                if (!isExpired && daysLeft <= 30)
+                  Container(
+                    padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+                    decoration: BoxDecoration(
+                      color: (daysLeft <= 7 ? Colors.red : Colors.orange).withAlpha(20),
+                      borderRadius: BorderRadius.circular(8),
+                      border: Border.all(
+                        color: (daysLeft <= 7 ? Colors.red : Colors.orange).withAlpha(50),
+                      ),
+                    ),
+                    child: Column(
+                      children: [
+                        Icon(
+                          Icons.timer,
+                          size: 18,
+                          color: daysLeft <= 7 ? Colors.red : Colors.orange,
+                        ),
+                        const SizedBox(height: 2),
+                        Text(
+                          '$daysLeft days',
+                          style: TextStyle(
+                            fontSize: 11,
+                            fontWeight: FontWeight.bold,
+                            color: daysLeft <= 7 ? Colors.red : Colors.orange,
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
+              ],
+            ),
+          ),
+
+          // License key section
+          Container(
+            width: double.infinity,
+            padding: const EdgeInsets.all(20),
+            decoration: BoxDecoration(
+              color: theme.colorScheme.surface,
+              borderRadius: const BorderRadius.only(
+                bottomLeft: Radius.circular(16),
+                bottomRight: Radius.circular(16),
+              ),
+            ),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Row(
+                  children: [
+                    Icon(
+                      Icons.vpn_key,
+                      size: 18,
+                      color: theme.colorScheme.onSurface.withAlpha(150),
+                    ),
+                    const SizedBox(width: 8),
+                    Text(
+                      'License Key',
+                      style: theme.textTheme.titleSmall?.copyWith(
+                        fontWeight: FontWeight.bold,
+                      ),
+                    ),
+                    const Spacer(),
+                    // Toggle visibility button
+                    TextButton.icon(
+                      onPressed: () async {
+                        if (_showLicenseKey) {
+                          setState(() {
+                            _showLicenseKey = false;
+                          });
+                        } else {
+                          // Load the key if not loaded
+                          if (_loadedLicenseKey == null) {
+                            final api = ref.read(apiServiceProvider);
+                            try {
+                              final download = await api.downloadLicense(primaryLicense.id);
+                              _loadedLicenseKey = download.licenseKey;
+                            } catch (e) {
+                              // Use the key from license if download fails
+                              _loadedLicenseKey = primaryLicense.licenseKey;
+                            }
+                          }
+                          if (mounted) {
+                            setState(() {
+                              _showLicenseKey = true;
+                            });
+                          }
+                        }
+                      },
+                      icon: Icon(
+                        _showLicenseKey ? Icons.visibility_off : Icons.visibility,
+                        size: 16,
+                      ),
+                      label: Text(_showLicenseKey ? 'Hide' : 'Show'),
+                      style: TextButton.styleFrom(
+                        visualDensity: VisualDensity.compact,
+                      ),
+                    ),
+                  ],
+                ),
+                const SizedBox(height: 12),
+                // Key display
+                Container(
+                  width: double.infinity,
+                  padding: const EdgeInsets.all(16),
+                  decoration: BoxDecoration(
+                    color: theme.colorScheme.surfaceContainerHighest,
+                    borderRadius: BorderRadius.circular(8),
+                    border: Border.all(
+                      color: theme.colorScheme.outline.withAlpha(30),
+                    ),
+                  ),
+                  child: _showLicenseKey && _loadedLicenseKey != null
+                      ? SelectableText(
+                          _loadedLicenseKey!,
+                          style: TextStyle(
+                            fontFamily: 'monospace',
+                            fontSize: 11,
+                            color: theme.colorScheme.onSurface,
+                          ),
+                        )
+                      : Text(
+                          '••••••••••••••••••••••••••••••••••••••••••••••••••••••••••••',
+                          style: TextStyle(
+                            fontFamily: 'monospace',
+                            fontSize: 11,
+                            color: theme.colorScheme.onSurface.withAlpha(100),
+                            letterSpacing: 2,
+                          ),
+                        ),
+                ),
+                const SizedBox(height: 16),
+                // Action buttons
+                Row(
+                  children: [
+                    Expanded(
+                      child: ElevatedButton.icon(
+                        onPressed: _isCopyingKey
+                            ? null
+                            : () => _copyLicenseKey(context, primaryLicense),
+                        icon: _isCopyingKey
+                            ? const SizedBox(
+                                width: 16,
+                                height: 16,
+                                child: CircularProgressIndicator(strokeWidth: 2),
+                              )
+                            : const Icon(Icons.copy, size: 18),
+                        label: Text(_isCopyingKey ? 'Copying...' : 'Copy License Key'),
+                        style: ElevatedButton.styleFrom(
+                          padding: const EdgeInsets.symmetric(vertical: 12),
+                        ),
+                      ),
+                    ),
+                    const SizedBox(width: 12),
+                    OutlinedButton.icon(
+                      onPressed: () => context.go('/portal/licenses/${primaryLicense.id}'),
+                      icon: const Icon(Icons.open_in_new, size: 18),
+                      label: const Text('View Details'),
+                      style: OutlinedButton.styleFrom(
+                        padding: const EdgeInsets.symmetric(vertical: 12, horizontal: 16),
+                      ),
+                    ),
+                  ],
+                ),
+                if (licenseState.licenses.length > 1) ...[
+                  const SizedBox(height: 12),
+                  Center(
+                    child: TextButton(
+                      onPressed: () => context.go('/portal/licenses'),
+                      child: Text(
+                        'You have ${licenseState.licenses.length} licenses total',
+                        style: theme.textTheme.bodySmall,
+                      ),
+                    ),
+                  ),
+                ],
+              ],
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+
+  /// Copy the license key to clipboard
+  Future<void> _copyLicenseKey(BuildContext context, License license) async {
+    setState(() => _isCopyingKey = true);
+
+    try {
+      String? keyToCopy = _loadedLicenseKey;
+
+      // If we haven't loaded the key yet, load it now
+      if (keyToCopy == null) {
+        final api = ref.read(apiServiceProvider);
+        try {
+          final download = await api.downloadLicense(license.id);
+          keyToCopy = download.licenseKey;
+          _loadedLicenseKey = keyToCopy;
+        } catch (e) {
+          // Fall back to the key on the license object if available
+          keyToCopy = license.licenseKey;
+        }
+      }
+
+      if (keyToCopy != null) {
+        await Clipboard.setData(ClipboardData(text: keyToCopy));
+        if (mounted) {
+          ScaffoldMessenger.of(context).showSnackBar(
+            const SnackBar(
+              content: Row(
+                children: [
+                  Icon(Icons.check_circle, color: Colors.white, size: 20),
+                  SizedBox(width: 12),
+                  Text('License key copied to clipboard'),
+                ],
+              ),
+              backgroundColor: Colors.green,
+              duration: Duration(seconds: 2),
+            ),
+          );
+        }
+      } else {
+        if (mounted) {
+          ScaffoldMessenger.of(context).showSnackBar(
+            SnackBar(
+              content: const Row(
+                children: [
+                  Icon(Icons.error, color: Colors.white, size: 20),
+                  SizedBox(width: 12),
+                  Text('Could not retrieve license key'),
+                ],
+              ),
+              backgroundColor: Theme.of(context).colorScheme.error,
+            ),
+          );
+        }
+      }
+    } finally {
+      if (mounted) {
+        setState(() => _isCopyingKey = false);
+      }
+    }
   }
 }

@@ -68,7 +68,15 @@ Login as super-admin, tenant admin, or operational user.
 
 **Auth:** No Auth
 
-**Request Body (Super-Admin):**
+**Request Body (Super-Admin via yaimbo-web):**
+```json
+{
+  "email": "admin@example.com",
+  "password": "your-yaimbo-account-password"
+}
+```
+
+**Request Body (Super-Admin legacy):**
 ```json
 {
   "super_password": "your-super-admin-password"
@@ -151,7 +159,104 @@ Check initialization state.
 {
   "initialized": false,
   "has_password": false,
-  "needs_setup": true
+  "needs_setup": true,
+  "account_linked": false,
+  "account_email": null
+}
+```
+
+### POST /api/setup/login
+
+Login with yaimbo-web account during setup. Links the account to this instance.
+
+**Auth:** No Auth
+
+**Request Body:**
+```json
+{
+  "email": "user@example.com",
+  "password": "password"
+}
+```
+
+**Response (success):**
+```json
+{
+  "success": true,
+  "email": "user@example.com",
+  "license_status": "active",
+  "license_tier": "free"
+}
+```
+
+**Response (verification required):**
+```json
+{
+  "verification_required": true,
+  "email": "user@example.com"
+}
+```
+
+### POST /api/setup/register
+
+Register new yaimbo-web account during setup.
+
+**Auth:** No Auth
+
+**Request Body:**
+```json
+{
+  "email": "user@example.com",
+  "password": "password"
+}
+```
+
+**Response:**
+```json
+{
+  "success": true,
+  "verification_required": true,
+  "email": "user@example.com"
+}
+```
+
+### POST /api/setup/check-verification
+
+Poll email verification status.
+
+**Auth:** No Auth
+
+**Request Body:**
+```json
+{
+  "email": "user@example.com"
+}
+```
+
+**Response:**
+```json
+{
+  "verified": true
+}
+```
+
+### POST /api/setup/resend-verification
+
+Resend verification email.
+
+**Auth:** No Auth
+
+**Request Body:**
+```json
+{
+  "email": "user@example.com"
+}
+```
+
+**Response:**
+```json
+{
+  "success": true
 }
 ```
 

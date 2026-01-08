@@ -33,6 +33,8 @@ import 'services/phone_home_service.dart';
 import 'services/email_service.dart';
 import 'services/license_scheduler.dart';
 import 'services/initialization_service.dart';
+import 'services/yaimbo_auth_service.dart';
+import 'services/yaimbo_email_service.dart';
 import 'middleware/auth_middleware.dart';
 import 'redis_service.dart';
 import 'services/metrics_stream_service.dart';
@@ -76,13 +78,30 @@ Future<void> startServer(ServerConfig config) async {
     superPassword: config.superPassword,
   );
 
+  // Create license service first (needed by yaimbo auth)
+  final licenseService = LicenseService(redisService: redisService);
+
+  // Create yaimbo auth service for portal authentication
+  final yaimboAuthService = YaimboAuthService(
+    redisService: redisService,
+    licenseService: licenseService,
+  );
+
+  // Create yaimbo email service for email relay via portal
+  final yaimboEmailService = YaimboEmailService(
+    redisService: redisService,
+    authService: yaimboAuthService,
+    licenseService: licenseService,
+  );
+
   // Create setup handlers (for first-run web setup)
-  final setupHandlers = SetupHandlers(initService: initService, redisService: redisService);
+  final setupHandlers = SetupHandlers(
+    initService: initService,
+    redisService: redisService,
+    yaimboAuthService: yaimboAuthService,
+  );
 
   final quotaService = QuotaService(redisService: redisService);
-
-  // Create license service first (needed by multiple handlers)
-  final licenseService = LicenseService(redisService: redisService);
 
   // Create license fetch service for portal auto-fetch
   final licenseFetchService = LicenseFetchService(
@@ -112,6 +131,7 @@ Future<void> startServer(ServerConfig config) async {
   final authHandlers = AuthHandlers(
     authService: authService,
     licenseService: licenseService,
+    yaimboAuthService: yaimboAuthService,
   );
   final tenantHandlers = TenantHandlers(
     redisService: redisService,
@@ -238,6 +258,11 @@ Future<void> startServer(ServerConfig config) async {
   apiRouter.post('/api/setup/password', setupHandlers.setPassword);
   apiRouter.post('/api/setup/tenant', setupHandlers.createTenant);
   apiRouter.post('/api/setup/complete', setupHandlers.complete);
+  // New yaimbo auth setup routes
+  apiRouter.post('/api/setup/login', setupHandlers.yaimboLogin);
+  apiRouter.post('/api/setup/register', setupHandlers.yaimboRegister);
+  apiRouter.post('/api/setup/check-verification', setupHandlers.checkVerification);
+  apiRouter.post('/api/setup/resend-verification', setupHandlers.resendVerification);
   // TLS setup routes (no auth, only during setup)
   apiRouter.get('/api/setup/server-ip', setupHandlers.getServerIp);
   apiRouter.post('/api/setup/dns-check', setupHandlers.checkDns);

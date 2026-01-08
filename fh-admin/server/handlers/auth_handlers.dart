@@ -5,16 +5,23 @@ import 'package:shelf/shelf.dart';
 import '../auth_service.dart';
 import '../middleware/auth_middleware.dart';
 import '../services/license_service.dart';
+import '../services/yaimbo_auth_service.dart';
 
 class AuthHandlers {
   final AuthService authService;
   final LicenseService? licenseService;
+  final YaimboAuthService? yaimboAuthService;
 
-  AuthHandlers({required this.authService, this.licenseService});
+  AuthHandlers({
+    required this.authService,
+    this.licenseService,
+    this.yaimboAuthService,
+  });
 
   /// POST /api/auth/login
   /// Body options:
-  /// - Super admin: { "super_password": "..." }
+  /// - Yaimbo account (super admin): { "email": "...", "password": "..." }
+  /// - Legacy super admin: { "super_password": "..." }
   /// - Tenant admin: { "tenant_id": "...", "password": "..." }
   /// - Operational user: { "tenant_id": "...", "username": "...", "password": "..." }
   Future<Response> login(Request request) async {
@@ -22,7 +29,15 @@ class AuthHandlers {
       final body = await request.readAsString();
       final json = jsonDecode(body) as Map<String, dynamic>;
 
-      // Check for super admin login
+      // NEW: Check for yaimbo account login (email + password)
+      if (json.containsKey('email') && json.containsKey('password') && !json.containsKey('tenant_id')) {
+        return await _handleYaimboLogin(
+          json['email'] as String,
+          json['password'] as String,
+        );
+      }
+
+      // Legacy: Check for super admin login with super_password
       if (json.containsKey('super_password')) {
         final password = json['super_password'] as String;
         final token = await authService.loginAsSuperAdmin(password);
@@ -111,6 +126,67 @@ class AuthHandlers {
         headers: {'content-type': 'application/json'},
       );
     }
+  }
+
+  /// Handle yaimbo account login (new flow)
+  Future<Response> _handleYaimboLogin(String email, String password) async {
+    if (yaimboAuthService == null) {
+      return Response(
+        503,
+        body: jsonEncode({'error': 'Yaimbo authentication not configured'}),
+        headers: {'content-type': 'application/json'},
+      );
+    }
+
+    final result = await yaimboAuthService!.login(email, password);
+
+    if (result.verificationRequired) {
+      return Response(
+        403,
+        body: jsonEncode({
+          'error': 'email_not_verified',
+          'message': 'Please verify your email address before logging in.',
+        }),
+        headers: {'content-type': 'application/json'},
+      );
+    }
+
+    if (!result.success) {
+      return Response(
+        result.statusCode ?? 401,
+        body: jsonEncode({'error': result.error ?? 'Invalid credentials'}),
+        headers: {'content-type': 'application/json'},
+      );
+    }
+
+    // Create a local session token for the super admin
+    final token = await authService.loginAsSuperAdminViaYaimbo(email);
+
+    if (token == null) {
+      return Response(
+        500,
+        body: jsonEncode({'error': 'Failed to create session'}),
+        headers: {'content-type': 'application/json'},
+      );
+    }
+
+    return Response.ok(
+      jsonEncode({
+        'token': token,
+        'tenant_id': '__super__',
+        'is_super_admin': true,
+        'role': 'admin',
+        'email': result.email,
+        'license': result.license != null
+            ? {
+                'id': result.license!.id,
+                'tier': result.license!.tier,
+                'status': result.license!.status,
+              }
+            : null,
+      }),
+      headers: {'content-type': 'application/json'},
+    );
   }
 
   /// POST /api/auth/logout

@@ -4,6 +4,7 @@ import 'dart:io';
 import 'package:shelf/shelf.dart';
 
 import '../services/initialization_service.dart';
+import '../services/yaimbo_auth_service.dart';
 import '../redis_service.dart';
 
 /// Handlers for first-run setup endpoints
@@ -11,18 +12,330 @@ import '../redis_service.dart';
 class SetupHandlers {
   final InitializationService initService;
   final RedisService redisService;
+  final YaimboAuthService? yaimboAuthService;
 
-  SetupHandlers({required this.initService, required this.redisService});
+  SetupHandlers({
+    required this.initService,
+    required this.redisService,
+    this.yaimboAuthService,
+  });
 
   /// GET /api/setup/status - Check initialization state (no auth required)
   Future<Response> getStatus(Request request) async {
     final status = await initService.getStatus();
+
+    // Add account link status if yaimboAuthService is available
+    if (yaimboAuthService != null) {
+      final isLinked = await yaimboAuthService!.isLinked();
+      final accountEmail = await yaimboAuthService!.getAccountEmail();
+      status['account_linked'] = isLinked;
+      status['account_email'] = accountEmail;
+
+      // New setup flow: needs_setup is true if not linked to yaimbo
+      status['needs_setup'] = !status['initialized'] || !isLinked;
+    }
 
     return Response.ok(
       jsonEncode(status),
       headers: {'content-type': 'application/json'},
     );
   }
+
+  // ============================================
+  // Yaimbo Account Authentication (New Flow)
+  // ============================================
+
+  /// POST /api/setup/login - Login with yaimbo-web account
+  /// Body: { "email": "...", "password": "..." }
+  Future<Response> yaimboLogin(Request request) async {
+    // Only allow during setup - after initialization, use /api/auth/login
+    if (await initService.isInitialized()) {
+      return Response(
+        403,
+        body: jsonEncode({'error': 'Setup already complete. Use /api/auth/login instead.'}),
+        headers: {'content-type': 'application/json'},
+      );
+    }
+
+    if (yaimboAuthService == null) {
+      return Response(
+        503,
+        body: jsonEncode({'error': 'Yaimbo auth service not configured'}),
+        headers: {'content-type': 'application/json'},
+      );
+    }
+
+    try {
+      final body = await request.readAsString();
+      final json = jsonDecode(body) as Map<String, dynamic>;
+      final email = json['email'] as String?;
+      final password = json['password'] as String?;
+
+      if (email == null || email.isEmpty) {
+        return Response(
+          400,
+          body: jsonEncode({'error': 'Email is required'}),
+          headers: {'content-type': 'application/json'},
+        );
+      }
+
+      if (password == null || password.isEmpty) {
+        return Response(
+          400,
+          body: jsonEncode({'error': 'Password is required'}),
+          headers: {'content-type': 'application/json'},
+        );
+      }
+
+      final result = await yaimboAuthService!.login(email, password);
+
+      if (result.verificationRequired) {
+        return Response(
+          202,
+          body: jsonEncode({
+            'verification_required': true,
+            'email': result.email,
+            'message': 'Please verify your email address',
+          }),
+          headers: {'content-type': 'application/json'},
+        );
+      }
+
+      if (!result.success) {
+        return Response(
+          result.statusCode ?? 401,
+          body: jsonEncode({'error': result.error ?? 'Login failed'}),
+          headers: {'content-type': 'application/json'},
+        );
+      }
+
+      return Response.ok(
+        jsonEncode({
+          'success': true,
+          'email': result.email,
+          'customer_id': result.customerId,
+          'license': result.license != null
+              ? {
+                  'id': result.license!.id,
+                  'tier': result.license!.tier,
+                  'status': result.license!.status,
+                }
+              : null,
+        }),
+        headers: {'content-type': 'application/json'},
+      );
+    } catch (e) {
+      return Response(
+        400,
+        body: jsonEncode({'error': 'Invalid request: $e'}),
+        headers: {'content-type': 'application/json'},
+      );
+    }
+  }
+
+  /// POST /api/setup/register - Register new yaimbo-web account
+  /// Body: { "email": "...", "password": "..." }
+  Future<Response> yaimboRegister(Request request) async {
+    // Only allow during setup
+    if (await initService.isInitialized()) {
+      return Response(
+        403,
+        body: jsonEncode({'error': 'Setup already complete'}),
+        headers: {'content-type': 'application/json'},
+      );
+    }
+
+    if (yaimboAuthService == null) {
+      return Response(
+        503,
+        body: jsonEncode({'error': 'Yaimbo auth service not configured'}),
+        headers: {'content-type': 'application/json'},
+      );
+    }
+
+    try {
+      final body = await request.readAsString();
+      final json = jsonDecode(body) as Map<String, dynamic>;
+      final email = json['email'] as String?;
+      final password = json['password'] as String?;
+
+      if (email == null || email.isEmpty) {
+        return Response(
+          400,
+          body: jsonEncode({'error': 'Email is required'}),
+          headers: {'content-type': 'application/json'},
+        );
+      }
+
+      if (password == null || password.isEmpty) {
+        return Response(
+          400,
+          body: jsonEncode({'error': 'Password is required'}),
+          headers: {'content-type': 'application/json'},
+        );
+      }
+
+      // Validate password meets requirements
+      if (password.length < 8) {
+        return Response(
+          400,
+          body: jsonEncode({'error': 'Password must be at least 8 characters'}),
+          headers: {'content-type': 'application/json'},
+        );
+      }
+
+      final result = await yaimboAuthService!.register(email, password);
+
+      if (result.verificationRequired) {
+        return Response(
+          201,
+          body: jsonEncode({
+            'verification_required': true,
+            'email': email,
+            'message': 'Account created. Please check your email to verify.',
+          }),
+          headers: {'content-type': 'application/json'},
+        );
+      }
+
+      if (!result.success) {
+        return Response(
+          result.statusCode ?? 400,
+          body: jsonEncode({'error': result.error ?? 'Registration failed'}),
+          headers: {'content-type': 'application/json'},
+        );
+      }
+
+      return Response.ok(
+        jsonEncode({
+          'success': true,
+          'email': email,
+          'message': 'Account created successfully',
+        }),
+        headers: {'content-type': 'application/json'},
+      );
+    } catch (e) {
+      return Response(
+        400,
+        body: jsonEncode({'error': 'Invalid request: $e'}),
+        headers: {'content-type': 'application/json'},
+      );
+    }
+  }
+
+  /// POST /api/setup/check-verification - Check if email is verified
+  /// Body: { "email": "..." }
+  Future<Response> checkVerification(Request request) async {
+    // Only allow during setup
+    if (await initService.isInitialized()) {
+      return Response(
+        403,
+        body: jsonEncode({'error': 'Setup already complete'}),
+        headers: {'content-type': 'application/json'},
+      );
+    }
+
+    if (yaimboAuthService == null) {
+      return Response(
+        503,
+        body: jsonEncode({'error': 'Yaimbo auth service not configured'}),
+        headers: {'content-type': 'application/json'},
+      );
+    }
+
+    try {
+      final body = await request.readAsString();
+      final json = jsonDecode(body) as Map<String, dynamic>;
+      final email = json['email'] as String?;
+
+      if (email == null || email.isEmpty) {
+        return Response(
+          400,
+          body: jsonEncode({'error': 'Email is required'}),
+          headers: {'content-type': 'application/json'},
+        );
+      }
+
+      final verified = await yaimboAuthService!.checkVerificationStatus(email);
+
+      return Response.ok(
+        jsonEncode({
+          'email': email,
+          'verified': verified,
+        }),
+        headers: {'content-type': 'application/json'},
+      );
+    } catch (e) {
+      return Response(
+        400,
+        body: jsonEncode({'error': 'Invalid request: $e'}),
+        headers: {'content-type': 'application/json'},
+      );
+    }
+  }
+
+  /// POST /api/setup/resend-verification - Resend verification email
+  /// Body: { "email": "..." }
+  Future<Response> resendVerification(Request request) async {
+    // Only allow during setup
+    if (await initService.isInitialized()) {
+      return Response(
+        403,
+        body: jsonEncode({'error': 'Setup already complete'}),
+        headers: {'content-type': 'application/json'},
+      );
+    }
+
+    if (yaimboAuthService == null) {
+      return Response(
+        503,
+        body: jsonEncode({'error': 'Yaimbo auth service not configured'}),
+        headers: {'content-type': 'application/json'},
+      );
+    }
+
+    try {
+      final body = await request.readAsString();
+      final json = jsonDecode(body) as Map<String, dynamic>;
+      final email = json['email'] as String?;
+
+      if (email == null || email.isEmpty) {
+        return Response(
+          400,
+          body: jsonEncode({'error': 'Email is required'}),
+          headers: {'content-type': 'application/json'},
+        );
+      }
+
+      final success = await yaimboAuthService!.resendVerification(email);
+
+      if (!success) {
+        return Response(
+          500,
+          body: jsonEncode({'error': 'Failed to resend verification email'}),
+          headers: {'content-type': 'application/json'},
+        );
+      }
+
+      return Response.ok(
+        jsonEncode({
+          'success': true,
+          'message': 'Verification email sent',
+        }),
+        headers: {'content-type': 'application/json'},
+      );
+    } catch (e) {
+      return Response(
+        400,
+        body: jsonEncode({'error': 'Invalid request: $e'}),
+        headers: {'content-type': 'application/json'},
+      );
+    }
+  }
+
+  // ============================================
+  // Legacy Password Setup (kept for backward compatibility)
+  // ============================================
 
   /// POST /api/setup/password - Set super-admin password (only works once)
   Future<Response> setPassword(Request request) async {
@@ -152,15 +465,29 @@ class SetupHandlers {
       );
     }
 
-    // Require password to be set first
-    if (!await initService.hasSuperAdminPassword()) {
-      return Response(
-        400,
-        body: jsonEncode({
-          'error': 'Super-admin password must be set before completing setup',
-        }),
-        headers: {'content-type': 'application/json'},
-      );
+    // New flow: Require yaimbo account to be linked (if service available)
+    if (yaimboAuthService != null) {
+      final isLinked = await yaimboAuthService!.isLinked();
+      if (!isLinked) {
+        return Response(
+          400,
+          body: jsonEncode({
+            'error': 'Yaimbo account must be linked before completing setup. Please log in or create an account.',
+          }),
+          headers: {'content-type': 'application/json'},
+        );
+      }
+    } else {
+      // Fallback: Require legacy password to be set if no yaimbo service
+      if (!await initService.hasSuperAdminPassword()) {
+        return Response(
+          400,
+          body: jsonEncode({
+            'error': 'Super-admin password must be set before completing setup',
+          }),
+          headers: {'content-type': 'application/json'},
+        );
+      }
     }
 
     try {

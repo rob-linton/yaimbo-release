@@ -10,6 +10,13 @@ class Customer {
   final String? verificationToken;
   final DateTime? verificationTokenExpiresAt;
 
+  /// Instance ID waiting for email verification to complete binding
+  final String? pendingInstanceId;
+
+  /// Refresh token for instance auth (longer lived than JWT)
+  final String? refreshToken;
+  final DateTime? refreshTokenExpiresAt;
+
   Customer({
     required this.id,
     required this.email,
@@ -20,6 +27,9 @@ class Customer {
     this.emailVerified = false,
     this.verificationToken,
     this.verificationTokenExpiresAt,
+    this.pendingInstanceId,
+    this.refreshToken,
+    this.refreshTokenExpiresAt,
   });
 
   Map<String, dynamic> toJson() => {
@@ -44,6 +54,11 @@ class Customer {
       verificationTokenExpiresAt: json['verification_token_expires_at'] != null
           ? DateTime.parse(json['verification_token_expires_at'] as String)
           : null,
+      pendingInstanceId: json['pending_instance_id'] as String?,
+      refreshToken: json['refresh_token'] as String?,
+      refreshTokenExpiresAt: json['refresh_token_expires_at'] != null
+          ? DateTime.parse(json['refresh_token_expires_at'] as String)
+          : null,
     );
   }
 
@@ -57,6 +72,9 @@ class Customer {
     bool? emailVerified,
     String? verificationToken,
     DateTime? verificationTokenExpiresAt,
+    String? pendingInstanceId,
+    String? refreshToken,
+    DateTime? refreshTokenExpiresAt,
   }) {
     return Customer(
       id: id ?? this.id,
@@ -68,6 +86,9 @@ class Customer {
       emailVerified: emailVerified ?? this.emailVerified,
       verificationToken: verificationToken ?? this.verificationToken,
       verificationTokenExpiresAt: verificationTokenExpiresAt ?? this.verificationTokenExpiresAt,
+      pendingInstanceId: pendingInstanceId ?? this.pendingInstanceId,
+      refreshToken: refreshToken ?? this.refreshToken,
+      refreshTokenExpiresAt: refreshTokenExpiresAt ?? this.refreshTokenExpiresAt,
     );
   }
 }

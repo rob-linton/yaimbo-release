@@ -23,6 +23,7 @@ import '../handlers/webhook_handlers.dart';
 import '../handlers/developer_handlers.dart';
 import '../handlers/phonehome_handlers.dart';
 import '../handlers/checkout_handlers.dart';
+import '../handlers/instance_handlers.dart';
 import '../services/license_generation_service.dart';
 import '../services/database_service.dart';
 import '../services/stripe_service.dart';
@@ -149,6 +150,7 @@ Future<void> main(List<String> args) async {
       jwtSecret: jwtSecret,
       baseUrl: baseUrl,
       devPassword: devPassword,
+      licenseService: licenseService,
     );
     router.post('/api/auth/register', authHandlers.register);
     router.post('/api/auth/login', authHandlers.login);
@@ -158,6 +160,18 @@ Future<void> main(List<String> args) async {
     router.post('/api/auth/verify-email', authHandlers.verifyEmail);
     router.post('/api/auth/resend-verification', authHandlers.resendVerification);
     router.post('/api/auth/check-verification', authHandlers.checkVerificationStatus);
+
+    // Instance auth endpoints (for fh-admin)
+    router.post('/api/auth/instance-register', authHandlers.instanceRegister);
+    router.post('/api/auth/instance-login', authHandlers.instanceLogin);
+    router.post('/api/auth/instance-refresh', authHandlers.instanceRefresh);
+
+    // Instance email relay endpoint (for fh-admin)
+    final instanceHandlers = InstanceHandlers(
+      db: db,
+      emailService: emailService,
+    );
+    router.post('/api/instances/<id>/email/send', instanceHandlers.sendEmail);
 
     // License API endpoints (require database)
     final licenseHandlers = LicenseHandlers(

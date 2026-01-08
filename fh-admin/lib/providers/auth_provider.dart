@@ -169,6 +169,35 @@ class AuthNotifier extends StateNotifier<AuthState> {
     }
   }
 
+  /// Login as super admin using yaimbo-web email/password
+  Future<bool> loginAsSuperAdminWithYaimbo(String email, String password) async {
+    state = state.copyWith(isLoading: true, error: null);
+
+    try {
+      final result = await apiClient.loginSuperAdminWithYaimbo(email, password);
+      final token = result['token'] as String;
+
+      // Store token
+      html.window.localStorage['fh_admin_token'] = token;
+      apiClient.setToken(token);
+
+      state = AuthState(
+        isAuthenticated: true,
+        tenantId: result['tenant_id'] as String?,
+        isSuperAdmin: result['is_super_admin'] as bool? ?? false,
+        role: 'admin', // Super admin always has admin role
+      );
+
+      return true;
+    } catch (e) {
+      state = state.copyWith(
+        isLoading: false,
+        error: e.toString(),
+      );
+      return false;
+    }
+  }
+
   /// Login as an operational user (team member)
   Future<bool> loginAsUser(String tenantId, String username, String password) async {
     state = state.copyWith(isLoading: true, error: null);

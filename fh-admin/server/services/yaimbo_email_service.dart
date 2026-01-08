@@ -1,0 +1,240 @@
+import 'dart:convert';
+import 'dart:io';
+
+import '../redis_service.dart';
+import 'yaimbo_auth_service.dart';
+import 'license_service.dart';
+
+/// Result of an email send operation
+class EmailSendResult {
+  final bool success;
+  final String? error;
+  final int? statusCode;
+
+  EmailSendResult({
+    required this.success,
+    this.error,
+    this.statusCode,
+  });
+
+  factory EmailSendResult.ok() {
+    return EmailSendResult(success: true);
+  }
+
+  factory EmailSendResult.error(String error, {int? statusCode}) {
+    return EmailSendResult(
+      success: false,
+      error: error,
+      statusCode: statusCode,
+    );
+  }
+}
+
+/// Service for sending emails via yaimbo-web relay API
+///
+/// This service replaces direct SMTP sending with relay through yaimbo-web.
+/// All emails are sent via POST /api/instances/:id/email/send on the portal.
+///
+/// Benefits:
+/// - No SMTP configuration needed in fh-admin
+/// - Consistent email templates managed by yaimbo-web
+/// - Email sending tied to license status
+class YaimboEmailService {
+  final RedisService redisService;
+  final YaimboAuthService authService;
+  final LicenseService licenseService;
+
+  /// HTTP client for portal requests
+  late final HttpClient _httpClient;
+
+  /// Request timeout
+  static const Duration requestTimeout = Duration(seconds: 30);
+
+  YaimboEmailService({
+    required this.redisService,
+    required this.authService,
+    required this.licenseService,
+  }) {
+    _httpClient = HttpClient();
+    _httpClient.connectionTimeout = requestTimeout;
+  }
+
+  /// Get the portal URL for email relay
+  Future<String> _getPortalUrl() async {
+    return await authService.getPortalUrl();
+  }
+
+  /// Send an email via yaimbo-web relay
+  Future<EmailSendResult> _sendEmail({
+    required String type,
+    required String to,
+    required Map<String, dynamic> data,
+  }) async {
+    try {
+      // Get valid token for authentication
+      final token = await authService.getValidToken();
+      if (token == null) {
+        return EmailSendResult.error(
+          'Not authenticated. Please link your Yaimbo account.',
+          statusCode: 401,
+        );
+      }
+
+      final portalUrl = await _getPortalUrl();
+      final instanceId = await licenseService.getInstanceId();
+
+      final uri = Uri.parse('$portalUrl/api/instances/$instanceId/email/send');
+      final request = await _httpClient.postUrl(uri);
+
+      request.headers.set('Content-Type', 'application/json');
+      request.headers.set('Authorization', 'Bearer $token');
+      request.write(jsonEncode({
+        'type': type,
+        'to': to,
+        'data': data,
+      }));
+
+      final response = await request.close().timeout(requestTimeout);
+      final body = await response.transform(utf8.decoder).join();
+
+      if (response.statusCode == 200) {
+        return EmailSendResult.ok();
+      }
+
+      // Handle errors
+      try {
+        final responseData = jsonDecode(body) as Map<String, dynamic>;
+        return EmailSendResult.error(
+          responseData['error'] as String? ?? 'Email send failed',
+          statusCode: response.statusCode,
+        );
+      } catch (_) {
+        return EmailSendResult.error(
+          'HTTP ${response.statusCode}',
+          statusCode: response.statusCode,
+        );
+      }
+    } catch (e) {
+      return EmailSendResult.error('Network error: $e');
+    }
+  }
+
+  // ============================================
+  // Email Types
+  // ============================================
+
+  /// Send tenant invitation email
+  ///
+  /// Sends an email with a magic link to verify email and set password.
+  Future<EmailSendResult> sendTenantInvitation({
+    required String tenantId,
+    required String toEmail,
+    required String inviteUrl,
+    String? companyName,
+  }) async {
+    return await _sendEmail(
+      type: 'tenant_invitation',
+      to: toEmail,
+      data: {
+        'tenant_id': tenantId,
+        'invite_url': inviteUrl,
+        'company_name': companyName,
+      },
+    );
+  }
+
+  /// Send license expiry warning email
+  Future<EmailSendResult> sendLicenseExpiryWarning({
+    required String toEmail,
+    required int daysRemaining,
+  }) async {
+    // Check if we've already sent this warning locally
+    final sentKey = 'fh:license:email_sent:$daysRemaining';
+    final alreadySent = await redisService.get(sentKey);
+    if (alreadySent != null) {
+      return EmailSendResult.ok(); // Already sent, consider success
+    }
+
+    final result = await _sendEmail(
+      type: 'license_expiry_warning',
+      to: toEmail,
+      data: {
+        'days_remaining': daysRemaining,
+      },
+    );
+
+    if (result.success) {
+      // Mark as sent locally
+      final now = DateTime.now().millisecondsSinceEpoch ~/ 1000;
+      await redisService.set(sentKey, now.toString());
+    }
+
+    return result;
+  }
+
+  /// Send license expired notification
+  Future<EmailSendResult> sendLicenseExpiredNotification({
+    required String toEmail,
+  }) async {
+    // Check if we've already sent this locally
+    const sentKey = 'fh:license:email_sent:expired';
+    final alreadySent = await redisService.get(sentKey);
+    if (alreadySent != null) {
+      return EmailSendResult.ok(); // Already sent
+    }
+
+    final result = await _sendEmail(
+      type: 'license_expired',
+      to: toEmail,
+      data: {},
+    );
+
+    if (result.success) {
+      // Mark as sent locally
+      final now = DateTime.now().millisecondsSinceEpoch ~/ 1000;
+      await redisService.set(sentKey, now.toString());
+    }
+
+    return result;
+  }
+
+  /// Send password reset email
+  Future<EmailSendResult> sendPasswordReset({
+    required String toEmail,
+    required String resetUrl,
+    String? tenantId,
+  }) async {
+    return await _sendEmail(
+      type: 'password_reset',
+      to: toEmail,
+      data: {
+        'reset_url': resetUrl,
+        'tenant_id': tenantId,
+      },
+    );
+  }
+
+  // ============================================
+  // Utility Methods
+  // ============================================
+
+  /// Clear sent flags (for testing or after license renewal)
+  Future<void> clearSentFlags() async {
+    for (final days in [14, 7, 3, 1]) {
+      await redisService.del('fh:license:email_sent:$days');
+    }
+    await redisService.del('fh:license:email_sent:expired');
+  }
+
+  /// Check if email relay is available
+  ///
+  /// Returns true if the account is linked and we have a valid token.
+  Future<bool> isAvailable() async {
+    return await authService.isLinked();
+  }
+
+  /// Dispose of HTTP client
+  void dispose() {
+    _httpClient.close();
+  }
+}

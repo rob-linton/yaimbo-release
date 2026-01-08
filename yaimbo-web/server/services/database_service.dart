@@ -110,6 +110,15 @@ class DatabaseService {
       EXCEPTION WHEN others THEN NULL; END \$\$
     ''');
 
+    // Migration: Add instance auth columns to customers table (idempotent)
+    await _connection.execute('''
+      DO \$\$ BEGIN
+        ALTER TABLE customers ADD COLUMN IF NOT EXISTS pending_instance_id VARCHAR(255);
+        ALTER TABLE customers ADD COLUMN IF NOT EXISTS refresh_token VARCHAR(255);
+        ALTER TABLE customers ADD COLUMN IF NOT EXISTS refresh_token_expires_at TIMESTAMP;
+      EXCEPTION WHEN others THEN NULL; END \$\$
+    ''');
+
     await _connection.execute('''
       CREATE TABLE IF NOT EXISTS instance_reports (
         id UUID PRIMARY KEY,
@@ -149,14 +158,15 @@ class DatabaseService {
     bool emailVerified = false,
     String? verificationToken,
     DateTime? verificationTokenExpiresAt,
+    String? pendingInstanceId,
   }) async {
     final id = _uuid.v4();
     final now = DateTime.now();
 
     await _connection.execute(
       Sql.named('''
-        INSERT INTO customers (id, email, password_hash, stripe_customer_id, created_at, is_developer, email_verified, verification_token, verification_token_expires_at)
-        VALUES (@id, @email, @password_hash, @stripe_customer_id, @created_at, @is_developer, @email_verified, @verification_token, @verification_token_expires_at)
+        INSERT INTO customers (id, email, password_hash, stripe_customer_id, created_at, is_developer, email_verified, verification_token, verification_token_expires_at, pending_instance_id)
+        VALUES (@id, @email, @password_hash, @stripe_customer_id, @created_at, @is_developer, @email_verified, @verification_token, @verification_token_expires_at, @pending_instance_id)
       '''),
       parameters: {
         'id': id,
@@ -168,6 +178,7 @@ class DatabaseService {
         'email_verified': emailVerified,
         'verification_token': verificationToken,
         'verification_token_expires_at': verificationTokenExpiresAt,
+        'pending_instance_id': pendingInstanceId,
       },
     );
 
@@ -181,6 +192,7 @@ class DatabaseService {
       emailVerified: emailVerified,
       verificationToken: verificationToken,
       verificationTokenExpiresAt: verificationTokenExpiresAt,
+      pendingInstanceId: pendingInstanceId,
     );
   }
 
@@ -251,6 +263,9 @@ class DatabaseService {
       emailVerified: map['email_verified'] as bool? ?? false,
       verificationToken: map['verification_token'] as String?,
       verificationTokenExpiresAt: map['verification_token_expires_at'] as DateTime?,
+      pendingInstanceId: map['pending_instance_id'] as String?,
+      refreshToken: map['refresh_token'] as String?,
+      refreshTokenExpiresAt: map['refresh_token_expires_at'] as DateTime?,
     );
   }
 
@@ -351,6 +366,109 @@ class DatabaseService {
         'reset_at': resetAt,
       },
     );
+  }
+
+  // ============== Instance Auth Operations ==============
+
+  /// Set refresh token for a customer
+  Future<void> setRefreshToken(String customerId, String token, DateTime expiresAt) async {
+    await _connection.execute(
+      Sql.named('''
+        UPDATE customers
+        SET refresh_token = @token,
+            refresh_token_expires_at = @expires_at
+        WHERE id = @id
+      '''),
+      parameters: {
+        'id': customerId,
+        'token': token,
+        'expires_at': expiresAt,
+      },
+    );
+  }
+
+  /// Get customer by refresh token
+  Future<Customer?> getCustomerByRefreshToken(String token) async {
+    final result = await _connection.execute(
+      Sql.named('SELECT * FROM customers WHERE refresh_token = @token'),
+      parameters: {'token': token},
+    );
+
+    if (result.isEmpty) return null;
+    return _customerFromRow(result.first);
+  }
+
+  /// Clear refresh token for a customer
+  Future<void> clearRefreshToken(String customerId) async {
+    await _connection.execute(
+      Sql.named('''
+        UPDATE customers
+        SET refresh_token = NULL,
+            refresh_token_expires_at = NULL
+        WHERE id = @id
+      '''),
+      parameters: {'id': customerId},
+    );
+  }
+
+  /// Set pending instance ID for a customer (used during registration)
+  Future<void> setPendingInstanceId(String customerId, String instanceId) async {
+    await _connection.execute(
+      Sql.named('''
+        UPDATE customers
+        SET pending_instance_id = @instance_id
+        WHERE id = @id
+      '''),
+      parameters: {
+        'id': customerId,
+        'instance_id': instanceId,
+      },
+    );
+  }
+
+  /// Clear pending instance ID for a customer
+  Future<void> clearPendingInstanceId(String customerId) async {
+    await _connection.execute(
+      Sql.named('''
+        UPDATE customers
+        SET pending_instance_id = NULL
+        WHERE id = @id
+      '''),
+      parameters: {'id': customerId},
+    );
+  }
+
+  /// Get first active license for a customer (for instance binding)
+  Future<License?> getFirstActiveLicense(String customerId) async {
+    final result = await _connection.execute(
+      Sql.named('''
+        SELECT * FROM licenses
+        WHERE customer_id = @customer_id
+          AND status = 'active'
+        ORDER BY issued_at DESC
+        LIMIT 1
+      '''),
+      parameters: {'customer_id': customerId},
+    );
+
+    if (result.isEmpty) return null;
+    return _licenseFromRow(result.first);
+  }
+
+  /// Get license by bound instance ID
+  Future<License?> getLicenseByBoundInstanceId(String instanceId) async {
+    final result = await _connection.execute(
+      Sql.named('''
+        SELECT * FROM licenses
+        WHERE bound_instance_id = @instance_id
+        ORDER BY issued_at DESC
+        LIMIT 1
+      '''),
+      parameters: {'instance_id': instanceId},
+    );
+
+    if (result.isEmpty) return null;
+    return _licenseFromRow(result.first);
   }
 
   // ============== License Operations ==============

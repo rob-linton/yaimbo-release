@@ -110,6 +110,13 @@ class ApiClient {
     });
   }
 
+  Future<Map<String, dynamic>> loginSuperAdminWithYaimbo(String email, String password) async {
+    return post('/api/auth/login', {
+      'email': email,
+      'password': password,
+    });
+  }
+
   Future<Map<String, dynamic>> loginUser(String tenantId, String username, String password) async {
     return post('/api/auth/login', {
       'tenant_id': tenantId,
@@ -171,6 +178,29 @@ class ApiClient {
 
   Future<Map<String, dynamic>> completeSetup() async {
     return post('/api/setup/complete');
+  }
+
+  // Yaimbo Auth (Setup - account linking)
+  Future<Map<String, dynamic>> yaimboLogin(String email, String password) async {
+    return post('/api/setup/login', {
+      'email': email,
+      'password': password,
+    });
+  }
+
+  Future<Map<String, dynamic>> yaimboRegister(String email, String password) async {
+    return post('/api/setup/register', {
+      'email': email,
+      'password': password,
+    });
+  }
+
+  Future<Map<String, dynamic>> checkYaimboVerification(String email) async {
+    return post('/api/setup/check-verification', {'email': email});
+  }
+
+  Future<Map<String, dynamic>> resendYaimboVerification(String email) async {
+    return post('/api/setup/resend-verification', {'email': email});
   }
 
   // Setup TLS methods (no auth required during setup)

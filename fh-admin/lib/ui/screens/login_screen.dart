@@ -18,6 +18,7 @@ class _LoginScreenState extends ConsumerState<LoginScreen> {
   final _tenantIdController = TextEditingController();
   final _usernameController = TextEditingController();
   final _passwordController = TextEditingController();
+  final _emailController = TextEditingController();
   bool _isSuperAdmin = false;
   bool _isTeamMember = false;
   bool _obscurePassword = true;
@@ -27,6 +28,7 @@ class _LoginScreenState extends ConsumerState<LoginScreen> {
     _tenantIdController.dispose();
     _usernameController.dispose();
     _passwordController.dispose();
+    _emailController.dispose();
     super.dispose();
   }
 
@@ -37,7 +39,10 @@ class _LoginScreenState extends ConsumerState<LoginScreen> {
     bool success;
 
     if (_isSuperAdmin) {
-      success = await authNotifier.loginAsSuperAdmin(_passwordController.text);
+      success = await authNotifier.loginAsSuperAdminWithYaimbo(
+        _emailController.text,
+        _passwordController.text,
+      );
     } else if (_isTeamMember) {
       success = await authNotifier.loginAsUser(
         _tenantIdController.text,
@@ -136,6 +141,31 @@ class _LoginScreenState extends ConsumerState<LoginScreen> {
                           ),
                           const SizedBox(height: 24),
 
+                          // Super Admin: Email field
+                          if (_isSuperAdmin) ...[
+                            TextFormField(
+                              controller: _emailController,
+                              decoration: const InputDecoration(
+                                labelText: 'Email',
+                                hintText: 'Enter your Yaimbo account email',
+                                prefixIcon: Icon(Icons.email),
+                              ),
+                              keyboardType: TextInputType.emailAddress,
+                              validator: (value) {
+                                if (_isSuperAdmin && (value == null || value.isEmpty)) {
+                                  return 'Please enter your email';
+                                }
+                                final emailRegex = RegExp(r'^[\w-\.]+@([\w-]+\.)+[\w-]{2,4}$');
+                                if (_isSuperAdmin && !emailRegex.hasMatch(value ?? '')) {
+                                  return 'Please enter a valid email';
+                                }
+                                return null;
+                              },
+                              textInputAction: TextInputAction.next,
+                            ),
+                            const SizedBox(height: 16),
+                          ],
+
                           // Tenant ID field (hidden for super admin)
                           if (!_isSuperAdmin) ...[
                             TextFormField(
@@ -215,7 +245,7 @@ class _LoginScreenState extends ConsumerState<LoginScreen> {
                             decoration: InputDecoration(
                               labelText: 'Password',
                               hintText: _isSuperAdmin
-                                  ? 'Enter super admin password'
+                                  ? 'Enter your Yaimbo account password'
                                   : 'Enter your password',
                               prefixIcon: const Icon(Icons.lock),
                               suffixIcon: IconButton(

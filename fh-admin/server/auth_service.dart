@@ -161,11 +161,27 @@ class AuthService {
     return enabled == 'true' || enabled == '1';
   }
 
-  /// Login as super admin
+  /// Login as super admin (legacy local password)
   Future<String?> loginAsSuperAdmin(String password) async {
     if (!await verifySuperPassword(password)) {
       return null;
     }
+
+    final session = AuthSession(
+      tenantId: '__super__',
+      isSuperAdmin: true,
+      createdAt: DateTime.now(),
+      expiresAt: DateTime.now().add(sessionDuration),
+    );
+
+    return _createToken(session);
+  }
+
+  /// Login as super admin via yaimbo-web authentication
+  /// Called after successful authentication with yaimbo-web portal
+  Future<String?> loginAsSuperAdminViaYaimbo(String email) async {
+    // Store the email for reference
+    await redisService.set('fh:admin:email', email);
 
     final session = AuthSession(
       tenantId: '__super__',

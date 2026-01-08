@@ -13,32 +13,34 @@ class EmailService {
     this.devMode = false,
   });
 
-  /// Send license key to customer
+  /// Send license notification to customer (directs to portal to view license)
   Future<bool> sendLicenseEmail({
     required String toEmail,
     required String customerName,
-    required String licenseKey,
+    required String licenseKey, // Kept for backwards compatibility but not sent in email
     required String licenseType,
     required int maxDomains,
     required DateTime expiresAt,
     String? tier,
+    String? portalUrl,
   }) async {
-    final subject = 'Your Yaimbo License Key';
-    final htmlBody = _buildLicenseEmailHtml(
+    final subject = 'Your Yaimbo License is Ready';
+    final dashboardUrl = portalUrl ?? 'https://yaimbo.example.com/dashboard';
+    final htmlBody = _buildLicenseReadyEmailHtml(
       customerName: customerName,
-      licenseKey: licenseKey,
       licenseType: licenseType,
       maxDomains: maxDomains,
       expiresAt: expiresAt,
       tier: tier,
+      dashboardUrl: dashboardUrl,
     );
-    final textBody = _buildLicenseEmailText(
+    final textBody = _buildLicenseReadyEmailText(
       customerName: customerName,
-      licenseKey: licenseKey,
       licenseType: licenseType,
       maxDomains: maxDomains,
       expiresAt: expiresAt,
       tier: tier,
+      dashboardUrl: dashboardUrl,
     );
 
     return _sendEmail(
@@ -320,6 +322,288 @@ Thank you for using Yaimbo!
     );
   }
 
+  // ============== Relay Email Methods (for fh-admin) ==============
+
+  /// Send tenant invitation email (relay from fh-admin)
+  Future<bool> sendTenantInvitation({
+    required String toEmail,
+    required String tenantId,
+    required String inviteUrl,
+    String? companyName,
+  }) async {
+    final subject = companyName != null
+        ? 'Invitation to join $companyName on Yaimbo'
+        : 'Invitation to join Yaimbo';
+
+    final displayName = companyName ?? tenantId;
+
+    final htmlBody = '''
+<!DOCTYPE html>
+<html>
+<head>
+  <style>
+    body { font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif; line-height: 1.6; color: #333; max-width: 600px; margin: 0 auto; padding: 20px; }
+    .header { background: linear-gradient(135deg, #667eea 0%, #764ba2 100%); color: white; padding: 30px; text-align: center; border-radius: 8px 8px 0 0; }
+    .content { background: #f9f9f9; padding: 30px; border-radius: 0 0 8px 8px; }
+    .btn { display: inline-block; background: #667eea; color: white; padding: 14px 28px; text-decoration: none; border-radius: 6px; margin: 20px 0; font-weight: 600; }
+    .btn:hover { background: #5a6fd6; }
+    .footer { text-align: center; margin-top: 20px; color: #666; font-size: 12px; }
+    .link-fallback { font-size: 12px; color: #666; word-break: break-all; margin-top: 20px; padding: 15px; background: #eee; border-radius: 4px; }
+  </style>
+</head>
+<body>
+  <div class="header">
+    <h1>You've Been Invited!</h1>
+  </div>
+  <div class="content">
+    <p>You've been invited to join <strong>$displayName</strong> on Yaimbo.</p>
+    <p>Click the button below to accept your invitation and set up your account:</p>
+    <p style="text-align: center;">
+      <a href="$inviteUrl" class="btn">Accept Invitation</a>
+    </p>
+    <p>This invitation link will expire in 72 hours.</p>
+    <div class="link-fallback">
+      <strong>Can't click the button?</strong> Copy and paste this link into your browser:<br>
+      $inviteUrl
+    </div>
+  </div>
+  <div class="footer">
+    <p>&copy; ${DateTime.now().year} Yaimbo. All rights reserved.</p>
+  </div>
+</body>
+</html>
+''';
+
+    final textBody = '''
+You've Been Invited!
+
+You've been invited to join $displayName on Yaimbo.
+
+Click this link to accept your invitation:
+$inviteUrl
+
+This invitation link will expire in 72 hours.
+
+© ${DateTime.now().year} Yaimbo. All rights reserved.
+''';
+
+    return _sendEmail(
+      to: toEmail,
+      subject: subject,
+      htmlBody: htmlBody,
+      textBody: textBody,
+    );
+  }
+
+  /// Send license expiry warning email (relay from fh-admin)
+  Future<bool> sendLicenseExpiryWarning({
+    required String toEmail,
+    required int daysRemaining,
+  }) async {
+    final urgency = daysRemaining <= 3 ? 'URGENT: ' : '';
+    final subject = '${urgency}Your Yaimbo License Expires in $daysRemaining Days';
+    final headerColor = daysRemaining <= 3 ? '#e53e3e' : '#ed8936';
+
+    final htmlBody = '''
+<!DOCTYPE html>
+<html>
+<head>
+  <style>
+    body { font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif; line-height: 1.6; color: #333; max-width: 600px; margin: 0 auto; padding: 20px; }
+    .header { background: $headerColor; color: white; padding: 30px; text-align: center; border-radius: 8px 8px 0 0; }
+    .content { background: #f9f9f9; padding: 30px; border-radius: 0 0 8px 8px; }
+    .btn { display: inline-block; background: #667eea; color: white; padding: 14px 28px; text-decoration: none; border-radius: 6px; margin: 20px 0; font-weight: 600; }
+    .footer { text-align: center; margin-top: 20px; color: #666; font-size: 12px; }
+  </style>
+</head>
+<body>
+  <div class="header">
+    <h1>License Expiring Soon</h1>
+    <p style="font-size: 24px; margin: 0;">$daysRemaining days remaining</p>
+  </div>
+  <div class="content">
+    <p>Your Yaimbo license will expire in <strong>$daysRemaining days</strong>.</p>
+    <p>To ensure uninterrupted service, please renew your license before it expires.</p>
+    <p style="text-align: center;">
+      <a href="https://yaimbo.example.com/dashboard" class="btn">Renew License</a>
+    </p>
+    <p><strong>What happens if I don't renew?</strong></p>
+    <ul>
+      <li>Your existing sites will continue to work</li>
+      <li>You won't be able to add new domains or routes</li>
+      <li>After 14 days grace period, a header will be added to responses</li>
+    </ul>
+  </div>
+  <div class="footer">
+    <p>&copy; ${DateTime.now().year} Yaimbo. All rights reserved.</p>
+  </div>
+</body>
+</html>
+''';
+
+    final textBody = '''
+License Expiring Soon - $daysRemaining days remaining
+
+Your Yaimbo license will expire in $daysRemaining days.
+
+To ensure uninterrupted service, please renew at: https://yaimbo.example.com/dashboard
+
+What happens if I don't renew?
+- Your existing sites will continue to work
+- You won't be able to add new domains or routes
+- After 14 days grace period, a header will be added to responses
+
+© ${DateTime.now().year} Yaimbo. All rights reserved.
+''';
+
+    return _sendEmail(
+      to: toEmail,
+      subject: subject,
+      htmlBody: htmlBody,
+      textBody: textBody,
+    );
+  }
+
+  /// Send license expired email (relay from fh-admin)
+  Future<bool> sendLicenseExpired({
+    required String toEmail,
+  }) async {
+    final subject = 'Your Yaimbo License Has Expired';
+
+    final htmlBody = '''
+<!DOCTYPE html>
+<html>
+<head>
+  <style>
+    body { font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif; line-height: 1.6; color: #333; max-width: 600px; margin: 0 auto; padding: 20px; }
+    .header { background: #e53e3e; color: white; padding: 30px; text-align: center; border-radius: 8px 8px 0 0; }
+    .content { background: #f9f9f9; padding: 30px; border-radius: 0 0 8px 8px; }
+    .btn { display: inline-block; background: #38a169; color: white; padding: 14px 28px; text-decoration: none; border-radius: 6px; margin: 20px 0; font-weight: 600; }
+    .footer { text-align: center; margin-top: 20px; color: #666; font-size: 12px; }
+  </style>
+</head>
+<body>
+  <div class="header">
+    <h1>License Expired</h1>
+  </div>
+  <div class="content">
+    <p>Your Yaimbo license has expired.</p>
+    <p>Don't worry - your existing sites are still running. However, you won't be able to add new domains or routes until you renew.</p>
+    <p style="text-align: center;">
+      <a href="https://yaimbo.example.com/dashboard" class="btn">Renew Now</a>
+    </p>
+    <p><strong>Current limitations:</strong></p>
+    <ul>
+      <li>Cannot add new domains or routes</li>
+      <li>After 14 days grace period, a header will be added to responses</li>
+    </ul>
+    <p>Renew now to restore full functionality and remove any limitations.</p>
+  </div>
+  <div class="footer">
+    <p>&copy; ${DateTime.now().year} Yaimbo. All rights reserved.</p>
+  </div>
+</body>
+</html>
+''';
+
+    final textBody = '''
+License Expired
+
+Your Yaimbo license has expired.
+
+Don't worry - your existing sites are still running. However, you won't be able to add new domains or routes until you renew.
+
+Renew now at: https://yaimbo.example.com/dashboard
+
+Current limitations:
+- Cannot add new domains or routes
+- After 14 days grace period, a header will be added to responses
+
+Renew now to restore full functionality.
+
+© ${DateTime.now().year} Yaimbo. All rights reserved.
+''';
+
+    return _sendEmail(
+      to: toEmail,
+      subject: subject,
+      htmlBody: htmlBody,
+      textBody: textBody,
+    );
+  }
+
+  /// Send password reset email (relay from fh-admin)
+  Future<bool> sendPasswordReset({
+    required String toEmail,
+    required String resetUrl,
+    String? tenantId,
+  }) async {
+    final subject = 'Reset Your Yaimbo Password';
+    final contextText = tenantId != null ? ' for $tenantId' : '';
+
+    final htmlBody = '''
+<!DOCTYPE html>
+<html>
+<head>
+  <style>
+    body { font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif; line-height: 1.6; color: #333; max-width: 600px; margin: 0 auto; padding: 20px; }
+    .header { background: linear-gradient(135deg, #667eea 0%, #764ba2 100%); color: white; padding: 30px; text-align: center; border-radius: 8px 8px 0 0; }
+    .content { background: #f9f9f9; padding: 30px; border-radius: 0 0 8px 8px; }
+    .btn { display: inline-block; background: #667eea; color: white; padding: 14px 28px; text-decoration: none; border-radius: 6px; margin: 20px 0; font-weight: 600; }
+    .btn:hover { background: #5a6fd6; }
+    .footer { text-align: center; margin-top: 20px; color: #666; font-size: 12px; }
+    .link-fallback { font-size: 12px; color: #666; word-break: break-all; margin-top: 20px; padding: 15px; background: #eee; border-radius: 4px; }
+  </style>
+</head>
+<body>
+  <div class="header">
+    <h1>Password Reset</h1>
+  </div>
+  <div class="content">
+    <p>A password reset was requested$contextText.</p>
+    <p>Click the button below to reset your password:</p>
+    <p style="text-align: center;">
+      <a href="$resetUrl" class="btn">Reset Password</a>
+    </p>
+    <p>This link will expire in 1 hour.</p>
+    <p>If you didn't request this password reset, you can safely ignore this email.</p>
+    <div class="link-fallback">
+      <strong>Can't click the button?</strong> Copy and paste this link into your browser:<br>
+      $resetUrl
+    </div>
+  </div>
+  <div class="footer">
+    <p>&copy; ${DateTime.now().year} Yaimbo. All rights reserved.</p>
+  </div>
+</body>
+</html>
+''';
+
+    final textBody = '''
+Password Reset
+
+A password reset was requested$contextText.
+
+Click this link to reset your password:
+$resetUrl
+
+This link will expire in 1 hour.
+
+If you didn't request this password reset, you can safely ignore this email.
+
+© ${DateTime.now().year} Yaimbo. All rights reserved.
+''';
+
+    return _sendEmail(
+      to: toEmail,
+      subject: subject,
+      htmlBody: htmlBody,
+      textBody: textBody,
+    );
+  }
+
+  // ============== End Relay Email Methods ==============
+
   /// Send expiry warning email
   Future<bool> sendExpiryWarningEmail({
     required String toEmail,
@@ -376,13 +660,13 @@ Thank you for using Yaimbo!
     );
   }
 
-  String _buildLicenseEmailHtml({
+  String _buildLicenseReadyEmailHtml({
     required String customerName,
-    required String licenseKey,
     required String licenseType,
     required int maxDomains,
     required DateTime expiresAt,
     String? tier,
+    required String dashboardUrl,
   }) {
     final tierDisplay = _formatTier(tier);
     final domainsDisplay = maxDomains == 0 || maxDomains == -1 ? 'Unlimited' : '$maxDomains';
@@ -394,27 +678,27 @@ Thank you for using Yaimbo!
     body { font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif; line-height: 1.6; color: #333; max-width: 600px; margin: 0 auto; padding: 20px; }
     .header { background: linear-gradient(135deg, #667eea 0%, #764ba2 100%); color: white; padding: 30px; text-align: center; border-radius: 8px 8px 0 0; }
     .content { background: #f9f9f9; padding: 30px; border-radius: 0 0 8px 8px; }
-    .license-box { background: #1a1a2e; color: #4ade80; padding: 20px; border-radius: 8px; font-family: 'Courier New', monospace; word-break: break-all; margin: 20px 0; font-size: 11px; }
     .details { background: white; padding: 20px; border-radius: 8px; margin: 20px 0; }
     .details table { width: 100%; border-collapse: collapse; }
     .details td { padding: 8px 0; border-bottom: 1px solid #eee; }
     .details td:first-child { font-weight: bold; color: #666; }
+    .btn { display: inline-block; background: #667eea; color: white; padding: 14px 28px; text-decoration: none; border-radius: 6px; margin: 20px 0; font-weight: 600; }
+    .btn:hover { background: #5a6fd6; }
     .footer { text-align: center; margin-top: 20px; color: #666; font-size: 12px; }
     .steps { background: white; padding: 20px; border-radius: 8px; margin: 20px 0; }
     .steps ol { margin: 0; padding-left: 20px; }
     .steps li { margin: 10px 0; }
+    .link-fallback { font-size: 12px; color: #666; word-break: break-all; margin-top: 20px; padding: 15px; background: #eee; border-radius: 4px; }
   </style>
 </head>
 <body>
   <div class="header">
     <h1>Welcome to Yaimbo!</h1>
-    <p>Your license key is ready</p>
+    <p>Your license is ready</p>
   </div>
   <div class="content">
     <p>Hi $customerName,</p>
-    <p>Thank you for purchasing Yaimbo! Here's your license key:</p>
-
-    <div class="license-box">$licenseKey</div>
+    <p>Thank you for choosing Yaimbo! Your license is ready and waiting for you in your dashboard.</p>
 
     <div class="details">
       <table>
@@ -437,14 +721,23 @@ Thank you for using Yaimbo!
       </table>
     </div>
 
+    <p style="text-align: center;">
+      <a href="$dashboardUrl" class="btn">View License in Dashboard</a>
+    </p>
+
     <div class="steps">
       <h3>How to Activate</h3>
       <ol>
-        <li>Open your Yaimbo admin dashboard</li>
-        <li>Go to Settings → License</li>
-        <li>Paste your license key and click "Activate"</li>
+        <li>Log in to your Yaimbo portal dashboard</li>
+        <li>Copy your license key from the dashboard</li>
+        <li>Open your Yaimbo admin instance</li>
+        <li>Go to Settings → License and paste your key</li>
       </ol>
-      <p><em>Alternatively, you can enter just your license ID in the admin dashboard and it will automatically fetch the full key.</em></p>
+    </div>
+
+    <div class="link-fallback">
+      <strong>Can't click the button?</strong> Copy and paste this link into your browser:<br>
+      $dashboardUrl
     </div>
 
     <p>If you have any questions, please contact our support team.</p>
@@ -458,13 +751,13 @@ Thank you for using Yaimbo!
 ''';
   }
 
-  String _buildLicenseEmailText({
+  String _buildLicenseReadyEmailText({
     required String customerName,
-    required String licenseKey,
     required String licenseType,
     required int maxDomains,
     required DateTime expiresAt,
     String? tier,
+    required String dashboardUrl,
   }) {
     final tierDisplay = _formatTier(tier);
     final domainsDisplay = maxDomains == 0 || maxDomains == -1 ? 'Unlimited' : '$maxDomains';
@@ -473,9 +766,7 @@ Welcome to Yaimbo!
 
 Hi $customerName,
 
-Thank you for purchasing Yaimbo! Here's your license key:
-
-$licenseKey
+Thank you for choosing Yaimbo! Your license is ready and waiting for you in your dashboard.
 
 License Details:
 - Plan: $tierDisplay
@@ -483,10 +774,14 @@ License Details:
 - Max Domains: $domainsDisplay
 - Expires: ${_formatDate(expiresAt)}
 
+View your license in the dashboard:
+$dashboardUrl
+
 How to Activate:
-1. Open your Yaimbo admin dashboard
-2. Go to Settings → License
-3. Paste your license key and click "Activate"
+1. Log in to your Yaimbo portal dashboard
+2. Copy your license key from the dashboard
+3. Open your Yaimbo admin instance
+4. Go to Settings → License and paste your key
 
 If you have any questions, please contact our support team.
 

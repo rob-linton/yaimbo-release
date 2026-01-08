@@ -7,6 +7,8 @@ import 'package:uuid/uuid.dart';
 
 import '../services/database_service.dart';
 import '../services/email_service.dart';
+import '../services/license_generation_service.dart';
+import '../models/license.dart';
 
 /// Auth handlers for customer authentication
 class AuthHandlers {
@@ -15,7 +17,9 @@ class AuthHandlers {
   final String jwtSecret;
   final String baseUrl;
   final Duration tokenExpiry;
+  final Duration refreshTokenExpiry;
   final String? devPassword;
+  final LicenseGenerationService? licenseService;
 
   AuthHandlers({
     required this.db,
@@ -23,7 +27,9 @@ class AuthHandlers {
     required this.jwtSecret,
     required this.baseUrl,
     this.tokenExpiry = const Duration(days: 7),
+    this.refreshTokenExpiry = const Duration(days: 30),
     this.devPassword,
+    this.licenseService,
   });
 
   /// POST /api/auth/register - Register new customer
@@ -452,6 +458,296 @@ class AuthHandlers {
     }
   }
 
+  // ============== Instance Auth Endpoints (for fh-admin) ==============
+
+  /// POST /api/auth/instance-register - Register from fh-admin instance
+  /// Creates account and stores instance_id for binding after email verification
+  Future<Response> instanceRegister(Request request) async {
+    try {
+      final body = await request.readAsString();
+      final data = jsonDecode(body) as Map<String, dynamic>;
+
+      final email = (data['email'] as String?)?.trim().toLowerCase();
+      final password = data['password'] as String?;
+      final instanceId = data['instance_id'] as String?;
+
+      // Validate input
+      if (email == null || email.isEmpty) {
+        return _errorResponse(400, 'Email is required');
+      }
+      if (!_isValidEmail(email)) {
+        return _errorResponse(400, 'Invalid email format');
+      }
+      if (password == null || password.length < 8) {
+        return _errorResponse(400, 'Password must be at least 8 characters');
+      }
+      if (instanceId == null || instanceId.isEmpty) {
+        return _errorResponse(400, 'Instance ID is required');
+      }
+
+      // Check if email already exists
+      final existing = await db.getCustomerByEmail(email);
+      if (existing != null) {
+        return _errorResponse(409, 'Email already registered');
+      }
+
+      // Hash password
+      final passwordHash = DBCrypt().hashpw(password, DBCrypt().gensalt());
+
+      // Generate verification token (24h expiry)
+      final verificationToken = const Uuid().v4();
+      final tokenExpiresAt = DateTime.now().add(const Duration(hours: 24));
+
+      // Create customer with verification token and pending instance ID
+      final customer = await db.createCustomer(
+        email: email,
+        passwordHash: passwordHash,
+        emailVerified: false,
+        verificationToken: verificationToken,
+        verificationTokenExpiresAt: tokenExpiresAt,
+        pendingInstanceId: instanceId,
+      );
+
+      // Send verification email
+      final emailSent = await emailService.sendVerificationEmail(
+        toEmail: email,
+        verificationToken: verificationToken,
+        baseUrl: baseUrl,
+      );
+
+      if (!emailSent) {
+        // Email failed to send - delete the customer we just created
+        await db.deleteCustomer(customer.id);
+        return _errorResponse(500, 'Unable to send verification email. Please try again later.');
+      }
+
+      return Response.ok(
+        jsonEncode({
+          'success': true,
+          'verification_required': true,
+          'email': customer.email,
+          'message': 'Please check your email to verify your account',
+        }),
+        headers: {'content-type': 'application/json'},
+      );
+    } catch (e) {
+      return _errorResponse(500, 'Registration failed: $e');
+    }
+  }
+
+  /// POST /api/auth/instance-login - Login from fh-admin instance
+  /// Authenticates user, auto-creates free license if needed, binds license to instance
+  Future<Response> instanceLogin(Request request) async {
+    try {
+      final body = await request.readAsString();
+      final data = jsonDecode(body) as Map<String, dynamic>;
+
+      final email = (data['email'] as String?)?.trim().toLowerCase();
+      final password = data['password'] as String?;
+      final instanceId = data['instance_id'] as String?;
+
+      // Validate input
+      if (email == null || email.isEmpty) {
+        return _errorResponse(400, 'Email is required');
+      }
+      if (password == null || password.isEmpty) {
+        return _errorResponse(400, 'Password is required');
+      }
+      if (instanceId == null || instanceId.isEmpty) {
+        return _errorResponse(400, 'Instance ID is required');
+      }
+
+      // Find customer
+      final customer = await db.getCustomerByEmail(email);
+      if (customer == null) {
+        return _errorResponse(401, 'Invalid email or password');
+      }
+
+      // Verify password
+      if (customer.passwordHash == null ||
+          !DBCrypt().checkpw(password, customer.passwordHash!)) {
+        return _errorResponse(401, 'Invalid email or password');
+      }
+
+      // Check if email is verified
+      if (!customer.emailVerified) {
+        return Response(403,
+          body: jsonEncode({
+            'error': 'Email not verified',
+            'verification_required': true,
+            'email': customer.email,
+          }),
+          headers: {'content-type': 'application/json'},
+        );
+      }
+
+      // Get or create license
+      var license = await db.getFirstActiveLicense(customer.id);
+
+      if (license == null) {
+        // Auto-create free license
+        if (licenseService == null) {
+          return _errorResponse(500, 'License service not configured');
+        }
+
+        final licenseKey = await licenseService!.generateFreeLicense(
+          customerId: customer.id,
+          email: customer.email,
+        );
+
+        // Far future expiry for free tier (100 years)
+        final expiresAt = DateTime.now().add(const Duration(days: 36500));
+
+        license = await db.createLicense(
+          customerId: customer.id,
+          licenseKey: licenseKey,
+          maxDomains: 1,
+          maxTenants: 1,
+          apiAccess: false,
+          tier: 'free',
+          expiresAt: expiresAt,
+          type: 'free',
+        );
+      }
+
+      // Check instance binding
+      if (license.boundInstanceId != null && license.boundInstanceId != instanceId) {
+        // License is bound to a different instance
+        return Response(409,
+          body: jsonEncode({
+            'error': 'License already bound to another instance',
+            'bound_instance_id': license.boundInstanceId,
+          }),
+          headers: {'content-type': 'application/json'},
+        );
+      }
+
+      // Bind license to instance if not already bound
+      if (license.boundInstanceId == null) {
+        await db.bindLicenseToInstance(license.id, instanceId);
+        // Refresh license to get updated binding
+        license = await db.getLicenseById(license.id);
+      }
+
+      // Generate JWT token
+      final token = _generateToken(customer.id, customer.email);
+
+      // Generate refresh token
+      final refreshToken = const Uuid().v4();
+      final refreshTokenExpiresAt = DateTime.now().add(refreshTokenExpiry);
+      await db.setRefreshToken(customer.id, refreshToken, refreshTokenExpiresAt);
+
+      // Clear pending instance ID if set
+      if (customer.pendingInstanceId != null) {
+        await db.clearPendingInstanceId(customer.id);
+      }
+
+      return Response.ok(
+        jsonEncode({
+          'success': true,
+          'token': token,
+          'refresh_token': refreshToken,
+          'customer': {
+            'id': customer.id,
+            'email': customer.email,
+            'created_at': customer.createdAt.toIso8601String(),
+          },
+          'license': {
+            'id': license!.id,
+            'tier': license.tier,
+            'status': license.status.name,
+            'max_domains': license.maxDomains,
+            'max_tenants': license.maxTenants,
+            'api_access': license.apiAccess,
+            'expires_at': license.expiresAt.toIso8601String(),
+            'bound_instance_id': license.boundInstanceId,
+          },
+        }),
+        headers: {'content-type': 'application/json'},
+      );
+    } catch (e) {
+      return _errorResponse(500, 'Login failed: $e');
+    }
+  }
+
+  /// POST /api/auth/instance-refresh - Refresh token from fh-admin instance
+  /// Refresh JWT without password, validates instance binding
+  Future<Response> instanceRefresh(Request request) async {
+    try {
+      final body = await request.readAsString();
+      final data = jsonDecode(body) as Map<String, dynamic>;
+
+      final refreshToken = data['refresh_token'] as String?;
+      final instanceId = data['instance_id'] as String?;
+
+      // Validate input
+      if (refreshToken == null || refreshToken.isEmpty) {
+        return _errorResponse(400, 'Refresh token is required');
+      }
+      if (instanceId == null || instanceId.isEmpty) {
+        return _errorResponse(400, 'Instance ID is required');
+      }
+
+      // Find customer by refresh token
+      final customer = await db.getCustomerByRefreshToken(refreshToken);
+      if (customer == null) {
+        return _errorResponse(401, 'Invalid refresh token');
+      }
+
+      // Check if refresh token has expired
+      if (customer.refreshTokenExpiresAt != null &&
+          customer.refreshTokenExpiresAt!.isBefore(DateTime.now())) {
+        await db.clearRefreshToken(customer.id);
+        return _errorResponse(401, 'Refresh token expired');
+      }
+
+      // Get license and validate instance binding
+      final license = await db.getFirstActiveLicense(customer.id);
+      if (license == null) {
+        return _errorResponse(404, 'No active license found');
+      }
+
+      if (license.boundInstanceId != instanceId) {
+        return Response(409,
+          body: jsonEncode({
+            'error': 'Instance mismatch',
+            'bound_instance_id': license.boundInstanceId,
+          }),
+          headers: {'content-type': 'application/json'},
+        );
+      }
+
+      // Generate new JWT token
+      final token = _generateToken(customer.id, customer.email);
+
+      // Generate new refresh token (rotation)
+      final newRefreshToken = const Uuid().v4();
+      final refreshTokenExpiresAt = DateTime.now().add(refreshTokenExpiry);
+      await db.setRefreshToken(customer.id, newRefreshToken, refreshTokenExpiresAt);
+
+      return Response.ok(
+        jsonEncode({
+          'success': true,
+          'token': token,
+          'refresh_token': newRefreshToken,
+          'license': {
+            'id': license.id,
+            'tier': license.tier,
+            'status': license.status.name,
+            'max_domains': license.maxDomains,
+            'max_tenants': license.maxTenants,
+            'api_access': license.apiAccess,
+            'expires_at': license.expiresAt.toIso8601String(),
+            'bound_instance_id': license.boundInstanceId,
+          },
+        }),
+        headers: {'content-type': 'application/json'},
+      );
+    } catch (e) {
+      return _errorResponse(500, 'Token refresh failed: $e');
+    }
+  }
+
   String _generateToken(String customerId, String email) {
     final jwt = JWT({
       'sub': customerId,
@@ -488,6 +784,10 @@ Middleware authMiddleware(String jwtSecret) {
           path.startsWith('api/auth/register') ||
           path.startsWith('api/auth/verify-email') ||
           path.startsWith('api/auth/resend-verification') ||
+          path.startsWith('api/auth/check-verification') ||
+          path.startsWith('api/auth/instance-login') ||
+          path.startsWith('api/auth/instance-register') ||
+          path.startsWith('api/auth/instance-refresh') ||
           path.startsWith('api/licenses/verify') ||
           path.startsWith('api/public-key') ||
           path.startsWith('api/webhooks') ||

@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:html' as html;
 
 import 'package:flutter/material.dart';
@@ -22,18 +23,15 @@ class _SetupWizardScreenState extends ConsumerState<SetupWizardScreen> {
   int _currentStep = 0;
   final _formKey = GlobalKey<FormState>();
 
-  // Step 1: Password and Email
+  // Step 0: Account Link (yaimbo-web auth)
+  final _emailController = TextEditingController();
   final _passwordController = TextEditingController();
-  final _confirmPasswordController = TextEditingController();
-  final _adminEmailController = TextEditingController();
   bool _obscurePassword = true;
-  bool _obscureConfirmPassword = true;
+  bool _isLoginMode = true; // true = login, false = register
+  Timer? _verificationTimer;
+  String? _storedPasswordForAutoLogin;
 
-  // Step 1: Default tenant (always created)
-  final _tenantPasswordController = TextEditingController();
-  bool _obscureTenantPassword = true;
-
-  // Step 2: TLS Configuration
+  // Step 1: TLS Configuration
   bool _configureTls = false;
   String _tlsDomain = '';
   bool _tlsStaging = true;
@@ -54,7 +52,6 @@ class _SetupWizardScreenState extends ConsumerState<SetupWizardScreen> {
   @override
   void initState() {
     super.initState();
-    // Defer IP fetch to avoid setState during build
     WidgetsBinding.instance.addPostFrameCallback((_) {
       _fetchServerIp();
     });
@@ -63,13 +60,25 @@ class _SetupWizardScreenState extends ConsumerState<SetupWizardScreen> {
   @override
   void didChangeDependencies() {
     super.didChangeDependencies();
-    // Check if password already set - skip to step 1
+    // Check if account already linked - skip to TLS step
     final setupStatus = ref.read(setupProvider);
-    if (setupStatus.hasPassword && _currentStep == 0) {
+    if (setupStatus.accountLinked && _currentStep == 0) {
       WidgetsBinding.instance.addPostFrameCallback((_) {
         if (mounted) setState(() => _currentStep = 1);
       });
     }
+    // Start verification polling if needed
+    if (setupStatus.verificationRequired && _verificationTimer == null) {
+      _startVerificationPolling();
+    }
+  }
+
+  @override
+  void dispose() {
+    _emailController.dispose();
+    _passwordController.dispose();
+    _verificationTimer?.cancel();
+    super.dispose();
   }
 
   Future<void> _fetchServerIp() async {
@@ -87,6 +96,63 @@ class _SetupWizardScreenState extends ConsumerState<SetupWizardScreen> {
     } catch (e) {
       if (mounted) {
         setState(() => _loadingServerIp = false);
+      }
+    }
+  }
+
+  void _startVerificationPolling() {
+    _verificationTimer?.cancel();
+    _verificationTimer = Timer.periodic(const Duration(seconds: 3), (_) async {
+      final setupNotifier = ref.read(setupProvider.notifier);
+      final verified = await setupNotifier.checkVerification();
+      if (verified && mounted) {
+        _verificationTimer?.cancel();
+        // Auto-login after verification
+        if (_storedPasswordForAutoLogin != null) {
+          final success = await setupNotifier.yaimboLogin(
+            _emailController.text,
+            _storedPasswordForAutoLogin!,
+          );
+          if (success && mounted) {
+            setState(() => _currentStep = 1);
+          }
+        }
+      }
+    });
+  }
+
+  Future<void> _handleYaimboAuth() async {
+    if (!_formKey.currentState!.validate()) return;
+
+    final setupNotifier = ref.read(setupProvider.notifier);
+
+    if (_isLoginMode) {
+      // Login
+      final success = await setupNotifier.yaimboLogin(
+        _emailController.text,
+        _passwordController.text,
+      );
+
+      if (success && mounted) {
+        setState(() => _currentStep = 1);
+      } else {
+        // Check if verification is required (login failed due to unverified email)
+        final setupStatus = ref.read(setupProvider);
+        if (setupStatus.verificationRequired) {
+          _storedPasswordForAutoLogin = _passwordController.text;
+          _startVerificationPolling();
+        }
+      }
+    } else {
+      // Register
+      _storedPasswordForAutoLogin = _passwordController.text;
+      final success = await setupNotifier.yaimboRegister(
+        _emailController.text,
+        _passwordController.text,
+      );
+
+      if (success && mounted) {
+        _startVerificationPolling();
       }
     }
   }
@@ -127,24 +193,25 @@ class _SetupWizardScreenState extends ConsumerState<SetupWizardScreen> {
   }
 
   Future<void> _requestCertificate() async {
-    if (_tlsDomain.isEmpty || _adminEmailController.text.isEmpty || !_dnsVerified) return;
+    final setupStatus = ref.read(setupProvider);
+    if (_tlsDomain.isEmpty || setupStatus.accountEmail == null || !_dnsVerified) return;
+
     setState(() {
       _requestingCert = true;
       _certError = null;
       _certSuccess = null;
       _certificateIssued = false;
     });
+
     try {
       final api = ref.read(apiClientProvider);
 
-      // First check if certificate is already active (from previous request or background renewal)
+      // First check if certificate is already active
       try {
         final existingStatus = await api.getSetupTlsStatus(_tlsDomain);
         final certStatus = existingStatus['status'] as String? ?? 'pending';
-        debugPrint('[TLS Setup] Existing status for $_tlsDomain: $certStatus');
 
         if (certStatus == 'active') {
-          debugPrint('[TLS Setup] Certificate already active for $_tlsDomain');
           setState(() {
             _requestingCert = false;
             _certificateIssued = true;
@@ -153,21 +220,18 @@ class _SetupWizardScreenState extends ConsumerState<SetupWizardScreen> {
           return;
         }
       } catch (e) {
-        debugPrint('[TLS Setup] Could not check existing status: $e');
         // Continue with request
       }
 
       // Request the certificate
-      debugPrint('[TLS Setup] Requesting certificate for $_tlsDomain (staging: $_tlsStaging)');
       final response = await api.requestSetupTls(
         domain: _tlsDomain,
-        email: _adminEmailController.text,
+        email: setupStatus.accountEmail!,
         staging: _tlsStaging,
       );
 
       // Check if server reports cert is already active
       if (response['status'] == 'active') {
-        debugPrint('[TLS Setup] Server reports certificate already active for $_tlsDomain');
         setState(() {
           _requestingCert = false;
           _certificateIssued = true;
@@ -181,8 +245,7 @@ class _SetupWizardScreenState extends ConsumerState<SetupWizardScreen> {
         _certSuccess = 'Certificate requested. Checking status...';
       });
 
-      // Poll for certificate status (ACME can take up to 90 seconds typically)
-      // We poll for up to 2 minutes (24 iterations * 5 seconds)
+      // Poll for certificate status
       const maxPollingSeconds = 120;
       const pollIntervalSeconds = 5;
       const maxIterations = maxPollingSeconds ~/ pollIntervalSeconds;
@@ -199,10 +262,7 @@ class _SetupWizardScreenState extends ConsumerState<SetupWizardScreen> {
           final certStatus = status['status'] as String? ?? 'pending';
           lastError = status['error'] as String?;
 
-          debugPrint('[TLS Setup] Poll ${i + 1}/$maxIterations: status=$certStatus, error=$lastError');
-
           if (certStatus == 'active') {
-            debugPrint('[TLS Setup] Certificate issued successfully for $_tlsDomain');
             setState(() {
               _requestingCert = false;
               _certificateIssued = true;
@@ -211,7 +271,6 @@ class _SetupWizardScreenState extends ConsumerState<SetupWizardScreen> {
             return;
           } else if (certStatus == 'error') {
             final error = lastError ?? 'Unknown error';
-            debugPrint('[TLS Setup] Certificate request failed: $error');
             setState(() {
               _requestingCert = false;
               _certError = 'Certificate request failed: $error';
@@ -226,34 +285,22 @@ class _SetupWizardScreenState extends ConsumerState<SetupWizardScreen> {
             });
           }
         } catch (e) {
-          debugPrint('[TLS Setup] Status check error at ${elapsedSeconds}s: $e');
           // Continue polling on transient errors
         }
       }
 
-      // Timeout - try one more status check to get any error details
-      debugPrint('[TLS Setup] Polling timed out after $maxPollingSeconds seconds');
-      try {
-        final finalStatus = await api.getSetupTlsStatus(_tlsDomain);
-        lastError = finalStatus['error'] as String?;
-        debugPrint('[TLS Setup] Final status check: ${finalStatus['status']}, error: $lastError');
-      } catch (e) {
-        debugPrint('[TLS Setup] Final status check failed: $e');
-      }
-
+      // Timeout
       if (mounted) {
         setState(() {
           _requestingCert = false;
           if (lastError != null) {
             _certError = 'Certificate request failed: $lastError';
           } else {
-            _certError = 'Certificate request timed out after $maxPollingSeconds seconds. '
-                'Click "Get Certificate" to check status again.';
+            _certError = 'Certificate request timed out after $maxPollingSeconds seconds.';
           }
         });
       }
     } catch (e) {
-      debugPrint('[TLS Setup] Certificate request exception: $e');
       if (mounted) {
         setState(() {
           _requestingCert = false;
@@ -263,29 +310,22 @@ class _SetupWizardScreenState extends ConsumerState<SetupWizardScreen> {
     }
   }
 
-  @override
-  void dispose() {
-    _passwordController.dispose();
-    _confirmPasswordController.dispose();
-    _adminEmailController.dispose();
-    _tenantPasswordController.dispose();
-    super.dispose();
-  }
-
   List<Step> _buildSteps(BuildContext context, SetupStatus setupStatus) {
     final isDark = Theme.of(context).brightness == Brightness.dark;
 
     return [
-      // Step 1: Admin Password
+      // Step 0: Account Link
       Step(
-        title: const Text('Admin Account'),
-        subtitle: const Text('Set your super-admin password'),
+        title: const Text('Account'),
+        subtitle: Text(setupStatus.accountLinked
+            ? 'Connected to ${setupStatus.accountEmail}'
+            : 'Link your Yaimbo account'),
         isActive: _currentStep >= 0,
         state: _currentStep > 0 ? StepState.complete : StepState.indexed,
-        content: _buildPasswordStep(context, isDark),
+        content: _buildAccountStep(context, isDark, setupStatus),
       ),
 
-      // Step 2: TLS Configuration (Optional)
+      // Step 1: TLS Configuration (Optional)
       Step(
         title: const Text('TLS Certificate'),
         subtitle: Text(_configureTls ? 'Configure HTTPS' : 'Optional'),
@@ -295,10 +335,10 @@ class _SetupWizardScreenState extends ConsumerState<SetupWizardScreen> {
             : _currentStep == 1
                 ? StepState.indexed
                 : StepState.disabled,
-        content: _buildTlsStep(context, isDark),
+        content: _buildTlsStep(context, isDark, setupStatus),
       ),
 
-      // Step 3: Complete
+      // Step 2: Complete
       Step(
         title: const Text('Complete Setup'),
         subtitle: const Text('Review and finish'),
@@ -309,13 +349,185 @@ class _SetupWizardScreenState extends ConsumerState<SetupWizardScreen> {
     ];
   }
 
-  Widget _buildPasswordStep(BuildContext context, bool isDark) {
-    return Form(
-      key: _formKey,
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          // Passphrase tip
+  Widget _buildAccountStep(BuildContext context, bool isDark, SetupStatus setupStatus) {
+    // Show verification waiting UI if verification is required
+    if (setupStatus.verificationRequired) {
+      return _buildVerificationWaitingUI(isDark, setupStatus);
+    }
+
+    // Show account linked success if already connected
+    if (setupStatus.accountLinked) {
+      return _buildAccountLinkedUI(isDark, setupStatus);
+    }
+
+    // Show login/register form
+    return _buildAuthForm(isDark, setupStatus);
+  }
+
+  Widget _buildVerificationWaitingUI(bool isDark, SetupStatus setupStatus) {
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        // Success icon
+        Center(
+          child: Container(
+            padding: const EdgeInsets.all(16),
+            decoration: BoxDecoration(
+              color: AppTheme.info.withAlpha(25),
+              shape: BoxShape.circle,
+            ),
+            child: Icon(Icons.email_outlined, color: AppTheme.info, size: 48),
+          ),
+        ),
+        const SizedBox(height: 24),
+
+        Text(
+          'Check Your Email',
+          style: Theme.of(context).textTheme.headlineSmall?.copyWith(
+            fontWeight: FontWeight.bold,
+          ),
+          textAlign: TextAlign.center,
+        ),
+        const SizedBox(height: 8),
+
+        Text(
+          'We sent a verification link to:',
+          style: TextStyle(
+            color: isDark ? AppTheme.darkTextSecondary : AppTheme.lightTextSecondary,
+          ),
+          textAlign: TextAlign.center,
+        ),
+        const SizedBox(height: 8),
+
+        Text(
+          setupStatus.pendingVerificationEmail ?? _emailController.text,
+          style: TextStyle(
+            fontWeight: FontWeight.w600,
+            color: isDark ? AppTheme.darkText : AppTheme.lightText,
+          ),
+          textAlign: TextAlign.center,
+        ),
+        const SizedBox(height: 24),
+
+        // Waiting indicator
+        Center(
+          child: Row(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              const SizedBox(
+                width: 16,
+                height: 16,
+                child: CircularProgressIndicator(strokeWidth: 2),
+              ),
+              const SizedBox(width: 12),
+              Text(
+                'Waiting for verification...',
+                style: TextStyle(
+                  color: isDark ? AppTheme.darkTextSecondary : AppTheme.lightTextSecondary,
+                ),
+              ),
+            ],
+          ),
+        ),
+        const SizedBox(height: 24),
+
+        // Resend button
+        Center(
+          child: TextButton.icon(
+            onPressed: setupStatus.isLoading
+                ? null
+                : () async {
+                    final setupNotifier = ref.read(setupProvider.notifier);
+                    await setupNotifier.resendVerification();
+                    if (mounted) {
+                      ScaffoldMessenger.of(context).showSnackBar(
+                        const SnackBar(content: Text('Verification email sent')),
+                      );
+                    }
+                  },
+            icon: const Icon(Icons.refresh),
+            label: const Text('Resend Email'),
+          ),
+        ),
+        const SizedBox(height: 8),
+
+        // Back button
+        Center(
+          child: TextButton(
+            onPressed: () {
+              _verificationTimer?.cancel();
+              ref.read(setupProvider.notifier).clearVerification();
+              _storedPasswordForAutoLogin = null;
+            },
+            child: const Text('Use a different email'),
+          ),
+        ),
+      ],
+    );
+  }
+
+  Widget _buildAccountLinkedUI(bool isDark, SetupStatus setupStatus) {
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        // Success icon
+        Center(
+          child: Container(
+            padding: const EdgeInsets.all(16),
+            decoration: BoxDecoration(
+              color: AppTheme.success.withAlpha(25),
+              shape: BoxShape.circle,
+            ),
+            child: Icon(Icons.check_circle_outline, color: AppTheme.success, size: 48),
+          ),
+        ),
+        const SizedBox(height: 24),
+
+        Text(
+          'Account Linked!',
+          style: Theme.of(context).textTheme.headlineSmall?.copyWith(
+            fontWeight: FontWeight.bold,
+          ),
+          textAlign: TextAlign.center,
+        ),
+        const SizedBox(height: 16),
+
+        // Account info card
+        Container(
+          padding: const EdgeInsets.all(16),
+          decoration: BoxDecoration(
+            color: isDark ? AppTheme.darkSurface : AppTheme.lightSurface,
+            borderRadius: BorderRadius.circular(8),
+            border: Border.all(
+              color: isDark ? AppTheme.darkBorder : AppTheme.lightBorder,
+            ),
+          ),
+          child: Column(
+            children: [
+              _buildInfoRow('Email', setupStatus.accountEmail ?? '', Icons.email, isDark),
+              const Divider(height: 24),
+              _buildInfoRow(
+                'Plan',
+                _formatTier(setupStatus.licenseTier),
+                Icons.card_membership,
+                isDark,
+              ),
+              if (setupStatus.licenseStatus != null) ...[
+                const Divider(height: 24),
+                _buildInfoRow(
+                  'Status',
+                  _formatStatus(setupStatus.licenseStatus),
+                  Icons.verified_user,
+                  isDark,
+                ),
+              ],
+            ],
+          ),
+        ),
+        const SizedBox(height: 16),
+
+        // Upgrade prompt for free tier
+        if (setupStatus.licenseTier == 'free' || setupStatus.licenseTier == null)
           Container(
             padding: const EdgeInsets.all(12),
             decoration: BoxDecoration(
@@ -325,11 +537,96 @@ class _SetupWizardScreenState extends ConsumerState<SetupWizardScreen> {
             ),
             child: Row(
               children: [
-                Icon(Icons.lightbulb_outline, color: AppTheme.info, size: 20),
+                Icon(Icons.star_outline, color: AppTheme.info, size: 20),
                 const SizedBox(width: 12),
                 Expanded(
                   child: Text(
-                    'Tip: Use a passphrase like "correct horse battery staple"',
+                    'Upgrade your plan at portal.yaimbo.example.com for more tenants and domains.',
+                    style: TextStyle(
+                      color: isDark ? AppTheme.darkText : AppTheme.lightText,
+                      fontSize: 13,
+                    ),
+                  ),
+                ),
+              ],
+            ),
+          ),
+      ],
+    );
+  }
+
+  Widget _buildInfoRow(String label, String value, IconData icon, bool isDark) {
+    return Row(
+      children: [
+        Icon(icon, size: 20, color: isDark ? AppTheme.darkTextSecondary : AppTheme.lightTextSecondary),
+        const SizedBox(width: 12),
+        Expanded(
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Text(
+                label,
+                style: TextStyle(
+                  fontSize: 12,
+                  color: isDark ? AppTheme.darkTextSecondary : AppTheme.lightTextSecondary,
+                ),
+              ),
+              Text(
+                value,
+                style: TextStyle(
+                  fontWeight: FontWeight.w500,
+                  color: isDark ? AppTheme.darkText : AppTheme.lightText,
+                ),
+              ),
+            ],
+          ),
+        ),
+      ],
+    );
+  }
+
+  String _formatTier(String? tier) {
+    if (tier == null || tier.isEmpty) return 'Free';
+    return tier[0].toUpperCase() + tier.substring(1);
+  }
+
+  String _formatStatus(String? status) {
+    if (status == null) return 'Unknown';
+    switch (status) {
+      case 'active':
+        return 'Active';
+      case 'expired':
+        return 'Expired';
+      case 'unlicensed':
+        return 'Free Tier';
+      default:
+        return status[0].toUpperCase() + status.substring(1);
+    }
+  }
+
+  Widget _buildAuthForm(bool isDark, SetupStatus setupStatus) {
+    return Form(
+      key: _formKey,
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          // Info box
+          Container(
+            padding: const EdgeInsets.all(12),
+            decoration: BoxDecoration(
+              color: AppTheme.info.withAlpha(25),
+              borderRadius: BorderRadius.circular(8),
+              border: Border.all(color: AppTheme.info.withAlpha(50)),
+            ),
+            child: Row(
+              children: [
+                Icon(Icons.info_outline, color: AppTheme.info, size: 20),
+                const SizedBox(width: 12),
+                Expanded(
+                  child: Text(
+                    _isLoginMode
+                        ? 'Log in with your Yaimbo account to activate this instance.'
+                        : 'Create a free Yaimbo account to get started.',
                     style: TextStyle(
                       color: isDark ? AppTheme.darkText : AppTheme.lightText,
                       fontSize: 13,
@@ -341,12 +638,30 @@ class _SetupWizardScreenState extends ConsumerState<SetupWizardScreen> {
           ),
           const SizedBox(height: 24),
 
+          // Email field
+          TextFormField(
+            controller: _emailController,
+            decoration: const InputDecoration(
+              labelText: 'Email',
+              hintText: 'your@email.com',
+              prefixIcon: Icon(Icons.email),
+            ),
+            keyboardType: TextInputType.emailAddress,
+            validator: (value) {
+              if (value == null || value.isEmpty) return 'Please enter your email';
+              final emailRegex = RegExp(r'^[\w-\.]+@([\w-]+\.)+[\w-]{2,4}$');
+              if (!emailRegex.hasMatch(value)) return 'Please enter a valid email';
+              return null;
+            },
+          ),
+          const SizedBox(height: 16),
+
           // Password field
           TextFormField(
             controller: _passwordController,
             decoration: InputDecoration(
-              labelText: 'Super Admin Password',
-              hintText: 'Minimum 12 characters',
+              labelText: 'Password',
+              hintText: _isLoginMode ? 'Your password' : 'Minimum 12 characters',
               prefixIcon: const Icon(Icons.lock),
               suffixIcon: IconButton(
                 icon: Icon(_obscurePassword ? Icons.visibility_off : Icons.visibility),
@@ -356,95 +671,214 @@ class _SetupWizardScreenState extends ConsumerState<SetupWizardScreen> {
             obscureText: _obscurePassword,
             validator: (value) {
               if (value == null || value.isEmpty) return 'Please enter a password';
-              if (value.length < 12) return 'Password must be at least 12 characters';
-              return null;
-            },
-          ),
-          const SizedBox(height: 16),
-
-          // Confirm password
-          TextFormField(
-            controller: _confirmPasswordController,
-            decoration: InputDecoration(
-              labelText: 'Confirm Password',
-              hintText: 'Re-enter your password',
-              prefixIcon: const Icon(Icons.lock_outline),
-              suffixIcon: IconButton(
-                icon: Icon(_obscureConfirmPassword ? Icons.visibility_off : Icons.visibility),
-                onPressed: () => setState(() => _obscureConfirmPassword = !_obscureConfirmPassword),
-              ),
-            ),
-            obscureText: _obscureConfirmPassword,
-            validator: (value) {
-              if (value != _passwordController.text) return 'Passwords do not match';
-              return null;
-            },
-          ),
-          const SizedBox(height: 16),
-
-          // Email field
-          TextFormField(
-            controller: _adminEmailController,
-            decoration: const InputDecoration(
-              labelText: 'Email Address',
-              hintText: 'For account recovery and notifications',
-              prefixIcon: Icon(Icons.email),
-            ),
-            keyboardType: TextInputType.emailAddress,
-            validator: (value) {
-              if (value == null || value.isEmpty) {
-                return 'Please enter an email address';
-              }
-              final emailRegex = RegExp(r'^[\w-\.]+@([\w-]+\.)+[\w-]{2,4}$');
-              if (!emailRegex.hasMatch(value)) {
-                return 'Please enter a valid email address';
+              if (!_isLoginMode && value.length < 12) {
+                return 'Password must be at least 12 characters';
               }
               return null;
             },
           ),
           const SizedBox(height: 24),
 
-          // Divider
-          Divider(color: isDark ? AppTheme.darkBorder : AppTheme.lightBorder),
-          const SizedBox(height: 16),
-
-          // Default tenant password (always created)
-          Text(
-            'Default Tenant',
-            style: TextStyle(
-              fontWeight: FontWeight.w600,
-              color: isDark ? AppTheme.darkText : AppTheme.lightText,
-            ),
-          ),
-          const SizedBox(height: 8),
-          Text(
-            'A default tenant will be created with localhost domain',
-            style: TextStyle(
-              fontSize: 13,
-              color: isDark ? AppTheme.darkTextSecondary : AppTheme.lightTextSecondary,
-            ),
-          ),
-          const SizedBox(height: 16),
-          TextFormField(
-            controller: _tenantPasswordController,
-            decoration: InputDecoration(
-              labelText: 'Default Tenant Password',
-              hintText: 'Password for the default tenant',
-              prefixIcon: const Icon(Icons.business),
-              suffixIcon: IconButton(
-                icon: Icon(_obscureTenantPassword ? Icons.visibility_off : Icons.visibility),
-                onPressed: () => setState(() => _obscureTenantPassword = !_obscureTenantPassword),
+          // Error message
+          if (setupStatus.error != null)
+            Container(
+              padding: const EdgeInsets.all(12),
+              margin: const EdgeInsets.only(bottom: 16),
+              decoration: BoxDecoration(
+                color: AppTheme.error.withAlpha(25),
+                borderRadius: BorderRadius.circular(8),
+                border: Border.all(color: AppTheme.error.withAlpha(50)),
+              ),
+              child: Row(
+                children: [
+                  const Icon(Icons.error_outline, color: AppTheme.error, size: 20),
+                  const SizedBox(width: 8),
+                  Expanded(
+                    child: Text(
+                      setupStatus.error!.replaceAll('ApiException(400): ', '').replaceAll('ApiException(401): ', '').replaceAll('ApiException(403): ', ''),
+                      style: const TextStyle(color: AppTheme.error),
+                    ),
+                  ),
+                ],
               ),
             ),
-            obscureText: _obscureTenantPassword,
-            validator: (value) {
-              if (value == null || value.isEmpty) return 'Please enter a tenant password';
-              if (value.length < 12) return 'Password must be at least 12 characters';
-              return null;
-            },
+
+          // Auth buttons
+          Row(
+            children: [
+              Expanded(
+                child: FilledButton(
+                  onPressed: setupStatus.isLoading ? null : _handleYaimboAuth,
+                  child: setupStatus.isLoading
+                      ? const SizedBox(
+                          height: 20,
+                          width: 20,
+                          child: CircularProgressIndicator(strokeWidth: 2, color: Colors.white),
+                        )
+                      : Text(_isLoginMode ? 'Login' : 'Create Account'),
+                ),
+              ),
+            ],
+          ),
+          const SizedBox(height: 16),
+
+          // Toggle login/register
+          Center(
+            child: TextButton(
+              onPressed: () {
+                ref.read(setupProvider.notifier).clearError();
+                setState(() => _isLoginMode = !_isLoginMode);
+              },
+              child: Text(
+                _isLoginMode
+                    ? "Don't have an account? Create one"
+                    : 'Already have an account? Login',
+              ),
+            ),
           ),
         ],
       ),
+    );
+  }
+
+  Widget _buildTlsStep(BuildContext context, bool isDark, SetupStatus setupStatus) {
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        Text(
+          'Configure a TLS certificate for HTTPS access. This is recommended for production use.',
+          style: TextStyle(
+            color: isDark ? AppTheme.darkTextSecondary : AppTheme.lightTextSecondary,
+          ),
+        ),
+        const SizedBox(height: 16),
+
+        // Configure TLS toggle
+        SwitchListTile(
+          value: _configureTls,
+          onChanged: (v) => setState(() {
+            _configureTls = v;
+            _dnsVerified = false;
+            _certificateIssued = false;
+            _certError = null;
+            _certSuccess = null;
+          }),
+          title: const Text('Configure Let\'s Encrypt Certificate'),
+          subtitle: const Text('Free, automatic HTTPS certificate'),
+          contentPadding: EdgeInsets.zero,
+        ),
+
+        if (_configureTls) ...[
+          const SizedBox(height: 16),
+
+          // Prerequisites box
+          _buildPrerequisitesBox(isDark),
+          const SizedBox(height: 16),
+
+          // DNS explanation box
+          _buildDnsExplanationBox(isDark, setupStatus),
+          const SizedBox(height: 24),
+
+          // Domain input
+          TextFormField(
+            initialValue: _tlsDomain,
+            decoration: const InputDecoration(
+              labelText: 'Domain Name',
+              hintText: 'e.g., proxy.example.com',
+              prefixIcon: Icon(Icons.language),
+            ),
+            onChanged: (v) => setState(() {
+              _tlsDomain = v;
+              _dnsVerified = false;
+              _certificateIssued = false;
+              _certError = null;
+              _certSuccess = null;
+            }),
+          ),
+          const SizedBox(height: 16),
+
+          // Email display (uses account email)
+          Container(
+            padding: const EdgeInsets.all(12),
+            decoration: BoxDecoration(
+              color: isDark ? AppTheme.darkSurface : AppTheme.lightSurface,
+              borderRadius: BorderRadius.circular(8),
+              border: Border.all(
+                color: isDark ? AppTheme.darkBorder : AppTheme.lightBorder,
+              ),
+            ),
+            child: Row(
+              children: [
+                Icon(Icons.email, color: isDark ? AppTheme.darkTextSecondary : AppTheme.lightTextSecondary),
+                const SizedBox(width: 12),
+                Expanded(
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Text(
+                        'Email for Certificate Notifications',
+                        style: TextStyle(
+                          color: isDark ? AppTheme.darkTextSecondary : AppTheme.lightTextSecondary,
+                          fontSize: 12,
+                        ),
+                      ),
+                      const SizedBox(height: 4),
+                      Text(
+                        setupStatus.accountEmail ?? '',
+                        style: TextStyle(
+                          color: isDark ? AppTheme.darkText : AppTheme.lightText,
+                          fontWeight: FontWeight.w500,
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+                Icon(Icons.lock_outline, size: 16, color: isDark ? AppTheme.darkTextSecondary : AppTheme.lightTextSecondary),
+              ],
+            ),
+          ),
+          const SizedBox(height: 16),
+
+          // Staging toggle
+          CheckboxListTile(
+            value: _tlsStaging,
+            onChanged: (v) => setState(() => _tlsStaging = v ?? true),
+            title: const Text('Use staging server (recommended for testing)'),
+            subtitle: const Text('Staging certificates are not trusted by browsers'),
+            contentPadding: EdgeInsets.zero,
+            controlAffinity: ListTileControlAffinity.leading,
+          ),
+
+        ],
+
+        if (!_configureTls) ...[
+          const SizedBox(height: 16),
+          Container(
+            padding: const EdgeInsets.all(12),
+            decoration: BoxDecoration(
+              color: AppTheme.warning.withAlpha(25),
+              borderRadius: BorderRadius.circular(8),
+              border: Border.all(color: AppTheme.warning.withAlpha(50)),
+            ),
+            child: Row(
+              children: [
+                Icon(Icons.info_outline, color: AppTheme.warning, size: 20),
+                const SizedBox(width: 12),
+                Expanded(
+                  child: Text(
+                    'Without TLS, Yaimbo will use a self-signed certificate. '
+                    'You can configure TLS later in the Domains section.',
+                    style: TextStyle(
+                      color: isDark ? AppTheme.darkText : AppTheme.lightText,
+                      fontSize: 13,
+                    ),
+                  ),
+                ),
+              ],
+            ),
+          ),
+        ],
+      ],
     );
   }
 
@@ -508,7 +942,7 @@ class _SetupWizardScreenState extends ConsumerState<SetupWizardScreen> {
     );
   }
 
-  Widget _buildDnsExplanationBox(bool isDark) {
+  Widget _buildDnsExplanationBox(bool isDark, SetupStatus setupStatus) {
     return Container(
       padding: const EdgeInsets.all(16),
       decoration: BoxDecoration(
@@ -636,7 +1070,7 @@ class _SetupWizardScreenState extends ConsumerState<SetupWizardScreen> {
               ),
               const SizedBox(width: 12),
               FilledButton.icon(
-                onPressed: _requestingCert || !_dnsVerified || _adminEmailController.text.isEmpty
+                onPressed: _requestingCert || !_dnsVerified || setupStatus.accountEmail == null
                     ? null
                     : _requestCertificate,
                 icon: _requestingCert
@@ -759,147 +1193,6 @@ class _SetupWizardScreenState extends ConsumerState<SetupWizardScreen> {
     );
   }
 
-  Widget _buildTlsStep(BuildContext context, bool isDark) {
-    return Column(
-      crossAxisAlignment: CrossAxisAlignment.start,
-      children: [
-        Text(
-          'Configure a TLS certificate for HTTPS access. This is recommended for production use.',
-          style: TextStyle(
-            color: isDark ? AppTheme.darkTextSecondary : AppTheme.lightTextSecondary,
-          ),
-        ),
-        const SizedBox(height: 16),
-
-        // Configure TLS toggle
-        SwitchListTile(
-          value: _configureTls,
-          onChanged: (v) => setState(() {
-            _configureTls = v;
-            _dnsVerified = false;
-            _certificateIssued = false;
-            _certError = null;
-            _certSuccess = null;
-          }),
-          title: const Text('Configure Let\'s Encrypt Certificate'),
-          subtitle: const Text('Free, automatic HTTPS certificate'),
-          contentPadding: EdgeInsets.zero,
-        ),
-
-        if (_configureTls) ...[
-          const SizedBox(height: 16),
-
-          // Prerequisites box
-          _buildPrerequisitesBox(isDark),
-          const SizedBox(height: 16),
-
-          // DNS explanation box
-          _buildDnsExplanationBox(isDark),
-          const SizedBox(height: 24),
-
-          // Domain input
-          TextFormField(
-            initialValue: _tlsDomain,
-            decoration: const InputDecoration(
-              labelText: 'Domain Name',
-              hintText: 'e.g., proxy.example.com',
-              prefixIcon: Icon(Icons.language),
-            ),
-            onChanged: (v) => setState(() {
-              _tlsDomain = v;
-              _dnsVerified = false;
-              _certificateIssued = false;
-              _certError = null;
-              _certSuccess = null;
-            }),
-          ),
-          const SizedBox(height: 16),
-
-          // Email display (uses admin email from Step 1)
-          Container(
-            padding: const EdgeInsets.all(12),
-            decoration: BoxDecoration(
-              color: isDark ? AppTheme.darkSurface : AppTheme.lightSurface,
-              borderRadius: BorderRadius.circular(8),
-              border: Border.all(
-                color: isDark ? AppTheme.darkBorder : AppTheme.lightBorder,
-              ),
-            ),
-            child: Row(
-              children: [
-                Icon(Icons.email, color: isDark ? AppTheme.darkTextSecondary : AppTheme.lightTextSecondary),
-                const SizedBox(width: 12),
-                Expanded(
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      Text(
-                        'Email for Certificate Notifications',
-                        style: TextStyle(
-                          color: isDark ? AppTheme.darkTextSecondary : AppTheme.lightTextSecondary,
-                          fontSize: 12,
-                        ),
-                      ),
-                      const SizedBox(height: 4),
-                      Text(
-                        _adminEmailController.text,
-                        style: TextStyle(
-                          color: isDark ? AppTheme.darkText : AppTheme.lightText,
-                          fontWeight: FontWeight.w500,
-                        ),
-                      ),
-                    ],
-                  ),
-                ),
-                Icon(Icons.lock_outline, size: 16, color: isDark ? AppTheme.darkTextSecondary : AppTheme.lightTextSecondary),
-              ],
-            ),
-          ),
-          const SizedBox(height: 16),
-
-          // Staging toggle
-          CheckboxListTile(
-            value: _tlsStaging,
-            onChanged: (v) => setState(() => _tlsStaging = v ?? true),
-            title: const Text('Use staging server (recommended for testing)'),
-            subtitle: const Text('Staging certificates are not trusted by browsers'),
-            contentPadding: EdgeInsets.zero,
-            controlAffinity: ListTileControlAffinity.leading,
-          ),
-
-        ],
-
-        if (!_configureTls) ...[
-          const SizedBox(height: 16),
-          Container(
-            padding: const EdgeInsets.all(12),
-            decoration: BoxDecoration(
-              color: AppTheme.warning.withAlpha(25),
-              borderRadius: BorderRadius.circular(8),
-              border: Border.all(color: AppTheme.warning.withAlpha(50)),
-            ),
-            child: Row(
-              children: [
-                Icon(Icons.info_outline, color: AppTheme.warning, size: 20),
-                const SizedBox(width: 12),
-                Expanded(
-                  child: Text(
-                    'Without TLS, Yaimbo will use a self-signed certificate. '
-                    'You can configure TLS later in the Domains section.',
-                    style: TextStyle(
-                      color: isDark ? AppTheme.darkText : AppTheme.lightText,
-                      fontSize: 13,
-                    ),
-                  ),
-                ),
-              ],
-            ),
-          ),
-        ],
-      ],
-    );
-  }
-
   Widget _buildCompleteStep(BuildContext context, bool isDark, SetupStatus setupStatus) {
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
@@ -910,10 +1203,14 @@ class _SetupWizardScreenState extends ConsumerState<SetupWizardScreen> {
         ),
         const SizedBox(height: 16),
 
-        _buildSummaryRow(context, 'Super Admin Password', 'Configured', Icons.check_circle, AppTheme.success),
-        if (_adminEmailController.text.isNotEmpty)
-          _buildSummaryRow(context, 'Admin Email', _adminEmailController.text, Icons.email, AppTheme.info),
-        _buildSummaryRow(context, 'Default Tenant', 'Will be created', Icons.check_circle, AppTheme.success),
+        _buildSummaryRow(context, 'Yaimbo Account', setupStatus.accountEmail ?? 'Connected', Icons.check_circle, AppTheme.success),
+        _buildSummaryRow(
+          context,
+          'Plan',
+          _formatTier(setupStatus.licenseTier),
+          Icons.card_membership,
+          AppTheme.info,
+        ),
         _buildSummaryRow(
           context,
           'TLS Certificate',
@@ -987,55 +1284,26 @@ class _SetupWizardScreenState extends ConsumerState<SetupWizardScreen> {
 
   Future<void> _handleStepContinue() async {
     if (_currentStep == 0) {
-      final setupNotifier = ref.read(setupProvider.notifier);
       final setupStatus = ref.read(setupProvider);
 
-      // If password already set, skip to next step
-      if (setupStatus.hasPassword) {
-        // Create default tenant (validate tenant password)
-        if (_tenantPasswordController.text.isEmpty ||
-            _tenantPasswordController.text.length < 12) {
-          // Show validation error for tenant password
-          _formKey.currentState?.validate();
-          return;
-        }
-        final tenantCreated = await setupNotifier.createDefaultTenant(
-          _tenantPasswordController.text,
-        );
-        if (!tenantCreated) return;
+      // If account already linked, move to next step
+      if (setupStatus.accountLinked) {
         if (mounted) setState(() => _currentStep = 1);
         return;
       }
 
-      // Validate password form
-      if (!_formKey.currentState!.validate()) return;
-
-      // Set password and email
-      final passwordSet = await setupNotifier.setPassword(
-        _passwordController.text,
-        _confirmPasswordController.text,
-        email: _adminEmailController.text.isNotEmpty ? _adminEmailController.text : null,
-      );
-
-      if (!passwordSet) return;
-
-      // Create default tenant
-      final tenantCreated = await setupNotifier.createDefaultTenant(
-        _tenantPasswordController.text,
-      );
-      if (!tenantCreated) return;
-
-      if (mounted) setState(() => _currentStep = 1);
+      // Otherwise, handle auth
+      await _handleYaimboAuth();
     } else if (_currentStep == 1) {
       // TLS step - require certificate if TLS is enabled
       if (_configureTls) {
-        // Validate required fields
+        final setupStatus = ref.read(setupProvider);
         if (_tlsDomain.isEmpty) {
           setState(() => _certError = 'Please enter a domain name');
           return;
         }
-        if (_adminEmailController.text.isEmpty) {
-          setState(() => _certError = 'Please enter an email address in Step 1');
+        if (setupStatus.accountEmail == null) {
+          setState(() => _certError = 'Account email required');
           return;
         }
         if (!_dnsVerified) {
@@ -1099,7 +1367,7 @@ class _SetupWizardScreenState extends ConsumerState<SetupWizardScreen> {
                 ),
                 const SizedBox(height: 8),
                 Text(
-                  "Let's set up your admin account",
+                  "Let's set up your instance",
                   style: Theme.of(context).textTheme.titleMedium?.copyWith(
                     color: isDark ? AppTheme.darkTextSecondary : AppTheme.lightTextSecondary,
                   ),
@@ -1127,11 +1395,29 @@ class _SetupWizardScreenState extends ConsumerState<SetupWizardScreen> {
                         }
                       },
                       controlsBuilder: (context, details) {
+                        final setupStatus = ref.watch(setupProvider);
+
                         // Disable Continue on TLS step if certificate not yet issued
                         final tlsStepIncomplete = _currentStep == 1 &&
                             _configureTls &&
                             (!_dnsVerified || !_certificateIssued || _requestingCert);
-                        final continueDisabled = setupStatus.isLoading || tlsStepIncomplete;
+
+                        // Disable Continue on Account step if verification pending
+                        final accountStepIncomplete = _currentStep == 0 &&
+                            !setupStatus.accountLinked &&
+                            setupStatus.verificationRequired;
+
+                        final continueDisabled = setupStatus.isLoading || tlsStepIncomplete || accountStepIncomplete;
+
+                        // Different button text for account step
+                        String buttonText;
+                        if (_currentStep == 0 && !setupStatus.accountLinked) {
+                          buttonText = _isLoginMode ? 'Login' : 'Create Account';
+                        } else if (_currentStep == 2) {
+                          buttonText = 'Complete Setup';
+                        } else {
+                          buttonText = 'Continue';
+                        }
 
                         return Padding(
                           padding: const EdgeInsets.only(top: 24),
@@ -1145,7 +1431,7 @@ class _SetupWizardScreenState extends ConsumerState<SetupWizardScreen> {
                                         width: 20,
                                         child: CircularProgressIndicator(strokeWidth: 2, color: Colors.white),
                                       )
-                                    : Text(_currentStep == 2 ? 'Complete Setup' : 'Continue'),
+                                    : Text(buttonText),
                               ),
                               if (_currentStep > 0 && !setupStatus.isLoading) ...[
                                 const SizedBox(width: 12),
