@@ -5,7 +5,6 @@ import 'auth_provider.dart';
 
 /// License status types matching backend LicenseStatus enum
 enum LicenseStatusType {
-  trial,
   active,
   expired,
   expiredNoGrace,
@@ -15,8 +14,6 @@ enum LicenseStatusType {
 
   static LicenseStatusType fromString(String? value) {
     switch (value) {
-      case 'trial':
-        return LicenseStatusType.trial;
       case 'active':
         return LicenseStatusType.active;
       case 'expired':
@@ -36,8 +33,6 @@ enum LicenseStatusType {
 
   String get displayName {
     switch (this) {
-      case LicenseStatusType.trial:
-        return 'Trial';
       case LicenseStatusType.active:
         return 'Active';
       case LicenseStatusType.expired:
@@ -47,13 +42,13 @@ enum LicenseStatusType {
       case LicenseStatusType.exceeded:
         return 'Limit Exceeded';
       case LicenseStatusType.unlicensed:
-        return 'Unlicensed';
+        return 'Free Tier';
       case LicenseStatusType.released:
         return 'Released';
     }
   }
 
-  bool get isWarning => this == trial || this == expired;
+  bool get isWarning => this == expired;
   bool get isError =>
       this == expiredNoGrace ||
       this == exceeded ||
@@ -115,8 +110,6 @@ class LicenseDetails {
 class LicenseState {
   final LicenseStatusType status;
   final bool hasLicense;
-  final bool isTrial;
-  final int trialDaysRemaining;
   final int graceDaysRemaining;
   final int maxDomains;
   final int currentDomains;
@@ -133,8 +126,6 @@ class LicenseState {
   const LicenseState({
     this.status = LicenseStatusType.unlicensed,
     this.hasLicense = false,
-    this.isTrial = false,
-    this.trialDaysRemaining = 0,
     this.graceDaysRemaining = 0,
     this.maxDomains = 0,
     this.currentDomains = 0,
@@ -150,8 +141,6 @@ class LicenseState {
   LicenseState copyWith({
     LicenseStatusType? status,
     bool? hasLicense,
-    bool? isTrial,
-    int? trialDaysRemaining,
     int? graceDaysRemaining,
     int? maxDomains,
     int? currentDomains,
@@ -166,8 +155,6 @@ class LicenseState {
     return LicenseState(
       status: status ?? this.status,
       hasLicense: hasLicense ?? this.hasLicense,
-      isTrial: isTrial ?? this.isTrial,
-      trialDaysRemaining: trialDaysRemaining ?? this.trialDaysRemaining,
       graceDaysRemaining: graceDaysRemaining ?? this.graceDaysRemaining,
       maxDomains: maxDomains ?? this.maxDomains,
       currentDomains: currentDomains ?? this.currentDomains,
@@ -204,8 +191,6 @@ class LicenseNotifier extends StateNotifier<LicenseState> {
       state = state.copyWith(
         status: LicenseStatusType.fromString(result['status'] as String?),
         hasLicense: result['has_license'] as bool? ?? false,
-        isTrial: result['is_trial'] as bool? ?? false,
-        trialDaysRemaining: result['trial_days_remaining'] as int? ?? 0,
         graceDaysRemaining: result['grace_days_remaining'] as int? ?? 0,
         maxDomains: result['max_domains'] as int? ?? 0,
         currentDomains: result['current_domains'] as int? ?? 0,

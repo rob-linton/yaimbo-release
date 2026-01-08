@@ -47,12 +47,6 @@ class _LicenseBannerState extends ConsumerState<LicenseBanner> {
       return const SizedBox.shrink();
     }
 
-    // Only show warning for trial < 7 days
-    if (licenseState.status == LicenseStatusType.trial &&
-        licenseState.trialDaysRemaining > 7) {
-      return const SizedBox.shrink();
-    }
-
     // Determine banner type
     final bool isError = licenseState.status.isError;
     final bool isWarning = licenseState.status.isWarning;
@@ -134,8 +128,6 @@ class _LicenseBannerState extends ConsumerState<LicenseBanner> {
 
   String _getBannerTitle(LicenseState state) {
     switch (state.status) {
-      case LicenseStatusType.trial:
-        return 'Trial Period';
       case LicenseStatusType.expired:
         return 'License Expired';
       case LicenseStatusType.expiredNoGrace:
@@ -143,7 +135,7 @@ class _LicenseBannerState extends ConsumerState<LicenseBanner> {
       case LicenseStatusType.exceeded:
         return 'Domain Limit Exceeded';
       case LicenseStatusType.unlicensed:
-        return 'License Required';
+        return 'Free Tier';
       case LicenseStatusType.released:
         return 'License Released';
       case LicenseStatusType.active:
@@ -153,8 +145,6 @@ class _LicenseBannerState extends ConsumerState<LicenseBanner> {
 
   String _getDefaultMessage(LicenseState state) {
     switch (state.status) {
-      case LicenseStatusType.trial:
-        return '${state.trialDaysRemaining} days remaining in trial.';
       case LicenseStatusType.expired:
         return '${state.graceDaysRemaining} grace days remaining. Renew to avoid service disruption.';
       case LicenseStatusType.expiredNoGrace:
@@ -162,7 +152,7 @@ class _LicenseBannerState extends ConsumerState<LicenseBanner> {
       case LicenseStatusType.exceeded:
         return 'Using ${state.currentDomains}/${state.maxDomains} domains. Upgrade to add more.';
       case LicenseStatusType.unlicensed:
-        return 'Trial period has ended. Please add a license.';
+        return 'Limited to 1 tenant and 1 domain. Upgrade to unlock more features.';
       case LicenseStatusType.released:
         return 'License was transferred. Please activate a new license.';
       case LicenseStatusType.active:

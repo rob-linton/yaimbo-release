@@ -307,7 +307,6 @@ Future<void> startServer(ServerConfig config) async {
   protectedRouter.get('/api/admin/license', licenseHandlers.getLicense);
   protectedRouter.put('/api/admin/license', licenseHandlers.uploadLicense);
   protectedRouter.delete('/api/admin/license', licenseHandlers.removeLicense);
-  protectedRouter.get('/api/admin/license/trial', licenseHandlers.getTrialStatus);
   protectedRouter.get('/api/admin/license/public-key', licenseHandlers.getPublicKeyEndpoint);
   protectedRouter.post('/api/admin/license/activate', licenseHandlers.activateLicense);
   protectedRouter.post('/api/admin/license/refresh', licenseHandlers.refreshLicense);

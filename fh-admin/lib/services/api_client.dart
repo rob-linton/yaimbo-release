@@ -908,14 +908,9 @@ class ApiClient {
     return put('/api/admin/license', {'license_key': licenseKey});
   }
 
-  /// Remove license (revert to trial/unlicensed)
+  /// Remove license (revert to unlicensed/free tier)
   Future<Map<String, dynamic>> removeLicense() async {
     return delete('/api/admin/license');
-  }
-
-  /// Get trial status
-  Future<Map<String, dynamic>> getTrialStatus() async {
-    return get('/api/admin/license/trial');
   }
 
   /// Get phone-home settings

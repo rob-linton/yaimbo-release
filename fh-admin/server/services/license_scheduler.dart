@@ -88,13 +88,8 @@ class LicenseScheduler {
           );
           break;
 
-        case LicenseStatus.trial:
-          // Check trial expiry warnings
-          await _checkTrialWarnings(adminEmail);
-          break;
-
         default:
-          // No action needed for other statuses
+          // No action needed for other statuses (unlicensed, expiredNoGrace, exceeded, released)
           break;
       }
     } catch (e) {
@@ -158,22 +153,6 @@ class LicenseScheduler {
     // Send warning if we're at one of the warning thresholds
     for (final days in warningDays) {
       if (daysUntilExpiry == days) {
-        await emailService.sendLicenseExpiryWarning(
-          recipientEmail: adminEmail,
-          daysRemaining: days,
-        );
-        break;
-      }
-    }
-  }
-
-  /// Check and send trial expiry warnings
-  Future<void> _checkTrialWarnings(String adminEmail) async {
-    final trialDays = await licenseService.getTrialDaysRemaining();
-
-    // Send warning if we're at one of the warning thresholds
-    for (final days in warningDays) {
-      if (trialDays == days) {
         await emailService.sendLicenseExpiryWarning(
           recipientEmail: adminEmail,
           daysRemaining: days,

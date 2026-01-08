@@ -59,6 +59,22 @@ class AuthHandlers {
         );
       }
 
+      // Check if tenant logins are blocked due to license status
+      if (licenseService != null) {
+        final status = await licenseService!.getLicenseStatus();
+        final blockReason = licenseService!.getTenantLoginBlockReason(status);
+        if (blockReason != null) {
+          return Response(
+            403,
+            body: jsonEncode({
+              'error': 'license_restricted',
+              'message': blockReason,
+            }),
+            headers: {'content-type': 'application/json'},
+          );
+        }
+      }
+
       // Use combined login method that handles both cases
       final token = await authService.login(
         tenantId,
@@ -148,14 +164,10 @@ class AuthHandlers {
     if (licenseService != null) {
       try {
         final status = await licenseService!.getLicenseStatus();
-        final trialDays = await licenseService!.getTrialDaysRemaining();
 
         responseData['license'] = {
           'status': status.name,
-          'trial_days_remaining': trialDays,
-          'is_trial': status == LicenseStatus.trial,
-          'can_write': status == LicenseStatus.trial ||
-              status == LicenseStatus.active,
+          'can_write': status == LicenseStatus.active,
         };
       } catch (_) {
         // License service error - don't block auth

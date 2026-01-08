@@ -7,12 +7,11 @@ import '../redis_service.dart';
 
 /// License status enumeration
 enum LicenseStatus {
-  trial, // Within 30-day trial period, no license required
   active, // Valid license
   expired, // License expired (within 14-day grace)
   expiredNoGrace, // License expired (beyond 14-day grace)
   exceeded, // Domain limit exceeded
-  unlicensed, // No license and trial expired
+  unlicensed, // No license (free tier limits: 1 tenant, 1 domain, no API)
   released, // License was released (transferred to another instance)
 }
 
@@ -126,9 +125,6 @@ class LicensePayload {
 /// Service for managing Yaimbo license keys
 class LicenseService {
   final RedisService redisService;
-
-  /// Trial period in days from installation
-  static const int trialDays = 30;
 
   /// Grace period in days after license expiry
   static const int graceDays = 14;
@@ -319,33 +315,6 @@ class LicenseService {
   }
 
   // ============================================
-  // Trial Period
-  // ============================================
-
-  /// Get days remaining in trial period
-  /// Returns 0 if trial has expired
-  Future<int> getTrialDaysRemaining() async {
-    final timestampStr = await redisService.get('fh:initialized:timestamp');
-    if (timestampStr == null) {
-      // Not initialized yet - full trial available
-      return trialDays;
-    }
-
-    final installedAt = int.tryParse(timestampStr) ?? 0;
-    final now = DateTime.now().millisecondsSinceEpoch ~/ 1000;
-    final daysSinceInstall = (now - installedAt) ~/ 86400;
-
-    final remaining = trialDays - daysSinceInstall;
-    return remaining > 0 ? remaining : 0;
-  }
-
-  /// Check if within trial period
-  Future<bool> isInTrialPeriod() async {
-    final remaining = await getTrialDaysRemaining();
-    return remaining > 0;
-  }
-
-  // ============================================
   // License Status
   // ============================================
 
@@ -374,7 +343,8 @@ class LicenseService {
     );
   }
 
-  /// Calculate current status based on license and trial
+  /// Calculate current status based on license
+  /// No license = unlicensed (free tier limits: 1 tenant, 1 domain, no API, forever)
   Future<LicenseStatus> _calculateStatus() async {
     // Check if we have a license
     final licenseKey = await getLicenseKey();
@@ -402,12 +372,7 @@ class LicenseService {
       }
     }
 
-    // No valid license - check trial
-    final inTrial = await isInTrialPeriod();
-    if (inTrial) {
-      return LicenseStatus.trial;
-    }
-
+    // No valid license = unlicensed (free tier limits forever)
     return LicenseStatus.unlicensed;
   }
 
@@ -443,14 +408,11 @@ class LicenseService {
   /// Get full license information for API response
   Future<Map<String, dynamic>> getLicenseInfo() async {
     final status = await getLicenseStatus();
-    final trialDaysRemaining = await getTrialDaysRemaining();
     final instanceId = await getInstanceId();
 
     final info = <String, dynamic>{
       'status': status.name,
       'instance_id': instanceId,
-      'trial_days_remaining': trialDaysRemaining,
-      'trial_days_total': trialDays,
       'grace_days': graceDays,
     };
 
@@ -511,13 +473,14 @@ class LicenseService {
 
   /// Check if a feature is allowed based on license status
   /// Returns null if allowed, or error Response if not
+  /// Note: unlicensed users can still write (with free tier limits)
   Future<Response?> checkLicenseForWrites() async {
     final status = await getLicenseStatus();
 
     switch (status) {
-      case LicenseStatus.trial:
       case LicenseStatus.active:
-        return null; // Allowed
+      case LicenseStatus.unlicensed:
+        return null; // Allowed (unlicensed has free tier limits enforced elsewhere)
 
       case LicenseStatus.expired:
         return Response(
@@ -554,17 +517,6 @@ class LicenseService {
           headers: {'content-type': 'application/json'},
         );
 
-      case LicenseStatus.unlicensed:
-        return Response(
-          402,
-          body: jsonEncode({
-            'error': 'unlicensed',
-            'message':
-                'Your trial period has ended. Please purchase a license to continue.',
-          }),
-          headers: {'content-type': 'application/json'},
-        );
-
       case LicenseStatus.released:
         return Response(
           402,
@@ -585,19 +537,35 @@ class LicenseService {
   }
 
   /// Check global domain quota against license
+  /// Unlicensed = free tier limit (1 domain)
   Future<Response?> checkGlobalDomainQuota() async {
     final status = await getLicenseStatus();
 
-    // Trial and active can add domains (up to license limit)
-    if (status == LicenseStatus.trial) {
-      return null; // Unlimited during trial
-    }
-
-    if (status != LicenseStatus.active) {
+    // Check write permission first (blocks expired, released, etc.)
+    if (status != LicenseStatus.active && status != LicenseStatus.unlicensed) {
       return await checkLicenseForWrites();
     }
 
-    // Check against license limit
+    // Unlicensed = free tier limit (1 domain)
+    if (status == LicenseStatus.unlicensed) {
+      final totalDomains = await _getTotalDomainCount();
+      if (totalDomains >= 1) {
+        return Response(
+          402,
+          body: jsonEncode({
+            'error': 'domain_limit_exceeded',
+            'message':
+                'Free tier is limited to 1 domain. Please upgrade to add more domains.',
+            'current': totalDomains,
+            'limit': 1,
+          }),
+          headers: {'content-type': 'application/json'},
+        );
+      }
+      return null;
+    }
+
+    // Active license - check against license limit
     final licenseKey = await getLicenseKey();
     if (licenseKey == null) return null;
 
@@ -668,13 +636,18 @@ class LicenseService {
   // ============================================
 
   /// Check global tenant quota against license
+  /// Unlicensed = free tier limit (1 tenant)
   /// Returns null if allowed, or error Response if not
   Future<Response?> checkGlobalTenantQuota() async {
     final status = await getLicenseStatus();
 
-    // Trial has limited tenants (same as free tier)
-    if (status == LicenseStatus.trial) {
-      // During trial, allow 1 tenant (free tier limits)
+    // Check write permission first (blocks expired, released, etc.)
+    if (status != LicenseStatus.active && status != LicenseStatus.unlicensed) {
+      return await checkLicenseForWrites();
+    }
+
+    // Unlicensed = free tier limit (1 tenant)
+    if (status == LicenseStatus.unlicensed) {
       final totalTenants = await _getTotalTenantCount();
       if (totalTenants >= 1) {
         return Response(
@@ -682,7 +655,7 @@ class LicenseService {
           body: jsonEncode({
             'error': 'tenant_limit_exceeded',
             'message':
-                'Trial is limited to 1 tenant. Please upgrade to add more tenants.',
+                'Free tier is limited to 1 tenant. Please upgrade to add more tenants.',
             'current': totalTenants,
             'limit': 1,
           }),
@@ -690,10 +663,6 @@ class LicenseService {
         );
       }
       return null;
-    }
-
-    if (status != LicenseStatus.active) {
-      return await checkLicenseForWrites();
     }
 
     // Check against license limit
@@ -724,18 +693,19 @@ class LicenseService {
   }
 
   /// Check if API access is allowed for the current license
+  /// Unlicensed = no API access (free tier)
   /// Returns null if allowed, or error Response if not
   Future<Response?> checkApiAccess() async {
     final status = await getLicenseStatus();
 
-    // Trial doesn't have API access (same as free tier)
-    if (status == LicenseStatus.trial) {
+    // Unlicensed = no API access (free tier)
+    if (status == LicenseStatus.unlicensed) {
       return Response(
         403,
         body: jsonEncode({
           'error': 'api_access_denied',
           'message':
-              'API access is not available during trial. Please upgrade to Professional or higher.',
+              'API access is not available on the free tier. Please upgrade to Professional or higher.',
         }),
         headers: {'content-type': 'application/json'},
       );
@@ -787,16 +757,12 @@ class LicenseService {
   }
 
   /// Get the current license tier
-  /// Returns 'free' if no license or trial
+  /// Returns 'free' if no license (unlicensed)
   Future<String> getCurrentTier() async {
     final status = await getLicenseStatus();
 
-    if (status == LicenseStatus.trial) {
-      return 'free'; // Trial has same limits as free
-    }
-
     if (status != LicenseStatus.active) {
-      return 'free';
+      return 'free'; // Unlicensed/expired = free tier
     }
 
     final licenseKey = await getLicenseKey();
@@ -813,16 +779,12 @@ class LicenseService {
   }
 
   /// Get the max tenants allowed by the license
-  /// Returns 1 for trial/free, 0 for unlimited (Agency)
+  /// Returns 1 for unlicensed/free, 0 for unlimited (Agency)
   Future<int> getMaxTenants() async {
     final status = await getLicenseStatus();
 
-    if (status == LicenseStatus.trial) {
-      return 1; // Trial has same limits as free
-    }
-
     if (status != LicenseStatus.active) {
-      return 1; // Default to free limits
+      return 1; // Unlicensed/expired = free tier limits
     }
 
     final licenseKey = await getLicenseKey();
@@ -830,5 +792,41 @@ class LicenseService {
 
     final payload = parseLicensePayload(licenseKey);
     return payload?.maxTenants ?? 1;
+  }
+
+  /// Check if tenant login should be blocked based on license status
+  /// Returns an error message if blocked, or null if allowed
+  /// Used to block tenant logins when license is expired/unlicensed
+  /// Super-admin login is always allowed
+  String? getTenantLoginBlockReason(LicenseStatus status) {
+    switch (status) {
+      case LicenseStatus.active:
+        return null; // Allowed
+
+      case LicenseStatus.unlicensed:
+        return 'Your Yaimbo installation is unlicensed. '
+            'Please contact your administrator to activate a license. '
+            'Note: Your websites and security protections continue to operate normally.';
+
+      case LicenseStatus.expired:
+        return 'Your Yaimbo license has expired and is in the grace period. '
+            'Please contact your administrator to renew the license. '
+            'Note: Your websites and security protections continue to operate normally.';
+
+      case LicenseStatus.expiredNoGrace:
+        return 'Your Yaimbo license has expired. '
+            'Please contact your administrator to renew the license. '
+            'Note: Your websites and security protections continue to operate normally.';
+
+      case LicenseStatus.exceeded:
+        return 'Your Yaimbo license limit has been exceeded. '
+            'Please contact your administrator to upgrade the license. '
+            'Note: Your websites and security protections continue to operate normally.';
+
+      case LicenseStatus.released:
+        return 'Your Yaimbo license has been transferred to another instance. '
+            'Please contact your administrator to re-activate. '
+            'Note: Your websites and security protections continue to operate normally.';
+    }
   }
 }

@@ -12,8 +12,6 @@ use tracing::{info, warn};
 /// License status values (mirrors fh-admin/server/services/license_service.dart)
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum LicenseStatus {
-    /// Within 30-day trial period
-    Trial,
     /// Valid license active
     Active,
     /// License expired but within 14-day grace period
@@ -22,7 +20,7 @@ pub enum LicenseStatus {
     ExpiredNoGrace,
     /// Domain quota exceeded
     Exceeded,
-    /// No license and trial ended
+    /// No license (free tier: 1 tenant, 1 domain)
     Unlicensed,
     /// License released from this instance
     Released,
@@ -32,7 +30,6 @@ impl LicenseStatus {
     /// Parse status from Redis string value
     pub fn from_str(s: &str) -> Self {
         match s {
-            "trial" => Self::Trial,
             "active" => Self::Active,
             "expired" => Self::Expired,
             "expiredNoGrace" => Self::ExpiredNoGrace,
@@ -40,8 +37,8 @@ impl LicenseStatus {
             "unlicensed" => Self::Unlicensed,
             "released" => Self::Released,
             _ => {
-                warn!("Unknown license status '{}', defaulting to Trial", s);
-                Self::Trial
+                warn!("Unknown license status '{}', defaulting to Unlicensed", s);
+                Self::Unlicensed
             }
         }
     }
@@ -72,10 +69,10 @@ pub struct LicenseStatusHolder {
 }
 
 impl LicenseStatusHolder {
-    /// Create a new holder with default Trial status
+    /// Create a new holder with default Unlicensed status (free tier)
     pub fn new() -> Self {
         Self {
-            status: ArcSwap::from_pointee(LicenseStatus::Trial),
+            status: ArcSwap::from_pointee(LicenseStatus::Unlicensed),
         }
     }
 
@@ -103,9 +100,9 @@ impl LicenseStatusHolder {
                 parsed
             }
             None => {
-                // No status set - assume trial (new installation)
-                info!("No license status in Redis, defaulting to Trial");
-                LicenseStatus::Trial
+                // No status set - assume unlicensed (free tier)
+                info!("No license status in Redis, defaulting to Unlicensed (free tier)");
+                LicenseStatus::Unlicensed
             }
         };
 

@@ -29,7 +29,6 @@ class LicenseHandlers {
 
     try {
       final status = await licenseService.getLicenseStatus();
-      final trialDays = await licenseService.getTrialDaysRemaining();
 
       // Get stored license info from Redis
       final licenseKey = await redisService.get('fh:license:key');
@@ -57,15 +56,10 @@ class LicenseHandlers {
         }
       }
 
-      // Calculate if license is within trial
-      final isInTrial = status == LicenseStatus.trial;
-
       // Build response
       final response = <String, dynamic>{
         'status': status.name,
         'has_license': licenseKey != null && licenseKey.isNotEmpty,
-        'is_trial': isInTrial,
-        'trial_days_remaining': trialDays,
         'grace_days_remaining': graceDays,
         'max_domains': int.tryParse(maxDomains) ?? 0,
         'current_domains': totalDomains,
@@ -86,7 +80,7 @@ class LicenseHandlers {
       }
 
       // Add status message
-      response['message'] = _getStatusMessage(status, trialDays, graceDays);
+      response['message'] = _getStatusMessage(status, graceDays);
 
       return Response.ok(
         jsonEncode(response),
@@ -202,68 +196,16 @@ class LicenseHandlers {
         jsonEncode({'action': 'license_updated'}),
       );
 
-      // Check if still in trial
-      final trialDays = await licenseService.getTrialDaysRemaining();
-      final isInTrial = trialDays > 0;
-
       return Response.ok(
         jsonEncode({
           'success': true,
-          'message': isInTrial
-              ? 'License removed. You have $trialDays days remaining in your trial.'
-              : 'License removed. Please upload a valid license to continue using all features.',
-          'is_trial': isInTrial,
-          'trial_days_remaining': trialDays,
+          'message': 'License removed. Operating in free tier mode (1 tenant, 1 domain, no API access).',
         }),
         headers: {'content-type': 'application/json'},
       );
     } catch (e) {
       return Response.internalServerError(
         body: jsonEncode({'error': 'Failed to remove license: $e'}),
-        headers: {'content-type': 'application/json'},
-      );
-    }
-  }
-
-  /// GET `/api/admin/license/trial` - Get trial status and days remaining
-  Future<Response> getTrialStatus(Request request) async {
-    final accessCheck = checkSuperAdmin(request);
-    if (accessCheck != null) return accessCheck;
-
-    try {
-      final trialDays = await licenseService.getTrialDaysRemaining();
-      final initializedAt =
-          await redisService.get('fh:initialized:timestamp');
-      final hasLicense = await redisService.get('fh:license:key');
-
-      // Calculate trial dates
-      int? trialStartTimestamp;
-      int? trialEndTimestamp;
-      if (initializedAt != null) {
-        trialStartTimestamp = int.tryParse(initializedAt);
-        if (trialStartTimestamp != null) {
-          trialEndTimestamp =
-              trialStartTimestamp + (LicenseService.trialDays * 24 * 60 * 60);
-        }
-      }
-
-      return Response.ok(
-        jsonEncode({
-          'is_in_trial':
-              trialDays > 0 && (hasLicense == null || hasLicense.isEmpty),
-          'trial_days_remaining': trialDays,
-          'trial_days_total': LicenseService.trialDays,
-          'trial_start': trialStartTimestamp,
-          'trial_end': trialEndTimestamp,
-          'has_license': hasLicense != null && hasLicense.isNotEmpty,
-          'message': _getTrialMessage(
-              trialDays, hasLicense != null && hasLicense.isNotEmpty),
-        }),
-        headers: {'content-type': 'application/json'},
-      );
-    } catch (e) {
-      return Response.internalServerError(
-        body: jsonEncode({'error': 'Failed to get trial status: $e'}),
         headers: {'content-type': 'application/json'},
       );
     }
@@ -415,11 +357,8 @@ class LicenseHandlers {
   }
 
   /// Helper to generate status message
-  String _getStatusMessage(
-      LicenseStatus status, int trialDays, int graceDays) {
+  String _getStatusMessage(LicenseStatus status, int graceDays) {
     switch (status) {
-      case LicenseStatus.trial:
-        return 'Trial period active. $trialDays days remaining.';
       case LicenseStatus.active:
         return 'License is active and valid.';
       case LicenseStatus.expired:
@@ -429,29 +368,10 @@ class LicenseHandlers {
       case LicenseStatus.exceeded:
         return 'Domain quota exceeded. Remove domains or upgrade your license.';
       case LicenseStatus.unlicensed:
-        return 'No valid license. Trial has ended. Please purchase a license.';
+        return 'Operating in free tier mode (1 tenant, 1 domain, no API access). Upgrade to unlock more features.';
       case LicenseStatus.released:
         return 'License was released from this instance. Please activate a new license.';
     }
-  }
-
-  /// Helper to generate trial message
-  String _getTrialMessage(int trialDays, bool hasLicense) {
-    if (hasLicense) {
-      return 'You have an active license. Trial status is not applicable.';
-    }
-    if (trialDays > 0) {
-      if (trialDays > 14) {
-        return 'Welcome to Yaimbo! You have $trialDays days remaining in your free trial.';
-      } else if (trialDays > 7) {
-        return 'Your trial is ending soon. $trialDays days remaining.';
-      } else if (trialDays > 1) {
-        return 'Your trial expires in $trialDays days. Consider purchasing a license.';
-      } else {
-        return 'Your trial expires tomorrow! Purchase a license to continue.';
-      }
-    }
-    return 'Your trial has ended. Please purchase a license to unlock all features.';
   }
 
   // ============================================

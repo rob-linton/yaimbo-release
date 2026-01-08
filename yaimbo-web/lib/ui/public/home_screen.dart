@@ -613,7 +613,7 @@ class HomeScreen extends StatelessWidget {
           ),
           const SizedBox(height: 16),
           Text(
-            'Start your 30-day free trial today. No credit card required.',
+            'Get started for free today. No credit card required.',
             style: theme.textTheme.titleMedium?.copyWith(
               color: theme.colorScheme.onSurface.withOpacity(0.7),
             ),
@@ -626,7 +626,7 @@ class HomeScreen extends StatelessWidget {
               padding: const EdgeInsets.symmetric(horizontal: 48, vertical: 20),
             ),
             child: const Text(
-              'Start Free Trial',
+              'Get Started Free',
               style: TextStyle(fontSize: 18, fontWeight: FontWeight.bold),
             ),
           ),
