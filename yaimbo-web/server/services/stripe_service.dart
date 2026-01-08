@@ -125,15 +125,34 @@ class StripeService {
     return CheckoutSession.fromJson(response);
   }
 
-  /// Report usage for a metered subscription (Agency tier)
+  /// Report usage for a metered subscription (Agency tier) using Billing Meters API
   ///
   /// This should be called periodically (daily recommended) to report
   /// the current tenant count for the Agency subscription.
   ///
-  /// [subscriptionItemId] - The subscription item ID (si_xxx) for the metered price
+  /// [stripeCustomerId] - The Stripe customer ID (cus_xxx)
   /// [quantity] - The number of tenants to report
-  /// [timestamp] - Optional timestamp (defaults to now). Usage is aggregated per billing period.
-  /// [action] - How to handle the usage: 'increment' (add to existing) or 'set' (replace)
+  /// [eventName] - The meter event name (defaults to 'agency_metered_pricing')
+  Future<MeterEvent> reportMeterUsage({
+    required String stripeCustomerId,
+    required int quantity,
+    String eventName = 'agency_metered_pricing',
+  }) async {
+    final timestamp = DateTime.now().millisecondsSinceEpoch ~/ 1000;
+    final body = <String, String>{
+      'event_name': eventName,
+      'timestamp': timestamp.toString(),
+      'payload[stripe_customer_id]': stripeCustomerId,
+      'payload[value]': quantity.toString(),
+    };
+
+    final response = await _post('/billing/meter_events', body);
+    return MeterEvent.fromJson(response);
+  }
+
+  /// Legacy usage record API (for backwards compatibility with old metered subscriptions)
+  /// Note: New subscriptions use Billing Meters API via reportMeterUsage()
+  @Deprecated('Use reportMeterUsage for new Billing Meters API')
   Future<UsageRecord> reportUsage({
     required String subscriptionItemId,
     required int quantity,
@@ -224,6 +243,20 @@ class StripeService {
 
   /// Get publishable key for frontend
   String getPublishableKey() => publishableKey;
+
+  /// Create a billing portal session for subscription management
+  Future<String> createBillingPortalSession({
+    required String customerId,
+    required String returnUrl,
+  }) async {
+    final body = <String, String>{
+      'customer': customerId,
+      'return_url': returnUrl,
+    };
+
+    final response = await _post('/billing_portal/sessions', body);
+    return response['url'] as String;
+  }
 
   // HTTP helpers
   Future<Map<String, dynamic>> _get(String path) async {
@@ -526,6 +559,33 @@ class UsageRecordSummary {
       periodEnd: DateTime.fromMillisecondsSinceEpoch(
         ((period?['end'] as int?) ?? 0) * 1000,
       ),
+    );
+  }
+}
+
+/// Meter event (result of reporting usage via Billing Meters API)
+class MeterEvent {
+  final String identifier;
+  final String eventName;
+  final int timestamp;
+  final Map<String, String> payload;
+
+  MeterEvent({
+    required this.identifier,
+    required this.eventName,
+    required this.timestamp,
+    required this.payload,
+  });
+
+  factory MeterEvent.fromJson(Map<String, dynamic> json) {
+    final payloadRaw = json['payload'] as Map<String, dynamic>? ?? {};
+    final payload = payloadRaw.map((k, v) => MapEntry(k, v.toString()));
+
+    return MeterEvent(
+      identifier: json['identifier'] as String,
+      eventName: json['event_name'] as String,
+      timestamp: json['timestamp'] as int,
+      payload: payload,
     );
   }
 }

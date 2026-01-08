@@ -22,6 +22,7 @@ import '../handlers/auth_handlers.dart';
 import '../handlers/webhook_handlers.dart';
 import '../handlers/developer_handlers.dart';
 import '../handlers/phonehome_handlers.dart';
+import '../handlers/checkout_handlers.dart';
 import '../services/license_generation_service.dart';
 import '../services/database_service.dart';
 import '../services/stripe_service.dart';
@@ -175,6 +176,16 @@ Future<void> main(List<String> args) async {
         email: emailService,
       );
       router.post('/api/webhooks/stripe', webhookHandlers.stripeWebhook);
+
+      // Checkout endpoints (require Stripe)
+      final checkoutHandlers = CheckoutHandlers(
+        stripe: stripe,
+        db: db,
+        baseUrl: baseUrl,
+      );
+      router.post('/api/stripe/checkout', checkoutHandlers.createCheckout);
+      router.get('/api/stripe/checkout/<sessionId>', checkoutHandlers.getCheckoutStatus);
+      router.post('/api/stripe/portal', checkoutHandlers.createPortalSession);
     }
 
     // Developer dashboard endpoints
@@ -198,6 +209,7 @@ Future<void> main(List<String> args) async {
     final phoneHomeHandlers = PhoneHomeHandlers(
       db: db,
       licenseService: licenseService,
+      stripe: stripe,
     );
     router.post('/api/phone-home', phoneHomeHandlers.receiveReport);
     router.get('/api/phone-home/status', phoneHomeHandlers.status);

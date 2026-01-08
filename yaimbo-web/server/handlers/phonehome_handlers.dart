@@ -105,18 +105,20 @@ class PhoneHomeHandlers {
 
       // For Agency tier with metered billing, report tenant usage to Stripe
       bool usageReported = false;
-      if (matchedLicense.isMeteredBilling && stripe != null && tenantCount > 0) {
-        try {
-          await stripe!.reportUsage(
-            subscriptionItemId: matchedLicense.stripeSubscriptionItemId!,
-            quantity: tenantCount,
-            action: 'set', // Use 'set' to report current tenant count (not cumulative)
-          );
-          usageReported = true;
-          print('Agency usage reported: $tenantCount tenants for license $licenseId');
-        } catch (e) {
-          // Log but don't fail the report - usage will be reported on next phone-home
-          print('Warning: Failed to report Agency usage to Stripe: $e');
+      if (matchedLicense.tier == 'agency' && stripe != null && tenantCount > 0) {
+        // Get the customer's Stripe ID for meter event reporting
+        final customerRecord = await db.getCustomerById(matchedLicense.customerId);
+        if (customerRecord?.stripeCustomerId != null) {
+          try {
+            await stripe!.reportMeterUsage(
+              stripeCustomerId: customerRecord!.stripeCustomerId!,
+              quantity: tenantCount,
+            );
+            usageReported = true;
+          } catch (e) {
+            // Log but don't fail the report - usage will be reported on next phone-home
+            // In production, this should use a proper logging framework
+          }
         }
       }
 
