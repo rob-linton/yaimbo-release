@@ -87,20 +87,28 @@ class DeveloperOverview {
     final expiringList = json['expiring_licenses'] as List<dynamic>? ?? [];
 
     return DeveloperOverview(
-      totalLicenses: licenses['total'] as int? ?? 0,
-      activeLicenses: licenses['active'] as int? ?? 0,
-      expiredLicenses: licenses['expired'] as int? ?? 0,
-      trialLicenses: licenses['trial'] as int? ?? 0,
-      totalCustomers: customers['total'] as int? ?? 0,
-      domainsLicensed: domains['licensed'] as int? ?? 0,
-      domainsInUse: domains['in_use'] as int? ?? 0,
-      activeInstances: usage['active_instances'] as int? ?? 0,
-      totalRequests: usage['total_requests'] as int? ?? 0,
-      totalBytesIn: usage['total_bytes_in'] as int? ?? 0,
-      totalBytesOut: usage['total_bytes_out'] as int? ?? 0,
-      expiringSoon: json['expiring_soon'] as int? ?? 0,
+      totalLicenses: _parseInt(licenses['total']),
+      activeLicenses: _parseInt(licenses['active']),
+      expiredLicenses: _parseInt(licenses['expired']),
+      trialLicenses: _parseInt(licenses['trial']),
+      totalCustomers: _parseInt(customers['total']),
+      domainsLicensed: _parseInt(domains['licensed']),
+      domainsInUse: _parseInt(domains['in_use']),
+      activeInstances: _parseInt(usage['active_instances']),
+      totalRequests: _parseInt(usage['total_requests']),
+      totalBytesIn: _parseInt(usage['total_bytes_in']),
+      totalBytesOut: _parseInt(usage['total_bytes_out']),
+      expiringSoon: _parseInt(json['expiring_soon']),
       expiringLicenses: expiringList.map((e) => e as Map<String, dynamic>).toList(),
     );
+  }
+
+  /// Safely parse an int from either int or String
+  static int _parseInt(dynamic value) {
+    if (value == null) return 0;
+    if (value is int) return value;
+    if (value is String) return int.tryParse(value) ?? 0;
+    return 0;
   }
 }
 
