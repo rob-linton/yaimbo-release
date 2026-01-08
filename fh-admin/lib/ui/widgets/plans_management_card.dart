@@ -39,7 +39,7 @@ class PlansManagementCard extends ConsumerWidget {
                 ),
                 const SizedBox(width: 12),
                 Text(
-                  'Subscription Plans',
+                  'Tenant Plans',
                   style: Theme.of(context).textTheme.titleMedium?.copyWith(
                         fontWeight: FontWeight.bold,
                       ),
@@ -56,7 +56,7 @@ class PlansManagementCard extends ConsumerWidget {
             ),
             const SizedBox(height: 8),
             Text(
-              'Manage subscription plans and their quotas. Plans are assigned to tenants.',
+              'Manage tenant plans and resource limits. Each tenant is assigned a plan that controls their quotas.',
               style: TextStyle(
                 fontSize: 13,
                 color: isDark ? AppTheme.darkTextSecondary : AppTheme.lightTextSecondary,

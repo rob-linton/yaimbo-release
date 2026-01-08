@@ -186,30 +186,26 @@ class InitializationService {
         '${hex.substring(20, 32)}';
   }
 
-  /// Seed default subscription plans if not exist
+  /// Seed default tenant plans if not exist
   Future<void> seedPlans() async {
     final existingPlans = await redisService.smembers('fh:plans');
     if (existingPlans.isNotEmpty) return;
 
     final now = DateTime.now().millisecondsSinceEpoch ~/ 1000;
 
-    // Free Plan
+    // Free Plan - Basic starter with limited resources
     await redisService.sadd('fh:plans', 'free');
     await redisService.hmset('fh:plan:free', {
       'name': 'Free',
-      'description': 'Perfect for getting started and small projects',
+      'description': 'Basic tenant with limited resources',
       'quotas': jsonEncode({
-        'max_routes': 3,
         'max_domains': 1,
-        'max_rps': 100,
-        'max_apikeys': 2,
-        'max_bandwidth': 10,
+        'max_routes': 3,
       }),
       'price_monthly': '0',
       'features': jsonEncode([
-        'Basic routing',
-        'SSL/TLS termination',
-        'Community support',
+        '1 domain',
+        '3 routes',
       ]),
       'selectable': 'true',
       'display_order': '1',
@@ -217,25 +213,19 @@ class InitializationService {
       'updated_at': now.toString(),
     });
 
-    // Starter Plan
-    await redisService.sadd('fh:plans', 'starter');
-    await redisService.hmset('fh:plan:starter', {
-      'name': 'Starter',
-      'description': 'For small teams getting started with production workloads',
+    // Standard Plan - Most tenants
+    await redisService.sadd('fh:plans', 'standard');
+    await redisService.hmset('fh:plan:standard', {
+      'name': 'Standard',
+      'description': 'Standard tenant with moderate limits',
       'quotas': jsonEncode({
-        'max_routes': 10,
-        'max_domains': 3,
-        'max_rps': 500,
-        'max_apikeys': 5,
-        'max_bandwidth': 100,
+        'max_domains': 10,
+        'max_routes': 25,
       }),
-      'price_monthly': '2900',
-      'price_yearly': '29000',
+      'price_monthly': '0',
       'features': jsonEncode([
-        'Everything in Free',
-        'Priority routing',
-        'Email support',
-        'Basic analytics',
+        '10 domains',
+        '25 routes',
       ]),
       'selectable': 'true',
       'display_order': '2',
@@ -243,98 +233,23 @@ class InitializationService {
       'updated_at': now.toString(),
     });
 
-    // Pro Plan
-    await redisService.sadd('fh:plans', 'pro');
-    await redisService.hmset('fh:plan:pro', {
-      'name': 'Pro',
-      'description': 'For growing teams and production workloads',
+    // Unlimited Plan - Full access with no restrictions
+    await redisService.sadd('fh:plans', 'unlimited');
+    await redisService.hmset('fh:plan:unlimited', {
+      'name': 'Unlimited',
+      'description': 'Full access with no resource restrictions',
       'quotas': jsonEncode({
-        'max_routes': 50,
-        'max_domains': 15,
-        'max_rps': 2000,
-        'max_apikeys': 20,
-        'max_bandwidth': 500,
+        'max_domains': 0,
+        'max_routes': 0,
       }),
-      'price_monthly': '9900',
-      'price_yearly': '99000',
+      'price_monthly': '0',
       'features': jsonEncode([
-        'Everything in Starter',
-        'Advanced load balancing',
-        'Real-time metrics',
-        'Webhook notifications',
-        'Priority support',
+        'Unlimited domains',
+        'Unlimited routes',
       ]),
       'selectable': 'true',
       'display_order': '3',
-      'badge': 'Popular',
-      'created_at': now.toString(),
-      'updated_at': now.toString(),
-    });
-
-    // Business Plan
-    await redisService.sadd('fh:plans', 'business');
-    await redisService.hmset('fh:plan:business', {
-      'name': 'Business',
-      'description': 'For larger teams with advanced requirements',
-      'quotas': jsonEncode({
-        'max_routes': 200,
-        'max_domains': 50,
-        'max_rps': 10000,
-        'max_apikeys': 100,
-        'max_bandwidth': 2000,
-      }),
-      'price_monthly': '29900',
-      'price_yearly': '299000',
-      'features': jsonEncode([
-        'Everything in Pro',
-        'Custom health checks',
-        'Advanced analytics',
-        'Dedicated support',
-        'SLA guarantee',
-      ]),
-      'selectable': 'true',
-      'display_order': '4',
-      'created_at': now.toString(),
-      'updated_at': now.toString(),
-    });
-
-    // Enterprise Plan
-    await redisService.sadd('fh:plans', 'enterprise');
-    await redisService.hmset('fh:plan:enterprise', {
-      'name': 'Enterprise',
-      'description': 'For large organizations with custom requirements',
-      'quotas': jsonEncode({
-        'max_routes': 1000,
-        'max_domains': 200,
-        'max_rps': 100000,
-        'max_apikeys': 500,
-        'max_bandwidth': 0,
-      }),
-      'price_monthly': '-1',
-      'features': jsonEncode([
-        'Everything in Business',
-        'Unlimited bandwidth',
-        'Custom integrations',
-        'Dedicated account manager',
-        'On-premise deployment option',
-        'Custom SLA',
-      ]),
-      'selectable': 'true',
-      'display_order': '5',
-      'created_at': now.toString(),
-      'updated_at': now.toString(),
-    });
-
-    // Custom Plan (internal use)
-    await redisService.sadd('fh:plans', 'custom');
-    await redisService.hmset('fh:plan:custom', {
-      'name': 'Custom',
-      'description': 'Custom quota configuration set by administrator',
-      'quotas': jsonEncode({}),
-      'price_monthly': '-1',
-      'features': jsonEncode([]),
-      'selectable': 'false',
-      'display_order': '99',
+      'badge': 'Recommended',
       'created_at': now.toString(),
       'updated_at': now.toString(),
     });

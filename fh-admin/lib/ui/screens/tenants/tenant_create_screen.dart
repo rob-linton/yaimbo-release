@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 
+import '../../../providers/plan_provider.dart';
 import '../../../providers/tenant_provider.dart';
 import '../../theme/app_theme.dart';
 
@@ -189,7 +190,7 @@ class _TenantCreateScreenState extends ConsumerState<TenantCreateScreen> {
                       // Step 3: Metadata
                       Step(
                         title: const Text('Metadata'),
-                        subtitle: const Text('Optional tenant information'),
+                        subtitle: const Text('Tenant information and plan'),
                         isActive: _currentStep >= 2,
                         state: _currentStep > 2
                             ? StepState.complete
@@ -372,13 +373,37 @@ class _TenantCreateScreenState extends ConsumerState<TenantCreateScreen> {
   }
 
   Widget _buildStep3() {
+    // Get plans from provider
+    final plansState = ref.watch(plansManagementProvider);
+
+    // Load plans if not already loaded
+    if (!plansState.hasLoaded && !plansState.isLoading) {
+      Future.microtask(() {
+        ref.read(plansManagementProvider.notifier).loadPlans();
+      });
+    }
+
+    // Filter to only selectable plans and sort by display order
+    final selectablePlans = plansState.plans
+        .where((p) => p.selectable)
+        .toList()
+      ..sort((a, b) => a.displayOrder.compareTo(b.displayOrder));
+
+    // Ensure selected plan is valid
+    if (selectablePlans.isNotEmpty &&
+        !selectablePlans.any((p) => p.id == _selectedPlan)) {
+      Future.microtask(() {
+        setState(() => _selectedPlan = selectablePlans.first.id);
+      });
+    }
+
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
         TextFormField(
           controller: _companyNameController,
           decoration: InputDecoration(
-            labelText: 'Company Name (optional)',
+            labelText: 'Company Name',
             hintText: 'e.g., Acme Corporation',
             border: OutlineInputBorder(
               borderRadius: BorderRadius.circular(8),
@@ -391,7 +416,7 @@ class _TenantCreateScreenState extends ConsumerState<TenantCreateScreen> {
         TextFormField(
           controller: _contactEmailController,
           decoration: InputDecoration(
-            labelText: 'Contact Email (optional)',
+            labelText: 'Contact Email',
             hintText: 'e.g., admin@acme.com',
             border: OutlineInputBorder(
               borderRadius: BorderRadius.circular(8),
@@ -400,11 +425,12 @@ class _TenantCreateScreenState extends ConsumerState<TenantCreateScreen> {
           ),
           textInputAction: TextInputAction.next,
           validator: (value) {
-            if (value != null && value.isNotEmpty) {
-              final emailRegex = RegExp(r'^[\w-\.]+@([\w-]+\.)+[\w-]{2,4}$');
-              if (!emailRegex.hasMatch(value)) {
-                return 'Please enter a valid email address';
-              }
+            if (value == null || value.isEmpty) {
+              return 'Email is required';
+            }
+            final emailRegex = RegExp(r'^[\w-\.]+@([\w-]+\.)+[\w-]{2,4}$');
+            if (!emailRegex.hasMatch(value)) {
+              return 'Please enter a valid email address';
             }
             return null;
           },
@@ -413,18 +439,23 @@ class _TenantCreateScreenState extends ConsumerState<TenantCreateScreen> {
         DropdownButtonFormField<String>(
           initialValue: _selectedPlan,
           decoration: InputDecoration(
-            labelText: 'Plan',
+            labelText: 'Tenant Plan',
             border: OutlineInputBorder(
               borderRadius: BorderRadius.circular(8),
             ),
             prefixIcon: const Icon(Icons.workspace_premium),
           ),
-          items: const [
-            DropdownMenuItem(value: 'free', child: Text('Free')),
-            DropdownMenuItem(value: 'starter', child: Text('Starter')),
-            DropdownMenuItem(value: 'pro', child: Text('Pro')),
-            DropdownMenuItem(value: 'enterprise', child: Text('Enterprise')),
-          ],
+          items: plansState.isLoading
+              ? [const DropdownMenuItem(value: 'free', child: Text('Loading...'))]
+              : selectablePlans.map((plan) {
+                  final label = plan.badge != null
+                      ? '${plan.name} (${plan.badge})'
+                      : plan.name;
+                  return DropdownMenuItem(
+                    value: plan.id,
+                    child: Text(label),
+                  );
+                }).toList(),
           onChanged: (value) {
             if (value != null) {
               setState(() => _selectedPlan = value);
@@ -452,10 +483,16 @@ class _TenantCreateScreenState extends ConsumerState<TenantCreateScreen> {
                 if (_companyNameController.text.isNotEmpty)
                   _SummaryRow(
                       label: 'Company', value: _companyNameController.text),
-                if (_contactEmailController.text.isNotEmpty)
-                  _SummaryRow(
-                      label: 'Contact', value: _contactEmailController.text),
-                _SummaryRow(label: 'Plan', value: _selectedPlan),
+                _SummaryRow(
+                    label: 'Email', value: _contactEmailController.text),
+                _SummaryRow(
+                  label: 'Plan',
+                  value: selectablePlans
+                          .where((p) => p.id == _selectedPlan)
+                          .firstOrNull
+                          ?.name ??
+                      _selectedPlan,
+                ),
               ],
             ),
           ),
@@ -506,13 +543,11 @@ class _TenantCreateScreenState extends ConsumerState<TenantCreateScreen> {
 
     final metadata = <String, String>{
       'plan': _selectedPlan,
+      'contact_email': _contactEmailController.text,
     };
 
     if (_companyNameController.text.isNotEmpty) {
       metadata['company_name'] = _companyNameController.text;
-    }
-    if (_contactEmailController.text.isNotEmpty) {
-      metadata['contact_email'] = _contactEmailController.text;
     }
 
     final success = await ref.read(tenantCreateProvider.notifier).createTenant(
