@@ -1,16 +1,18 @@
 import 'package:flutter/material.dart';
+import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 
+import '../../providers/auth_provider.dart';
 import '../widgets/public_layout.dart';
 
-class PricingScreen extends StatefulWidget {
+class PricingScreen extends ConsumerStatefulWidget {
   const PricingScreen({super.key});
 
   @override
-  State<PricingScreen> createState() => _PricingScreenState();
+  ConsumerState<PricingScreen> createState() => _PricingScreenState();
 }
 
-class _PricingScreenState extends State<PricingScreen> {
+class _PricingScreenState extends ConsumerState<PricingScreen> {
   bool _isYearly = false;
 
   @override
@@ -19,6 +21,9 @@ class _PricingScreenState extends State<PricingScreen> {
     final screenWidth = MediaQuery.of(context).size.width;
     final isWide = screenWidth > 1200;
     final isMedium = screenWidth > 800;
+
+    // Watch auth state so widget rebuilds when it changes, and pass to card builders
+    final isLoggedIn = ref.watch(authStateProvider).isAuthenticated;
 
     return PublicLayout(
       child: SingleChildScrollView(
@@ -125,6 +130,7 @@ class _PricingScreenState extends State<PricingScreen> {
                               ],
                               ctaText: 'Get Started Free',
                               isPopular: false,
+                              isLoggedIn: isLoggedIn,
                               isFree: true,
                             ),
                           ),
@@ -147,6 +153,7 @@ class _PricingScreenState extends State<PricingScreen> {
                               ],
                               ctaText: 'Start Personal',
                               isPopular: false,
+                              isLoggedIn: isLoggedIn,
                             ),
                           ),
                           const SizedBox(width: 16),
@@ -167,6 +174,7 @@ class _PricingScreenState extends State<PricingScreen> {
                               ],
                               ctaText: 'Start Professional',
                               isPopular: true,
+                              isLoggedIn: isLoggedIn,
                             ),
                           ),
                           const SizedBox(width: 16),
@@ -187,6 +195,7 @@ class _PricingScreenState extends State<PricingScreen> {
                               ],
                               ctaText: 'Start Business',
                               isPopular: false,
+                              isLoggedIn: isLoggedIn,
                             ),
                           ),
                           const SizedBox(width: 16),
@@ -208,6 +217,7 @@ class _PricingScreenState extends State<PricingScreen> {
                               ],
                               ctaText: 'Contact Sales',
                               isPopular: false,
+                              isLoggedIn: isLoggedIn,
                               isPerTenant: true,
                             ),
                           ),
@@ -238,6 +248,7 @@ class _PricingScreenState extends State<PricingScreen> {
                           ],
                           ctaText: 'Get Started Free',
                           isPopular: false,
+                          isLoggedIn: isLoggedIn,
                           isFree: true,
                         ),
                         _buildPricingCard(
@@ -257,6 +268,7 @@ class _PricingScreenState extends State<PricingScreen> {
                           ],
                           ctaText: 'Start Personal',
                           isPopular: false,
+                          isLoggedIn: isLoggedIn,
                         ),
                         _buildPricingCard(
                           context,
@@ -274,6 +286,7 @@ class _PricingScreenState extends State<PricingScreen> {
                           ],
                           ctaText: 'Start Professional',
                           isPopular: true,
+                          isLoggedIn: isLoggedIn,
                         ),
                         _buildPricingCard(
                           context,
@@ -291,6 +304,7 @@ class _PricingScreenState extends State<PricingScreen> {
                           ],
                           ctaText: 'Start Business',
                           isPopular: false,
+                          isLoggedIn: isLoggedIn,
                         ),
                         _buildPricingCard(
                           context,
@@ -309,6 +323,7 @@ class _PricingScreenState extends State<PricingScreen> {
                           ],
                           ctaText: 'Contact Sales',
                           isPopular: false,
+                          isLoggedIn: isLoggedIn,
                           isPerTenant: true,
                         ),
                       ],
@@ -415,6 +430,7 @@ class _PricingScreenState extends State<PricingScreen> {
     List<String> excludedFeatures = const [],
     required String ctaText,
     required bool isPopular,
+    required bool isLoggedIn,
     bool isFree = false,
     bool isPerTenant = false,
   }) {
@@ -585,8 +601,6 @@ class _PricingScreenState extends State<PricingScreen> {
               ),
             ),
           ),
-          // Spacer pushes CTA to bottom when cards have equal height
-          const Spacer(),
           const SizedBox(height: 16),
           SizedBox(
             width: double.infinity,
@@ -595,6 +609,15 @@ class _PricingScreenState extends State<PricingScreen> {
                 if (tier == 'agency') {
                   // Contact sales for agency
                   context.go('/contact');
+                } else if (isLoggedIn) {
+                  // Logged-in users go to licenses page
+                  // TODO: Implement proper checkout flow
+                  ScaffoldMessenger.of(context).showSnackBar(
+                    const SnackBar(
+                      content: Text('License purchasing coming soon. Contact support for assistance.'),
+                    ),
+                  );
+                  context.go('/portal/licenses');
                 } else {
                   context.go('/register?tier=$tier&yearly=$_isYearly');
                 }
