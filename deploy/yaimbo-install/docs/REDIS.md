@@ -1396,6 +1396,125 @@ This aggressive policy ensures clients always get routed to working backends.
 
 ---
 
+## HTTP Sticky Sessions
+
+HTTP sticky sessions enable client-to-upstream affinity for normal HTTP/HTTPS requests. Unlike WebSocket sticky sessions, HTTP sticky is more permissive with health states and supports transparent failover.
+
+### Configuration
+
+Enable via tenant config (see [Tenant Config](#fhtenanttenantidconfig-hash)):
+
+```bash
+# Enable HTTP sticky sessions with 5-minute TTL
+redis-cli HSET fh:tenant:acme:config \
+  http_sticky_enabled "true" \
+  http_sticky_ttl_seconds 300
+```
+
+| Field | Type | Default | Range | Description |
+|-------|------|---------|-------|-------------|
+| `http_sticky_enabled` | STRING | "false" | "true"/"false" | Enable HTTP sticky sessions |
+| `http_sticky_ttl_seconds` | STRING | "300" | 30-86400 | Session TTL in seconds |
+
+### `fh:tenant:{tenant_id}:http:sticky:{ip_hash}` (String)
+
+Maps a hashed client IP to an upstream server URL.
+
+```
+Type: STRING
+Value: upstream_url (e.g., "http://backend1:8080")
+TTL: http_sticky_ttl_seconds (default 300s, refreshed on each request)
+```
+
+**Key Generation:**
+The `ip_hash` is SHA-256(tenant_id + client_ip)[0:16] - a 16-character hex string.
+
+**Operations:**
+```bash
+# Check sticky mapping
+redis-cli GET fh:tenant:acme:http:sticky:a1b2c3d4e5f6g7h8
+
+# Clear mapping (force re-selection on next request)
+redis-cli DEL fh:tenant:acme:http:sticky:a1b2c3d4e5f6g7h8
+
+# Check TTL
+redis-cli TTL fh:tenant:acme:http:sticky:a1b2c3d4e5f6g7h8
+```
+
+### `fh:tenant:{tenant_id}:http:sticky:upstream:{url_hash}` (Set)
+
+Reverse index mapping an upstream URL to all client IPs routed to it. Used for efficient cleanup when an upstream becomes unhealthy.
+
+```
+Type: SET
+Members: ip_hashes routed to this upstream
+TTL: None (cleaned up when upstream removed or all IPs expire)
+```
+
+**Key Generation:**
+The `url_hash` is SHA-256(upstream_url)[0:16].
+
+**Operations:**
+```bash
+# List all IPs routed to an upstream
+redis-cli SMEMBERS fh:tenant:acme:http:sticky:upstream:f8e7d6c5b4a39281
+
+# Check count
+redis-cli SCARD fh:tenant:acme:http:sticky:upstream:f8e7d6c5b4a39281
+```
+
+### HTTP Sticky Session Flow
+
+1. **First Request:**
+   - Client sends request with IP 192.168.1.100
+   - fh-client hashes: SHA-256("acme" + "192.168.1.100")[0:16] → "a1b2c3d4e5f6g7h8"
+   - Selects upstream via round-robin: http://backend1:8080
+   - Stores: `SET fh:tenant:acme:http:sticky:a1b2c3d4e5f6g7h8 "http://backend1:8080" EX 300`
+   - Adds to reverse index: `SADD fh:tenant:acme:http:sticky:upstream:f8e7d6... a1b2c3d4e5f6g7h8`
+
+2. **Subsequent Requests:**
+   - Looks up: `GET fh:tenant:acme:http:sticky:a1b2c3d4e5f6g7h8`
+   - Finds "http://backend1:8080", validates upstream is available
+   - Routes to same upstream, refreshes TTL
+
+3. **Upstream Becomes Dead:**
+   - Request fails to sticky upstream
+   - fh-client selects new upstream, updates mapping
+   - Transparent failover - client sees successful response
+
+4. **TTL Expiration:**
+   - After 5 minutes of no requests, mapping auto-expires
+   - Next request gets fresh upstream selection
+
+### Health Policy (HTTP vs WebSocket)
+
+HTTP sticky sessions use a **permissive** health policy, unlike WebSocket's aggressive policy:
+
+| Upstream State | WebSocket Behavior | HTTP Behavior |
+|----------------|-------------------|---------------|
+| **Healthy** | Use it | Use it |
+| **Suspected** | Clear mapping, select new | Use it (may recover) |
+| **Dead** | Clear mapping, select new | Clear mapping, select new |
+
+HTTP sticky allows Suspected upstreams because:
+- HTTP requests are short-lived and can easily retry
+- Suspected upstreams may recover quickly
+- Only Dead upstreams trigger failover
+
+### Failover with Sticky Mapping Update
+
+Unlike WebSocket (which cannot failover), HTTP sticky supports transparent failover:
+
+1. Request arrives for client with existing sticky mapping
+2. Sticky upstream is tried first
+3. If request fails and upstream becomes Dead:
+   - New upstream selected via round-robin
+   - Sticky mapping updated to new upstream
+   - Request retried on new upstream
+4. Client receives successful response (transparent failover)
+
+---
+
 ## Bot Protection
 
 Bot protection provides automated blocking of malicious requests using signature-based detection. Signatures are stored globally and enabled per-tenant.
@@ -2775,6 +2894,10 @@ fh:
     │ # WebSocket Sticky Sessions (per-tenant)
     ├── ws:sticky:{ip_hash}                    # STRING: upstream_url (TTL: ws_sticky_ttl_seconds)
     ├── ws:sticky:upstream:{url_hash}          # SET: ip_hashes routed to this upstream (for cleanup)
+    │
+    │ # HTTP Sticky Sessions (per-tenant)
+    ├── http:sticky:{ip_hash}                  # STRING: upstream_url (TTL: http_sticky_ttl_seconds)
+    ├── http:sticky:upstream:{url_hash}        # SET: ip_hashes routed to this upstream (for cleanup)
     │
     │ # Bot Protection (per-tenant configuration)
     ├── bot_protection:

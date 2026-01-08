@@ -68,6 +68,29 @@ class ConfigHandlers {
         json['ws_sticky_ttl_seconds'] = ttl.toString();
       }
 
+      // Validate HTTP sticky session config
+      if (json.containsKey('http_sticky_enabled')) {
+        final enabled = json['http_sticky_enabled'];
+        if (enabled != 'true' && enabled != 'false' && enabled != true && enabled != false) {
+          return Response(400, body: jsonEncode({
+            'error': 'http_sticky_enabled must be true or false'
+          }));
+        }
+        // Normalize to string
+        json['http_sticky_enabled'] = enabled.toString();
+      }
+
+      if (json.containsKey('http_sticky_ttl_seconds')) {
+        final ttlValue = json['http_sticky_ttl_seconds'];
+        final ttl = ttlValue is int ? ttlValue : int.tryParse(ttlValue.toString());
+        if (ttl == null || ttl < 30 || ttl > 86400) {
+          return Response(400, body: jsonEncode({
+            'error': 'http_sticky_ttl_seconds must be between 30 and 86400'
+          }));
+        }
+        json['http_sticky_ttl_seconds'] = ttl.toString();
+      }
+
       // Update config hash
       await redisService.del('fh:tenant:$id:config');
       if (json.isNotEmpty) {

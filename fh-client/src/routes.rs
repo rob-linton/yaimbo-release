@@ -133,6 +133,10 @@ pub struct CachedTenant {
     pub ws_sticky_enabled: bool,
     /// WebSocket sticky session TTL in seconds (default 300)
     pub ws_sticky_ttl_secs: u64,
+    /// HTTP sticky sessions enabled
+    pub http_sticky_enabled: bool,
+    /// HTTP sticky session TTL in seconds (default 300)
+    pub http_sticky_ttl_secs: u64,
 }
 
 impl CachedTenant {
@@ -753,6 +757,23 @@ impl DynamicRoutes {
             );
         }
 
+        // Parse HTTP sticky session config from tenant config
+        let http_sticky_enabled = tenant_config
+            .get("http_sticky_enabled")
+            .map(|v| v == "true")
+            .unwrap_or(false);
+        let http_sticky_ttl_secs = tenant_config
+            .get("http_sticky_ttl_seconds")
+            .and_then(|v| v.parse::<u64>().ok())
+            .unwrap_or(300); // Default 5 minutes
+
+        if http_sticky_enabled {
+            info!(
+                "HTTP sticky sessions enabled for tenant {} (ttl: {}s)",
+                tenant_id, http_sticky_ttl_secs
+            );
+        }
+
         info!("Lazy-loaded {} routes for tenant {}", routes.len(), tenant_id);
 
         Ok(Some(CachedTenant {
@@ -768,6 +789,8 @@ impl DynamicRoutes {
             waf_config,
             ws_sticky_enabled,
             ws_sticky_ttl_secs,
+            http_sticky_enabled,
+            http_sticky_ttl_secs,
         }))
     }
 
@@ -1138,6 +1161,16 @@ impl DynamicRoutes {
     pub fn get_ws_sticky_config(&self, tenant_id: &str) -> (bool, u64) {
         if let Some(tenant) = self.tenant_cache.get(tenant_id) {
             return (tenant.ws_sticky_enabled, tenant.ws_sticky_ttl_secs);
+        }
+        (false, 300)
+    }
+
+    /// Get HTTP sticky session config for a tenant
+    ///
+    /// Returns (enabled, ttl_secs) tuple. Default is (false, 300).
+    pub fn get_http_sticky_config(&self, tenant_id: &str) -> (bool, u64) {
+        if let Some(tenant) = self.tenant_cache.get(tenant_id) {
+            return (tenant.http_sticky_enabled, tenant.http_sticky_ttl_secs);
         }
         (false, 300)
     }
@@ -1529,9 +1562,12 @@ impl DynamicRoutes {
                         if let (Some(tenant_id), Some(upstream_url)) =
                             (&msg.tenant_id, &msg.upstream_url)
                         {
+                            // Clear WebSocket sticky sessions
                             state.clear_sticky_for_upstream(tenant_id, upstream_url).await;
+                            // Clear HTTP sticky sessions
+                            state.clear_http_sticky_for_upstream(tenant_id, upstream_url).await;
                             info!(
-                                "Cleared sticky sessions for unhealthy upstream: {} (tenant: {})",
+                                "Cleared sticky sessions (WS + HTTP) for unhealthy upstream: {} (tenant: {})",
                                 upstream_url, tenant_id
                             );
                         }

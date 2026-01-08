@@ -14,8 +14,9 @@ use std::time::Duration;
 use tracing::{debug, error, info, warn};
 
 use crate::health::{check_and_update_upstream, HealthChecker};
-use crate::loadbalancer::Upstream;
+use crate::loadbalancer::{HealthStatus, LoadBalancer, Upstream};
 use crate::routes::Route;
+use crate::state::RedisState;
 use crate::waf::{CompiledWafConfig, WafEngine, WafMode, WafRequestContext, WafResponseContext, WafResult};
 
 /// WAF Phase 2 block result (returned when request is blocked after body inspection)
@@ -37,6 +38,7 @@ pub struct ProxyResult {
     pub waf_block: Option<WafBlockInfo>, // Set if WAF Phase 2 blocked the request
     pub waf_warn: Option<WafBlockInfo>, // Set if WAF Phase 2 would block in warn mode
     pub unhealthy_upstream: Option<String>, // Set if an upstream just transitioned to Dead
+    pub failover_upstream: Option<String>, // Set if request failed over to a different upstream (for sticky session updates)
 }
 
 /// Type alias for HTTPS connector
@@ -263,6 +265,7 @@ impl ProxyClient {
     /// Buffers the request body to enable retry on failover
     /// Returns ProxyResult with response and body size metrics
     /// If waf_params is provided, runs WAF Phase 2 evaluation after body buffering
+    /// If initial_upstream is provided, uses it instead of calling lb.select() (for sticky sessions)
     pub async fn proxy_request(
         &self,
         req: Request<Incoming>,
@@ -270,6 +273,7 @@ impl ProxyClient {
         max_body_size: usize,
         client_addr: SocketAddr,
         waf_params: Option<(Arc<CompiledWafConfig>, Option<&mut WafRequestContext>)>,
+        initial_upstream: Option<Arc<Upstream>>,
     ) -> Result<ProxyResult, Box<dyn std::error::Error + Send + Sync>>
     {
         let lb = &route.load_balancer;
@@ -287,6 +291,7 @@ impl ProxyClient {
                 waf_block: None,
                 waf_warn: None,
                 unhealthy_upstream: None,
+                failover_upstream: None,
             }),
         };
 
@@ -364,6 +369,7 @@ impl ProxyClient {
                             }),
                             waf_warn: None,
                             unhealthy_upstream: None,
+                            failover_upstream: None,
                         });
                     } else {
                         // Warn mode - log but continue, and capture warn info for metrics
@@ -405,19 +411,23 @@ impl ProxyClient {
             }
         }
 
-        // Select first upstream
-        let upstream = match lb.select() {
+        // Select first upstream (use provided initial_upstream for sticky sessions, or lb.select())
+        let upstream = match initial_upstream {
             Some(u) => u,
-            None => {
-                error!("No upstreams available for route {}", route.path_prefix);
-                return Ok(ProxyResult {
-                    response: error_response(StatusCode::BAD_GATEWAY, "No upstream servers available"),
-                    bytes_in,
-                    bytes_out: Some(0),
-                    waf_block: None,
-                    waf_warn: waf_warn_info,
-                    unhealthy_upstream: None,
-                });
+            None => match lb.select() {
+                Some(u) => u,
+                None => {
+                    error!("No upstreams available for route {}", route.path_prefix);
+                    return Ok(ProxyResult {
+                        response: error_response(StatusCode::BAD_GATEWAY, "No upstream servers available"),
+                        bytes_in,
+                        bytes_out: Some(0),
+                        waf_block: None,
+                        waf_warn: waf_warn_info,
+                        unhealthy_upstream: None,
+                        failover_upstream: None,
+                    });
+                }
             }
         };
 
@@ -440,7 +450,7 @@ impl ProxyClient {
             Ok((response, bytes_out)) => {
                 // Success - mark upstream healthy and return
                 upstream.mark_success();
-                Ok(ProxyResult { response, bytes_in, bytes_out, waf_block: None, waf_warn: waf_warn_info, unhealthy_upstream: None })
+                Ok(ProxyResult { response, bytes_in, bytes_out, waf_block: None, waf_warn: waf_warn_info, unhealthy_upstream: None, failover_upstream: None })
             }
             Err(e) => {
                 warn!(
@@ -487,6 +497,7 @@ impl ProxyClient {
                             waf_block: None,
                             waf_warn: waf_warn_info,
                             unhealthy_upstream,
+                            failover_upstream: None,
                         });
                     }
                 };
@@ -507,7 +518,8 @@ impl ProxyClient {
                 ).await {
                     Ok((response, bytes_out)) => {
                         next_upstream.mark_success();
-                        Ok(ProxyResult { response, bytes_in, bytes_out, waf_block: None, waf_warn: waf_warn_info, unhealthy_upstream })
+                        // Set failover_upstream so caller can update sticky session mapping
+                        Ok(ProxyResult { response, bytes_in, bytes_out, waf_block: None, waf_warn: waf_warn_info, unhealthy_upstream, failover_upstream: Some(next_upstream.url.clone()) })
                     }
                     Err(retry_err) => {
                         warn!(
@@ -531,6 +543,7 @@ impl ProxyClient {
                             waf_block: None,
                             waf_warn: waf_warn_info,
                             unhealthy_upstream,
+                            failover_upstream: None,
                         })
                     }
                 }
@@ -774,7 +787,7 @@ pub async fn proxy_request(
     max_body_size: usize,
     client_addr: SocketAddr,
 ) -> Result<ProxyResult, Box<dyn std::error::Error + Send + Sync>> {
-    client.proxy_request(req, route, max_body_size, client_addr, None).await
+    client.proxy_request(req, route, max_body_size, client_addr, None, None).await
 }
 
 /// Proxy an HTTP request with WAF Phase 2 body inspection
@@ -787,5 +800,122 @@ pub async fn proxy_request_with_waf(
     client_addr: SocketAddr,
     waf_config: Arc<CompiledWafConfig>,
 ) -> Result<ProxyResult, Box<dyn std::error::Error + Send + Sync>> {
-    client.proxy_request(req, route, max_body_size, client_addr, Some((waf_config, None))).await
+    client.proxy_request(req, route, max_body_size, client_addr, Some((waf_config, None)), None).await
+}
+
+/// Proxy an HTTP request with sticky session support
+/// Uses the pre-selected upstream from sticky session lookup
+pub async fn proxy_request_with_sticky(
+    req: Request<Incoming>,
+    route: &Route,
+    client: &ProxyClient,
+    max_body_size: usize,
+    client_addr: SocketAddr,
+    initial_upstream: Arc<Upstream>,
+) -> Result<ProxyResult, Box<dyn std::error::Error + Send + Sync>> {
+    client.proxy_request(req, route, max_body_size, client_addr, None, Some(initial_upstream)).await
+}
+
+/// Proxy an HTTP request with both WAF and sticky session support
+pub async fn proxy_request_with_waf_and_sticky(
+    req: Request<Incoming>,
+    route: &Route,
+    client: &ProxyClient,
+    max_body_size: usize,
+    client_addr: SocketAddr,
+    waf_config: Arc<CompiledWafConfig>,
+    initial_upstream: Arc<Upstream>,
+) -> Result<ProxyResult, Box<dyn std::error::Error + Send + Sync>> {
+    client.proxy_request(req, route, max_body_size, client_addr, Some((waf_config, None)), Some(initial_upstream)).await
+}
+
+/// Result of HTTP sticky session selection
+pub struct HttpStickyResult {
+    /// Selected upstream
+    pub upstream: Arc<Upstream>,
+    /// IP hash used for sticky session (for TTL refresh)
+    pub ip_hash: String,
+    /// Whether this was a new selection (vs using existing sticky)
+    pub is_new_selection: bool,
+}
+
+/// Select upstream for HTTP with sticky session support
+///
+/// This function implements sticky sessions for HTTP requests:
+/// 1. Check Redis for existing client IP → upstream mapping
+/// 2. If found and upstream is not Dead, use the sticky upstream
+/// 3. If found but upstream is Dead, clear mapping and select new
+/// 4. If not found, select via normal load balancer and store mapping
+///
+/// Unlike WebSocket sticky sessions, HTTP is more permissive:
+/// - Allows Suspected upstreams (HTTP can retry/failover)
+/// - Only breaks stickiness when upstream is Dead
+///
+/// Returns None if no available upstreams.
+pub async fn select_http_with_sticky(
+    load_balancer: &LoadBalancer,
+    state: &RedisState,
+    tenant_id: &str,
+    client_ip: &str,
+    ttl_secs: u64,
+) -> Option<HttpStickyResult> {
+    let ip_hash = RedisState::hash_ip_for_sticky(tenant_id, client_ip);
+
+    // Check for existing sticky mapping
+    if let Some(sticky_url) = state.get_http_sticky(tenant_id, &ip_hash).await {
+        // Found existing mapping - validate the upstream
+        if let Some(upstream) = load_balancer.find_upstream_by_url(&sticky_url) {
+            let health = upstream.status();
+
+            // HTTP is more permissive - allow Healthy and Suspected
+            // Only break stickiness for Dead upstreams
+            if health != HealthStatus::Dead {
+                debug!(
+                    "HTTP sticky session hit: {} -> {} (tenant: {}, health: {:?})",
+                    client_ip, sticky_url, tenant_id, health
+                );
+                // Refresh TTL on each request
+                state.refresh_http_sticky_ttl(tenant_id, &ip_hash, ttl_secs).await;
+                return Some(HttpStickyResult {
+                    upstream,
+                    ip_hash,
+                    is_new_selection: false,
+                });
+            } else {
+                // Upstream is Dead - clear the stale mapping
+                info!(
+                    "HTTP sticky session invalid (upstream Dead): clearing {} -> {} (tenant: {})",
+                    client_ip, sticky_url, tenant_id
+                );
+                state.clear_http_sticky(tenant_id, &ip_hash, &sticky_url).await;
+            }
+        } else {
+            // Upstream no longer exists in pool - clear the stale mapping
+            info!(
+                "HTTP sticky session stale (upstream removed): clearing {} -> {} (tenant: {})",
+                client_ip, sticky_url, tenant_id
+            );
+            // Can't call clear_http_sticky without upstream_url for reverse index
+            // Just let the TTL expire - it's already orphaned
+        }
+    }
+
+    // No valid sticky mapping - select new upstream
+    let upstream = load_balancer.select()?;
+
+    // Store the new sticky mapping
+    state
+        .set_http_sticky(tenant_id, &ip_hash, &upstream.url, ttl_secs)
+        .await;
+
+    info!(
+        "HTTP sticky session created: {} -> {} (tenant: {}, ttl: {}s)",
+        client_ip, upstream.url, tenant_id, ttl_secs
+    );
+
+    Some(HttpStickyResult {
+        upstream,
+        ip_hash,
+        is_new_selection: true,
+    })
 }

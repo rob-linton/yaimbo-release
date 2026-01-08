@@ -34,6 +34,11 @@ const _webSocketFields = [
   'ws_sticky_ttl_seconds',
 ];
 
+const _httpStickyFields = [
+  'http_sticky_enabled',
+  'http_sticky_ttl_seconds',
+];
+
 /// Special value for "Default Settings" selection in dropdown
 const String _defaultsSelection = '__defaults__';
 
@@ -519,6 +524,18 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen>
             icon: Icons.sync_alt,
             fieldKeys: _webSocketFields,
           ),
+
+          const SizedBox(height: 16),
+
+          // HTTP Sticky Sessions
+          _ConfigSectionCard(
+            tenantId: tenantId,
+            configState: configState,
+            isDark: isDark,
+            title: 'HTTP Sticky Sessions',
+            icon: Icons.http,
+            fieldKeys: _httpStickyFields,
+          ),
         ],
       ),
     );
@@ -738,6 +755,18 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen>
                     title: 'WebSocket Settings',
                     icon: Icons.sync_alt,
                     fieldKeys: _webSocketFields,
+                  ),
+
+                  const SizedBox(height: 16),
+
+                  // HTTP Sticky Sessions
+                  _ConfigSectionCard(
+                    tenantId: tenantId,
+                    configState: configState,
+                    isDark: isDark,
+                    title: 'HTTP Sticky Sessions',
+                    icon: Icons.http,
+                    fieldKeys: _httpStickyFields,
                   ),
                 ],
               ),

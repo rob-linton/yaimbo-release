@@ -419,6 +419,158 @@ impl RedisState {
         }
     }
 
+    // --- HTTP Sticky Session Operations ---
+    // These operations manage sticky session mappings for HTTP requests.
+    // Similar to WebSocket sticky sessions but with different namespace and policies.
+
+    /// Get HTTP sticky session upstream URL for client IP
+    ///
+    /// Returns the previously assigned upstream URL if it exists and hasn't expired.
+    /// Returns None if no sticky mapping exists or Redis is unavailable.
+    pub async fn get_http_sticky(&self, tenant_id: &str, ip_hash: &str) -> Option<String> {
+        if !self.is_connected() {
+            return None;
+        }
+
+        let key = format!("fh:tenant:{}:http:sticky:{}", tenant_id, ip_hash);
+        match self.client.get::<Option<String>, _>(&key).await {
+            Ok(value) => value,
+            Err(e) => {
+                tracing::warn!("Failed to get HTTP sticky session: {}", e);
+                None
+            }
+        }
+    }
+
+    /// Set HTTP sticky session mapping with TTL
+    ///
+    /// Creates or updates the sticky session mapping and adds to reverse index.
+    /// TTL ensures automatic cleanup if client never returns.
+    pub async fn set_http_sticky(
+        &self,
+        tenant_id: &str,
+        ip_hash: &str,
+        upstream_url: &str,
+        ttl_secs: u64,
+    ) {
+        if !self.is_connected() {
+            return;
+        }
+
+        let key = format!("fh:tenant:{}:http:sticky:{}", tenant_id, ip_hash);
+        let reverse_key = format!(
+            "fh:tenant:{}:http:sticky:upstream:{}",
+            tenant_id,
+            Self::hash_upstream_url(upstream_url)
+        );
+
+        // Set the sticky mapping with TTL
+        if let Err(e) = self
+            .client
+            .set::<(), _, _>(&key, upstream_url, Some(Expiration::EX(ttl_secs as i64)), None, false)
+            .await
+        {
+            tracing::warn!("Failed to set HTTP sticky session: {}", e);
+            return;
+        }
+
+        // Add to reverse index for cleanup on upstream failure
+        if let Err(e) = self.client.sadd::<(), _, _>(&reverse_key, ip_hash).await {
+            tracing::warn!("Failed to add to HTTP sticky reverse index: {}", e);
+        }
+    }
+
+    /// Clear a single HTTP sticky session
+    ///
+    /// Removes the sticky mapping and cleans up reverse index entry.
+    pub async fn clear_http_sticky(&self, tenant_id: &str, ip_hash: &str, upstream_url: &str) {
+        if !self.is_connected() {
+            return;
+        }
+
+        let key = format!("fh:tenant:{}:http:sticky:{}", tenant_id, ip_hash);
+        let reverse_key = format!(
+            "fh:tenant:{}:http:sticky:upstream:{}",
+            tenant_id,
+            Self::hash_upstream_url(upstream_url)
+        );
+
+        // Delete the sticky mapping
+        if let Err(e) = self.client.del::<(), _>(&key).await {
+            tracing::warn!("Failed to clear HTTP sticky session: {}", e);
+        }
+
+        // Remove from reverse index
+        if let Err(e) = self.client.srem::<(), _, _>(&reverse_key, ip_hash).await {
+            tracing::warn!("Failed to remove from HTTP sticky reverse index: {}", e);
+        }
+    }
+
+    /// Clear all HTTP sticky sessions for an upstream (called on upstream failure)
+    ///
+    /// Uses the reverse index to efficiently find and remove all mappings
+    /// pointing to the unhealthy upstream.
+    pub async fn clear_http_sticky_for_upstream(&self, tenant_id: &str, upstream_url: &str) {
+        if !self.is_connected() {
+            return;
+        }
+
+        let upstream_hash = Self::hash_upstream_url(upstream_url);
+        let reverse_key = format!("fh:tenant:{}:http:sticky:upstream:{}", tenant_id, upstream_hash);
+
+        // Get all IP hashes from the reverse index
+        let ip_hashes: Vec<String> = match self.client.smembers(&reverse_key).await {
+            Ok(members) => members,
+            Err(e) => {
+                tracing::warn!("Failed to get HTTP sticky sessions for upstream: {}", e);
+                return;
+            }
+        };
+
+        if ip_hashes.is_empty() {
+            return;
+        }
+
+        tracing::info!(
+            "Clearing {} HTTP sticky sessions for unhealthy upstream {} (tenant: {})",
+            ip_hashes.len(),
+            upstream_url,
+            tenant_id
+        );
+
+        // Build keys to delete
+        let keys_to_delete: Vec<String> = ip_hashes
+            .iter()
+            .map(|h| format!("fh:tenant:{}:http:sticky:{}", tenant_id, h))
+            .collect();
+
+        // Delete all sticky mappings in one call
+        if !keys_to_delete.is_empty() {
+            if let Err(e) = self.client.del::<(), _>(keys_to_delete).await {
+                tracing::warn!("Failed to clear HTTP sticky sessions: {}", e);
+            }
+        }
+
+        // Delete the reverse index
+        if let Err(e) = self.client.del::<(), _>(&reverse_key).await {
+            tracing::warn!("Failed to delete HTTP sticky reverse index: {}", e);
+        }
+    }
+
+    /// Refresh TTL on an active HTTP sticky session
+    ///
+    /// Called on each HTTP request to keep the mapping alive.
+    pub async fn refresh_http_sticky_ttl(&self, tenant_id: &str, ip_hash: &str, ttl_secs: u64) {
+        if !self.is_connected() {
+            return;
+        }
+
+        let key = format!("fh:tenant:{}:http:sticky:{}", tenant_id, ip_hash);
+        if let Err(e) = self.client.expire::<(), _>(&key, ttl_secs as i64).await {
+            tracing::warn!("Failed to refresh HTTP sticky session TTL: {}", e);
+        }
+    }
+
     /// Publish a message to a Redis pub/sub channel
     ///
     /// Used for notifying other fh-client instances of state changes.

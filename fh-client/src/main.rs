@@ -1363,16 +1363,51 @@ async fn handle_request(
         // Get WAF config for Phase 2 evaluation during body buffering
         let waf_config = shared_routes.get_waf_config(&tenant_id);
 
-        let result = if let Some(waf_cfg) = waf_config {
-            // Use WAF-enabled proxy to run Phase 2 after body buffering
-            proxy::proxy_request_with_waf(req, &route, &proxy_client, max_body_size, remote_addr, waf_cfg).await
+        // Get HTTP sticky session config for this tenant
+        let (http_sticky_enabled, http_sticky_ttl_secs) = shared_routes.get_http_sticky_config(&tenant_id);
+
+        // Select upstream with HTTP sticky session support if enabled
+        let (sticky_upstream, sticky_ip_hash) = if http_sticky_enabled {
+            match state.as_ref() {
+                Some(s) => {
+                    match proxy::select_http_with_sticky(
+                        &route.load_balancer,
+                        s.as_ref(),
+                        &tenant_id,
+                        &client_ip,
+                        http_sticky_ttl_secs,
+                    ).await {
+                        Some(result) => (Some(result.upstream), Some(result.ip_hash)),
+                        None => (None, None), // No upstreams - proxy will handle error
+                    }
+                }
+                None => (None, None), // No Redis - fall back to normal selection
+            }
         } else {
-            // No WAF - use regular proxy
-            proxy::proxy_request(req, &route, &proxy_client, max_body_size, remote_addr).await
+            (None, None) // Sticky disabled - use normal selection
+        };
+
+        let result = match (waf_config, sticky_upstream) {
+            (Some(waf_cfg), Some(upstream)) => {
+                // WAF + sticky session
+                proxy::proxy_request_with_waf_and_sticky(req, &route, &proxy_client, max_body_size, remote_addr, waf_cfg, upstream).await
+            }
+            (Some(waf_cfg), None) => {
+                // WAF only
+                proxy::proxy_request_with_waf(req, &route, &proxy_client, max_body_size, remote_addr, waf_cfg).await
+            }
+            (None, Some(upstream)) => {
+                // Sticky session only
+                proxy::proxy_request_with_sticky(req, &route, &proxy_client, max_body_size, remote_addr, upstream).await
+            }
+            (None, None) => {
+                // No WAF, no sticky - use regular proxy
+                proxy::proxy_request(req, &route, &proxy_client, max_body_size, remote_addr).await
+            }
         };
 
         match result {
-            Ok(proxy::ProxyResult { response, bytes_in, bytes_out, waf_block, waf_warn, unhealthy_upstream }) => {
+            Ok(proxy::ProxyResult { response, bytes_in, bytes_out, waf_block, waf_warn, unhealthy_upstream, failover_upstream }) => {
                 // Publish pub/sub if an upstream transitioned to Dead
                 if let Some(ref upstream_url) = unhealthy_upstream {
                     if let Some(ref rs) = state {
@@ -1382,6 +1417,19 @@ async fn handle_request(
                             "upstream_url": upstream_url
                         });
                         rs.publish("fh:routes:updates", &msg.to_string()).await;
+                    }
+                }
+
+                // Update HTTP sticky session if failover occurred
+                if http_sticky_enabled {
+                    if let (Some(ref new_upstream_url), Some(ref ip_hash)) = (&failover_upstream, &sticky_ip_hash) {
+                        if let Some(ref rs) = state {
+                            rs.set_http_sticky(&tenant_id, ip_hash, new_upstream_url, http_sticky_ttl_secs).await;
+                            info!(
+                                "HTTP sticky session updated after failover: {} -> {} (tenant: {})",
+                                client_ip, new_upstream_url, tenant_id
+                            );
+                        }
                     }
                 }
 

@@ -91,6 +91,20 @@ class ConfigState {
       defaultValue: '300',
       unit: 'seconds',
     ),
+    'http_sticky_enabled': ConfigField(
+      key: 'http_sticky_enabled',
+      label: 'Enable Sticky Sessions (HTTP)',
+      description: 'Route HTTP requests from same IP to same upstream server',
+      defaultValue: 'false',
+      isBoolean: true,
+    ),
+    'http_sticky_ttl_seconds': ConfigField(
+      key: 'http_sticky_ttl_seconds',
+      label: 'HTTP Session TTL',
+      description: 'How long to remember client-to-upstream mapping',
+      defaultValue: '300',
+      unit: 'seconds',
+    ),
   };
 }
 
