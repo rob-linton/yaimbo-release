@@ -209,34 +209,36 @@ class EmailService {
 <head>
   <meta charset="utf-8">
   <style>
-    body { font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif; line-height: 1.6; color: #333; }
-    .container { max-width: 600px; margin: 0 auto; padding: 20px; }
-    .header { background: #1a1a2e; color: white; padding: 20px; text-align: center; border-radius: 8px 8px 0 0; }
-    .content { background: #f8f9fa; padding: 30px; border-radius: 0 0 8px 8px; }
-    .button { display: inline-block; background: #007bff; color: white; padding: 14px 28px; text-decoration: none; border-radius: 6px; font-weight: 600; margin: 20px 0; }
-    .button:hover { background: #0056b3; }
-    .footer { text-align: center; color: #6c757d; font-size: 12px; margin-top: 20px; }
-    .note { background: #e9ecef; padding: 12px; border-radius: 4px; font-size: 14px; margin-top: 20px; }
+    body { font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif; line-height: 1.6; color: #333; max-width: 600px; margin: 0 auto; padding: 20px; }
+    .header { background: linear-gradient(135deg, #667eea 0%, #764ba2 100%); color: white; padding: 30px; text-align: center; border-radius: 8px 8px 0 0; }
+    .content { background: #f9f9f9; padding: 30px; border-radius: 0 0 8px 8px; }
+    .btn { display: inline-block; background: #667eea; color: white; padding: 14px 28px; text-decoration: none; border-radius: 6px; font-weight: 600; margin: 20px 0; }
+    .btn:hover { background: #5a6fd6; }
+    .footer { text-align: center; margin-top: 20px; color: #666; font-size: 12px; }
+    .note { background: #e8f4fd; border-left: 4px solid #3b82f6; padding: 15px; margin: 20px 0; border-radius: 0 8px 8px 0; }
+    .link-fallback { font-size: 12px; color: #666; word-break: break-all; margin-top: 20px; padding: 15px; background: #eee; border-radius: 4px; }
   </style>
 </head>
 <body>
-  <div class="container">
-    <div class="header">
-      <h1>$greeting</h1>
+  <div class="header">
+    <h1>$greeting</h1>
+  </div>
+  <div class="content">
+    <p>You've been set up as a tenant on Yaimbo.</p>
+    <p>Click the button below to verify your email address and set your password:</p>
+    <p style="text-align: center;">
+      <a href="$inviteUrl" class="btn">Get Started</a>
+    </p>
+    <div class="note">
+      <strong>Note:</strong> This link expires in 72 hours. If you didn't expect this invitation, you can safely ignore this email.
     </div>
-    <div class="content">
-      <p>You've been set up as a tenant on Yaimbo.</p>
-      <p>Click the button below to verify your email address and set your password:</p>
-      <p style="text-align: center;">
-        <a href="$inviteUrl" class="button">Get Started</a>
-      </p>
-      <div class="note">
-        <strong>Note:</strong> This link expires in 72 hours. If you didn't expect this invitation, you can safely ignore this email.
-      </div>
+    <div class="link-fallback">
+      <strong>Can't click the button?</strong> Copy and paste this link into your browser:<br>
+      $inviteUrl
     </div>
-    <div class="footer">
-      <p>This is an automated message from Yaimbo.</p>
-    </div>
+  </div>
+  <div class="footer">
+    <p>&copy; \${DateTime.now().year} Yaimbo. All rights reserved.</p>
   </div>
 </body>
 </html>
@@ -262,8 +264,7 @@ This link expires in 72 hours.
 
 If you didn't expect this invitation, you can safely ignore this email.
 
----
-This is an automated message from Yaimbo.
+© \${DateTime.now().year} Yaimbo. All rights reserved.
 ''';
   }
 
@@ -293,45 +294,45 @@ This is an automated message from Yaimbo.
 
   /// Build HTML email for expiry warning
   String _buildExpiryWarningHtml(int daysRemaining) {
-    final urgencyColor = daysRemaining <= 3 ? '#dc3545' : '#ffc107';
+    final urgencyColor = daysRemaining <= 3 ? '#e53e3e' : '#ed8936';
     return '''
 <!DOCTYPE html>
 <html>
 <head>
   <meta charset="utf-8">
   <style>
-    body { font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif; line-height: 1.6; color: #333; }
-    .container { max-width: 600px; margin: 0 auto; padding: 20px; }
-    .header { background: #1a1a2e; color: white; padding: 20px; text-align: center; border-radius: 8px 8px 0 0; }
-    .content { background: #f8f9fa; padding: 20px; border-radius: 0 0 8px 8px; }
-    .warning { background: $urgencyColor; color: white; padding: 15px; border-radius: 4px; text-align: center; margin: 20px 0; }
-    .button { display: inline-block; background: #007bff; color: white; padding: 12px 24px; text-decoration: none; border-radius: 4px; }
-    .footer { text-align: center; color: #6c757d; font-size: 12px; margin-top: 20px; }
+    body { font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif; line-height: 1.6; color: #333; max-width: 600px; margin: 0 auto; padding: 20px; }
+    .header { background: $urgencyColor; color: white; padding: 30px; text-align: center; border-radius: 8px 8px 0 0; }
+    .content { background: #f9f9f9; padding: 30px; border-radius: 0 0 8px 8px; }
+    .btn { display: inline-block; background: #667eea; color: white; padding: 14px 28px; text-decoration: none; border-radius: 6px; font-weight: 600; margin: 20px 0; }
+    .btn:hover { background: #5a6fd6; }
+    .footer { text-align: center; margin-top: 20px; color: #666; font-size: 12px; }
+    .link-fallback { font-size: 12px; color: #666; word-break: break-all; margin-top: 20px; padding: 15px; background: #eee; border-radius: 4px; }
   </style>
 </head>
 <body>
-  <div class="container">
-    <div class="header">
-      <h1>Yaimbo License Notice</h1>
+  <div class="header">
+    <h1>License Expiring Soon</h1>
+    <p style="font-size: 24px; margin: 0;">$daysRemaining day${daysRemaining == 1 ? '' : 's'} remaining</p>
+  </div>
+  <div class="content">
+    <p>Your Yaimbo license is about to expire. To continue using all features without interruption, please renew your license before expiration.</p>
+    <p><strong>What happens after expiration:</strong></p>
+    <ul>
+      <li>14-day grace period: You can still use Yaimbo but cannot add new domains or routes</li>
+      <li>After grace period: A header is added to responses indicating license status</li>
+      <li>Your sites will continue working - Yaimbo never disrupts your traffic</li>
+    </ul>
+    <p style="text-align: center; margin-top: 30px;">
+      <a href="https://yaimbo.example.com/portal" class="btn">Renew License</a>
+    </p>
+    <div class="link-fallback">
+      <strong>Can't click the button?</strong> Copy and paste this link into your browser:<br>
+      https://yaimbo.example.com/portal
     </div>
-    <div class="content">
-      <div class="warning">
-        <h2>Your license expires in $daysRemaining day${daysRemaining == 1 ? '' : 's'}</h2>
-      </div>
-      <p>Your Yaimbo license is about to expire. To continue using all features without interruption, please renew your license before expiration.</p>
-      <p><strong>What happens after expiration:</strong></p>
-      <ul>
-        <li>14-day grace period: You can still use Yaimbo but cannot add new domains or routes</li>
-        <li>After grace period: A header is added to responses indicating license status</li>
-        <li>Your sites will continue working - Yaimbo never disrupts your traffic</li>
-      </ul>
-      <p style="text-align: center; margin-top: 30px;">
-        <a href="https://yaimbo.example.com/portal" class="button">Renew License</a>
-      </p>
-    </div>
-    <div class="footer">
-      <p>This is an automated message from your Yaimbo installation.</p>
-    </div>
+  </div>
+  <div class="footer">
+    <p>&copy; \${DateTime.now().year} Yaimbo. All rights reserved.</p>
   </div>
 </body>
 </html>
@@ -341,7 +342,7 @@ This is an automated message from Yaimbo.
   /// Build plain text email for expiry warning
   String _buildExpiryWarningText(int daysRemaining) {
     return '''
-YAIMBO LICENSE NOTICE
+LICENSE EXPIRING SOON
 
 Your license expires in $daysRemaining day${daysRemaining == 1 ? '' : 's'}
 
@@ -354,7 +355,7 @@ What happens after expiration:
 
 Renew at: https://yaimbo.example.com/portal
 
-This is an automated message from your Yaimbo installation.
+© \${DateTime.now().year} Yaimbo. All rights reserved.
 ''';
   }
 
@@ -366,43 +367,42 @@ This is an automated message from your Yaimbo installation.
 <head>
   <meta charset="utf-8">
   <style>
-    body { font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif; line-height: 1.6; color: #333; }
-    .container { max-width: 600px; margin: 0 auto; padding: 20px; }
-    .header { background: #1a1a2e; color: white; padding: 20px; text-align: center; border-radius: 8px 8px 0 0; }
-    .content { background: #f8f9fa; padding: 20px; border-radius: 0 0 8px 8px; }
-    .expired { background: #dc3545; color: white; padding: 15px; border-radius: 4px; text-align: center; margin: 20px 0; }
-    .button { display: inline-block; background: #28a745; color: white; padding: 12px 24px; text-decoration: none; border-radius: 4px; }
-    .footer { text-align: center; color: #6c757d; font-size: 12px; margin-top: 20px; }
+    body { font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif; line-height: 1.6; color: #333; max-width: 600px; margin: 0 auto; padding: 20px; }
+    .header { background: #e53e3e; color: white; padding: 30px; text-align: center; border-radius: 8px 8px 0 0; }
+    .content { background: #f9f9f9; padding: 30px; border-radius: 0 0 8px 8px; }
+    .btn { display: inline-block; background: #28a745; color: white; padding: 14px 28px; text-decoration: none; border-radius: 6px; font-weight: 600; margin: 20px 0; }
+    .btn:hover { background: #218838; }
+    .footer { text-align: center; margin-top: 20px; color: #666; font-size: 12px; }
+    .link-fallback { font-size: 12px; color: #666; word-break: break-all; margin-top: 20px; padding: 15px; background: #eee; border-radius: 4px; }
   </style>
 </head>
 <body>
-  <div class="container">
-    <div class="header">
-      <h1>Yaimbo License Notice</h1>
+  <div class="header">
+    <h1>License Expired</h1>
+  </div>
+  <div class="content">
+    <p>Your Yaimbo license has expired. You are now in the 14-day grace period.</p>
+    <p><strong>Current restrictions:</strong></p>
+    <ul>
+      <li>Cannot add new domains</li>
+      <li>Cannot create new routes</li>
+      <li>Existing configuration continues to work</li>
+    </ul>
+    <p><strong>After the grace period:</strong></p>
+    <ul>
+      <li>An X-Yaimbo-License header will be added to responses</li>
+      <li>Your sites will continue working normally</li>
+    </ul>
+    <p style="text-align: center; margin-top: 30px;">
+      <a href="https://yaimbo.example.com/portal" class="btn">Renew Now</a>
+    </p>
+    <div class="link-fallback">
+      <strong>Can't click the button?</strong> Copy and paste this link into your browser:<br>
+      https://yaimbo.example.com/portal
     </div>
-    <div class="content">
-      <div class="expired">
-        <h2>Your license has expired</h2>
-      </div>
-      <p>Your Yaimbo license has expired. You are now in the 14-day grace period.</p>
-      <p><strong>Current restrictions:</strong></p>
-      <ul>
-        <li>Cannot add new domains</li>
-        <li>Cannot create new routes</li>
-        <li>Existing configuration continues to work</li>
-      </ul>
-      <p><strong>After the grace period:</strong></p>
-      <ul>
-        <li>An X-Yaimbo-License header will be added to responses</li>
-        <li>Your sites will continue working normally</li>
-      </ul>
-      <p style="text-align: center; margin-top: 30px;">
-        <a href="https://yaimbo.example.com/portal" class="button">Renew Now</a>
-      </p>
-    </div>
-    <div class="footer">
-      <p>This is an automated message from your Yaimbo installation.</p>
-    </div>
+  </div>
+  <div class="footer">
+    <p>&copy; \${DateTime.now().year} Yaimbo. All rights reserved.</p>
   </div>
 </body>
 </html>
@@ -412,7 +412,7 @@ This is an automated message from your Yaimbo installation.
   /// Build plain text email for expired notification
   String _buildExpiredText() {
     return '''
-YAIMBO LICENSE EXPIRED
+LICENSE EXPIRED
 
 Your Yaimbo license has expired. You are now in the 14-day grace period.
 
@@ -427,7 +427,7 @@ After the grace period:
 
 Renew at: https://yaimbo.example.com/portal
 
-This is an automated message from your Yaimbo installation.
+© \${DateTime.now().year} Yaimbo. All rights reserved.
 ''';
   }
 }
