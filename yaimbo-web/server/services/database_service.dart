@@ -781,12 +781,11 @@ class DatabaseService {
     var sql = '''
       SELECT l.*, c.email as customer_email,
              r.domain_count as domains_used,
-             r.tenant_count as tenants_used,
              r.reported_at as last_report_at
       FROM licenses l
       JOIN customers c ON l.customer_id = c.id
       LEFT JOIN LATERAL (
-        SELECT domain_count, tenant_count, reported_at
+        SELECT domain_count, reported_at
         FROM instance_reports ir
         WHERE ir.license_id = l.id
         ORDER BY reported_at DESC
@@ -831,7 +830,7 @@ class DatabaseService {
         'bound_instance_id': map['bound_instance_id'],
         'bound_at': (map['bound_at'] as DateTime?)?.toIso8601String(),
         'domains_used': map['domains_used'] as int?,
-        'tenants_used': map['tenants_used'] as int?,
+        // Note: tenants_used not tracked in instance_reports, only domains
         'last_report_at': (map['last_report_at'] as DateTime?)?.toIso8601String(),
       };
     }).toList();
