@@ -208,6 +208,29 @@ class DatabaseService {
     );
   }
 
+  /// Delete customer and all related data (cascading delete)
+  Future<void> deleteCustomer(String customerId) async {
+    // Delete in order due to foreign key constraints:
+    // 1. instance_reports (references licenses)
+    // 2. licenses (references customers)
+    // 3. customers
+    await _connection.execute(
+      Sql.named('''
+        DELETE FROM instance_reports
+        WHERE license_id IN (SELECT id FROM licenses WHERE customer_id = @id)
+      '''),
+      parameters: {'id': customerId},
+    );
+    await _connection.execute(
+      Sql.named('DELETE FROM licenses WHERE customer_id = @id'),
+      parameters: {'id': customerId},
+    );
+    await _connection.execute(
+      Sql.named('DELETE FROM customers WHERE id = @id'),
+      parameters: {'id': customerId},
+    );
+  }
+
   Customer _customerFromRow(ResultRow row) {
     final map = row.toColumnMap();
     return Customer(

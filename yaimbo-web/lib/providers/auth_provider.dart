@@ -287,6 +287,23 @@ class AuthStateNotifier extends StateNotifier<AuthState> {
   void clearError() {
     state = state.clearError();
   }
+
+  /// Delete current user's account
+  Future<bool> deleteAccount() async {
+    state = state.copyWith(isLoading: true, error: null);
+
+    try {
+      await _api.deleteAccount();
+      state = const AuthState(); // Reset to logged out state
+      return true;
+    } on ApiException catch (e) {
+      state = state.copyWith(isLoading: false, error: e.message);
+      return false;
+    } catch (e) {
+      state = state.copyWith(isLoading: false, error: 'Failed to delete account: $e');
+      return false;
+    }
+  }
 }
 
 /// Auth state provider

@@ -3,6 +3,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 
 import '../../providers/auth_provider.dart';
+import 'settings_dialog.dart';
 
 /// Represents a navigation item in the customer sidebar
 class CustomerNavItem {
@@ -277,7 +278,10 @@ class CustomerLayout extends ConsumerWidget {
                   // TODO: Navigate to profile
                   break;
                 case 'settings':
-                  // TODO: Navigate to settings
+                  showDialog(
+                    context: context,
+                    builder: (context) => const SettingsDialog(),
+                  );
                   break;
                 case 'logout':
                   ref.read(authStateProvider.notifier).logout();

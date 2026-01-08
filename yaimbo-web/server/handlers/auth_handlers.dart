@@ -323,6 +323,35 @@ class AuthHandlers {
     }
   }
 
+  /// DELETE /api/auth/me - Delete current user's account
+  Future<Response> deleteAccount(Request request) async {
+    try {
+      final customerId = request.context['customerId'] as String?;
+      if (customerId == null) {
+        return _errorResponse(401, 'Not authenticated');
+      }
+
+      // Verify customer exists before deletion
+      final customer = await db.getCustomerById(customerId);
+      if (customer == null) {
+        return _errorResponse(404, 'Customer not found');
+      }
+
+      // Delete customer and all related data
+      await db.deleteCustomer(customerId);
+
+      return Response.ok(
+        jsonEncode({
+          'success': true,
+          'message': 'Account deleted successfully',
+        }),
+        headers: {'content-type': 'application/json'},
+      );
+    } catch (e) {
+      return _errorResponse(500, 'Failed to delete account: $e');
+    }
+  }
+
   String _generateToken(String customerId, String email) {
     final jwt = JWT({
       'sub': customerId,

@@ -139,6 +139,7 @@ Future<void> main(List<String> args) async {
     router.post('/api/auth/register', authHandlers.register);
     router.post('/api/auth/login', authHandlers.login);
     router.get('/api/auth/me', authHandlers.me);
+    router.delete('/api/auth/me', authHandlers.deleteAccount);
     router.post('/api/auth/refresh', authHandlers.refresh);
     router.post('/api/auth/verify-email', authHandlers.verifyEmail);
     router.post('/api/auth/resend-verification', authHandlers.resendVerification);

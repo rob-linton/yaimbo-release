@@ -158,6 +158,18 @@ class ApiService {
     await clearToken();
   }
 
+  /// Delete current user's account
+  Future<void> deleteAccount() async {
+    final response = await _delete('/api/auth/me');
+
+    if (response.statusCode == 200) {
+      await clearToken();
+      return;
+    }
+
+    throw ApiException.fromResponse(response);
+  }
+
   // ============== License API ==============
 
   /// Get all licenses for current user

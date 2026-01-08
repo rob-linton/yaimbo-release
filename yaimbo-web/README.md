@@ -160,6 +160,7 @@ GoRouter configuration with automatic auth redirects:
 | POST | `/api/auth/register` | Create customer account (sends verification email) |
 | POST | `/api/auth/login` | Authenticate, get JWT (requires verified email) |
 | GET | `/api/auth/me` | Current user + licenses |
+| DELETE | `/api/auth/me` | Delete current user's account and all data |
 | POST | `/api/auth/refresh` | Refresh JWT token |
 | POST | `/api/auth/verify-email` | Verify email with token |
 | POST | `/api/auth/resend-verification` | Resend verification email (rate limited) |
