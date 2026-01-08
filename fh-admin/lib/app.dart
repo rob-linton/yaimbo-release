@@ -187,6 +187,7 @@ class FhAdminApp extends ConsumerWidget {
     // This prevents flashing the setup wizard on browser refresh
     if (setupStatus.isLoading) {
       return MaterialApp(
+        key: ValueKey('splash_${brandingColor.toARGB32()}'),
         title: 'Yaimbo',
         debugShowCheckedModeBanner: false,
         themeMode: themeMode,
@@ -199,6 +200,7 @@ class FhAdminApp extends ConsumerWidget {
     // Show setup wizard only after we KNOW setup is needed (API call completed)
     if (setupStatus.needsSetup) {
       return MaterialApp(
+        key: ValueKey('setup_${brandingColor.toARGB32()}'),
         title: 'Yaimbo',
         debugShowCheckedModeBanner: false,
         themeMode: themeMode,
@@ -215,7 +217,9 @@ class FhAdminApp extends ConsumerWidget {
     }
 
     // Normal app with router
+    // Key forces full rebuild when branding color changes
     return MaterialApp.router(
+      key: ValueKey(brandingColor.toARGB32()),
       title: 'Yaimbo',
       debugShowCheckedModeBanner: false,
       themeMode: themeMode,
