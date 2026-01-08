@@ -92,13 +92,12 @@ echo ""
 
 # Setup Redis test data
 echo -e "${YELLOW}Setting up Redis test data...${NC}"
-cd "$SCRIPT_DIR/fh-test-backend"
-if [[ -x "./setup-redis.sh" ]]; then
-    ./setup-redis.sh --clean
-    ./setup-redis.sh
+cd "$SCRIPT_DIR/fh-admin/scripts"
+if [[ -x "./init-test-tenant.sh" ]]; then
+    ./init-test-tenant.sh
     echo -e "  ${GREEN}Test data loaded${NC}"
 else
-    echo -e "${RED}Error: setup-redis.sh not found or not executable${NC}"
+    echo -e "${RED}Error: init-test-tenant.sh not found or not executable${NC}"
     exit 1
 fi
 echo ""
