@@ -938,4 +938,9 @@ class ApiClient {
   Future<Map<String, dynamic>> refreshLicense() async {
     return post('/api/admin/license/refresh');
   }
+
+  /// Lookup licenses by email address
+  Future<Map<String, dynamic>> lookupLicensesByEmail(String email) async {
+    return post('/api/admin/license/lookup', {'email': email});
+  }
 }

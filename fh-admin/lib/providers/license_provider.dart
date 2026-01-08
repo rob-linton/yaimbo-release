@@ -259,6 +259,19 @@ class LicenseNotifier extends StateNotifier<LicenseState> {
     }
   }
 
+  /// Lookup licenses by email address via POST /api/admin/license/lookup
+  /// Returns list of licenses or throws on error
+  Future<List<Map<String, dynamic>>> lookupLicensesByEmail(String email) async {
+    final result = await apiClient.lookupLicensesByEmail(email);
+    if (result['success'] == true) {
+      return (result['licenses'] as List<dynamic>?)
+              ?.map((l) => l as Map<String, dynamic>)
+              .toList() ??
+          [];
+    }
+    throw Exception(result['error'] ?? 'Failed to lookup licenses');
+  }
+
   /// Load phone-home settings from /api/admin/phone-home
   Future<void> loadPhoneHomeSettings() async {
     try {

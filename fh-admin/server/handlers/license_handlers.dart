@@ -456,6 +456,63 @@ class LicenseHandlers {
     }
   }
 
+  /// POST `/api/admin/license/lookup` - Lookup licenses by email
+  Future<Response> lookupByEmail(Request request) async {
+    final accessCheck = checkSuperAdmin(request);
+    if (accessCheck != null) return accessCheck;
+
+    if (licenseFetchService == null) {
+      return Response(
+        501,
+        body: jsonEncode({'error': 'License fetch service not configured'}),
+        headers: {'content-type': 'application/json'},
+      );
+    }
+
+    try {
+      final body = await request.readAsString();
+      final json = jsonDecode(body) as Map<String, dynamic>;
+      final email = json['email'] as String?;
+
+      if (email == null || email.isEmpty) {
+        return Response(
+          400,
+          body: jsonEncode({'error': 'email is required'}),
+          headers: {'content-type': 'application/json'},
+        );
+      }
+
+      // Look up licenses by email
+      final result = await licenseFetchService!.lookupByEmail(email);
+
+      if (result.success) {
+        return Response.ok(
+          jsonEncode({
+            'success': true,
+            'count': result.count,
+            'licenses': result.licenses,
+          }),
+          headers: {'content-type': 'application/json'},
+        );
+      }
+
+      return Response(
+        result.statusCode ?? 400,
+        body: jsonEncode({
+          'error': 'lookup_failed',
+          'message': result.error ?? 'Failed to lookup licenses',
+        }),
+        headers: {'content-type': 'application/json'},
+      );
+    } catch (e) {
+      return Response(
+        400,
+        body: jsonEncode({'error': 'Failed to lookup licenses: $e'}),
+        headers: {'content-type': 'application/json'},
+      );
+    }
+  }
+
   /// POST `/api/admin/license/refresh` - Force refresh license from portal
   Future<Response> refreshLicense(Request request) async {
     final accessCheck = checkSuperAdmin(request);

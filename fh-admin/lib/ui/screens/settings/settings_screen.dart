@@ -3916,16 +3916,21 @@ class _LicenseManagementCard extends ConsumerStatefulWidget {
 class _LicenseManagementCardState extends ConsumerState<_LicenseManagementCard> {
   final _licenseKeyController = TextEditingController();
   final _licenseIdController = TextEditingController();
+  final _licenseEmailController = TextEditingController();
   final _phoneHomeUrlController = TextEditingController();
   bool _isUploading = false;
   bool _isActivating = false;
   bool _isRefreshing = false;
   bool _isEditingPhoneHomeUrl = false;
+  bool _isLookingUp = false;
+  List<Map<String, dynamic>>? _foundLicenses;
+  String? _selectedLicenseId;
 
   @override
   void dispose() {
     _licenseKeyController.dispose();
     _licenseIdController.dispose();
+    _licenseEmailController.dispose();
     _phoneHomeUrlController.dispose();
     super.dispose();
   }
@@ -4000,6 +4005,10 @@ class _LicenseManagementCardState extends ConsumerState<_LicenseManagementCard> 
 
               // Upload License Section
               _buildUploadLicenseSection(isDark),
+              const SizedBox(height: 24),
+
+              // Activate by Email Section
+              _buildActivateByEmailSection(isDark),
               const SizedBox(height: 24),
 
               // Activate by License ID Section
@@ -4402,6 +4411,192 @@ class _LicenseManagementCardState extends ConsumerState<_LicenseManagementCard> 
     );
   }
 
+  Widget _buildActivateByEmailSection(bool isDark) {
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        Text(
+          'Activate by Email',
+          style: TextStyle(
+            fontWeight: FontWeight.w600,
+            color: isDark ? AppTheme.darkText : AppTheme.lightText,
+          ),
+        ),
+        const SizedBox(height: 8),
+        Text(
+          'Enter your email to find and activate your license. If you have exactly one license, it will be activated automatically.',
+          style: TextStyle(
+            fontSize: 13,
+            color: isDark ? AppTheme.darkTextSecondary : AppTheme.lightTextSecondary,
+          ),
+        ),
+        const SizedBox(height: 12),
+        Row(
+          children: [
+            Expanded(
+              child: TextField(
+                controller: _licenseEmailController,
+                decoration: InputDecoration(
+                  hintText: 'Enter your email address',
+                  border: OutlineInputBorder(
+                    borderRadius: BorderRadius.circular(8),
+                  ),
+                  contentPadding: const EdgeInsets.symmetric(horizontal: 12, vertical: 14),
+                ),
+                keyboardType: TextInputType.emailAddress,
+                style: const TextStyle(fontSize: 13),
+              ),
+            ),
+            const SizedBox(width: 12),
+            ElevatedButton.icon(
+              onPressed: _isLookingUp ? null : _lookupLicenseByEmail,
+              icon: _isLookingUp
+                  ? const SizedBox(
+                      width: 16,
+                      height: 16,
+                      child: CircularProgressIndicator(strokeWidth: 2),
+                    )
+                  : const Icon(Icons.search, size: 18),
+              label: const Text('Find'),
+              style: ElevatedButton.styleFrom(
+                padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 16),
+              ),
+            ),
+          ],
+        ),
+        // Show found licenses for selection
+        if (_foundLicenses != null && _foundLicenses!.isNotEmpty) ...[
+          const SizedBox(height: 16),
+          Container(
+            padding: const EdgeInsets.all(12),
+            decoration: BoxDecoration(
+              color: AppTheme.primary.withAlpha(10),
+              borderRadius: BorderRadius.circular(8),
+              border: Border.all(color: AppTheme.primary.withAlpha(30)),
+            ),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text(
+                  'Found ${_foundLicenses!.length} license${_foundLicenses!.length > 1 ? 's' : ''}:',
+                  style: TextStyle(
+                    fontWeight: FontWeight.w600,
+                    color: isDark ? AppTheme.darkText : AppTheme.lightText,
+                  ),
+                ),
+                const SizedBox(height: 8),
+                ..._foundLicenses!.map((license) => _buildLicenseOption(license, isDark)),
+              ],
+            ),
+          ),
+        ],
+      ],
+    );
+  }
+
+  Widget _buildLicenseOption(Map<String, dynamic> license, bool isDark) {
+    final id = license['id'] as String? ?? '';
+    final tier = license['tier'] as String? ?? 'unknown';
+    final type = license['type'] as String? ?? 'unknown';
+    final status = license['status'] as String? ?? 'unknown';
+    final maxDomains = license['max_domains'] as int? ?? 0;
+    final isBound = license['is_bound'] as bool? ?? false;
+    final expiresAt = license['expires_at'] as String?;
+    final isSelected = _selectedLicenseId == id;
+
+    String expiryText = '';
+    if (expiresAt != null) {
+      try {
+        final expiry = DateTime.parse(expiresAt);
+        final daysLeft = expiry.difference(DateTime.now()).inDays;
+        if (daysLeft > 0) {
+          expiryText = '$daysLeft days left';
+        } else {
+          expiryText = 'Expired';
+        }
+      } catch (_) {}
+    }
+
+    return InkWell(
+      onTap: isBound ? null : () {
+        setState(() => _selectedLicenseId = id);
+        _activateSelectedLicense();
+      },
+      child: Container(
+        padding: const EdgeInsets.all(10),
+        margin: const EdgeInsets.only(bottom: 8),
+        decoration: BoxDecoration(
+          color: isSelected
+              ? AppTheme.primary.withAlpha(20)
+              : (isDark ? Colors.grey[800] : Colors.grey[100]),
+          borderRadius: BorderRadius.circular(6),
+          border: Border.all(
+            color: isSelected ? AppTheme.primary : Colors.transparent,
+          ),
+        ),
+        child: Row(
+          children: [
+            Expanded(
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Row(
+                    children: [
+                      Text(
+                        '${tier[0].toUpperCase()}${tier.substring(1)} - $type',
+                        style: TextStyle(
+                          fontWeight: FontWeight.w600,
+                          color: isDark ? AppTheme.darkText : AppTheme.lightText,
+                        ),
+                      ),
+                      const SizedBox(width: 8),
+                      Container(
+                        padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
+                        decoration: BoxDecoration(
+                          color: status == 'active'
+                              ? AppTheme.success.withAlpha(25)
+                              : AppTheme.warning.withAlpha(25),
+                          borderRadius: BorderRadius.circular(4),
+                        ),
+                        child: Text(
+                          status,
+                          style: TextStyle(
+                            fontSize: 11,
+                            color: status == 'active' ? AppTheme.success : AppTheme.warning,
+                          ),
+                        ),
+                      ),
+                    ],
+                  ),
+                  const SizedBox(height: 4),
+                  Text(
+                    '$maxDomains domains • $expiryText${isBound ? ' • Already bound' : ''}',
+                    style: TextStyle(
+                      fontSize: 12,
+                      color: isDark ? AppTheme.darkTextSecondary : AppTheme.lightTextSecondary,
+                    ),
+                  ),
+                ],
+              ),
+            ),
+            if (!isBound)
+              Icon(
+                Icons.arrow_forward_ios,
+                size: 14,
+                color: isDark ? AppTheme.darkTextSecondary : AppTheme.lightTextSecondary,
+              ),
+            if (isBound)
+              Icon(
+                Icons.lock,
+                size: 14,
+                color: AppTheme.warning,
+              ),
+          ],
+        ),
+      ),
+    );
+  }
+
   Widget _buildRefreshLicenseSection(bool isDark) {
     return Container(
       padding: const EdgeInsets.all(16),
@@ -4726,6 +4921,116 @@ class _LicenseManagementCardState extends ConsumerState<_LicenseManagementCard> 
 
         if (success) {
           _licenseIdController.clear();
+        }
+      }
+    } finally {
+      if (mounted) {
+        setState(() => _isActivating = false);
+      }
+    }
+  }
+
+  Future<void> _lookupLicenseByEmail() async {
+    final email = _licenseEmailController.text.trim();
+    if (email.isEmpty) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(
+          content: Text('Please enter an email address'),
+          backgroundColor: AppTheme.warning,
+        ),
+      );
+      return;
+    }
+
+    setState(() {
+      _isLookingUp = true;
+      _foundLicenses = null;
+      _selectedLicenseId = null;
+    });
+
+    try {
+      final licenses = await ref.read(licenseProvider.notifier).lookupLicensesByEmail(email);
+
+      if (mounted) {
+        if (licenses.isEmpty) {
+          ScaffoldMessenger.of(context).showSnackBar(
+            const SnackBar(
+              content: Text('No licenses found for this email'),
+              backgroundColor: AppTheme.warning,
+            ),
+          );
+        } else if (licenses.length == 1) {
+          // Auto-activate if exactly one license found
+          final license = licenses.first;
+          final isBound = license['is_bound'] as bool? ?? false;
+          if (isBound) {
+            ScaffoldMessenger.of(context).showSnackBar(
+              const SnackBar(
+                content: Text('License is already bound to another instance'),
+                backgroundColor: AppTheme.warning,
+              ),
+            );
+            setState(() => _foundLicenses = licenses);
+          } else {
+            final licenseId = license['id'] as String?;
+            if (licenseId != null) {
+              setState(() => _selectedLicenseId = licenseId);
+              await _activateSelectedLicense();
+            }
+          }
+        } else {
+          // Multiple licenses - show selection UI
+          setState(() => _foundLicenses = licenses);
+          ScaffoldMessenger.of(context).showSnackBar(
+            SnackBar(
+              content: Text('Found ${licenses.length} licenses. Please select one to activate.'),
+              backgroundColor: AppTheme.primary,
+            ),
+          );
+        }
+      }
+    } catch (e) {
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(
+            content: Text('Error: $e'),
+            backgroundColor: AppTheme.error,
+          ),
+        );
+      }
+    } finally {
+      if (mounted) {
+        setState(() => _isLookingUp = false);
+      }
+    }
+  }
+
+  Future<void> _activateSelectedLicense() async {
+    if (_selectedLicenseId == null) return;
+
+    setState(() => _isActivating = true);
+
+    try {
+      final success = await ref
+          .read(licenseProvider.notifier)
+          .activateLicenseById(_selectedLicenseId!);
+
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(
+            content: Text(success
+                ? 'License activated successfully'
+                : 'Failed to activate license'),
+            backgroundColor: success ? AppTheme.success : AppTheme.error,
+          ),
+        );
+
+        if (success) {
+          _licenseEmailController.clear();
+          setState(() {
+            _foundLicenses = null;
+            _selectedLicenseId = null;
+          });
         }
       }
     } finally {

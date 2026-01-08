@@ -308,8 +308,100 @@ class LicenseFetchService {
     }
   }
 
+  // ============================================
+  // Email-Based License Lookup
+  // ============================================
+
+  /// Lookup licenses by customer email
+  /// POST /api/licenses/lookup
+  /// Returns list of licenses for selection (if multiple) or single license info
+  Future<LicenseLookupResult> lookupByEmail(String email) async {
+    try {
+      final portalUrl = await getPortalUrl();
+
+      final uri = Uri.parse('$portalUrl/api/licenses/lookup');
+      final request = await _httpClient.postUrl(uri);
+
+      request.headers.set('Content-Type', 'application/json');
+      request.write(jsonEncode({'email': email}));
+
+      final response = await request.close().timeout(requestTimeout);
+      final body = await response.transform(utf8.decoder).join();
+
+      if (response.statusCode == 200) {
+        final data = jsonDecode(body) as Map<String, dynamic>;
+        final count = data['count'] as int? ?? 0;
+        final licenses = (data['licenses'] as List<dynamic>?)
+            ?.map((l) => l as Map<String, dynamic>)
+            .toList() ?? [];
+
+        return LicenseLookupResult.success(count: count, licenses: licenses);
+      }
+
+      if (response.statusCode == 404) {
+        try {
+          final data = jsonDecode(body) as Map<String, dynamic>;
+          final error = data['error'] as String? ?? 'Not found';
+          return LicenseLookupResult.error(error, statusCode: 404);
+        } catch (_) {
+          return LicenseLookupResult.error('No licenses found', statusCode: 404);
+        }
+      }
+
+      // Other error
+      try {
+        final data = jsonDecode(body) as Map<String, dynamic>;
+        final error = data['error'] as String? ?? 'Unknown error';
+        return LicenseLookupResult.error(error, statusCode: response.statusCode);
+      } catch (_) {
+        return LicenseLookupResult.error(
+          'HTTP ${response.statusCode}',
+          statusCode: response.statusCode,
+        );
+      }
+    } catch (e) {
+      return LicenseLookupResult.error('Network error: $e');
+    }
+  }
+
   /// Dispose of HTTP client
   void dispose() {
     _httpClient.close();
+  }
+}
+
+/// Result of a license lookup by email
+class LicenseLookupResult {
+  final bool success;
+  final int count;
+  final List<Map<String, dynamic>> licenses;
+  final String? error;
+  final int? statusCode;
+
+  LicenseLookupResult({
+    required this.success,
+    this.count = 0,
+    this.licenses = const [],
+    this.error,
+    this.statusCode,
+  });
+
+  factory LicenseLookupResult.success({
+    required int count,
+    required List<Map<String, dynamic>> licenses,
+  }) {
+    return LicenseLookupResult(
+      success: true,
+      count: count,
+      licenses: licenses,
+    );
+  }
+
+  factory LicenseLookupResult.error(String error, {int? statusCode}) {
+    return LicenseLookupResult(
+      success: false,
+      error: error,
+      statusCode: statusCode,
+    );
   }
 }

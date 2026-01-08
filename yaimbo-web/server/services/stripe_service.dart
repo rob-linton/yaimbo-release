@@ -490,11 +490,13 @@ class SubscriptionItem {
   final String id;
   final String priceId;
   final String? productId;
+  final int unitAmount; // Price in cents
 
   SubscriptionItem({
     required this.id,
     required this.priceId,
     this.productId,
+    this.unitAmount = 0,
   });
 
   factory SubscriptionItem.fromJson(Map<String, dynamic> json) {
@@ -503,6 +505,7 @@ class SubscriptionItem {
       id: json['id'] as String,
       priceId: price?['id'] as String? ?? '',
       productId: price?['product'] as String?,
+      unitAmount: price?['unit_amount'] as int? ?? 0,
     );
   }
 }

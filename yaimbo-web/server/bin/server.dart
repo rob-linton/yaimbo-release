@@ -27,6 +27,7 @@ import '../services/license_generation_service.dart';
 import '../services/database_service.dart';
 import '../services/stripe_service.dart';
 import '../services/email_service.dart';
+import '../services/renewal_scheduler.dart';
 import '../middleware/cors_middleware.dart';
 
 Future<void> main(List<String> args) async {
@@ -168,6 +169,7 @@ Future<void> main(List<String> args) async {
     router.post('/api/licenses/<id>/activate', licenseHandlers.activate);
     router.post('/api/licenses/<id>/release', licenseHandlers.release);
     router.post('/api/licenses/verify', licenseHandlers.verify);
+    router.post('/api/licenses/lookup', licenseHandlers.lookupByEmail);
 
     // Webhook endpoints (require database and Stripe)
     if (stripe != null) {
@@ -216,6 +218,17 @@ Future<void> main(List<String> args) async {
     );
     router.post('/api/phone-home', phoneHomeHandlers.receiveReport);
     router.get('/api/phone-home/status', phoneHomeHandlers.status);
+
+    // Start renewal notification scheduler (requires db, stripe, and email)
+    if (stripe != null) {
+      final renewalScheduler = RenewalScheduler(
+        db: db,
+        stripe: stripe,
+        email: emailService,
+        baseUrl: baseUrl,
+      );
+      renewalScheduler.start();
+    }
   } else {
     // Limited endpoints when no database
     router.post('/api/licenses/verify', (Request request) async {

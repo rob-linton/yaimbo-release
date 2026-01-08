@@ -219,6 +219,107 @@ If you didn't create an account with Yaimbo, you can safely ignore this email.
     );
   }
 
+  /// Send pre-renewal notice email (subscription will auto-renew)
+  Future<bool> sendRenewalNotice({
+    required String toEmail,
+    required String customerName,
+    required String tier,
+    required int amountCents,
+    required String billingPeriod, // 'monthly' or 'yearly'
+    required DateTime renewalDate,
+    required String manageUrl,
+  }) async {
+    final formattedAmount = '\$${(amountCents / 100).toStringAsFixed(2)}';
+    final periodText = billingPeriod == 'yearly' ? 'year' : 'month';
+    final subject = 'Your Yaimbo subscription renews in 7 days';
+
+    final htmlBody = '''
+<!DOCTYPE html>
+<html>
+<head>
+  <style>
+    body { font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif; line-height: 1.6; color: #333; max-width: 600px; margin: 0 auto; padding: 20px; }
+    .header { background: linear-gradient(135deg, #667eea 0%, #764ba2 100%); color: white; padding: 30px; text-align: center; border-radius: 8px 8px 0 0; }
+    .content { background: #f9f9f9; padding: 30px; border-radius: 0 0 8px 8px; }
+    .details { background: white; padding: 20px; border-radius: 8px; margin: 20px 0; }
+    .details table { width: 100%; border-collapse: collapse; }
+    .details td { padding: 8px 0; border-bottom: 1px solid #eee; }
+    .details td:first-child { font-weight: bold; color: #666; }
+    .btn { display: inline-block; background: #667eea; color: white; padding: 12px 24px; text-decoration: none; border-radius: 6px; margin: 20px 0; }
+    .footer { text-align: center; margin-top: 20px; color: #666; font-size: 12px; }
+    .notice { background: #e8f4fd; border-left: 4px solid #3b82f6; padding: 15px; margin: 20px 0; border-radius: 0 8px 8px 0; }
+  </style>
+</head>
+<body>
+  <div class="header">
+    <h1>Subscription Renewal Notice</h1>
+  </div>
+  <div class="content">
+    <p>Hi $customerName,</p>
+    <p>This is a friendly reminder that your Yaimbo subscription will automatically renew in 7 days.</p>
+
+    <div class="details">
+      <table>
+        <tr>
+          <td>Plan</td>
+          <td>${_formatTier(tier)}</td>
+        </tr>
+        <tr>
+          <td>Amount</td>
+          <td>$formattedAmount/$periodText</td>
+        </tr>
+        <tr>
+          <td>Renewal Date</td>
+          <td>${_formatDate(renewalDate)}</td>
+        </tr>
+      </table>
+    </div>
+
+    <div class="notice">
+      <strong>No action needed</strong> - Your service will continue uninterrupted and your payment method will be charged automatically.
+    </div>
+
+    <p>If you need to update your payment method or cancel your subscription:</p>
+    <p style="text-align: center;">
+      <a href="$manageUrl" class="btn">Manage Subscription</a>
+    </p>
+
+    <p>Thank you for using Yaimbo!</p>
+  </div>
+  <div class="footer">
+    <p>&copy; ${DateTime.now().year} Yaimbo. All rights reserved.</p>
+  </div>
+</body>
+</html>
+''';
+
+    final textBody = '''
+Hi $customerName,
+
+Your Yaimbo subscription will automatically renew in 7 days.
+
+Plan: ${_formatTier(tier)}
+Amount: $formattedAmount/$periodText
+Renewal Date: ${_formatDate(renewalDate)}
+
+No action needed - your service will continue uninterrupted.
+
+To update your payment method or cancel:
+$manageUrl
+
+Thank you for using Yaimbo!
+
+© ${DateTime.now().year} Yaimbo. All rights reserved.
+''';
+
+    return _sendEmail(
+      to: toEmail,
+      subject: subject,
+      htmlBody: htmlBody,
+      textBody: textBody,
+    );
+  }
+
   /// Send expiry warning email
   Future<bool> sendExpiryWarningEmail({
     required String toEmail,

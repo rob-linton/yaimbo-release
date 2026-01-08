@@ -3426,6 +3426,60 @@ Activate a license by ID from the portal.
 }
 ```
 
+### POST /api/admin/license/lookup
+
+Lookup licenses by customer email address. Returns a list of licenses for selection if multiple exist.
+
+**Auth:** Super-Admin
+
+**Request Body:**
+```json
+{
+  "email": "customer@example.com"
+}
+```
+
+**Response:**
+```json
+{
+  "success": true,
+  "count": 2,
+  "licenses": [
+    {
+      "id": "lic_abc123",
+      "tier": "professional",
+      "type": "yearly",
+      "status": "active",
+      "max_domains": 10,
+      "max_tenants": 2,
+      "expires_at": "2025-12-31T23:59:59Z",
+      "is_expired": false,
+      "bound_instance_id": null,
+      "is_bound": false
+    },
+    {
+      "id": "lic_def456",
+      "tier": "business",
+      "type": "monthly",
+      "status": "active",
+      "max_domains": 50,
+      "max_tenants": 5,
+      "expires_at": "2025-02-28T23:59:59Z",
+      "is_expired": false,
+      "bound_instance_id": "inst_xyz",
+      "is_bound": true
+    }
+  ]
+}
+```
+
+**Error (404):**
+```json
+{
+  "error": "No customer found with this email"
+}
+```
+
 ### POST /api/admin/license/refresh
 
 Force refresh the license from the portal.

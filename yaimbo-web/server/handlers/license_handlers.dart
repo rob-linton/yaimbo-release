@@ -218,6 +218,67 @@ class LicenseHandlers {
     }
   }
 
+  /// POST /api/licenses/lookup - Find licenses by customer email
+  /// Used by fh-admin for email-based activation
+  Future<Response> lookupByEmail(Request request) async {
+    try {
+      final body = await request.readAsString();
+      final data = jsonDecode(body) as Map<String, dynamic>;
+      final email = (data['email'] as String?)?.trim().toLowerCase();
+
+      if (email == null || email.isEmpty) {
+        return Response(400,
+          body: jsonEncode({'error': 'email is required'}),
+          headers: {'content-type': 'application/json'},
+        );
+      }
+
+      // Find customer by email
+      final customer = await db.getCustomerByEmail(email);
+      if (customer == null) {
+        return Response.notFound(
+          jsonEncode({'error': 'No customer found with this email'}),
+          headers: {'content-type': 'application/json'},
+        );
+      }
+
+      // Get all licenses for this customer
+      final licenses = await db.getLicensesByCustomerId(customer.id);
+
+      if (licenses.isEmpty) {
+        return Response.notFound(
+          jsonEncode({'error': 'No licenses found for this email'}),
+          headers: {'content-type': 'application/json'},
+        );
+      }
+
+      // Return summary (not full keys) for selection
+      return Response.ok(
+        jsonEncode({
+          'count': licenses.length,
+          'licenses': licenses.map((l) => <String, dynamic>{
+            'id': l.id,
+            'tier': l.tier,
+            'type': l.type,
+            'status': l.status.name,
+            'max_domains': l.maxDomains,
+            'max_tenants': l.maxTenants,
+            'expires_at': l.expiresAt.toIso8601String(),
+            'is_expired': l.isExpired,
+            'bound_instance_id': l.boundInstanceId,
+            'is_bound': l.isBound,
+          }).toList(),
+        }),
+        headers: {'content-type': 'application/json'},
+      );
+    } catch (e) {
+      return Response.internalServerError(
+        body: jsonEncode({'error': 'Internal server error: $e'}),
+        headers: {'content-type': 'application/json'},
+      );
+    }
+  }
+
   /// POST /api/licenses/verify - Verify a license key
   /// Public endpoint for offline verification
   Future<Response> verify(Request request) async {

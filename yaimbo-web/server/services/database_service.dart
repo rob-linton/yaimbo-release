@@ -124,6 +124,14 @@ class DatabaseService {
       )
     ''');
 
+    // Table for tracking sent renewal notifications (to avoid duplicates)
+    await _connection.execute('''
+      CREATE TABLE IF NOT EXISTS renewal_notifications (
+        notification_key VARCHAR(255) PRIMARY KEY,
+        sent_at TIMESTAMP NOT NULL
+      )
+    ''');
+
     await _connection.execute('CREATE INDEX IF NOT EXISTS idx_licenses_customer_id ON licenses(customer_id)');
     await _connection.execute('CREATE INDEX IF NOT EXISTS idx_licenses_bound_instance_id ON licenses(bound_instance_id)');
     await _connection.execute('CREATE INDEX IF NOT EXISTS idx_instance_reports_license_id ON instance_reports(license_id)');
@@ -594,6 +602,46 @@ class DatabaseService {
       '''),
     );
     return result.map(_licenseFromRow).toList();
+  }
+
+  /// Get all active licenses with Stripe subscriptions (for renewal notifications)
+  Future<List<License>> getActiveSubscriptionLicenses() async {
+    final result = await _connection.execute(
+      Sql.named('''
+        SELECT * FROM licenses
+        WHERE status = 'active'
+          AND stripe_subscription_id IS NOT NULL
+          AND type != 'free'
+        ORDER BY expires_at ASC
+      '''),
+    );
+    return result.map(_licenseFromRow).toList();
+  }
+
+  /// Check if renewal notification has been sent for a specific billing period
+  Future<bool> hasRenewalNotificationBeenSent(String notificationKey) async {
+    final result = await _connection.execute(
+      Sql.named('''
+        SELECT 1 FROM renewal_notifications WHERE notification_key = @key
+      '''),
+      parameters: {'key': notificationKey},
+    );
+    return result.isNotEmpty;
+  }
+
+  /// Mark renewal notification as sent
+  Future<void> markRenewalNotificationSent(String notificationKey) async {
+    await _connection.execute(
+      Sql.named('''
+        INSERT INTO renewal_notifications (notification_key, sent_at)
+        VALUES (@key, @sent_at)
+        ON CONFLICT (notification_key) DO NOTHING
+      '''),
+      parameters: {
+        'key': notificationKey,
+        'sent_at': DateTime.now(),
+      },
+    );
   }
 
   // ============== Instance Report Operations ==============
