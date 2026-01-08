@@ -120,7 +120,7 @@ class ContactScreen extends StatelessWidget {
         const SizedBox(height: 16),
         _buildContactItem(
           context,
-          icon: Icons.markunread_mailbox_outlined,
+          icon: Icons.location_on_outlined,
           title: 'Location',
           subtitle: 'Australia',
           onTap: null,
