@@ -136,6 +136,7 @@ Future<void> startServer(ServerConfig config) async {
     authService: authService,
     licenseService: licenseService,
     emailService: emailService,
+    yaimboEmailService: yaimboEmailService,
   );
   final domainHandlers = DomainHandlers(
     redisService: redisService,
