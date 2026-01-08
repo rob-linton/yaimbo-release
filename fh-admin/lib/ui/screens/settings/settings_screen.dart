@@ -913,7 +913,7 @@ class _ConfigSectionCard extends ConsumerWidget {
   }
 }
 
-// Field editors
+// Field editors - using floating labels
 class _ConfigFieldEditor extends StatelessWidget {
   final ConfigField field;
   final String value;
@@ -931,41 +931,18 @@ class _ConfigFieldEditor extends StatelessWidget {
   Widget build(BuildContext context) {
     return Padding(
       padding: const EdgeInsets.only(bottom: 16),
-      child: Row(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          Expanded(
-            flex: 2,
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Text(field.label, style: const TextStyle(fontWeight: FontWeight.w500)),
-                const SizedBox(height: 4),
-                Text(
-                  field.description,
-                  style: TextStyle(
-                    fontSize: 12,
-                    color: isDark ? AppTheme.darkTextSecondary : AppTheme.lightTextSecondary,
-                  ),
-                ),
-              ],
-            ),
-          ),
-          const SizedBox(width: 16),
-          Expanded(
-            child: TextFormField(
-              initialValue: value,
-              decoration: InputDecoration(
-                hintText: field.defaultValue,
-                suffixText: field.unit,
-                border: const OutlineInputBorder(),
-                contentPadding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
-              ),
-              onChanged: onChanged,
-              keyboardType: TextInputType.number,
-            ),
-          ),
-        ],
+      child: TextFormField(
+        initialValue: value,
+        decoration: InputDecoration(
+          labelText: field.label,
+          helperText: field.description,
+          helperMaxLines: 2,
+          hintText: field.defaultValue,
+          suffixText: field.unit,
+        ),
+        onChanged: onChanged,
+        keyboardType: TextInputType.number,
+        textAlign: TextAlign.end,
       ),
     );
   }
@@ -986,43 +963,20 @@ class _GlobalConfigFieldEditor extends ConsumerWidget {
   Widget build(BuildContext context, WidgetRef ref) {
     return Padding(
       padding: const EdgeInsets.only(bottom: 16),
-      child: Row(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          Expanded(
-            flex: 2,
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Text(field.label, style: const TextStyle(fontWeight: FontWeight.w500)),
-                const SizedBox(height: 4),
-                Text(
-                  field.description,
-                  style: TextStyle(
-                    fontSize: 12,
-                    color: isDark ? AppTheme.darkTextSecondary : AppTheme.lightTextSecondary,
-                  ),
-                ),
-              ],
-            ),
-          ),
-          const SizedBox(width: 16),
-          Expanded(
-            child: TextFormField(
-              initialValue: value,
-              decoration: InputDecoration(
-                hintText: field.defaultValue,
-                suffixText: field.unit,
-                border: const OutlineInputBorder(),
-                contentPadding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
-              ),
-              onChanged: (newValue) {
-                ref.read(globalConfigDefaultsProvider.notifier).setValue(field.key, newValue);
-              },
-              keyboardType: TextInputType.number,
-            ),
-          ),
-        ],
+      child: TextFormField(
+        initialValue: value,
+        decoration: InputDecoration(
+          labelText: field.label,
+          helperText: field.description,
+          helperMaxLines: 2,
+          hintText: field.defaultValue,
+          suffixText: field.unit,
+        ),
+        onChanged: (newValue) {
+          ref.read(globalConfigDefaultsProvider.notifier).setValue(field.key, newValue);
+        },
+        keyboardType: TextInputType.number,
+        textAlign: TextAlign.end,
       ),
     );
   }
@@ -1045,43 +999,20 @@ class _QuotaFieldEditor extends ConsumerWidget {
   Widget build(BuildContext context, WidgetRef ref) {
     return Padding(
       padding: const EdgeInsets.only(bottom: 16),
-      child: Row(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          Expanded(
-            flex: 2,
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Text(field.label, style: const TextStyle(fontWeight: FontWeight.w500)),
-                const SizedBox(height: 4),
-                Text(
-                  field.description,
-                  style: TextStyle(
-                    fontSize: 12,
-                    color: isDark ? AppTheme.darkTextSecondary : AppTheme.lightTextSecondary,
-                  ),
-                ),
-              ],
-            ),
-          ),
-          const SizedBox(width: 16),
-          Expanded(
-            child: TextFormField(
-              initialValue: value,
-              decoration: InputDecoration(
-                hintText: field.defaultValue,
-                suffixText: field.unit,
-                border: const OutlineInputBorder(),
-                contentPadding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
-              ),
-              onChanged: (newValue) {
-                ref.read(quotaProvider(tenantId).notifier).setValue(field.key, newValue);
-              },
-              keyboardType: TextInputType.number,
-            ),
-          ),
-        ],
+      child: TextFormField(
+        initialValue: value,
+        decoration: InputDecoration(
+          labelText: field.label,
+          helperText: field.description,
+          helperMaxLines: 2,
+          hintText: field.defaultValue,
+          suffixText: field.unit,
+        ),
+        onChanged: (newValue) {
+          ref.read(quotaProvider(tenantId).notifier).setValue(field.key, newValue);
+        },
+        keyboardType: TextInputType.number,
+        textAlign: TextAlign.end,
       ),
     );
   }
@@ -4033,10 +3964,6 @@ class _LicenseManagementCardState extends ConsumerState<_LicenseManagementCard> 
         chipColor = AppTheme.success;
         chipIcon = Icons.check_circle;
         break;
-      case LicenseStatusType.trial:
-        chipColor = AppTheme.warning;
-        chipIcon = Icons.schedule;
-        break;
       case LicenseStatusType.expired:
         chipColor = AppTheme.warning;
         chipIcon = Icons.warning_amber;
@@ -4101,11 +4028,7 @@ class _LicenseManagementCardState extends ConsumerState<_LicenseManagementCard> 
           ),
           child: Column(
             children: [
-              if (state.isTrial) ...[
-                _buildDetailRow('Status', 'Trial Period', isDark),
-                _buildDetailRow(
-                    'Days Remaining', '${state.trialDaysRemaining}', isDark),
-              ] else if (license != null) ...[
+              if (license != null) ...[
                 if (license.licenseId != null)
                   _buildDetailRow('License ID', license.licenseId!, isDark),
                 if (license.customer != null)
@@ -4131,7 +4054,7 @@ class _LicenseManagementCardState extends ConsumerState<_LicenseManagementCard> 
                     valueColor: AppTheme.warning,
                   ),
               ] else ...[
-                _buildDetailRow('Status', 'No license installed', isDark),
+                _buildDetailRow('Status', 'Free tier (no license)', isDark),
               ],
             ],
           ),
@@ -4220,9 +4143,7 @@ class _LicenseManagementCardState extends ConsumerState<_LicenseManagementCard> 
                   Text(
                     maxDomains > 0
                         ? '$currentDomains / $maxDomains domains used'
-                        : state.isTrial
-                            ? '$currentDomains domains (trial: unlimited)'
-                            : '$currentDomains domains',
+                        : '$currentDomains domains',
                     style: TextStyle(
                       fontSize: 13,
                       color: isExceeded

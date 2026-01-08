@@ -65,6 +65,19 @@ class AppTheme {
     inputDecorationTheme: InputDecorationTheme(
       filled: true,
       fillColor: darkSurface,
+      floatingLabelBehavior: FloatingLabelBehavior.auto,
+      floatingLabelStyle: TextStyle(
+        color: primaryColor,
+        fontWeight: FontWeight.w500,
+      ),
+      labelStyle: const TextStyle(
+        color: darkTextSecondary,
+      ),
+      helperStyle: const TextStyle(
+        fontSize: 12,
+        color: darkTextSecondary,
+      ),
+      helperMaxLines: 2,
       border: OutlineInputBorder(
         borderRadius: BorderRadius.circular(8),
         borderSide: const BorderSide(color: darkBorder),
@@ -160,6 +173,19 @@ class AppTheme {
     inputDecorationTheme: InputDecorationTheme(
       filled: true,
       fillColor: lightSurface,
+      floatingLabelBehavior: FloatingLabelBehavior.auto,
+      floatingLabelStyle: TextStyle(
+        color: primaryColor,
+        fontWeight: FontWeight.w500,
+      ),
+      labelStyle: const TextStyle(
+        color: lightTextSecondary,
+      ),
+      helperStyle: const TextStyle(
+        fontSize: 12,
+        color: lightTextSecondary,
+      ),
+      helperMaxLines: 2,
       border: OutlineInputBorder(
         borderRadius: BorderRadius.circular(8),
         borderSide: const BorderSide(color: lightBorder),

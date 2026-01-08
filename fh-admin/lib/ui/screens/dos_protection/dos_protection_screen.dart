@@ -5,6 +5,7 @@ import '../../../providers/auth_provider.dart';
 import '../../../providers/dos_protection_provider.dart';
 import '../../../providers/tenant_provider.dart';
 import '../../theme/app_theme.dart';
+import '../../widgets/floating_label_field.dart';
 
 class DosProtectionScreen extends ConsumerStatefulWidget {
   const DosProtectionScreen({super.key});
@@ -606,34 +607,49 @@ class _DosProtectionScreenState extends ConsumerState<DosProtectionScreen> {
                     ),
                     const SizedBox(height: 16),
 
-                    _buildNumberConfig(
-                      tenantId,
-                      'Per-IP Burst Limit',
-                      'Max requests per second from a single IP',
-                      Icons.flash_on,
-                      config?.ipBurstLimit ?? 100,
-                      'ip_burst_limit',
-                      isDark,
+                    SettingsField(
+                      label: 'Per-IP Burst Limit',
+                      helperText: 'Max requests per second from a single IP',
+                      icon: Icons.flash_on,
+                      initialValue: '${config?.ipBurstLimit ?? 100}',
+                      onFieldSubmitted: (value) async {
+                        final intValue = int.tryParse(value);
+                        if (intValue != null && intValue > 0) {
+                          await ref
+                              .read(dosProtectionProvider(tenantId).notifier)
+                              .updateConfig({'ip_burst_limit': intValue});
+                        }
+                      },
                     ),
-                    const SizedBox(height: 12),
-                    _buildNumberConfig(
-                      tenantId,
-                      'Per-IP Sustained Limit',
-                      'Max requests per minute from a single IP',
-                      Icons.trending_up,
-                      config?.ipSustainedLimit ?? 1000,
-                      'ip_sustained_limit',
-                      isDark,
+                    const SizedBox(height: 16),
+                    SettingsField(
+                      label: 'Per-IP Sustained Limit',
+                      helperText: 'Max requests per minute from a single IP',
+                      icon: Icons.trending_up,
+                      initialValue: '${config?.ipSustainedLimit ?? 1000}',
+                      onFieldSubmitted: (value) async {
+                        final intValue = int.tryParse(value);
+                        if (intValue != null && intValue > 0) {
+                          await ref
+                              .read(dosProtectionProvider(tenantId).notifier)
+                              .updateConfig({'ip_sustained_limit': intValue});
+                        }
+                      },
                     ),
-                    const SizedBox(height: 12),
-                    _buildNumberConfig(
-                      tenantId,
-                      'Tenant Limit',
-                      'Max requests per second for entire tenant',
-                      Icons.groups,
-                      config?.tenantLimit ?? 10000,
-                      'tenant_limit',
-                      isDark,
+                    const SizedBox(height: 16),
+                    SettingsField(
+                      label: 'Tenant Limit',
+                      helperText: 'Max requests per second for entire tenant',
+                      icon: Icons.groups,
+                      initialValue: '${config?.tenantLimit ?? 10000}',
+                      onFieldSubmitted: (value) async {
+                        final intValue = int.tryParse(value);
+                        if (intValue != null && intValue > 0) {
+                          await ref
+                              .read(dosProtectionProvider(tenantId).notifier)
+                              .updateConfig({'tenant_limit': intValue});
+                        }
+                      },
                     ),
 
                     const Divider(height: 32),
@@ -690,25 +706,35 @@ class _DosProtectionScreenState extends ConsumerState<DosProtectionScreen> {
                     ),
                     const SizedBox(height: 16),
 
-                    _buildNumberConfig(
-                      tenantId,
-                      'Auto-Block Threshold',
-                      'Number of violations before auto-blocking',
-                      Icons.gavel,
-                      config?.autoBlockThreshold ?? 5,
-                      'auto_block_threshold',
-                      isDark,
+                    SettingsField(
+                      label: 'Auto-Block Threshold',
+                      helperText: 'Number of violations before auto-blocking',
+                      icon: Icons.gavel,
+                      initialValue: '${config?.autoBlockThreshold ?? 5}',
+                      onFieldSubmitted: (value) async {
+                        final intValue = int.tryParse(value);
+                        if (intValue != null && intValue > 0) {
+                          await ref
+                              .read(dosProtectionProvider(tenantId).notifier)
+                              .updateConfig({'auto_block_threshold': intValue});
+                        }
+                      },
                     ),
-                    const SizedBox(height: 12),
-                    _buildNumberConfig(
-                      tenantId,
-                      'Auto-Block Duration',
-                      'How long to block offending IPs (seconds)',
-                      Icons.timer_off,
-                      config?.autoBlockDurationSecs ?? 3600,
-                      'auto_block_duration_secs',
-                      isDark,
-                      suffix: 's',
+                    const SizedBox(height: 16),
+                    SettingsField(
+                      label: 'Auto-Block Duration',
+                      helperText: 'How long to block offending IPs',
+                      icon: Icons.timer_off,
+                      initialValue: '${config?.autoBlockDurationSecs ?? 3600}',
+                      suffix: 'seconds',
+                      onFieldSubmitted: (value) async {
+                        final intValue = int.tryParse(value);
+                        if (intValue != null && intValue > 0) {
+                          await ref
+                              .read(dosProtectionProvider(tenantId).notifier)
+                              .updateConfig({'auto_block_duration_secs': intValue});
+                        }
+                      },
                     ),
                   ],
                 ),
@@ -807,61 +833,6 @@ class _DosProtectionScreenState extends ConsumerState<DosProtectionScreen> {
           ),
         ),
       ),
-    );
-  }
-
-  Widget _buildNumberConfig(
-    String tenantId,
-    String title,
-    String subtitle,
-    IconData icon,
-    int currentValue,
-    String configKey,
-    bool isDark, {
-    String? suffix,
-  }) {
-    return Row(
-      children: [
-        Icon(icon, size: 18, color: isDark ? Colors.white54 : Colors.black54),
-        const SizedBox(width: 12),
-        Expanded(
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              Text(title, style: const TextStyle(fontWeight: FontWeight.w500)),
-              Text(
-                subtitle,
-                style: TextStyle(
-                  fontSize: 11,
-                  color: isDark ? AppTheme.darkTextSecondary : AppTheme.lightTextSecondary,
-                ),
-              ),
-            ],
-          ),
-        ),
-        SizedBox(
-          width: 120,
-          child: TextFormField(
-            initialValue: '$currentValue',
-            keyboardType: TextInputType.number,
-            textAlign: TextAlign.end,
-            decoration: InputDecoration(
-              isDense: true,
-              contentPadding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
-              border: OutlineInputBorder(borderRadius: BorderRadius.circular(6)),
-              suffixText: suffix,
-            ),
-            onFieldSubmitted: (value) async {
-              final intValue = int.tryParse(value);
-              if (intValue != null && intValue > 0) {
-                await ref
-                    .read(dosProtectionProvider(tenantId).notifier)
-                    .updateConfig({configKey: intValue});
-              }
-            },
-          ),
-        ),
-      ],
     );
   }
 

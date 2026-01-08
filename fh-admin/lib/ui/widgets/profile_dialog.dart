@@ -338,32 +338,13 @@ class _ProfileDialogState extends State<ProfileDialog> {
 
                 // Branding section (tenant users only)
                 if (!widget.isSuperAdmin && widget.tenantId != null) ...[
-                  Text(
-                    'Branding',
-                    style: TextStyle(
-                      fontWeight: FontWeight.w600,
-                      color: isDark ? AppTheme.darkText : AppTheme.lightText,
-                    ),
-                  ),
-                  const SizedBox(height: 4),
-                  Text(
-                    'Customize how your dashboard appears',
-                    style: TextStyle(
-                      fontSize: 12,
-                      color: isDark
-                          ? AppTheme.darkTextSecondary
-                          : AppTheme.lightTextSecondary,
-                    ),
-                  ),
-                  const SizedBox(height: 12),
                   TextFormField(
                     controller: _displayNameController,
-                    decoration: InputDecoration(
+                    decoration: const InputDecoration(
                       labelText: 'Display Name',
                       hintText: 'Enter organization name',
-                      prefixIcon: const Icon(Icons.business),
-                      helperText:
-                          'Shown in the sidebar and used for your logo',
+                      prefixIcon: Icon(Icons.business),
+                      helperText: 'Shown in the sidebar and used for your logo',
                     ),
                   ),
                   const SizedBox(height: 16),
@@ -407,19 +388,13 @@ class _ProfileDialogState extends State<ProfileDialog> {
                 ],
 
                 // Email section
-                Text(
-                  'Email Address',
-                  style: TextStyle(
-                    fontWeight: FontWeight.w600,
-                    color: isDark ? AppTheme.darkText : AppTheme.lightText,
-                  ),
-                ),
-                const SizedBox(height: 8),
                 TextFormField(
                   controller: _emailController,
                   decoration: const InputDecoration(
+                    labelText: 'Email Address',
                     hintText: 'Enter email address',
                     prefixIcon: Icon(Icons.email),
+                    helperText: 'Used for notifications and account recovery',
                   ),
                   keyboardType: TextInputType.emailAddress,
                   validator: (value) {
