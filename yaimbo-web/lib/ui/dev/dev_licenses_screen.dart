@@ -146,6 +146,14 @@ class _DevLicensesScreenState extends ConsumerState<DevLicensesScreen> {
     final isExpired = DateTime.now().isAfter(expiresAt);
     final isBound = license['bound_instance_id'] != null;
 
+    // Tier and limits
+    final tier = license['tier'] as String? ?? 'professional';
+    final type = license['type'] as String? ?? 'monthly';
+    final maxDomains = license['max_domains'] as int? ?? 0;
+    final maxTenants = license['max_tenants'] as int? ?? 0;
+    final domainsUsed = license['domains_used'] as int?;
+    final tenantsUsed = license['tenants_used'] as int?;
+
     Color statusColor;
     switch (status) {
       case 'active':
@@ -161,33 +169,110 @@ class _DevLicensesScreenState extends ConsumerState<DevLicensesScreen> {
         statusColor = Colors.blue;
     }
 
+    Color tierColor;
+    switch (tier) {
+      case 'free':
+        tierColor = Colors.grey;
+        break;
+      case 'personal':
+        tierColor = Colors.blue;
+        break;
+      case 'professional':
+        tierColor = Colors.purple;
+        break;
+      case 'business':
+        tierColor = Colors.orange;
+        break;
+      case 'agency':
+        tierColor = Colors.teal;
+        break;
+      default:
+        tierColor = Colors.grey;
+    }
+
     return Card(
       child: ExpansionTile(
         leading: Icon(Icons.vpn_key, color: statusColor),
         title: Text(license['customer_email'] as String? ?? 'Unknown'),
-        subtitle: Row(
+        subtitle: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
           children: [
-            Container(
-              padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 2),
-              decoration: BoxDecoration(
-                color: statusColor.withOpacity(0.1),
-                borderRadius: BorderRadius.circular(12),
-                border: Border.all(color: statusColor),
-              ),
-              child: Text(
-                isExpired && status == 'active' ? 'expired' : status,
-                style: TextStyle(color: statusColor, fontSize: 12),
-              ),
+            const SizedBox(height: 4),
+            Row(
+              children: [
+                // Status badge
+                Container(
+                  padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 2),
+                  decoration: BoxDecoration(
+                    color: statusColor.withOpacity(0.1),
+                    borderRadius: BorderRadius.circular(12),
+                    border: Border.all(color: statusColor),
+                  ),
+                  child: Text(
+                    isExpired && status == 'active' ? 'expired' : status,
+                    style: TextStyle(color: statusColor, fontSize: 12),
+                  ),
+                ),
+                const SizedBox(width: 6),
+                // Tier badge
+                Container(
+                  padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 2),
+                  decoration: BoxDecoration(
+                    color: tierColor.withOpacity(0.1),
+                    borderRadius: BorderRadius.circular(12),
+                    border: Border.all(color: tierColor),
+                  ),
+                  child: Text(
+                    tier[0].toUpperCase() + tier.substring(1),
+                    style: TextStyle(color: tierColor, fontSize: 12, fontWeight: FontWeight.w500),
+                  ),
+                ),
+                if (isBound) ...[
+                  const SizedBox(width: 6),
+                  const Icon(Icons.link, size: 16, color: Colors.blue),
+                ],
+              ],
             ),
-            const SizedBox(width: 8),
-            Text('${license['max_domains']} domains'),
-            if (isBound) ...[
-              const SizedBox(width: 8),
-              const Icon(Icons.link, size: 16, color: Colors.blue),
-            ],
+            const SizedBox(height: 6),
+            // Usage row
+            Row(
+              children: [
+                // Domains
+                Icon(Icons.domain, size: 14, color: Colors.grey[600]),
+                const SizedBox(width: 4),
+                Text(
+                  domainsUsed != null
+                      ? '$domainsUsed/${maxDomains == 0 ? "∞" : maxDomains}'
+                      : maxDomains == 0 ? '∞' : '$maxDomains',
+                  style: TextStyle(fontSize: 12, color: Colors.grey[700]),
+                ),
+                const SizedBox(width: 12),
+                // Tenants
+                Icon(Icons.business, size: 14, color: Colors.grey[600]),
+                const SizedBox(width: 4),
+                Text(
+                  tenantsUsed != null
+                      ? '$tenantsUsed/${maxTenants == 0 ? "∞" : maxTenants}'
+                      : maxTenants == 0 ? '∞' : '$maxTenants',
+                  style: TextStyle(fontSize: 12, color: Colors.grey[700]),
+                ),
+              ],
+            ),
           ],
         ),
-        trailing: Text(license['type'] as String? ?? ''),
+        trailing: Column(
+          mainAxisAlignment: MainAxisAlignment.center,
+          crossAxisAlignment: CrossAxisAlignment.end,
+          children: [
+            Text(
+              type == 'free' ? 'Free' : type == 'yearly' ? 'Yearly' : 'Monthly',
+              style: TextStyle(
+                color: Colors.grey[600],
+                fontWeight: FontWeight.w500,
+              ),
+            ),
+          ],
+        ),
         children: [
           Padding(
             padding: const EdgeInsets.all(16),

@@ -771,6 +771,7 @@ class DatabaseService {
   }
 
   /// Search licenses by customer email or license ID
+  /// Includes tier info and latest usage data from instance reports
   Future<List<Map<String, dynamic>>> searchLicensesWithCustomer({
     String? query,
     String? status,
@@ -778,9 +779,19 @@ class DatabaseService {
     int offset = 0,
   }) async {
     var sql = '''
-      SELECT l.*, c.email as customer_email
+      SELECT l.*, c.email as customer_email,
+             r.domain_count as domains_used,
+             r.tenant_count as tenants_used,
+             r.reported_at as last_report_at
       FROM licenses l
       JOIN customers c ON l.customer_id = c.id
+      LEFT JOIN LATERAL (
+        SELECT domain_count, tenant_count, reported_at
+        FROM instance_reports ir
+        WHERE ir.license_id = l.id
+        ORDER BY reported_at DESC
+        LIMIT 1
+      ) r ON true
       WHERE 1=1
     ''';
     final params = <String, dynamic>{'limit': limit, 'offset': offset};
@@ -810,12 +821,18 @@ class DatabaseService {
         'customer_email': map['customer_email'],
         'license_key': map['license_key'],
         'max_domains': map['max_domains'],
+        'max_tenants': map['max_tenants'] ?? 2,
+        'tier': map['tier'] ?? 'professional',
+        'api_access': map['api_access'] ?? true,
         'issued_at': (map['issued_at'] as DateTime).toIso8601String(),
         'expires_at': (map['expires_at'] as DateTime).toIso8601String(),
         'type': map['type'],
         'status': map['status'],
         'bound_instance_id': map['bound_instance_id'],
         'bound_at': (map['bound_at'] as DateTime?)?.toIso8601String(),
+        'domains_used': map['domains_used'] as int?,
+        'tenants_used': map['tenants_used'] as int?,
+        'last_report_at': (map['last_report_at'] as DateTime?)?.toIso8601String(),
       };
     }).toList();
   }
