@@ -4,6 +4,7 @@ import 'package:shelf/shelf.dart';
 
 import '../auth_service.dart';
 import '../redis_service.dart';
+import '../middleware/auth_middleware.dart';
 
 /// Handlers for DoS (Denial of Service) Protection management.
 ///
@@ -83,6 +84,9 @@ class DosHandlers {
 
   /// GET /api/tenants/{id}/dos - Get DoS protection config
   Future<Response> getConfig(Request request, String tenantId) async {
+    final accessCheck = checkTenantAccess(request, tenantId);
+    if (accessCheck != null) return accessCheck;
+
     // Load config from Redis
     final configMap = await redisService.hgetall(_configKey(tenantId));
 
@@ -113,6 +117,11 @@ class DosHandlers {
 
   /// PUT /api/tenants/{id}/dos - Update DoS protection config
   Future<Response> updateConfig(Request request, String tenantId) async {
+    final accessCheck = checkTenantAccess(request, tenantId);
+    if (accessCheck != null) return accessCheck;
+    final writeCheck = checkWriteAccess(request);
+    if (writeCheck != null) return writeCheck;
+
     final body = await request.readAsString();
     final data = jsonDecode(body) as Map<String, dynamic>;
 
@@ -186,6 +195,9 @@ class DosHandlers {
 
   /// GET /api/tenants/{id}/dos/status - Get real-time attack status
   Future<Response> getStatus(Request request, String tenantId) async {
+    final accessCheck = checkTenantAccess(request, tenantId);
+    if (accessCheck != null) return accessCheck;
+
     // Get blocked count
     final blockedIps = await redisService.smembers(_blockedKey(tenantId));
 
@@ -231,6 +243,9 @@ class DosHandlers {
 
   /// GET /api/tenants/{id}/dos/blocks - Get active blocks
   Future<Response> getBlocks(Request request, String tenantId) async {
+    final accessCheck = checkTenantAccess(request, tenantId);
+    if (accessCheck != null) return accessCheck;
+
     final blockedIps = await redisService.smembers(_blockedKey(tenantId));
 
     final blocks = <Map<String, dynamic>>[];
@@ -266,6 +281,11 @@ class DosHandlers {
 
   /// POST /api/tenants/{id}/dos/blocks - Manual block IP
   Future<Response> blockIp(Request request, String tenantId) async {
+    final accessCheck = checkTenantAccess(request, tenantId);
+    if (accessCheck != null) return accessCheck;
+    final writeCheck = checkWriteAccess(request);
+    if (writeCheck != null) return writeCheck;
+
     final body = await request.readAsString();
     final data = jsonDecode(body) as Map<String, dynamic>;
 
@@ -321,6 +341,11 @@ class DosHandlers {
   /// DELETE /api/tenants/{id}/dos/blocks/{ip} - Unblock IP
   Future<Response> unblockIp(
       Request request, String tenantId, String ip) async {
+    final accessCheck = checkTenantAccess(request, tenantId);
+    if (accessCheck != null) return accessCheck;
+    final writeCheck = checkWriteAccess(request);
+    if (writeCheck != null) return writeCheck;
+
     // Decode URL-encoded IP (e.g., :: becomes %3A%3A)
     final decodedIp = Uri.decodeComponent(ip);
 
@@ -344,6 +369,11 @@ class DosHandlers {
 
   /// POST /api/tenants/{id}/dos/reset-counters - Reset rate limit counters
   Future<Response> resetCounters(Request request, String tenantId) async {
+    final accessCheck = checkTenantAccess(request, tenantId);
+    if (accessCheck != null) return accessCheck;
+    final writeCheck = checkWriteAccess(request);
+    if (writeCheck != null) return writeCheck;
+
     // Note: The actual rate limit counters are in fh-client's memory.
     // This resets the metrics counters in Redis.
     await redisService.del(_metricsBlockedCountKey(tenantId));
@@ -372,6 +402,9 @@ class DosHandlers {
 
   /// GET /api/tenants/{id}/dos/attacks - Get attack history
   Future<Response> getAttackHistory(Request request, String tenantId) async {
+    final accessCheck = checkTenantAccess(request, tenantId);
+    if (accessCheck != null) return accessCheck;
+
     final history =
         await redisService.lrange(_attacksHistoryKey(tenantId), 0, 99);
 
@@ -395,6 +428,9 @@ class DosHandlers {
 
   /// GET /api/tenants/{id}/metrics/dos-summary - Get DoS metrics summary
   Future<Response> getMetricsSummary(Request request, String tenantId) async {
+    final accessCheck = checkTenantAccess(request, tenantId);
+    if (accessCheck != null) return accessCheck;
+
     // Get all metrics
     final blockedCount =
         int.tryParse(await redisService.get(_metricsBlockedCountKey(tenantId)) ?? '0') ?? 0;
