@@ -235,6 +235,7 @@ Future<void> main(List<String> args) async {
   if (isDev) {
     apiHandler = const Pipeline()
         .addMiddleware(corsMiddleware())
+        .addMiddleware(authMiddleware(jwtSecret))
         .addMiddleware(logRequests())
         .addHandler(router.call);
   } else if (db != null) {
