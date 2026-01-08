@@ -3917,6 +3917,7 @@ class _LicenseManagementCardState extends ConsumerState<_LicenseManagementCard> 
   final _licenseKeyController = TextEditingController();
   final _licenseIdController = TextEditingController();
   final _phoneHomeUrlController = TextEditingController();
+  final _portalPasswordController = TextEditingController();
   bool _isUploading = false;
   bool _isActivating = false;
   bool _isRefreshing = false;
@@ -3924,6 +3925,7 @@ class _LicenseManagementCardState extends ConsumerState<_LicenseManagementCard> 
   bool _isLookingUp = false;
   bool _isLoadingAdminEmail = true;
   String? _adminEmail;
+  String? _portalToken; // JWT token from portal login
   List<Map<String, dynamic>>? _foundLicenses;
   String? _selectedLicenseId;
 
@@ -3954,6 +3956,7 @@ class _LicenseManagementCardState extends ConsumerState<_LicenseManagementCard> 
     _licenseKeyController.dispose();
     _licenseIdController.dispose();
     _phoneHomeUrlController.dispose();
+    _portalPasswordController.dispose();
     super.dispose();
   }
 
@@ -4446,57 +4449,80 @@ class _LicenseManagementCardState extends ConsumerState<_LicenseManagementCard> 
         ),
         const SizedBox(height: 8),
         Text(
-          'Look up licenses associated with your admin email. If you have exactly one license, it will be activated automatically.',
+          'Log in to the license portal with your credentials to find and activate licenses associated with your account.',
           style: TextStyle(
             fontSize: 13,
             color: isDark ? AppTheme.darkTextSecondary : AppTheme.lightTextSecondary,
           ),
         ),
         const SizedBox(height: 12),
+        // Email display (read-only from admin profile)
+        Container(
+          padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 14),
+          decoration: BoxDecoration(
+            border: Border.all(
+              color: isDark ? Colors.grey[700]! : Colors.grey[400]!,
+            ),
+            borderRadius: BorderRadius.circular(8),
+            color: isDark ? Colors.grey[850] : Colors.grey[100],
+          ),
+          child: _isLoadingAdminEmail
+              ? const SizedBox(
+                  height: 16,
+                  width: 16,
+                  child: CircularProgressIndicator(strokeWidth: 2),
+                )
+              : Row(
+                  children: [
+                    Icon(
+                      Icons.email_outlined,
+                      size: 16,
+                      color: isDark ? AppTheme.darkTextSecondary : AppTheme.lightTextSecondary,
+                    ),
+                    const SizedBox(width: 8),
+                    Expanded(
+                      child: Text(
+                        _adminEmail ?? 'No admin email configured',
+                        style: TextStyle(
+                          fontSize: 13,
+                          color: _adminEmail != null
+                              ? (isDark ? AppTheme.darkText : AppTheme.lightText)
+                              : (isDark ? AppTheme.darkTextSecondary : AppTheme.lightTextSecondary),
+                        ),
+                      ),
+                    ),
+                  ],
+                ),
+        ),
+        const SizedBox(height: 12),
+        // Password field and Find button
         Row(
           children: [
             Expanded(
-              child: Container(
-                padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 14),
-                decoration: BoxDecoration(
-                  border: Border.all(
-                    color: isDark ? Colors.grey[700]! : Colors.grey[400]!,
+              child: TextField(
+                controller: _portalPasswordController,
+                obscureText: true,
+                decoration: InputDecoration(
+                  labelText: 'Portal Password',
+                  hintText: 'Enter your license portal password',
+                  prefixIcon: const Icon(Icons.lock_outline, size: 18),
+                  border: OutlineInputBorder(
+                    borderRadius: BorderRadius.circular(8),
                   ),
-                  borderRadius: BorderRadius.circular(8),
-                  color: isDark ? Colors.grey[850] : Colors.grey[100],
+                  contentPadding: const EdgeInsets.symmetric(horizontal: 12, vertical: 14),
                 ),
-                child: _isLoadingAdminEmail
-                    ? const SizedBox(
-                        height: 16,
-                        width: 16,
-                        child: CircularProgressIndicator(strokeWidth: 2),
-                      )
-                    : Row(
-                        children: [
-                          Icon(
-                            Icons.email_outlined,
-                            size: 16,
-                            color: isDark ? AppTheme.darkTextSecondary : AppTheme.lightTextSecondary,
-                          ),
-                          const SizedBox(width: 8),
-                          Expanded(
-                            child: Text(
-                              _adminEmail ?? 'No admin email configured',
-                              style: TextStyle(
-                                fontSize: 13,
-                                color: _adminEmail != null
-                                    ? (isDark ? AppTheme.darkText : AppTheme.lightText)
-                                    : (isDark ? AppTheme.darkTextSecondary : AppTheme.lightTextSecondary),
-                              ),
-                            ),
-                          ),
-                        ],
-                      ),
+                onSubmitted: (_) {
+                  if (_adminEmail != null && _portalPasswordController.text.isNotEmpty) {
+                    _lookupLicenseByEmail();
+                  }
+                },
               ),
             ),
             const SizedBox(width: 12),
             ElevatedButton.icon(
-              onPressed: (_isLookingUp || _adminEmail == null) ? null : _lookupLicenseByEmail,
+              onPressed: (_isLookingUp || _adminEmail == null || _portalPasswordController.text.isEmpty)
+                  ? null
+                  : _lookupLicenseByEmail,
               icon: _isLookingUp
                   ? const SizedBox(
                       width: 16,
@@ -4950,11 +4976,24 @@ class _LicenseManagementCardState extends ConsumerState<_LicenseManagementCard> 
       return;
     }
 
+    // Check if we have a token from a previous "Activate by Email" login
+    if (_portalToken == null) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(
+          content: Text('Please authenticate first using "Activate by Email" above'),
+          backgroundColor: AppTheme.warning,
+        ),
+      );
+      return;
+    }
+
     setState(() => _isActivating = true);
 
     try {
-      final success =
-          await ref.read(licenseProvider.notifier).activateLicenseById(licenseId);
+      // Use the stored portal token for authentication
+      final success = await ref
+          .read(licenseProvider.notifier)
+          .activateLicenseById(licenseId, token: _portalToken);
 
       if (mounted) {
         ScaffoldMessenger.of(context).showSnackBar(
@@ -4968,6 +5007,8 @@ class _LicenseManagementCardState extends ConsumerState<_LicenseManagementCard> 
 
         if (success) {
           _licenseIdController.clear();
+          _portalToken = null; // Clear token after successful activation
+          _portalPasswordController.clear();
         }
       }
     } finally {
@@ -4979,6 +5020,8 @@ class _LicenseManagementCardState extends ConsumerState<_LicenseManagementCard> 
 
   Future<void> _lookupLicenseByEmail() async {
     final email = _adminEmail;
+    final password = _portalPasswordController.text;
+
     if (email == null || email.isEmpty) {
       ScaffoldMessenger.of(context).showSnackBar(
         const SnackBar(
@@ -4989,14 +5032,27 @@ class _LicenseManagementCardState extends ConsumerState<_LicenseManagementCard> 
       return;
     }
 
+    if (password.isEmpty) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(
+          content: Text('Please enter your license portal password.'),
+          backgroundColor: AppTheme.warning,
+        ),
+      );
+      return;
+    }
+
     setState(() {
       _isLookingUp = true;
       _foundLicenses = null;
       _selectedLicenseId = null;
+      _portalToken = null;
     });
 
     try {
-      final licenses = await ref.read(licenseProvider.notifier).lookupLicensesByEmail(email);
+      final result = await ref.read(licenseProvider.notifier).lookupLicensesByEmail(email, password);
+      final licenses = result['licenses'] as List<Map<String, dynamic>>? ?? [];
+      _portalToken = result['token'] as String?;
 
       if (mounted) {
         if (licenses.isEmpty) {
@@ -5058,9 +5114,10 @@ class _LicenseManagementCardState extends ConsumerState<_LicenseManagementCard> 
     setState(() => _isActivating = true);
 
     try {
+      // Pass the portal token from the lookup for authentication
       final success = await ref
           .read(licenseProvider.notifier)
-          .activateLicenseById(_selectedLicenseId!);
+          .activateLicenseById(_selectedLicenseId!, token: _portalToken);
 
       if (mounted) {
         ScaffoldMessenger.of(context).showSnackBar(
@@ -5076,6 +5133,8 @@ class _LicenseManagementCardState extends ConsumerState<_LicenseManagementCard> 
           setState(() {
             _foundLicenses = null;
             _selectedLicenseId = null;
+            _portalToken = null; // Clear token after successful activation
+            _portalPasswordController.clear(); // Clear password field
           });
         }
       }

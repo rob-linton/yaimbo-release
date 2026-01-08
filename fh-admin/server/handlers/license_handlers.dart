@@ -396,6 +396,7 @@ class LicenseHandlers {
       final json = jsonDecode(body) as Map<String, dynamic>;
       final licenseId = json['license_id'] as String?;
       final portalUrl = json['portal_url'] as String?;
+      final token = json['token'] as String?; // Portal JWT token for authentication
 
       if (licenseId == null || licenseId.isEmpty) {
         return Response(
@@ -405,10 +406,11 @@ class LicenseHandlers {
         );
       }
 
-      // Activate and store the license
+      // Activate and store the license (token required for portal authentication)
       final result = await licenseFetchService!.activateAndStore(
         licenseId,
         portalUrl: portalUrl,
+        token: token,
       );
 
       if (result.success) {
@@ -456,7 +458,8 @@ class LicenseHandlers {
     }
   }
 
-  /// POST `/api/admin/license/lookup` - Lookup licenses by email
+  /// POST `/api/admin/license/lookup` - Lookup licenses by email and password
+  /// Authenticates with portal using credentials, returns licenses and token
   Future<Response> lookupByEmail(Request request) async {
     final accessCheck = checkSuperAdmin(request);
     if (accessCheck != null) return accessCheck;
@@ -473,6 +476,7 @@ class LicenseHandlers {
       final body = await request.readAsString();
       final json = jsonDecode(body) as Map<String, dynamic>;
       final email = json['email'] as String?;
+      final password = json['password'] as String?;
 
       if (email == null || email.isEmpty) {
         return Response(
@@ -482,8 +486,16 @@ class LicenseHandlers {
         );
       }
 
-      // Look up licenses by email
-      final result = await licenseFetchService!.lookupByEmail(email);
+      if (password == null || password.isEmpty) {
+        return Response(
+          400,
+          body: jsonEncode({'error': 'password is required'}),
+          headers: {'content-type': 'application/json'},
+        );
+      }
+
+      // Authenticate and look up licenses
+      final result = await licenseFetchService!.lookupByEmail(email, password);
 
       if (result.success) {
         return Response.ok(
@@ -491,6 +503,7 @@ class LicenseHandlers {
             'success': true,
             'count': result.count,
             'licenses': result.licenses,
+            'token': result.token,
           }),
           headers: {'content-type': 'application/json'},
         );

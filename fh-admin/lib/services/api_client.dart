@@ -927,10 +927,11 @@ class ApiClient {
   }
 
   /// Activate license by ID (auto-fetch from portal)
-  Future<Map<String, dynamic>> activateLicense(String licenseId, {String? portalUrl}) async {
+  Future<Map<String, dynamic>> activateLicense(String licenseId, {String? portalUrl, String? token}) async {
     return post('/api/admin/license/activate', {
       'license_id': licenseId,
       if (portalUrl != null) 'portal_url': portalUrl,
+      if (token != null) 'token': token,
     });
   }
 
@@ -939,8 +940,8 @@ class ApiClient {
     return post('/api/admin/license/refresh');
   }
 
-  /// Lookup licenses by email address
-  Future<Map<String, dynamic>> lookupLicensesByEmail(String email) async {
-    return post('/api/admin/license/lookup', {'email': email});
+  /// Lookup licenses by email and password (authenticates with portal)
+  Future<Map<String, dynamic>> lookupLicensesByEmail(String email, String password) async {
+    return post('/api/admin/license/lookup', {'email': email, 'password': password});
   }
 }

@@ -18,13 +18,31 @@ class LicenseHandlers {
 
   /// GET /api/licenses/:id/download - Download license key by ID
   /// Used by fh-admin for auto-fetch activation
+  /// Requires: JWT authentication, customer must own the license
   Future<Response> download(Request request, String id) async {
     try {
+      // Verify authentication
+      final customerId = request.context['customerId'] as String?;
+      if (customerId == null) {
+        return Response(401,
+          body: jsonEncode({'error': 'Authentication required'}),
+          headers: {'content-type': 'application/json'},
+        );
+      }
+
       final license = await db.getLicenseById(id);
 
       if (license == null) {
         return Response.notFound(
           jsonEncode({'error': 'License not found'}),
+          headers: {'content-type': 'application/json'},
+        );
+      }
+
+      // Verify customer owns this license
+      if (license.customerId != customerId) {
+        return Response(403,
+          body: jsonEncode({'error': 'Access denied - you do not own this license'}),
           headers: {'content-type': 'application/json'},
         );
       }
@@ -67,13 +85,31 @@ class LicenseHandlers {
 
   /// GET /api/licenses/:id/status - Check license status
   /// Used by fh-admin for auto-refresh to detect renewals
+  /// Requires: JWT authentication, customer must own the license
   Future<Response> status(Request request, String id) async {
     try {
+      // Verify authentication
+      final customerId = request.context['customerId'] as String?;
+      if (customerId == null) {
+        return Response(401,
+          body: jsonEncode({'error': 'Authentication required'}),
+          headers: {'content-type': 'application/json'},
+        );
+      }
+
       final license = await db.getLicenseById(id);
 
       if (license == null) {
         return Response.notFound(
           jsonEncode({'error': 'License not found'}),
+          headers: {'content-type': 'application/json'},
+        );
+      }
+
+      // Verify customer owns this license
+      if (license.customerId != customerId) {
+        return Response(403,
+          body: jsonEncode({'error': 'Access denied - you do not own this license'}),
           headers: {'content-type': 'application/json'},
         );
       }
@@ -105,8 +141,18 @@ class LicenseHandlers {
 
   /// POST /api/licenses/:id/activate - Activate license by ID
   /// Binds license to instance
+  /// Requires: JWT authentication, customer must own the license
   Future<Response> activate(Request request, String id) async {
     try {
+      // Verify authentication
+      final customerId = request.context['customerId'] as String?;
+      if (customerId == null) {
+        return Response(401,
+          body: jsonEncode({'error': 'Authentication required'}),
+          headers: {'content-type': 'application/json'},
+        );
+      }
+
       final body = await request.readAsString();
       final data = jsonDecode(body) as Map<String, dynamic>;
       final instanceId = data['instance_id'] as String?;
@@ -123,6 +169,14 @@ class LicenseHandlers {
       if (license == null) {
         return Response.notFound(
           jsonEncode({'error': 'License not found'}),
+          headers: {'content-type': 'application/json'},
+        );
+      }
+
+      // Verify customer owns this license
+      if (license.customerId != customerId) {
+        return Response(403,
+          body: jsonEncode({'error': 'Access denied - you do not own this license'}),
           headers: {'content-type': 'application/json'},
         );
       }
@@ -180,13 +234,31 @@ class LicenseHandlers {
 
   /// POST /api/licenses/:id/release - Release instance binding
   /// Allows license to be transferred to a new instance
+  /// Requires: JWT authentication, customer must own the license
   Future<Response> release(Request request, String id) async {
     try {
+      // Verify authentication
+      final customerId = request.context['customerId'] as String?;
+      if (customerId == null) {
+        return Response(401,
+          body: jsonEncode({'error': 'Authentication required'}),
+          headers: {'content-type': 'application/json'},
+        );
+      }
+
       final license = await db.getLicenseById(id);
 
       if (license == null) {
         return Response.notFound(
           jsonEncode({'error': 'License not found'}),
+          headers: {'content-type': 'application/json'},
+        );
+      }
+
+      // Verify customer owns this license
+      if (license.customerId != customerId) {
+        return Response(403,
+          body: jsonEncode({'error': 'Access denied - you do not own this license'}),
           headers: {'content-type': 'application/json'},
         );
       }
@@ -218,36 +290,35 @@ class LicenseHandlers {
     }
   }
 
-  /// POST /api/licenses/lookup - Find licenses by customer email
+  /// POST /api/licenses/lookup - Find licenses for authenticated customer
   /// Used by fh-admin for email-based activation
+  /// Requires: JWT authentication - returns only licenses owned by the authenticated customer
   Future<Response> lookupByEmail(Request request) async {
     try {
-      final body = await request.readAsString();
-      final data = jsonDecode(body) as Map<String, dynamic>;
-      final email = (data['email'] as String?)?.trim().toLowerCase();
-
-      if (email == null || email.isEmpty) {
-        return Response(400,
-          body: jsonEncode({'error': 'email is required'}),
+      // Verify authentication
+      final customerId = request.context['customerId'] as String?;
+      if (customerId == null) {
+        return Response(401,
+          body: jsonEncode({'error': 'Authentication required'}),
           headers: {'content-type': 'application/json'},
         );
       }
 
-      // Find customer by email
-      final customer = await db.getCustomerByEmail(email);
+      // Get customer to verify they exist
+      final customer = await db.getCustomerById(customerId);
       if (customer == null) {
-        return Response.notFound(
-          jsonEncode({'error': 'No customer found with this email'}),
+        return Response(401,
+          body: jsonEncode({'error': 'Invalid customer'}),
           headers: {'content-type': 'application/json'},
         );
       }
 
-      // Get all licenses for this customer
-      final licenses = await db.getLicensesByCustomerId(customer.id);
+      // Get all licenses for the authenticated customer (not arbitrary email)
+      final licenses = await db.getLicensesByCustomerId(customerId);
 
       if (licenses.isEmpty) {
         return Response.notFound(
-          jsonEncode({'error': 'No licenses found for this email'}),
+          jsonEncode({'error': 'No licenses found for this account'}),
           headers: {'content-type': 'application/json'},
         );
       }

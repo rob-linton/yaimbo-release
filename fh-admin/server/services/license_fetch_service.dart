@@ -69,21 +69,44 @@ class LicenseFetchService {
     await redisService.set('fh:license:id', licenseId);
   }
 
+  /// Get the stored portal JWT token
+  Future<String?> getPortalToken() async {
+    return await redisService.get('fh:license:portal_token');
+  }
+
+  /// Store the portal JWT token (for auto-refresh operations)
+  Future<void> setPortalToken(String token) async {
+    await redisService.set('fh:license:portal_token', token);
+  }
+
+  /// Clear the stored portal token
+  Future<void> clearPortalToken() async {
+    await redisService.del('fh:license:portal_token');
+  }
+
   // ============================================
   // Portal API Operations
   // ============================================
 
   /// Fetch a license key from the portal (for already activated licenses)
   /// GET /api/licenses/{id}/download
-  Future<LicenseFetchResult> fetchLicense(String licenseId) async {
+  /// Requires JWT authentication - uses provided token or stored token
+  Future<LicenseFetchResult> fetchLicense(String licenseId, {String? token}) async {
     try {
       final portalUrl = await getPortalUrl();
       final instanceId = await licenseService.getInstanceId();
 
+      // Get token from parameter or stored value
+      final authToken = token ?? await getPortalToken();
+      if (authToken == null) {
+        return LicenseFetchResult.error('No portal token available. Please re-authenticate.', statusCode: 401);
+      }
+
       final uri = Uri.parse('$portalUrl/api/licenses/$licenseId/download');
       final request = await _httpClient.getUrl(uri);
 
-      // Add instance ID header for binding verification
+      // Add authentication and instance ID headers
+      request.headers.set('Authorization', 'Bearer $authToken');
       request.headers.set('X-Instance-ID', instanceId);
       request.headers.set('Content-Type', 'application/json');
 
@@ -130,14 +153,22 @@ class LicenseFetchService {
 
   /// Activate a license on this instance
   /// POST /api/licenses/{id}/activate
-  Future<LicenseFetchResult> activateLicense(String licenseId) async {
+  /// Requires JWT authentication - uses provided token or stored token
+  Future<LicenseFetchResult> activateLicense(String licenseId, {String? token}) async {
     try {
       final portalUrl = await getPortalUrl();
       final instanceId = await licenseService.getInstanceId();
 
+      // Get token from parameter or stored value
+      final authToken = token ?? await getPortalToken();
+      if (authToken == null) {
+        return LicenseFetchResult.error('No portal token available. Please re-authenticate.', statusCode: 401);
+      }
+
       final uri = Uri.parse('$portalUrl/api/licenses/$licenseId/activate');
       final request = await _httpClient.postUrl(uri);
 
+      request.headers.set('Authorization', 'Bearer $authToken');
       request.headers.set('Content-Type', 'application/json');
       request.write(jsonEncode({'instance_id': instanceId}));
 
@@ -183,14 +214,15 @@ class LicenseFetchService {
   }
 
   /// Activate a license and store it in Redis
-  Future<LicenseFetchResult> activateAndStore(String licenseId, {String? portalUrl}) async {
+  /// Requires JWT authentication - uses provided token or stored token
+  Future<LicenseFetchResult> activateAndStore(String licenseId, {String? portalUrl, String? token}) async {
     // Set portal URL if provided
     if (portalUrl != null) {
       await redisService.set('fh:license:portal_url', portalUrl);
     }
 
-    // Try to activate
-    final result = await activateLicense(licenseId);
+    // Try to activate with token
+    final result = await activateLicense(licenseId, token: token);
 
     if (result.success && result.licenseKey != null) {
       // Validate and store the license
@@ -208,6 +240,11 @@ class LicenseFetchService {
       await licenseService.setActivationMode('auto', portalUrl: portalUrl);
       await licenseService.updateLastFetch();
 
+      // Store the token for future auto-refresh operations
+      if (token != null) {
+        await setPortalToken(token);
+      }
+
       return result;
     }
 
@@ -215,11 +252,18 @@ class LicenseFetchService {
   }
 
   /// Check if the stored license needs renewal
+  /// Requires JWT authentication - uses stored token
   Future<bool> checkForUpdates() async {
     try {
       final licenseId = await getLicenseId();
       if (licenseId == null) {
         return false; // No license ID stored, can't check
+      }
+
+      // Get stored token for authentication
+      final authToken = await getPortalToken();
+      if (authToken == null) {
+        return false; // No token available, can't check
       }
 
       final portalUrl = await getPortalUrl();
@@ -228,6 +272,7 @@ class LicenseFetchService {
       final uri = Uri.parse('$portalUrl/api/licenses/$licenseId/status');
       final request = await _httpClient.getUrl(uri);
 
+      request.headers.set('Authorization', 'Bearer $authToken');
       request.headers.set('X-Instance-ID', instanceId);
       request.headers.set('Content-Type', 'application/json');
 
@@ -277,11 +322,18 @@ class LicenseFetchService {
 
   /// Release the license from this instance (transfer to another)
   /// POST /api/licenses/{id}/release
+  /// Requires JWT authentication - uses stored token
   Future<bool> releaseLicense() async {
     try {
       final licenseId = await getLicenseId();
       if (licenseId == null) {
         return false;
+      }
+
+      // Get stored token for authentication
+      final authToken = await getPortalToken();
+      if (authToken == null) {
+        return false; // No token available
       }
 
       final portalUrl = await getPortalUrl();
@@ -290,6 +342,7 @@ class LicenseFetchService {
       final uri = Uri.parse('$portalUrl/api/licenses/$licenseId/release');
       final request = await _httpClient.postUrl(uri);
 
+      request.headers.set('Authorization', 'Bearer $authToken');
       request.headers.set('Content-Type', 'application/json');
       request.write(jsonEncode({'instance_id': instanceId}));
 
@@ -299,6 +352,8 @@ class LicenseFetchService {
         // Mark as released locally
         await redisService.set('fh:license:status', LicenseStatus.released.name);
         await licenseService.removeLicense();
+        // Clear stored token
+        await clearPortalToken();
         return true;
       }
 
@@ -312,17 +367,48 @@ class LicenseFetchService {
   // Email-Based License Lookup
   // ============================================
 
-  /// Lookup licenses by customer email
-  /// POST /api/licenses/lookup
+  /// Login to portal and get JWT token
+  Future<String?> _loginToPortal(String portalUrl, String email, String password) async {
+    final uri = Uri.parse('$portalUrl/api/auth/login');
+    final request = await _httpClient.postUrl(uri);
+
+    request.headers.set('Content-Type', 'application/json');
+    request.write(jsonEncode({'email': email, 'password': password}));
+
+    final response = await request.close().timeout(requestTimeout);
+    final body = await response.transform(utf8.decoder).join();
+
+    if (response.statusCode == 200) {
+      final data = jsonDecode(body) as Map<String, dynamic>;
+      return data['token'] as String?;
+    }
+
+    return null;
+  }
+
+  /// Lookup licenses by customer email and password
+  /// First logs in to portal to get JWT token, then calls lookup API
+  /// POST /api/licenses/lookup (with Authorization header)
   /// Returns list of licenses for selection (if multiple) or single license info
-  Future<LicenseLookupResult> lookupByEmail(String email) async {
+  Future<LicenseLookupResult> lookupByEmail(String email, String password) async {
     try {
       final portalUrl = await getPortalUrl();
 
+      // Step 1: Login to portal to get JWT token
+      final token = await _loginToPortal(portalUrl, email, password);
+      if (token == null) {
+        return LicenseLookupResult.error(
+          'Invalid portal credentials',
+          statusCode: 401,
+        );
+      }
+
+      // Step 2: Call lookup API with JWT token
       final uri = Uri.parse('$portalUrl/api/licenses/lookup');
       final request = await _httpClient.postUrl(uri);
 
       request.headers.set('Content-Type', 'application/json');
+      request.headers.set('Authorization', 'Bearer $token');
       request.write(jsonEncode({'email': email}));
 
       final response = await request.close().timeout(requestTimeout);
@@ -335,7 +421,11 @@ class LicenseFetchService {
             ?.map((l) => l as Map<String, dynamic>)
             .toList() ?? [];
 
-        return LicenseLookupResult.success(count: count, licenses: licenses);
+        return LicenseLookupResult.success(
+          count: count,
+          licenses: licenses,
+          token: token,
+        );
       }
 
       if (response.statusCode == 404) {
@@ -375,6 +465,7 @@ class LicenseLookupResult {
   final bool success;
   final int count;
   final List<Map<String, dynamic>> licenses;
+  final String? token; // JWT token from portal login
   final String? error;
   final int? statusCode;
 
@@ -382,6 +473,7 @@ class LicenseLookupResult {
     required this.success,
     this.count = 0,
     this.licenses = const [],
+    this.token,
     this.error,
     this.statusCode,
   });
@@ -389,11 +481,13 @@ class LicenseLookupResult {
   factory LicenseLookupResult.success({
     required int count,
     required List<Map<String, dynamic>> licenses,
+    String? token,
   }) {
     return LicenseLookupResult(
       success: true,
       count: count,
       licenses: licenses,
+      token: token,
     );
   }
 

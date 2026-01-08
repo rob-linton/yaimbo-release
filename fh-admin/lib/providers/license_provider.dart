@@ -232,11 +232,12 @@ class LicenseNotifier extends StateNotifier<LicenseState> {
   }
 
   /// Activate license by ID via POST /api/admin/license/activate
-  Future<bool> activateLicenseById(String licenseId, {String? portalUrl}) async {
+  /// Token is the portal JWT token for authentication (from lookupByEmail)
+  Future<bool> activateLicenseById(String licenseId, {String? portalUrl, String? token}) async {
     state = state.copyWith(isLoading: true, error: null);
 
     try {
-      await apiClient.activateLicense(licenseId, portalUrl: portalUrl);
+      await apiClient.activateLicense(licenseId, portalUrl: portalUrl, token: token);
       await loadLicenseStatus(); // Refresh status
       return true;
     } catch (e) {
@@ -259,15 +260,19 @@ class LicenseNotifier extends StateNotifier<LicenseState> {
     }
   }
 
-  /// Lookup licenses by email address via POST /api/admin/license/lookup
-  /// Returns list of licenses or throws on error
-  Future<List<Map<String, dynamic>>> lookupLicensesByEmail(String email) async {
-    final result = await apiClient.lookupLicensesByEmail(email);
+  /// Lookup licenses by email and password via POST /api/admin/license/lookup
+  /// Returns map with 'licenses' list and 'token' for subsequent calls
+  Future<Map<String, dynamic>> lookupLicensesByEmail(String email, String password) async {
+    final result = await apiClient.lookupLicensesByEmail(email, password);
     if (result['success'] == true) {
-      return (result['licenses'] as List<dynamic>?)
+      final licenses = (result['licenses'] as List<dynamic>?)
               ?.map((l) => l as Map<String, dynamic>)
               .toList() ??
           [];
+      return {
+        'licenses': licenses,
+        'token': result['token'] as String?,
+      };
     }
     throw Exception(result['error'] ?? 'Failed to lookup licenses');
   }

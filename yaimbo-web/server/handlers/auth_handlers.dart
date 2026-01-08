@@ -481,12 +481,14 @@ Middleware authMiddleware(String jwtSecret) {
     return (Request request) async {
       // Skip auth for public endpoints
       final path = request.url.path;
-      // License endpoints use license ID or email as implicit auth (server-to-server calls)
+      // Only allow specific unauthenticated endpoints
+      // Note: api/licenses/verify requires the license key itself as auth
+      // All other license endpoints require JWT authentication
       if (path.startsWith('api/auth/login') ||
           path.startsWith('api/auth/register') ||
           path.startsWith('api/auth/verify-email') ||
           path.startsWith('api/auth/resend-verification') ||
-          path.startsWith('api/licenses/') ||
+          path.startsWith('api/licenses/verify') ||
           path.startsWith('api/public-key') ||
           path.startsWith('api/webhooks') ||
           path.startsWith('api/phone-home') ||
