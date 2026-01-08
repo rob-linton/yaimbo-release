@@ -180,12 +180,36 @@ if [ "$DEV_MODE" = "true" ]; then
 
     # Start Stripe webhook listener if Stripe CLI is available
     STRIPE_PID=""
-    if command -v stripe &> /dev/null && [ -n "$STRIPE_WEBHOOK_SECRET" ]; then
+    STRIPE_LOG_FILE=""
+    if command -v stripe &> /dev/null && [ -n "$STRIPE_SECRET_KEY" ]; then
         echo -e "Starting Stripe webhook listener..."
-        stripe listen --forward-to "localhost:$PORT/api/webhooks/stripe" &
+
+        # Create temp file for stripe output
+        STRIPE_LOG_FILE=$(mktemp)
+
+        # Start stripe listen and capture output
+        stripe listen --forward-to "localhost:$PORT/api/webhooks/stripe" 2>&1 | tee "$STRIPE_LOG_FILE" &
         STRIPE_PID=$!
-        sleep 2
-    elif [ -n "$STRIPE_WEBHOOK_SECRET" ]; then
+
+        # Wait for webhook secret to appear (max 10 seconds)
+        echo -e "${YELLOW}Waiting for Stripe CLI webhook secret...${NC}"
+        for i in {1..20}; do
+            if grep -q "webhook signing secret is" "$STRIPE_LOG_FILE" 2>/dev/null; then
+                # Extract the webhook secret (whsec_...)
+                CLI_WEBHOOK_SECRET=$(grep -o 'whsec_[a-zA-Z0-9]*' "$STRIPE_LOG_FILE" | head -1)
+                if [ -n "$CLI_WEBHOOK_SECRET" ]; then
+                    export STRIPE_WEBHOOK_SECRET="$CLI_WEBHOOK_SECRET"
+                    echo -e "${GREEN}✓ Captured Stripe CLI webhook secret${NC}"
+                    break
+                fi
+            fi
+            sleep 0.5
+        done
+
+        if [ -z "$CLI_WEBHOOK_SECRET" ]; then
+            echo -e "${YELLOW}Warning: Could not capture Stripe webhook secret. Using .env value.${NC}"
+        fi
+    elif [ -n "$STRIPE_SECRET_KEY" ]; then
         echo -e "${YELLOW}Warning: Stripe CLI not installed. Webhooks won't work locally.${NC}"
         echo -e "${YELLOW}Install with: brew install stripe/stripe-cli/stripe${NC}"
     fi
@@ -204,7 +228,13 @@ if [ "$DEV_MODE" = "true" ]; then
     BACKEND_PID=$!
 
     # Cleanup on exit
-    trap "kill $BACKEND_PID 2>/dev/null; [ -n \"\$STRIPE_PID\" ] && kill \$STRIPE_PID 2>/dev/null; exit" INT TERM
+    cleanup() {
+        kill $BACKEND_PID 2>/dev/null
+        [ -n "$STRIPE_PID" ] && kill $STRIPE_PID 2>/dev/null
+        [ -n "$STRIPE_LOG_FILE" ] && rm -f "$STRIPE_LOG_FILE" 2>/dev/null
+        exit
+    }
+    trap cleanup INT TERM
 
     # Wait for backend to start
     sleep 2
@@ -212,9 +242,10 @@ if [ "$DEV_MODE" = "true" ]; then
     # Start Flutter dev server
     flutter run -d chrome --web-port=$FLUTTER_PORT
 
-    # If Flutter exits, kill backend and stripe
+    # If Flutter exits, cleanup
     kill $BACKEND_PID 2>/dev/null
     [ -n "$STRIPE_PID" ] && kill $STRIPE_PID 2>/dev/null
+    [ -n "$STRIPE_LOG_FILE" ] && rm -f "$STRIPE_LOG_FILE" 2>/dev/null
 else
     # Production mode: build Flutter and serve from backend
     echo -e "${YELLOW}Building Flutter web app...${NC}"
