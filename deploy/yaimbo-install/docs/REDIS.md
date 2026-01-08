@@ -894,6 +894,9 @@ For licenses that auto-fetch from the Yaimbo portal:
 fh:license:id                  # STRING: License ID (UUID from portal)
 fh:license:mode                # STRING: "auto" | "manual"
 fh:license:portal_url          # STRING: Portal API URL
+fh:license:portal_token        # STRING: Portal JWT token for auto-refresh
+fh:license:portal_email        # STRING: User's portal email for re-authentication
+fh:license:portal_password     # STRING: Encrypted portal password (XOR with instance ID, base64)
 fh:license:last_fetch          # STRING: Unix timestamp of last fetch
 ```
 
@@ -904,6 +907,9 @@ redis-cli GET fh:license:mode
 
 # Check when license was last fetched
 redis-cli GET fh:license:last_fetch
+
+# Check stored portal email
+redis-cli GET fh:license:portal_email
 ```
 
 ---

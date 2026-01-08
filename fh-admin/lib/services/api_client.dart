@@ -944,4 +944,10 @@ class ApiClient {
   Future<Map<String, dynamic>> lookupLicensesByEmail(String email, String password) async {
     return post('/api/admin/license/lookup', {'email': email, 'password': password});
   }
+
+  /// Get the stored portal email for UI pre-population
+  Future<String?> getPortalEmail() async {
+    final response = await get('/api/admin/license/portal-email');
+    return response['email'] as String?;
+  }
 }

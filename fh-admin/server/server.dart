@@ -327,6 +327,7 @@ Future<void> startServer(ServerConfig config) async {
   protectedRouter.post('/api/admin/license/lookup', licenseHandlers.lookupByEmail);
   protectedRouter.post('/api/admin/license/refresh', licenseHandlers.refreshLicense);
   protectedRouter.post('/api/admin/license/release', licenseHandlers.releaseLicenseFromInstance);
+  protectedRouter.get('/api/admin/license/portal-email', licenseHandlers.getPortalEmail);
   protectedRouter.get('/api/admin/phone-home', licenseHandlers.getPhoneHomeSettings);
   protectedRouter.put('/api/admin/phone-home', licenseHandlers.updatePhoneHomeSettings);
   protectedRouter.post('/api/admin/phone-home/report', licenseHandlers.triggerPhoneHomeReport);

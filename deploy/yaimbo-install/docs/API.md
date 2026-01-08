@@ -3396,7 +3396,7 @@ Upload a license key manually.
 
 ### POST /api/admin/license/activate
 
-Activate a license by ID from the portal.
+Activate a license by ID from the portal. Requires a JWT token from a prior login/lookup call for portal authentication.
 
 **Auth:** Super-Admin
 
@@ -3404,7 +3404,8 @@ Activate a license by ID from the portal.
 ```json
 {
   "license_id": "lic_abc123",
-  "portal_url": "https://portal.yaimbo.example.com"
+  "portal_url": "https://portal.yaimbo.example.com",
+  "token": "eyJhbGciOiJIUzI1NiIs..."
 }
 ```
 
@@ -3428,14 +3429,15 @@ Activate a license by ID from the portal.
 
 ### POST /api/admin/license/lookup
 
-Lookup licenses by customer email address. Returns a list of licenses for selection if multiple exist.
+Lookup licenses by customer email and password. Authenticates with the license portal, then returns a list of licenses for the authenticated user. Credentials are stored for auto-refresh re-authentication.
 
 **Auth:** Super-Admin
 
 **Request Body:**
 ```json
 {
-  "email": "customer@example.com"
+  "email": "customer@example.com",
+  "password": "portal-password"
 }
 ```
 
@@ -3514,6 +3516,26 @@ Release the license back to the portal (for transfer).
   "success": true,
   "released": true,
   "message": "License released. You can now activate it on another instance."
+}
+```
+
+### GET /api/admin/license/portal-email
+
+Get the stored portal email for UI pre-population. Used by the admin UI to pre-fill the email field when authenticating with the license portal.
+
+**Auth:** Super-Admin
+
+**Response:**
+```json
+{
+  "email": "admin@example.com"
+}
+```
+
+**Response (no stored email):**
+```json
+{
+  "email": null
 }
 ```
 

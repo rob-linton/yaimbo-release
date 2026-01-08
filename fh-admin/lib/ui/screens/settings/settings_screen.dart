@@ -3918,13 +3918,13 @@ class _LicenseManagementCardState extends ConsumerState<_LicenseManagementCard> 
   final _licenseIdController = TextEditingController();
   final _phoneHomeUrlController = TextEditingController();
   final _portalPasswordController = TextEditingController();
+  final _portalEmailController = TextEditingController(); // Editable portal email
   bool _isUploading = false;
   bool _isActivating = false;
   bool _isRefreshing = false;
   bool _isEditingPhoneHomeUrl = false;
   bool _isLookingUp = false;
-  bool _isLoadingAdminEmail = true;
-  String? _adminEmail;
+  bool _isLoadingPortalEmail = true;
   String? _portalToken; // JWT token from portal login
   List<Map<String, dynamic>>? _foundLicenses;
   String? _selectedLicenseId;
@@ -3932,21 +3932,35 @@ class _LicenseManagementCardState extends ConsumerState<_LicenseManagementCard> 
   @override
   void initState() {
     super.initState();
-    _loadAdminEmail();
+    _loadPortalEmail();
   }
 
-  Future<void> _loadAdminEmail() async {
+  /// Load portal email - first check stored portal email, then fall back to admin profile
+  Future<void> _loadPortalEmail() async {
     try {
+      // First try to get stored portal email
+      final storedEmail = await ref.read(apiClientProvider).getPortalEmail();
+      if (storedEmail != null && storedEmail.isNotEmpty) {
+        if (mounted) {
+          setState(() {
+            _portalEmailController.text = storedEmail;
+            _isLoadingPortalEmail = false;
+          });
+        }
+        return;
+      }
+
+      // Fall back to admin profile email
       final profile = await ref.read(apiClientProvider).getAdminProfile();
       if (mounted) {
         setState(() {
-          _adminEmail = profile['email'] as String?;
-          _isLoadingAdminEmail = false;
+          _portalEmailController.text = (profile['email'] as String?) ?? '';
+          _isLoadingPortalEmail = false;
         });
       }
     } catch (e) {
       if (mounted) {
-        setState(() => _isLoadingAdminEmail = false);
+        setState(() => _isLoadingPortalEmail = false);
       }
     }
   }
@@ -3957,6 +3971,7 @@ class _LicenseManagementCardState extends ConsumerState<_LicenseManagementCard> 
     _licenseIdController.dispose();
     _phoneHomeUrlController.dispose();
     _portalPasswordController.dispose();
+    _portalEmailController.dispose();
     super.dispose();
   }
 
@@ -4456,44 +4471,29 @@ class _LicenseManagementCardState extends ConsumerState<_LicenseManagementCard> 
           ),
         ),
         const SizedBox(height: 12),
-        // Email display (read-only from admin profile)
-        Container(
-          padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 14),
-          decoration: BoxDecoration(
-            border: Border.all(
-              color: isDark ? Colors.grey[700]! : Colors.grey[400]!,
+        // Email field (editable, pre-populated from stored value or admin profile)
+        if (_isLoadingPortalEmail)
+          const Center(
+            child: SizedBox(
+              height: 16,
+              width: 16,
+              child: CircularProgressIndicator(strokeWidth: 2),
             ),
-            borderRadius: BorderRadius.circular(8),
-            color: isDark ? Colors.grey[850] : Colors.grey[100],
+          )
+        else
+          TextField(
+            controller: _portalEmailController,
+            decoration: InputDecoration(
+              labelText: 'Portal Email',
+              hintText: 'Enter your license portal email',
+              prefixIcon: const Icon(Icons.email_outlined, size: 18),
+              border: OutlineInputBorder(
+                borderRadius: BorderRadius.circular(8),
+              ),
+              contentPadding: const EdgeInsets.symmetric(horizontal: 12, vertical: 14),
+            ),
+            keyboardType: TextInputType.emailAddress,
           ),
-          child: _isLoadingAdminEmail
-              ? const SizedBox(
-                  height: 16,
-                  width: 16,
-                  child: CircularProgressIndicator(strokeWidth: 2),
-                )
-              : Row(
-                  children: [
-                    Icon(
-                      Icons.email_outlined,
-                      size: 16,
-                      color: isDark ? AppTheme.darkTextSecondary : AppTheme.lightTextSecondary,
-                    ),
-                    const SizedBox(width: 8),
-                    Expanded(
-                      child: Text(
-                        _adminEmail ?? 'No admin email configured',
-                        style: TextStyle(
-                          fontSize: 13,
-                          color: _adminEmail != null
-                              ? (isDark ? AppTheme.darkText : AppTheme.lightText)
-                              : (isDark ? AppTheme.darkTextSecondary : AppTheme.lightTextSecondary),
-                        ),
-                      ),
-                    ),
-                  ],
-                ),
-        ),
         const SizedBox(height: 12),
         // Password field and Find button
         Row(
@@ -4512,7 +4512,7 @@ class _LicenseManagementCardState extends ConsumerState<_LicenseManagementCard> 
                   contentPadding: const EdgeInsets.symmetric(horizontal: 12, vertical: 14),
                 ),
                 onSubmitted: (_) {
-                  if (_adminEmail != null && _portalPasswordController.text.isNotEmpty) {
+                  if (_portalEmailController.text.isNotEmpty && _portalPasswordController.text.isNotEmpty) {
                     _lookupLicenseByEmail();
                   }
                 },
@@ -4520,7 +4520,7 @@ class _LicenseManagementCardState extends ConsumerState<_LicenseManagementCard> 
             ),
             const SizedBox(width: 12),
             ElevatedButton.icon(
-              onPressed: (_isLookingUp || _adminEmail == null || _portalPasswordController.text.isEmpty)
+              onPressed: (_isLookingUp || _portalEmailController.text.isEmpty || _portalPasswordController.text.isEmpty)
                   ? null
                   : _lookupLicenseByEmail,
               icon: _isLookingUp
@@ -5019,13 +5019,13 @@ class _LicenseManagementCardState extends ConsumerState<_LicenseManagementCard> 
   }
 
   Future<void> _lookupLicenseByEmail() async {
-    final email = _adminEmail;
+    final email = _portalEmailController.text;
     final password = _portalPasswordController.text;
 
-    if (email == null || email.isEmpty) {
+    if (email.isEmpty) {
       ScaffoldMessenger.of(context).showSnackBar(
         const SnackBar(
-          content: Text('No admin email configured. Please set your email in Admin Profile.'),
+          content: Text('Please enter your license portal email.'),
           backgroundColor: AppTheme.warning,
         ),
       );
