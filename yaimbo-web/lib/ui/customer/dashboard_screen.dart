@@ -28,9 +28,6 @@ class _CustomerDashboardScreenState extends ConsumerState<CustomerDashboardScree
     final theme = Theme.of(context);
     final authState = ref.watch(authStateProvider);
     final licenseState = ref.watch(licenseStateProvider);
-    final screenWidth = MediaQuery.of(context).size.width;
-    final isWide = screenWidth > 800;
-    // isWide used for responsive stat cards
 
     return CustomerLayout(
       title: 'Dashboard',
@@ -178,6 +175,13 @@ class _CustomerDashboardScreenState extends ConsumerState<CustomerDashboardScree
                               description: 'Manage your existing licenses',
                               icon: Icons.key,
                               onTap: () => context.go('/portal/licenses'),
+                            ),
+                            _buildActionCard(
+                              context,
+                              title: 'Install Guide',
+                              description: 'Get started with Yaimbo',
+                              icon: Icons.download,
+                              onTap: () => context.go('/install'),
                             ),
                             _buildActionCard(
                               context,
@@ -362,7 +366,8 @@ class _CustomerDashboardScreenState extends ConsumerState<CustomerDashboardScree
       onTap: onTap,
       borderRadius: BorderRadius.circular(12),
       child: Container(
-        width: isWide ? 250 : double.infinity,
+        width: isWide ? 280 : double.infinity,
+        constraints: const BoxConstraints(minHeight: 80),
         padding: const EdgeInsets.all(20),
         decoration: BoxDecoration(
           color: theme.colorScheme.surface,
@@ -376,6 +381,7 @@ class _CustomerDashboardScreenState extends ConsumerState<CustomerDashboardScree
             Expanded(
               child: Column(
                 crossAxisAlignment: CrossAxisAlignment.start,
+                mainAxisAlignment: MainAxisAlignment.center,
                 children: [
                   Text(
                     title,
