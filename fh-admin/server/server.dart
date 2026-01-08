@@ -44,7 +44,6 @@ import 'services/auto_upgrade_service.dart';
 class ServerConfig {
   final String redisUrl;
   final int port;
-  final String? superPassword; // Optional - can be set via web UI on first run
   final bool devMode;
   final String? corsOrigin;
   final bool autoOpen;
@@ -52,7 +51,6 @@ class ServerConfig {
   ServerConfig({
     required this.redisUrl,
     required this.port,
-    this.superPassword,
     this.devMode = false,
     this.corsOrigin,
     this.autoOpen = false,
@@ -75,7 +73,6 @@ Future<void> startServer(ServerConfig config) async {
 
   final authService = AuthService(
     redisService: redisService,
-    superPassword: config.superPassword,
   );
 
   // Create license service first (needed by yaimbo auth)
@@ -125,6 +122,7 @@ Future<void> startServer(ServerConfig config) async {
     licenseFetchService: licenseFetchService,
     phoneHomeService: phoneHomeService,
     emailService: emailService,
+    yaimboEmailService: yaimboEmailService,
   );
 
   // Create handlers
@@ -210,6 +208,7 @@ Future<void> startServer(ServerConfig config) async {
     redisService: redisService,
     authService: authService,
     emailService: emailService,
+    yaimboEmailService: yaimboEmailService,
   );
 
   // Initialize GeoIP state (reset stale loading states from crashed sessions)

@@ -649,7 +649,7 @@ class LicenseHandlers {
     }
   }
 
-  /// GET `/api/admin/license/portal-email` - Get the stored portal email for UI pre-population
+  /// GET `/api/admin/license/portal-email` - Get the stored account email for UI pre-population
   Future<Response> getPortalEmail(Request request) async {
     final accessCheck = checkSuperAdmin(request);
     if (accessCheck != null) return accessCheck;
@@ -663,7 +663,7 @@ class LicenseHandlers {
     }
 
     try {
-      final email = await licenseFetchService!.getPortalEmail();
+      final email = await licenseFetchService!.getAccountEmail();
 
       return Response.ok(
         jsonEncode({'email': email}),
@@ -672,7 +672,7 @@ class LicenseHandlers {
     } catch (e) {
       return Response(
         500,
-        body: jsonEncode({'error': 'Failed to get portal email: $e'}),
+        body: jsonEncode({'error': 'Failed to get account email: $e'}),
         headers: {'content-type': 'application/json'},
       );
     }

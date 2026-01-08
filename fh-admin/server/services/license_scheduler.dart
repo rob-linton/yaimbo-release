@@ -5,6 +5,7 @@ import 'license_service.dart';
 import 'license_fetch_service.dart';
 import 'phone_home_service.dart';
 import 'email_service.dart';
+import 'yaimbo_email_service.dart';
 
 /// Background service that checks license expiry, fetches renewals, and sends analytics
 class LicenseScheduler {
@@ -13,6 +14,7 @@ class LicenseScheduler {
   final LicenseFetchService licenseFetchService;
   final PhoneHomeService phoneHomeService;
   final EmailService emailService;
+  final YaimboEmailService? yaimboEmailService;
 
   Timer? _timer;
   bool _running = false;
@@ -29,6 +31,7 @@ class LicenseScheduler {
     required this.licenseFetchService,
     required this.phoneHomeService,
     required this.emailService,
+    this.yaimboEmailService,
   });
 
   /// Start the background scheduler
@@ -67,8 +70,8 @@ class LicenseScheduler {
       // 3. Get license status
       final status = await licenseService.getLicenseStatus();
 
-      // Get admin email for notifications
-      final adminEmail = await redisService.get('fh:admin:email');
+      // Get admin email for notifications (from linked yaimbo account)
+      final adminEmail = await redisService.get('fh:account:email');
       if (adminEmail == null || adminEmail.isEmpty) {
         // No email configured - skip notifications
         return;
@@ -83,9 +86,13 @@ class LicenseScheduler {
 
         case LicenseStatus.expired:
           // License just expired - send notification
-          await emailService.sendLicenseExpiredNotification(
-            recipientEmail: adminEmail,
-          );
+          // Prefer yaimbo relay, fall back to local SMTP
+          final yaimboAvailable = yaimboEmailService != null && await yaimboEmailService!.isAvailable();
+          if (yaimboAvailable) {
+            await yaimboEmailService!.sendLicenseExpiredNotification(toEmail: adminEmail);
+          } else {
+            await emailService.sendLicenseExpiredNotification(recipientEmail: adminEmail);
+          }
           break;
 
         default:
@@ -153,10 +160,19 @@ class LicenseScheduler {
     // Send warning if we're at one of the warning thresholds
     for (final days in warningDays) {
       if (daysUntilExpiry == days) {
-        await emailService.sendLicenseExpiryWarning(
-          recipientEmail: adminEmail,
-          daysRemaining: days,
-        );
+        // Prefer yaimbo relay, fall back to local SMTP
+        final yaimboAvailable = yaimboEmailService != null && await yaimboEmailService!.isAvailable();
+        if (yaimboAvailable) {
+          await yaimboEmailService!.sendLicenseExpiryWarning(
+            toEmail: adminEmail,
+            daysRemaining: days,
+          );
+        } else {
+          await emailService.sendLicenseExpiryWarning(
+            recipientEmail: adminEmail,
+            daysRemaining: days,
+          );
+        }
         break;
       }
     }

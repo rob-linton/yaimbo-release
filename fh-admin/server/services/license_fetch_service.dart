@@ -69,104 +69,38 @@ class LicenseFetchService {
     await redisService.set('fh:license:id', licenseId);
   }
 
-  /// Get the stored portal JWT token
+  /// Get the stored portal JWT token (from yaimbo account)
   Future<String?> getPortalToken() async {
-    return await redisService.get('fh:license:portal_token');
+    return await redisService.get('fh:account:token');
   }
 
-  /// Store the portal JWT token (for auto-refresh operations)
+  /// Store the portal JWT token
   Future<void> setPortalToken(String token) async {
-    await redisService.set('fh:license:portal_token', token);
+    await redisService.set('fh:account:token', token);
   }
 
   /// Clear the stored portal token
   Future<void> clearPortalToken() async {
-    await redisService.del('fh:license:portal_token');
+    await redisService.del('fh:account:token');
   }
 
-  /// Get the stored portal email
-  Future<String?> getPortalEmail() async {
-    return await redisService.get('fh:license:portal_email');
+  /// Get the stored account email
+  Future<String?> getAccountEmail() async {
+    return await redisService.get('fh:account:email');
   }
 
-  /// Store the portal email
-  Future<void> setPortalEmail(String email) async {
-    await redisService.set('fh:license:portal_email', email);
+  /// Store the account email
+  Future<void> setAccountEmail(String email) async {
+    await redisService.set('fh:account:email', email);
   }
 
-  /// Get the stored portal password (decrypted)
-  Future<String?> getPortalPassword() async {
-    final encrypted = await redisService.get('fh:license:portal_password');
-    if (encrypted == null) return null;
-    return _decryptAsync(encrypted);
-  }
-
-  /// Store the portal password (encrypted)
-  Future<void> setPortalPassword(String password) async {
-    final encrypted = await _encrypt(password);
-    await redisService.set('fh:license:portal_password', encrypted);
-  }
-
-  /// Clear all stored portal credentials
-  Future<void> clearPortalCredentials() async {
-    await redisService.del('fh:license:portal_email');
-    await redisService.del('fh:license:portal_password');
-    await redisService.del('fh:license:portal_token');
-  }
-
-  /// Simple XOR-based encryption using instance ID as key
-  /// This provides defense in depth - Redis access is already protected
-  Future<String> _encrypt(String plaintext) async {
-    final instanceId = await licenseService.getInstanceId();
-    final keyBytes = utf8.encode(instanceId);
-    final textBytes = utf8.encode(plaintext);
-    final encrypted = List<int>.generate(
-      textBytes.length,
-      (i) => textBytes[i] ^ keyBytes[i % keyBytes.length],
-    );
-    return base64Encode(encrypted);
-  }
-
-  /// Decrypt using instance ID as key
-  Future<String> _decryptAsync(String encrypted) async {
-    final instanceId = await licenseService.getInstanceId();
-    final keyBytes = utf8.encode(instanceId);
-    final encryptedBytes = base64Decode(encrypted);
-    final decrypted = List<int>.generate(
-      encryptedBytes.length,
-      (i) => encryptedBytes[i] ^ keyBytes[i % keyBytes.length],
-    );
-    return utf8.decode(decrypted);
-  }
-
-  /// Re-authenticate using stored credentials
-  /// Called when auto-refresh gets 401 due to expired token
-  Future<bool> _reauthenticate() async {
-    final email = await getPortalEmail();
-    final encryptedPassword = await redisService.get('fh:license:portal_password');
-
-    if (email == null || encryptedPassword == null) {
-      print('LicenseFetchService: Cannot re-authenticate - no stored credentials');
-      return false;
-    }
-
-    try {
-      final password = await _decryptAsync(encryptedPassword);
-      final portalUrl = await getPortalUrl();
-      final token = await _loginToPortal(portalUrl, email, password);
-
-      if (token != null) {
-        await setPortalToken(token);
-        print('LicenseFetchService: Re-authenticated successfully');
-        return true;
-      }
-
-      print('LicenseFetchService: Re-authentication failed - invalid credentials');
-      return false;
-    } catch (e) {
-      print('LicenseFetchService: Re-authentication error: $e');
-      return false;
-    }
+  /// Clear all stored account credentials
+  Future<void> clearAccountCredentials() async {
+    await redisService.del('fh:account:email');
+    await redisService.del('fh:account:token');
+    await redisService.del('fh:account:refresh_token');
+    await redisService.del('fh:account:customer_id');
+    await redisService.del('fh:account:token_expires_at');
   }
 
   // ============================================
@@ -337,7 +271,7 @@ class LicenseFetchService {
   }
 
   /// Check if the stored license needs renewal
-  /// Requires JWT authentication - uses stored token, re-authenticates if expired
+  /// Requires JWT authentication - uses stored token
   Future<bool> checkForUpdates() async {
     try {
       final licenseId = await getLicenseId();
@@ -346,42 +280,22 @@ class LicenseFetchService {
       }
 
       // Get stored token for authentication
-      var authToken = await getPortalToken();
+      final authToken = await getPortalToken();
       if (authToken == null) {
-        // Try to re-authenticate using stored credentials
-        if (!await _reauthenticate()) {
-          return false; // No token and can't re-authenticate
-        }
-        authToken = await getPortalToken();
-        if (authToken == null) return false;
+        return false; // No token available - user must re-login
       }
 
       final portalUrl = await getPortalUrl();
       final instanceId = await licenseService.getInstanceId();
 
-      // Helper to make the status check request
-      Future<HttpClientResponse> makeRequest(String token) async {
-        final uri = Uri.parse('$portalUrl/api/licenses/$licenseId/status');
-        final request = await _httpClient.getUrl(uri);
-        request.headers.set('Authorization', 'Bearer $token');
-        request.headers.set('X-Instance-ID', instanceId);
-        request.headers.set('Content-Type', 'application/json');
-        return request.close().timeout(requestTimeout);
-      }
+      final uri = Uri.parse('$portalUrl/api/licenses/$licenseId/status');
+      final request = await _httpClient.getUrl(uri);
+      request.headers.set('Authorization', 'Bearer $authToken');
+      request.headers.set('X-Instance-ID', instanceId);
+      request.headers.set('Content-Type', 'application/json');
 
-      var response = await makeRequest(authToken);
-      var body = await response.transform(utf8.decoder).join();
-
-      // If 401 (token expired), try to re-authenticate and retry
-      if (response.statusCode == 401) {
-        if (await _reauthenticate()) {
-          authToken = await getPortalToken();
-          if (authToken != null) {
-            response = await makeRequest(authToken);
-            body = await response.transform(utf8.decoder).join();
-          }
-        }
-      }
+      final response = await request.close().timeout(requestTimeout);
+      final body = await response.transform(utf8.decoder).join();
 
       if (response.statusCode == 200) {
         final data = jsonDecode(body) as Map<String, dynamic>;
@@ -389,6 +303,7 @@ class LicenseFetchService {
         return renewalAvailable;
       }
 
+      // 401 or other error - return false (token may be expired, user should re-login)
       return false;
     } catch (e) {
       // Network error - assume no update available
@@ -397,7 +312,7 @@ class LicenseFetchService {
   }
 
   /// Refresh the license from the portal (for auto-fetch mode)
-  /// Automatically re-authenticates if token is expired
+  /// Requires valid JWT token
   Future<LicenseFetchResult?> refreshLicense() async {
     final licenseId = await getLicenseId();
     if (licenseId == null) {
@@ -410,14 +325,7 @@ class LicenseFetchService {
     }
 
     // Fetch the latest license
-    var result = await fetchLicense(licenseId);
-
-    // If 401 (token expired), try to re-authenticate and retry
-    if (!result.success && result.statusCode == 401) {
-      if (await _reauthenticate()) {
-        result = await fetchLicense(licenseId);
-      }
-    }
+    final result = await fetchLicense(licenseId);
 
     if (result.success && result.licenseKey != null) {
       // Validate and store
@@ -434,7 +342,7 @@ class LicenseFetchService {
 
   /// Release the license from this instance (transfer to another)
   /// POST /api/licenses/{id}/release
-  /// Requires JWT authentication - uses stored token, re-authenticates if expired
+  /// Requires JWT authentication - uses stored token
   Future<bool> releaseLicense() async {
     try {
       final licenseId = await getLicenseId();
@@ -443,47 +351,28 @@ class LicenseFetchService {
       }
 
       // Get stored token for authentication
-      var authToken = await getPortalToken();
+      final authToken = await getPortalToken();
       if (authToken == null) {
-        // Try to re-authenticate
-        if (!await _reauthenticate()) {
-          return false; // No token and can't re-authenticate
-        }
-        authToken = await getPortalToken();
-        if (authToken == null) return false;
+        return false; // No token - user must re-login
       }
 
       final portalUrl = await getPortalUrl();
       final instanceId = await licenseService.getInstanceId();
 
-      // Helper to make the release request
-      Future<HttpClientResponse> makeRequest(String token) async {
-        final uri = Uri.parse('$portalUrl/api/licenses/$licenseId/release');
-        final request = await _httpClient.postUrl(uri);
-        request.headers.set('Authorization', 'Bearer $token');
-        request.headers.set('Content-Type', 'application/json');
-        request.write(jsonEncode({'instance_id': instanceId}));
-        return request.close().timeout(requestTimeout);
-      }
+      final uri = Uri.parse('$portalUrl/api/licenses/$licenseId/release');
+      final request = await _httpClient.postUrl(uri);
+      request.headers.set('Authorization', 'Bearer $authToken');
+      request.headers.set('Content-Type', 'application/json');
+      request.write(jsonEncode({'instance_id': instanceId}));
 
-      var response = await makeRequest(authToken);
-
-      // If 401 (token expired), try to re-authenticate and retry
-      if (response.statusCode == 401) {
-        if (await _reauthenticate()) {
-          authToken = await getPortalToken();
-          if (authToken != null) {
-            response = await makeRequest(authToken);
-          }
-        }
-      }
+      final response = await request.close().timeout(requestTimeout);
 
       if (response.statusCode == 200) {
         // Mark as released locally
         await redisService.set('fh:license:status', LicenseStatus.released.name);
         await licenseService.removeLicense();
-        // Clear all stored credentials
-        await clearPortalCredentials();
+        // Clear all stored account credentials
+        await clearAccountCredentials();
         return true;
       }
 
@@ -551,9 +440,8 @@ class LicenseFetchService {
             ?.map((l) => l as Map<String, dynamic>)
             .toList() ?? [];
 
-        // Store credentials for auto-refresh (on successful login)
-        await setPortalEmail(email);
-        await setPortalPassword(password);
+        // Store account info (email and token only - no password storage)
+        await setAccountEmail(email);
         await setPortalToken(token);
 
         return LicenseLookupResult.success(

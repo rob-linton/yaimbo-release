@@ -72,7 +72,6 @@ class AuthSession {
 
 class AuthService {
   final RedisService redisService;
-  final String? cliSuperPassword; // Optional CLI password (takes precedence)
   final String _jwtSecret;
   final Duration sessionDuration;
 
@@ -80,11 +79,9 @@ class AuthService {
 
   AuthService({
     required this.redisService,
-    String? superPassword, // Now optional
     String? jwtSecret,
     this.sessionDuration = const Duration(hours: 24),
-  })  : cliSuperPassword = superPassword,
-        _jwtSecret = jwtSecret ?? _generateSecret();
+  })  : _jwtSecret = jwtSecret ?? _generateSecret();
 
   static String _generateSecret() {
     final random = Random.secure();
@@ -92,49 +89,14 @@ class AuthService {
     return base64Url.encode(bytes);
   }
 
-  /// Verify super admin password
-  /// Checks CLI password first (if provided), then falls back to Redis-stored hash
-  Future<bool> verifySuperPassword(String password) async {
-    // CLI password takes precedence (backwards compatible)
-    if (cliSuperPassword != null && cliSuperPassword!.isNotEmpty) {
-      return password == cliSuperPassword;
-    }
-
-    // Fall back to Redis-stored bcrypt hash
-    final hash = await redisService.get('fh:admin:password');
-    if (hash == null || hash.isEmpty) {
-      return false;
-    }
-
-    try {
-      return DBCrypt().checkpw(password, hash);
-    } catch (e) {
-      return false;
-    }
-  }
-
-  /// Get super admin email
+  /// Get super admin email (from linked yaimbo account)
   Future<String?> getSuperAdminEmail() async {
-    return await redisService.get('fh:admin:email');
+    return await redisService.get('fh:account:email');
   }
 
-  /// Set super admin email
+  /// Set super admin email (from linked yaimbo account)
   Future<void> setSuperAdminEmail(String email) async {
-    await redisService.set('fh:admin:email', email);
-  }
-
-  /// Update super admin password (requires current password verification)
-  Future<bool> updateSuperAdminPassword(
-      String currentPassword, String newPassword) async {
-    // Verify current password
-    if (!await verifySuperPassword(currentPassword)) {
-      return false;
-    }
-
-    // Hash and store new password
-    final hash = DBCrypt().hashpw(newPassword, DBCrypt().gensalt());
-    await redisService.set('fh:admin:password', hash);
-    return true;
+    await redisService.set('fh:account:email', email);
   }
 
   /// Verify tenant password against bcrypt hash in Redis
@@ -161,27 +123,11 @@ class AuthService {
     return enabled == 'true' || enabled == '1';
   }
 
-  /// Login as super admin (legacy local password)
-  Future<String?> loginAsSuperAdmin(String password) async {
-    if (!await verifySuperPassword(password)) {
-      return null;
-    }
-
-    final session = AuthSession(
-      tenantId: '__super__',
-      isSuperAdmin: true,
-      createdAt: DateTime.now(),
-      expiresAt: DateTime.now().add(sessionDuration),
-    );
-
-    return _createToken(session);
-  }
-
   /// Login as super admin via yaimbo-web authentication
   /// Called after successful authentication with yaimbo-web portal
   Future<String?> loginAsSuperAdminViaYaimbo(String email) async {
-    // Store the email for reference
-    await redisService.set('fh:admin:email', email);
+    // Store the email for reference (uses fh:account:email)
+    await setSuperAdminEmail(email);
 
     final session = AuthSession(
       tenantId: '__super__',

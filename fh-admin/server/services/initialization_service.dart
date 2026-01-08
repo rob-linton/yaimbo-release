@@ -34,59 +34,37 @@ class InitializationService {
     return initialized == 'true';
   }
 
-  /// Check if super admin password has been set
-  Future<bool> hasSuperAdminPassword() async {
-    final password = await redisService.get('fh:admin:password');
-    return password != null && password.isNotEmpty;
+  /// Check if a yaimbo account is linked
+  Future<bool> hasLinkedAccount() async {
+    final email = await redisService.get('fh:account:email');
+    final token = await redisService.get('fh:account:token');
+    return email != null && email.isNotEmpty && token != null && token.isNotEmpty;
   }
 
   /// Get initialization status for the setup API
   Future<Map<String, dynamic>> getStatus() async {
     final initialized = await isInitialized();
-    final hasPassword = await hasSuperAdminPassword();
+    final hasAccount = await hasLinkedAccount();
 
     return {
       'initialized': initialized,
-      'has_password': hasPassword,
-      'needs_setup': !initialized || !hasPassword,
+      'has_account': hasAccount,
+      'needs_setup': !initialized || !hasAccount,
     };
   }
 
   // ============================================
-  // Super Admin Password Management
+  // Account Email (from linked yaimbo account)
   // ============================================
 
-  /// Set the super admin password (stores bcrypt hash) and optional email
-  Future<void> setSuperAdminPassword(String password, {String? email}) async {
-    final hash = DBCrypt().hashpw(password, DBCrypt().gensalt());
-    await redisService.set('fh:admin:password', hash);
-    if (email != null && email.isNotEmpty) {
-      await redisService.set('fh:admin:email', email);
-    }
-  }
-
-  /// Get super admin email
+  /// Get super admin email (from linked yaimbo account)
   Future<String?> getSuperAdminEmail() async {
-    return await redisService.get('fh:admin:email');
+    return await redisService.get('fh:account:email');
   }
 
-  /// Set super admin email
+  /// Set super admin email (from linked yaimbo account)
   Future<void> setSuperAdminEmail(String email) async {
-    await redisService.set('fh:admin:email', email);
-  }
-
-  /// Verify super admin password against stored hash
-  Future<bool> verifySuperAdminPassword(String password) async {
-    final hash = await redisService.get('fh:admin:password');
-    if (hash == null || hash.isEmpty) {
-      return false;
-    }
-
-    try {
-      return DBCrypt().checkpw(password, hash);
-    } catch (e) {
-      return false;
-    }
+    await redisService.set('fh:account:email', email);
   }
 
   // ============================================

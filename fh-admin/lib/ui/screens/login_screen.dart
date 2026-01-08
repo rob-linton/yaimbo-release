@@ -1,3 +1,5 @@
+import 'dart:html' as html;
+
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_svg/flutter_svg.dart';
@@ -270,6 +272,34 @@ class _LoginScreenState extends ConsumerState<LoginScreen> {
                             },
                             onFieldSubmitted: (_) => _handleLogin(),
                           ),
+
+                          // Super Admin: Forgot password and create account links
+                          if (_isSuperAdmin) ...[
+                            const SizedBox(height: 8),
+                            Row(
+                              mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                              children: [
+                                TextButton(
+                                  onPressed: () {
+                                    html.window.open(
+                                      'https://portal.yaimbo.example.com/forgot-password',
+                                      '_blank',
+                                    );
+                                  },
+                                  child: const Text('Forgot Password?'),
+                                ),
+                                TextButton(
+                                  onPressed: () {
+                                    html.window.open(
+                                      'https://portal.yaimbo.example.com/register',
+                                      '_blank',
+                                    );
+                                  },
+                                  child: const Text('Create Account'),
+                                ),
+                              ],
+                            ),
+                          ],
                           const SizedBox(height: 24),
 
                           // Error message

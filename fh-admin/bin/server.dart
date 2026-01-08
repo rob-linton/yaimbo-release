@@ -19,11 +19,6 @@ void main(List<String> arguments) async {
       help: 'HTTP server port',
     )
     ..addOption(
-      'super-password',
-      abbr: 's',
-      help: 'Super-admin password (optional, can be set via web UI on first run)',
-    )
-    ..addOption(
       'cors-origin',
       help: 'CORS origin for development mode',
     )
@@ -65,13 +60,9 @@ void main(List<String> arguments) async {
     exit(0);
   }
 
-  final superPassword = args['super-password'] as String?;
-  // Note: super-password is now optional - can be set via web UI on first run
-
   final config = ServerConfig(
     redisUrl: args['redis'] as String,
     port: int.parse(args['port'] as String),
-    superPassword: superPassword,
     devMode: args['dev'] as bool,
     corsOrigin: args['cors-origin'] as String?,
     autoOpen: args['open'] as bool,

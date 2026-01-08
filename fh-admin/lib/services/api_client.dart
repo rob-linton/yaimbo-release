@@ -104,12 +104,6 @@ class ApiClient {
     });
   }
 
-  Future<Map<String, dynamic>> loginSuperAdmin(String password) async {
-    return post('/api/auth/login', {
-      'super_password': password,
-    });
-  }
-
   Future<Map<String, dynamic>> loginSuperAdminWithYaimbo(String email, String password) async {
     return post('/api/auth/login', {
       'email': email,

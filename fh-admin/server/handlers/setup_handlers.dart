@@ -334,71 +334,20 @@ class SetupHandlers {
   }
 
   // ============================================
-  // Legacy Password Setup (kept for backward compatibility)
+  // Legacy Password Setup (removed - use Yaimbo account)
   // ============================================
 
-  /// POST /api/setup/password - Set super-admin password (only works once)
+  /// POST /api/setup/password - Legacy endpoint removed
+  /// Authentication is now managed via Yaimbo account
   Future<Response> setPassword(Request request) async {
-    // Check if already initialized
-    if (await initService.hasSuperAdminPassword()) {
-      return Response(
-        403,
-        body: jsonEncode({
-          'error': 'Super-admin password has already been set',
-        }),
-        headers: {'content-type': 'application/json'},
-      );
-    }
-
-    try {
-      final body = await request.readAsString();
-      final json = jsonDecode(body) as Map<String, dynamic>;
-      final password = json['password'] as String?;
-      final confirmPassword = json['confirm_password'] as String?;
-
-      if (password == null || password.isEmpty) {
-        return Response(
-          400,
-          body: jsonEncode({'error': 'password is required'}),
-          headers: {'content-type': 'application/json'},
-        );
-      }
-
-      // Validate password
-      final validationError = InitializationService.validatePassword(password);
-      if (validationError != null) {
-        return Response(
-          400,
-          body: jsonEncode({'error': validationError}),
-          headers: {'content-type': 'application/json'},
-        );
-      }
-
-      // Check passwords match if confirmation provided
-      if (confirmPassword != null && password != confirmPassword) {
-        return Response(
-          400,
-          body: jsonEncode({'error': 'Passwords do not match'}),
-          headers: {'content-type': 'application/json'},
-        );
-      }
-
-      // Get optional email
-      final email = json['email'] as String?;
-
-      await initService.setSuperAdminPassword(password, email: email);
-
-      return Response.ok(
-        jsonEncode({'success': true, 'message': 'Super-admin password set'}),
-        headers: {'content-type': 'application/json'},
-      );
-    } catch (e) {
-      return Response(
-        400,
-        body: jsonEncode({'error': 'Invalid request: $e'}),
-        headers: {'content-type': 'application/json'},
-      );
-    }
+    return Response(
+      400,
+      body: jsonEncode({
+        'error': 'Local password setup is no longer supported',
+        'message': 'Please use /api/setup/login to link your Yaimbo account instead',
+      }),
+      headers: {'content-type': 'application/json'},
+    );
   }
 
   /// POST /api/setup/tenant - Create default tenant (only during setup)
@@ -465,29 +414,26 @@ class SetupHandlers {
       );
     }
 
-    // New flow: Require yaimbo account to be linked (if service available)
-    if (yaimboAuthService != null) {
-      final isLinked = await yaimboAuthService!.isLinked();
-      if (!isLinked) {
-        return Response(
-          400,
-          body: jsonEncode({
-            'error': 'Yaimbo account must be linked before completing setup. Please log in or create an account.',
-          }),
-          headers: {'content-type': 'application/json'},
-        );
-      }
-    } else {
-      // Fallback: Require legacy password to be set if no yaimbo service
-      if (!await initService.hasSuperAdminPassword()) {
-        return Response(
-          400,
-          body: jsonEncode({
-            'error': 'Super-admin password must be set before completing setup',
-          }),
-          headers: {'content-type': 'application/json'},
-        );
-      }
+    // Require yaimbo account to be linked
+    if (yaimboAuthService == null) {
+      return Response(
+        503,
+        body: jsonEncode({
+          'error': 'Yaimbo auth service is required but not configured',
+        }),
+        headers: {'content-type': 'application/json'},
+      );
+    }
+
+    final isLinked = await yaimboAuthService!.isLinked();
+    if (!isLinked) {
+      return Response(
+        400,
+        body: jsonEncode({
+          'error': 'Yaimbo account must be linked before completing setup. Please log in or create an account.',
+        }),
+        headers: {'content-type': 'application/json'},
+      );
     }
 
     try {

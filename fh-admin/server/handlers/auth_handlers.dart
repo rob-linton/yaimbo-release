@@ -29,35 +29,11 @@ class AuthHandlers {
       final body = await request.readAsString();
       final json = jsonDecode(body) as Map<String, dynamic>;
 
-      // NEW: Check for yaimbo account login (email + password)
+      // Check for yaimbo account login (email + password)
       if (json.containsKey('email') && json.containsKey('password') && !json.containsKey('tenant_id')) {
         return await _handleYaimboLogin(
           json['email'] as String,
           json['password'] as String,
-        );
-      }
-
-      // Legacy: Check for super admin login with super_password
-      if (json.containsKey('super_password')) {
-        final password = json['super_password'] as String;
-        final token = await authService.loginAsSuperAdmin(password);
-
-        if (token == null) {
-          return Response(
-            401,
-            body: jsonEncode({'error': 'Invalid super admin password'}),
-            headers: {'content-type': 'application/json'},
-          );
-        }
-
-        return Response.ok(
-          jsonEncode({
-            'token': token,
-            'tenant_id': '__super__',
-            'is_super_admin': true,
-            'role': 'admin',
-          }),
-          headers: {'content-type': 'application/json'},
         );
       }
 
@@ -303,61 +279,18 @@ class AuthHandlers {
   }
 
   /// PUT /api/admin/password - Update super admin password
+  /// Password changes are now managed via the Yaimbo portal
   Future<Response> updateAdminPassword(Request request) async {
     final check = checkSuperAdmin(request);
     if (check != null) return check;
 
-    try {
-      final body = await request.readAsString();
-      final json = jsonDecode(body) as Map<String, dynamic>;
-      final currentPassword = json['current_password'] as String?;
-      final newPassword = json['new_password'] as String?;
-
-      if (currentPassword == null || currentPassword.isEmpty) {
-        return Response(
-          400,
-          body: jsonEncode({'error': 'current_password is required'}),
-          headers: {'content-type': 'application/json'},
-        );
-      }
-
-      if (newPassword == null || newPassword.isEmpty) {
-        return Response(
-          400,
-          body: jsonEncode({'error': 'new_password is required'}),
-          headers: {'content-type': 'application/json'},
-        );
-      }
-
-      if (newPassword.length < 12) {
-        return Response(
-          400,
-          body: jsonEncode({'error': 'Password must be at least 12 characters'}),
-          headers: {'content-type': 'application/json'},
-        );
-      }
-
-      final success =
-          await authService.updateSuperAdminPassword(currentPassword, newPassword);
-
-      if (!success) {
-        return Response(
-          401,
-          body: jsonEncode({'error': 'Current password is incorrect'}),
-          headers: {'content-type': 'application/json'},
-        );
-      }
-
-      return Response.ok(
-        jsonEncode({'success': true}),
-        headers: {'content-type': 'application/json'},
-      );
-    } catch (e) {
-      return Response(
-        400,
-        body: jsonEncode({'error': 'Invalid request: $e'}),
-        headers: {'content-type': 'application/json'},
-      );
-    }
+    return Response(
+      400,
+      body: jsonEncode({
+        'error': 'Password changes are managed via your Yaimbo account',
+        'message': 'Visit portal.yaimbo.example.com to change your password',
+      }),
+      headers: {'content-type': 'application/json'},
+    );
   }
 }
