@@ -779,27 +779,36 @@ If you have any questions, please contact our support team.
     final boundary = 'boundary_${DateTime.now().millisecondsSinceEpoch}';
     final fromHeader = fromName != null ? '$fromName <$from>' : from;
 
-    return '''
-From: $fromHeader
-To: $to
-Subject: $subject
-MIME-Version: 1.0
-Content-Type: multipart/alternative; boundary="$boundary"
+    // CRITICAL: SMTP requires CRLF (\r\n) line endings, not just \n
+    // Use 8bit encoding since we have UTF-8 content (like © symbol)
+    // Normalize line endings in body content - remove any \r and split by \n
+    final cleanTextBody = textBody.replaceAll('\r', '');
+    final cleanHtmlBody = htmlBody.replaceAll('\r', '');
 
---$boundary
-Content-Type: text/plain; charset="UTF-8"
-Content-Transfer-Encoding: 7bit
+    final lines = [
+      'From: $fromHeader',
+      'To: $to',
+      'Subject: $subject',
+      'MIME-Version: 1.0',
+      'Content-Type: multipart/alternative; boundary="$boundary"',
+      '',
+      '--$boundary',
+      'Content-Type: text/plain; charset="UTF-8"',
+      'Content-Transfer-Encoding: 8bit',
+      '',
+      ...cleanTextBody.split('\n'),
+      '',
+      '--$boundary',
+      'Content-Type: text/html; charset="UTF-8"',
+      'Content-Transfer-Encoding: 8bit',
+      '',
+      ...cleanHtmlBody.split('\n'),
+      '',
+      '--$boundary--',
+    ];
 
-$textBody
-
---$boundary
-Content-Type: text/html; charset="UTF-8"
-Content-Transfer-Encoding: 7bit
-
-$htmlBody
-
---$boundary--
-''';
+    final message = lines.join('\r\n');
+    return message;
   }
 
   String _formatDate(DateTime date) {

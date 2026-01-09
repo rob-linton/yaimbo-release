@@ -12,6 +12,7 @@ class SetupStatus {
   final String? accountEmail;
   final bool verificationRequired;
   final String? pendingVerificationEmail;
+  final String? pendingPassword; // Stored temporarily for auto-login after verification
   final bool isLoading;
   final String? error;
   final String? licenseStatus;
@@ -25,6 +26,7 @@ class SetupStatus {
     this.accountEmail,
     this.verificationRequired = false,
     this.pendingVerificationEmail,
+    this.pendingPassword,
     this.isLoading = true,
     this.error,
     this.licenseStatus,
@@ -39,6 +41,8 @@ class SetupStatus {
     String? accountEmail,
     bool? verificationRequired,
     String? pendingVerificationEmail,
+    String? pendingPassword,
+    bool clearPendingPassword = false,
     bool? isLoading,
     String? error,
     String? licenseStatus,
@@ -52,6 +56,7 @@ class SetupStatus {
       accountEmail: accountEmail ?? this.accountEmail,
       verificationRequired: verificationRequired ?? this.verificationRequired,
       pendingVerificationEmail: pendingVerificationEmail ?? this.pendingVerificationEmail,
+      pendingPassword: clearPendingPassword ? null : (pendingPassword ?? this.pendingPassword),
       isLoading: isLoading ?? this.isLoading,
       error: error,
       licenseStatus: licenseStatus ?? this.licenseStatus,
@@ -167,19 +172,24 @@ class SetupNotifier extends StateNotifier<SetupStatus> {
           isLoading: false,
           verificationRequired: true,
           pendingVerificationEmail: email,
+          pendingPassword: password, // Store for auto-login after verification
         );
         return false;
       }
+
+      // Extract license info from nested object
+      final license = result['license'] as Map<String, dynamic>?;
 
       // Login successful - account is now linked
       state = state.copyWith(
         isLoading: false,
         accountLinked: true,
         accountEmail: result['email'] as String? ?? email,
-        licenseStatus: result['license_status'] as String?,
-        licenseTier: result['license_tier'] as String?,
+        licenseStatus: license?['status'] as String?,
+        licenseTier: license?['tier'] as String?,
         verificationRequired: false,
         pendingVerificationEmail: null,
+        clearPendingPassword: true, // Clear stored password
       );
       return true;
     } catch (e) {
@@ -199,10 +209,12 @@ class SetupNotifier extends StateNotifier<SetupStatus> {
       await apiClient.yaimboRegister(email, password);
 
       // Registration successful - verification required
+      // Store password for auto-login after verification
       state = state.copyWith(
         isLoading: false,
         verificationRequired: true,
         pendingVerificationEmail: email,
+        pendingPassword: password,
       );
       return true;
     } catch (e) {
@@ -215,13 +227,22 @@ class SetupNotifier extends StateNotifier<SetupStatus> {
   }
 
   /// Check if email verification is complete
+  /// Returns true if verified, false otherwise
+  /// If verified and we have stored credentials, auto-login is attempted
   Future<bool> checkVerification() async {
     final email = state.pendingVerificationEmail;
     if (email == null) return false;
 
     try {
       final result = await apiClient.checkYaimboVerification(email);
-      return result['verified'] as bool? ?? false;
+      final verified = result['verified'] as bool? ?? false;
+
+      if (verified && state.pendingPassword != null) {
+        // Auto-login with stored credentials
+        return await yaimboLogin(email, state.pendingPassword!);
+      }
+
+      return verified;
     } catch (e) {
       return false;
     }
@@ -252,6 +273,7 @@ class SetupNotifier extends StateNotifier<SetupStatus> {
     state = state.copyWith(
       verificationRequired: false,
       pendingVerificationEmail: null,
+      clearPendingPassword: true,
     );
   }
 }

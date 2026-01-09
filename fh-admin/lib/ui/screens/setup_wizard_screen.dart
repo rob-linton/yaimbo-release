@@ -29,7 +29,6 @@ class _SetupWizardScreenState extends ConsumerState<SetupWizardScreen> {
   bool _obscurePassword = true;
   bool _isLoginMode = true; // true = login, false = register
   Timer? _verificationTimer;
-  String? _storedPasswordForAutoLogin;
 
   // Step 1: TLS Configuration
   bool _configureTls = false;
@@ -104,30 +103,18 @@ class _SetupWizardScreenState extends ConsumerState<SetupWizardScreen> {
     _verificationTimer?.cancel();
     _verificationTimer = Timer.periodic(const Duration(seconds: 3), (_) async {
       final setupNotifier = ref.read(setupProvider.notifier);
-      final setupStatus = ref.read(setupProvider);
-      final verified = await setupNotifier.checkVerification();
-      if (verified && mounted) {
+      // checkVerification() now auto-logs in with stored credentials if verified
+      final success = await setupNotifier.checkVerification();
+      if (success && mounted) {
         _verificationTimer?.cancel();
-        // Auto-login after verification
-        // Use the stored email from registration, not the text field (which could have changed)
-        final email = setupStatus.pendingVerificationEmail;
-        if (_storedPasswordForAutoLogin != null && email != null) {
-          final success = await setupNotifier.yaimboLogin(
-            email,
-            _storedPasswordForAutoLogin!,
-          );
-          if (success && mounted) {
-            setState(() => _currentStep = 1);
-          } else if (mounted) {
-            // Auto-login failed after verification - show login form with error
-            // The password field will be pre-filled, user can try again
-            setupNotifier.clearVerification();
-            _storedPasswordForAutoLogin = null;
-          }
-        } else {
-          // No stored password or email - clear verification and let user login manually
-          setupNotifier.clearVerification();
+        // Check if auto-login succeeded (accountLinked will be true)
+        final setupStatus = ref.read(setupProvider);
+        if (setupStatus.accountLinked) {
+          // Auto-login succeeded, advance to TLS step
+          setState(() => _currentStep = 1);
         }
+        // If accountLinked is false, verification succeeded but login failed
+        // The provider will have set an error, user can retry manually
       }
     });
   }
@@ -150,13 +137,12 @@ class _SetupWizardScreenState extends ConsumerState<SetupWizardScreen> {
         // Check if verification is required (login failed due to unverified email)
         final setupStatus = ref.read(setupProvider);
         if (setupStatus.verificationRequired) {
-          _storedPasswordForAutoLogin = _passwordController.text;
+          // Password is stored in provider's pendingPassword field
           _startVerificationPolling();
         }
       }
     } else {
-      // Register
-      _storedPasswordForAutoLogin = _passwordController.text;
+      // Register - password is stored in provider's pendingPassword field
       final success = await setupNotifier.yaimboRegister(
         _emailController.text,
         _passwordController.text,
@@ -468,7 +454,7 @@ class _SetupWizardScreenState extends ConsumerState<SetupWizardScreen> {
             onPressed: () {
               _verificationTimer?.cancel();
               ref.read(setupProvider.notifier).clearVerification();
-              _storedPasswordForAutoLogin = null;
+              // pendingPassword is cleared by clearVerification() in provider
             },
             child: const Text('Use a different email'),
           ),
