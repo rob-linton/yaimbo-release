@@ -1314,21 +1314,17 @@ class _SetupWizardScreenState extends ConsumerState<SetupWizardScreen> {
       }
       if (mounted) setState(() => _currentStep = 2);
     } else if (_currentStep == 2) {
-      // Complete setup
+      // Complete setup - pass auth notifier so token is set BEFORE needsSetup becomes false
       final setupNotifier = ref.read(setupProvider.notifier);
-      final token = await setupNotifier.completeSetup();
+      final authNotifier = ref.read(authProvider.notifier);
+      final token = await setupNotifier.completeSetup(authNotifier);
 
       // Check mounted before accessing ref after async operation
       if (!mounted) return;
 
       // Check if setup completed successfully (state will be initialized)
       final setupState = ref.read(setupProvider);
-      if (setupState.initialized) {
-        // Auto-login with the token from setup (if available)
-        if (token != null) {
-          ref.read(authProvider.notifier).setTokenFromSetup(token);
-        }
-
+      if (setupState.initialized && token != null) {
         // If TLS was configured, redirect to the domain URL
         if (_configureTls && _tlsDomain.isNotEmpty && _certificateIssued) {
           html.window.location.replace('https://$_tlsDomain/_admin');

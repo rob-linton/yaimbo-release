@@ -132,19 +132,31 @@ class SetupNotifier extends StateNotifier<SetupStatus> {
     }
   }
 
-  /// Complete setup - returns the auth token if successful
-  Future<String?> completeSetup() async {
+  /// Complete setup - sets auth token and returns it if successful
+  /// The [authNotifier] is used to set the auth token BEFORE updating
+  /// needsSetup to false, preventing a race condition where the router
+  /// redirects to login before auth state is set.
+  Future<String?> completeSetup(AuthNotifier authNotifier) async {
     state = state.copyWith(isLoading: true, error: null);
 
     try {
       final result = await apiClient.completeSetup();
+      final token = result['token'] as String?;
+
+      // CRITICAL: Set auth token BEFORE setting needsSetup to false
+      // Otherwise the app rebuilds with the router which redirects to /login
+      // before auth state is set
+      if (token != null) {
+        authNotifier.setTokenFromSetup(token);
+      }
+
       state = SetupStatus(
         initialized: true,
         hasPassword: true,
         needsSetup: false,
         isLoading: false,
       );
-      return result['token'] as String?;
+      return token;
     } catch (e) {
       state = state.copyWith(
         isLoading: false,
