@@ -13,6 +13,7 @@ use http_body_util::{Full, BodyExt};
 use http_body_util::combinators::BoxBody;
 use bytes::Bytes;
 use rustls::ServerConfig;
+use rustls::version::{TLS12, TLS13};
 use std::net::SocketAddr;
 use std::sync::Arc;
 use tokio::net::TcpListener;
@@ -56,7 +57,9 @@ impl TlsServer {
     fn create_tls_config(&self) -> Arc<ServerConfig> {
         let resolver = Arc::new(SniResolver::new(self.cert_store.clone()));
 
-        let mut config = ServerConfig::builder()
+        // Explicitly allow only TLS 1.2 and TLS 1.3
+        // TLS 1.0/1.1 are not supported by rustls and cannot be negotiated
+        let mut config = ServerConfig::builder_with_protocol_versions(&[&TLS13, &TLS12])
             .with_no_client_auth()
             .with_cert_resolver(resolver);
 
