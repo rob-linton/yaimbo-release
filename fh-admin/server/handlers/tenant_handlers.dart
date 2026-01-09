@@ -6,21 +6,18 @@ import '../auth_service.dart';
 import '../redis_service.dart';
 import '../middleware/auth_middleware.dart';
 import '../services/license_service.dart';
-import '../services/email_service.dart';
 import '../services/yaimbo_email_service.dart';
 
 class TenantHandlers {
   final RedisService redisService;
   final AuthService authService;
   final LicenseService? licenseService;
-  final EmailService? emailService;
   final YaimboEmailService? yaimboEmailService;
 
   TenantHandlers({
     required this.redisService,
     required this.authService,
     this.licenseService,
-    this.emailService,
     this.yaimboEmailService,
   });
 
@@ -59,7 +56,7 @@ class TenantHandlers {
   /// POST /api/tenants - Create tenant (super-admin only)
   ///
   /// Password is optional - tenants set their own password via invitation email.
-  /// If SMTP is configured and email is provided, an invitation is automatically sent.
+  /// If email relay is available and email is provided, an invitation is automatically sent.
   Future<Response> create(Request request) async {
     final accessCheck = checkSuperAdmin(request);
     if (accessCheck != null) return accessCheck;
@@ -152,22 +149,18 @@ class TenantHandlers {
       // Auto-send invitation if:
       // 1. No password was set (invitation flow)
       // 2. Email is provided in metadata
-      // 3. Yaimbo relay or SMTP is configured
+      // 3. Email relay is available (yaimbo-web linked)
       String? invitationStatus;
       final metadata = json['metadata'] as Map<String, dynamic>?;
       final email = metadata?['email'] as String?;
       final hasPassword = json['password'] != null && (json['password'] as String).isNotEmpty;
 
       if (!hasPassword && email != null && email.isNotEmpty) {
-        // Check which email service is available
+        // Check if yaimbo email service is available
         final yaimboAvailable = yaimboEmailService != null &&
             await yaimboEmailService!.isAvailable();
-        final smtpConfig = emailService != null
-            ? await emailService!.getSmtpConfig()
-            : null;
-        final smtpAvailable = smtpConfig != null && smtpConfig.isConfigured;
 
-        if (yaimboAvailable || smtpAvailable) {
+        if (yaimboAvailable) {
           // Generate invite token
           final token = await authService.generateInviteToken(tenantId);
 
@@ -183,26 +176,15 @@ class TenantHandlers {
           // Get company name for personalized email
           final companyName = metadata?['company_name'] as String?;
 
-          // Send invitation email - prefer yaimbo relay, fall back to SMTP
-          bool sent = false;
-          if (yaimboAvailable) {
-            final result = await yaimboEmailService!.sendTenantInvitation(
-              tenantId: tenantId,
-              toEmail: email,
-              inviteUrl: inviteUrl,
-              companyName: companyName,
-            );
-            sent = result.success;
-          } else if (smtpAvailable && emailService != null) {
-            sent = await emailService!.sendTenantInvitation(
-              tenantId: tenantId,
-              email: email,
-              inviteUrl: inviteUrl,
-              companyName: companyName,
-            );
-          }
+          // Send invitation email via yaimbo-web
+          final result = await yaimboEmailService!.sendTenantInvitation(
+            tenantId: tenantId,
+            toEmail: email,
+            inviteUrl: inviteUrl,
+            companyName: companyName,
+          );
 
-          invitationStatus = sent ? 'sent' : 'failed';
+          invitationStatus = result.success ? 'sent' : 'failed';
         } else {
           invitationStatus = 'email_not_configured';
         }

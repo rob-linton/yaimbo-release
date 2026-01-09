@@ -55,7 +55,6 @@ dependencies:
   crypto: ^3.0.3
   archive: ^3.6.1
   cryptography: ^2.7.0
-  mailer: ^6.2.0
 
 dev_dependencies:
   flutter_test:

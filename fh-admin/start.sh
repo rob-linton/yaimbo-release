@@ -14,7 +14,6 @@ YELLOW='\033[1;33m'
 NC='\033[0m' # No Color
 
 # Default values
-SUPER_PASSWORD="${SUPER_PASSWORD:-example-password}"
 REDIS_URL="${REDIS_URL:-redis://127.0.0.1:6379}"
 PORT="${PORT:-8888}"
 DEV_MODE="${DEV_MODE:-true}"
@@ -22,10 +21,6 @@ DEV_MODE="${DEV_MODE:-true}"
 # Parse arguments
 while [[ $# -gt 0 ]]; do
   case $1 in
-    --super-password=*)
-      SUPER_PASSWORD="${1#*=}"
-      shift
-      ;;
     --redis=*)
       REDIS_URL="${1#*=}"
       shift
@@ -42,14 +37,12 @@ while [[ $# -gt 0 ]]; do
       echo "Usage: ./start.sh [options]"
       echo ""
       echo "Options:"
-      echo "  --super-password=PWD  Super-admin password (default: admin123)"
       echo "  --redis=URL           Redis connection string (default: redis://127.0.0.1:6379)"
       echo "  --port=PORT           Server port (default: 8888)"
       echo "  --dev                 Development mode (hot reload Flutter, separate backend)"
       echo "  -h, --help            Show this help"
       echo ""
       echo "Environment variables:"
-      echo "  SUPER_PASSWORD        Super-admin password"
       echo "  REDIS_URL             Redis connection string"
       echo "  PORT                  Server port"
       echo "  DEV_MODE              Set to 'true' for development mode"
@@ -134,7 +127,6 @@ if [ "$DEV_MODE" = "true" ]; then
     dart run bin/server.dart \
         --redis="$REDIS_URL" \
         --port="$PORT" \
-        --super-password="$SUPER_PASSWORD" \
         --dev \
         --cors-origin=http://localhost:3000 &
     BACKEND_PID=$!
@@ -164,6 +156,5 @@ else
     dart run bin/server.dart \
         --redis="$REDIS_URL" \
         --port="$PORT" \
-        --super-password="$SUPER_PASSWORD" \
         --open
 fi

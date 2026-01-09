@@ -5,20 +5,17 @@ import 'package:shelf/shelf.dart';
 import '../auth_service.dart';
 import '../middleware/auth_middleware.dart';
 import '../redis_service.dart';
-import '../services/email_service.dart';
 import '../services/yaimbo_email_service.dart';
 
 class InviteHandlers {
   final RedisService redisService;
   final AuthService authService;
-  final EmailService emailService;
-  final YaimboEmailService? yaimboEmailService;
+  final YaimboEmailService yaimboEmailService;
 
   InviteHandlers({
     required this.redisService,
     required this.authService,
-    required this.emailService,
-    this.yaimboEmailService,
+    required this.yaimboEmailService,
   });
 
   /// POST /api/tenants/:id/invite - Send/resend invitation email
@@ -51,18 +48,15 @@ class InviteHandlers {
         );
       }
 
-      // Check if email sending is available
-      // Prefer yaimbo relay (no local SMTP needed), fall back to local SMTP
-      final yaimboAvailable = yaimboEmailService != null && await yaimboEmailService!.isAvailable();
-      final smtpConfig = await emailService.getSmtpConfig();
-      final smtpAvailable = smtpConfig != null && smtpConfig.isConfigured;
+      // Check if email sending is available via yaimbo-web
+      final yaimboAvailable = await yaimboEmailService.isAvailable();
 
-      if (!yaimboAvailable && !smtpAvailable) {
+      if (!yaimboAvailable) {
         return Response(
           400,
           body: jsonEncode({
             'error': 'Email not configured',
-            'message': 'Link your Yaimbo account in Setup, or configure SMTP settings in Global Settings to send invitation emails',
+            'message': 'Link your Yaimbo account in Setup to send invitation emails',
           }),
           headers: {'content-type': 'application/json'},
         );
@@ -84,24 +78,14 @@ class InviteHandlers {
       // Get company name for personalized email
       final companyName = metadata['company_name'];
 
-      // Send invitation email - prefer yaimbo relay
-      bool sent;
-      if (yaimboAvailable) {
-        final result = await yaimboEmailService!.sendTenantInvitation(
-          tenantId: tenantId,
-          toEmail: email,
-          inviteUrl: inviteUrl,
-          companyName: companyName,
-        );
-        sent = result.success;
-      } else {
-        sent = await emailService.sendTenantInvitation(
-          tenantId: tenantId,
-          email: email,
-          inviteUrl: inviteUrl,
-          companyName: companyName,
-        );
-      }
+      // Send invitation email via yaimbo-web
+      final result = await yaimboEmailService.sendTenantInvitation(
+        tenantId: tenantId,
+        toEmail: email,
+        inviteUrl: inviteUrl,
+        companyName: companyName,
+      );
+      final sent = result.success;
 
       if (!sent) {
         return Response(

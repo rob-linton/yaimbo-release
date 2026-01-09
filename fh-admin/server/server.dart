@@ -30,7 +30,6 @@ import 'middleware/cors_middleware.dart';
 import 'services/license_service.dart';
 import 'services/license_fetch_service.dart';
 import 'services/phone_home_service.dart';
-import 'services/email_service.dart';
 import 'services/license_scheduler.dart';
 import 'services/initialization_service.dart';
 import 'services/yaimbo_auth_service.dart';
@@ -112,16 +111,12 @@ Future<void> startServer(ServerConfig config) async {
     licenseService: licenseService,
   );
 
-  // Create email service for notifications
-  final emailService = EmailService(redisService: redisService);
-
   // Create license scheduler for background expiry checks, auto-fetch, and phone-home
   final licenseScheduler = LicenseScheduler(
     redisService: redisService,
     licenseService: licenseService,
     licenseFetchService: licenseFetchService,
     phoneHomeService: phoneHomeService,
-    emailService: emailService,
     yaimboEmailService: yaimboEmailService,
   );
 
@@ -135,7 +130,6 @@ Future<void> startServer(ServerConfig config) async {
     redisService: redisService,
     authService: authService,
     licenseService: licenseService,
-    emailService: emailService,
     yaimboEmailService: yaimboEmailService,
   );
   final domainHandlers = DomainHandlers(
@@ -208,7 +202,6 @@ Future<void> startServer(ServerConfig config) async {
   final inviteHandlers = InviteHandlers(
     redisService: redisService,
     authService: authService,
-    emailService: emailService,
     yaimboEmailService: yaimboEmailService,
   );
 

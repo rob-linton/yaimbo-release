@@ -795,21 +795,13 @@ If you have any questions, please contact our support team.
     required String htmlBody,
     required String textBody,
   }) async {
-    if (devMode || smtpConfig == null) {
-      // Development mode - print to console
-      print('═' * 60);
-      print('EMAIL (Dev Mode)');
-      print('═' * 60);
-      print('To: $to');
-      print('Subject: $subject');
-      print('─' * 60);
-      print(textBody);
-      print('═' * 60);
-      return true;
+    if (smtpConfig == null) {
+      // SMTP not configured - cannot send email
+      return false;
     }
 
     try {
-      // Production mode - send via SMTP using SmtpSession
+      // Send via SMTP using SmtpSession
       final session = await _SmtpSession.connect(smtpConfig!);
       if (session == null) return false;
 
