@@ -305,6 +305,29 @@ class AuthHandlers {
       // Mark email as verified
       await db.verifyCustomerEmail(customer.id);
 
+      // Auto-create free license for new users so it shows on dashboard
+      License? license;
+      if (licenseService != null) {
+        license = await db.getFirstActiveLicense(customer.id);
+        if (license == null) {
+          final licenseKey = await licenseService!.generateFreeLicense(
+            customerId: customer.id,
+            email: customer.email,
+          );
+          final expiresAt = DateTime.now().add(const Duration(days: 36500)); // 100 years
+          license = await db.createLicense(
+            customerId: customer.id,
+            licenseKey: licenseKey,
+            maxDomains: 1,
+            maxTenants: 1,
+            apiAccess: false,
+            tier: 'free',
+            expiresAt: expiresAt,
+            type: 'free',
+          );
+        }
+      }
+
       // Generate JWT token for immediate login
       final jwtToken = _generateToken(customer.id, customer.email);
 
@@ -318,6 +341,12 @@ class AuthHandlers {
             'created_at': customer.createdAt.toIso8601String(),
           },
           'token': jwtToken,
+          if (license != null) 'license': {
+            'id': license.id,
+            'tier': license.tier,
+            'max_domains': license.maxDomains,
+            'status': license.status,
+          },
         }),
         headers: {'content-type': 'application/json'},
       );

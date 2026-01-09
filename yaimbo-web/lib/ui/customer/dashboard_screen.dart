@@ -54,7 +54,7 @@ class _CustomerDashboardScreenState extends ConsumerState<CustomerDashboardScree
     }
 
     return CustomerLayout(
-      title: 'Dashboard',
+      title: 'License Dashboard',
       currentPath: '/portal',
       child: SingleChildScrollView(
         padding: const EdgeInsets.all(24),

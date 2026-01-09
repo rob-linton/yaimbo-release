@@ -20,7 +20,7 @@ class CustomerNavItem {
 
 /// Navigation items for the customer portal
 const List<CustomerNavItem> customerNavItems = [
-  CustomerNavItem(path: '/portal', label: 'Dashboard', icon: Icons.dashboard),
+  CustomerNavItem(path: '/portal', label: 'License Dashboard', icon: Icons.dashboard),
   CustomerNavItem(path: '/portal/licenses', label: 'Licenses', icon: Icons.key),
   CustomerNavItem(path: '/pricing', label: 'Purchase', icon: Icons.shopping_cart),
 ];

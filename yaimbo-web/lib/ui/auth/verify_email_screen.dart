@@ -49,9 +49,9 @@ class _VerifyEmailScreenState extends ConsumerState<VerifyEmailScreen> {
           }
         });
 
-        // Auto-redirect to portal on success after a brief delay
+        // Auto-redirect to portal on success after a delay (gives time to read the message)
         if (success) {
-          await Future.delayed(const Duration(seconds: 2));
+          await Future.delayed(const Duration(seconds: 10));
           if (mounted) {
             context.go('/portal');
           }
@@ -137,11 +137,36 @@ class _VerifyEmailScreenState extends ConsumerState<VerifyEmailScreen> {
                   ),
                   const SizedBox(height: 12),
                   Text(
-                    'Your email has been verified successfully. Redirecting to your dashboard...',
+                    'Your email has been verified successfully. You will be redirected to your license dashboard in a few seconds.',
                     style: theme.textTheme.bodyMedium?.copyWith(
                       color: theme.colorScheme.onSurface.withAlpha(180),
                     ),
                     textAlign: TextAlign.center,
+                  ),
+                  const SizedBox(height: 16),
+                  // Info box for users setting up Yaimbo
+                  Container(
+                    padding: const EdgeInsets.all(12),
+                    decoration: BoxDecoration(
+                      color: Colors.blue.withAlpha(20),
+                      borderRadius: BorderRadius.circular(8),
+                      border: Border.all(color: Colors.blue.withAlpha(50)),
+                    ),
+                    child: Row(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        const Icon(Icons.info_outline, color: Colors.blue, size: 20),
+                        const SizedBox(width: 12),
+                        Expanded(
+                          child: Text(
+                            'Setting up Yaimbo? You can switch back to your setup tab now — it will automatically continue once verification is detected.',
+                            style: theme.textTheme.bodySmall?.copyWith(
+                              color: theme.colorScheme.onSurface.withAlpha(200),
+                            ),
+                          ),
+                        ),
+                      ],
+                    ),
                   ),
                   const SizedBox(height: 24),
                   SizedBox(
@@ -151,7 +176,7 @@ class _VerifyEmailScreenState extends ConsumerState<VerifyEmailScreen> {
                       style: ElevatedButton.styleFrom(
                         padding: const EdgeInsets.symmetric(vertical: 14),
                       ),
-                      child: const Text('Go to Dashboard'),
+                      child: const Text('Go to License Dashboard'),
                     ),
                   ),
                 ] else ...[
