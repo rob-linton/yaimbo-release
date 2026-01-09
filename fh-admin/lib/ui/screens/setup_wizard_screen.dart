@@ -104,18 +104,29 @@ class _SetupWizardScreenState extends ConsumerState<SetupWizardScreen> {
     _verificationTimer?.cancel();
     _verificationTimer = Timer.periodic(const Duration(seconds: 3), (_) async {
       final setupNotifier = ref.read(setupProvider.notifier);
+      final setupStatus = ref.read(setupProvider);
       final verified = await setupNotifier.checkVerification();
       if (verified && mounted) {
         _verificationTimer?.cancel();
         // Auto-login after verification
-        if (_storedPasswordForAutoLogin != null) {
+        // Use the stored email from registration, not the text field (which could have changed)
+        final email = setupStatus.pendingVerificationEmail;
+        if (_storedPasswordForAutoLogin != null && email != null) {
           final success = await setupNotifier.yaimboLogin(
-            _emailController.text,
+            email,
             _storedPasswordForAutoLogin!,
           );
           if (success && mounted) {
             setState(() => _currentStep = 1);
+          } else if (mounted) {
+            // Auto-login failed after verification - show login form with error
+            // The password field will be pre-filled, user can try again
+            setupNotifier.clearVerification();
+            _storedPasswordForAutoLogin = null;
           }
+        } else {
+          // No stored password or email - clear verification and let user login manually
+          setupNotifier.clearVerification();
         }
       }
     });

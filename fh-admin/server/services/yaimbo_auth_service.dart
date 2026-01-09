@@ -193,6 +193,8 @@ class YaimboAuthService {
       final portalUrl = await getPortalUrl();
       final instanceId = await licenseService.getInstanceId();
 
+      print('[YaimboAuth] login() called with email: $email, portalUrl: $portalUrl, instanceId: $instanceId');
+
       final uri = Uri.parse('$portalUrl/api/auth/instance-login');
       final request = await _httpClient.postUrl(uri);
 
@@ -205,6 +207,7 @@ class YaimboAuthService {
 
       final response = await request.close().timeout(requestTimeout);
       final body = await response.transform(utf8.decoder).join();
+      print('[YaimboAuth] Response status: ${response.statusCode}, body: $body');
 
       if (response.statusCode == 200) {
         final data = jsonDecode(body) as Map<String, dynamic>;
@@ -244,7 +247,11 @@ class YaimboAuthService {
         // Email not verified
         try {
           final data = jsonDecode(body) as Map<String, dynamic>;
-          if (data['error'] == 'email_not_verified') {
+          // Check for verification_required flag OR known error messages
+          if (data['verification_required'] == true ||
+              data['error'] == 'email_not_verified' ||
+              data['error'] == 'Email not verified') {
+            print('[YaimboAuth] Email verification required for: $email');
             return YaimboAuthResult.verificationRequired(email);
           }
           return YaimboAuthResult.error(

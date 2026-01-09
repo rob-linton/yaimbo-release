@@ -339,8 +339,10 @@ class AuthHandlers {
       }
 
       // Find customer by email
+      print('[checkVerification] Checking verification for: $email');
       final customer = await db.getCustomerByEmail(email);
       if (customer == null) {
+        print('[checkVerification] Customer not found for: $email');
         // Don't reveal if account exists - just say not verified
         return Response.ok(
           jsonEncode({
@@ -350,6 +352,7 @@ class AuthHandlers {
         );
       }
 
+      print('[checkVerification] Customer ${customer.id} emailVerified: ${customer.emailVerified}');
       return Response.ok(
         jsonEncode({
           'verified': customer.emailVerified,
@@ -558,19 +561,28 @@ class AuthHandlers {
       }
 
       // Find customer
+      print('[instanceLogin] Looking up customer: $email, instanceId: $instanceId');
       final customer = await db.getCustomerByEmail(email);
       if (customer == null) {
+        print('[instanceLogin] Customer not found for email: $email');
         return _errorResponse(401, 'Invalid email or password');
       }
+      print('[instanceLogin] Found customer: ${customer.id}, emailVerified: ${customer.emailVerified}');
 
       // Verify password
-      if (customer.passwordHash == null ||
-          !DBCrypt().checkpw(password, customer.passwordHash!)) {
+      if (customer.passwordHash == null) {
+        print('[instanceLogin] Customer has no password hash');
+        return _errorResponse(401, 'Invalid email or password');
+      }
+      final passwordValid = DBCrypt().checkpw(password, customer.passwordHash!);
+      print('[instanceLogin] Password verification result: $passwordValid');
+      if (!passwordValid) {
         return _errorResponse(401, 'Invalid email or password');
       }
 
       // Check if email is verified
       if (!customer.emailVerified) {
+        print('[instanceLogin] Email not verified');
         return Response(403,
           body: jsonEncode({
             'error': 'Email not verified',
@@ -581,6 +593,7 @@ class AuthHandlers {
         );
       }
 
+      print('[instanceLogin] All checks passed, proceeding to license handling');
       // Get or create license
       var license = await db.getFirstActiveLicense(customer.id);
 
