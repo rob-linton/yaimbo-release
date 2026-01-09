@@ -58,6 +58,36 @@ X-API-Key: fh_key_xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx
 | **Tenant Write** | Tenant access + write permissions (not operator API key) |
 | **Super-Admin** | Super-admin authentication required |
 
+## Rate Limiting
+
+Public endpoints (no authentication required) are rate-limited to prevent abuse. The limits are very permissive and should not affect normal usage.
+
+| Endpoint | Limit | Window |
+|----------|-------|--------|
+| `POST /api/auth/login` | 60 requests | 1 minute |
+| `POST /api/auth/invite/validate` | 40 requests | 1 minute |
+| `POST /api/setup/*` | 120 requests | 1 minute |
+| Other public endpoints | 200 requests | 1 minute |
+
+**Rate Limited Response (HTTP 429):**
+```json
+{
+  "error": "Too many requests. Please try again later."
+}
+```
+
+**Response Headers:**
+- `Retry-After`: Seconds until the limit resets
+- `X-RateLimit-Limit`: Maximum requests allowed
+- `X-RateLimit-Remaining`: Requests remaining (0 when limited)
+- `X-RateLimit-Reset`: Unix timestamp when limit resets
+
+**Notes:**
+- Rate limiting is per-IP address
+- GET requests are not rate-limited (health checks, etc.)
+- Authenticated endpoints are not rate-limited
+- Respects `X-Forwarded-For` header for clients behind proxies
+
 ---
 
 ## Authentication

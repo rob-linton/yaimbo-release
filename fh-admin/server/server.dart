@@ -35,6 +35,7 @@ import 'services/initialization_service.dart';
 import 'services/yaimbo_auth_service.dart';
 import 'services/yaimbo_email_service.dart';
 import 'middleware/auth_middleware.dart';
+import 'middleware/rate_limit_middleware.dart';
 import 'redis_service.dart';
 import 'services/metrics_stream_service.dart';
 import 'services/quota_service.dart';
@@ -220,6 +221,9 @@ Future<void> startServer(ServerConfig config) async {
 
   // Create auto-upgrade service for usage monitoring
   final autoUpgradeService = AutoUpgradeService(redisService: redisService);
+
+  // Create rate limiter for public endpoints
+  final rateLimiter = RateLimiter();
 
   final websocketHandlers = WebSocketHandlers(
     metricsStreamService: metricsStreamService,
@@ -513,15 +517,18 @@ Future<void> startServer(ServerConfig config) async {
         );
   }
 
+  // Create rate limiting middleware for public endpoints
+  final rateLimitMiddleware = createRateLimitMiddleware(rateLimiter);
+
   // Cascade: API routes first, then static files
-  // Order: unprotected API → static files → protected API
+  // Order: unprotected API (rate limited) → static files → protected API
   // This ensures static files (Flutter web) are served without auth
   final handler = const Pipeline()
       .addMiddleware(logRequests())
       .addMiddleware(corsMiddleware)
       .addHandler(
         Cascade()
-            .add(apiRouter.call)
+            .add(Pipeline().addMiddleware(rateLimitMiddleware).addHandler(apiRouter.call).call)
             .add(staticHandler)
             .add(Pipeline().addMiddleware(authMiddleware).addHandler(protectedRouter.call).call)
             .handler,
@@ -558,6 +565,7 @@ Future<void> startServer(ServerConfig config) async {
     print('\nShutting down...');
     autoUpgradeService.stop();
     licenseScheduler.stop();
+    rateLimiter.dispose();
     metricsStreamService.dispose();
     await redisService.close();
     await server.close();

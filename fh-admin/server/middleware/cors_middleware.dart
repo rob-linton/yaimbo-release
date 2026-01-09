@@ -23,7 +23,7 @@ Middleware createCorsMiddleware({
           headers: {
             'Access-Control-Allow-Origin': allowedOrigin,
             'Access-Control-Allow-Methods': 'GET, POST, PUT, DELETE, OPTIONS',
-            'Access-Control-Allow-Headers': 'Origin, Content-Type, Accept, Authorization',
+            'Access-Control-Allow-Headers': 'Origin, Content-Type, Accept, Authorization, X-API-Key',
             'Access-Control-Max-Age': '86400',
             'Access-Control-Allow-Credentials': 'true',
           },
@@ -38,7 +38,7 @@ Middleware createCorsMiddleware({
         ...response.headers,
         'Access-Control-Allow-Origin': allowedOrigin,
         'Access-Control-Allow-Methods': 'GET, POST, PUT, DELETE, OPTIONS',
-        'Access-Control-Allow-Headers': 'Origin, Content-Type, Accept, Authorization',
+        'Access-Control-Allow-Headers': 'Origin, Content-Type, Accept, Authorization, X-API-Key',
         'Access-Control-Allow-Credentials': 'true',
       });
     };
