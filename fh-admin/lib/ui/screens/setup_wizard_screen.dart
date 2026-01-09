@@ -1318,9 +1318,12 @@ class _SetupWizardScreenState extends ConsumerState<SetupWizardScreen> {
       final setupNotifier = ref.read(setupProvider.notifier);
       final token = await setupNotifier.completeSetup();
 
+      // Check mounted before accessing ref after async operation
+      if (!mounted) return;
+
       // Check if setup completed successfully (state will be initialized)
       final setupState = ref.read(setupProvider);
-      if (setupState.initialized && mounted) {
+      if (setupState.initialized) {
         // Auto-login with the token from setup (if available)
         if (token != null) {
           ref.read(authProvider.notifier).setTokenFromSetup(token);
