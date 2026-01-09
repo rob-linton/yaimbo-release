@@ -1,5 +1,4 @@
 import 'package:flutter/material.dart';
-import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 
@@ -16,7 +15,6 @@ class CustomerDashboardScreen extends ConsumerStatefulWidget {
 }
 
 class _CustomerDashboardScreenState extends ConsumerState<CustomerDashboardScreen> {
-  bool _isCopyingKey = false;
   bool _showLicenseKey = false;
   String? _loadedLicenseKey;
   String? _cachedLicenseId; // Track which license the cached key belongs to
@@ -186,39 +184,66 @@ class _CustomerDashboardScreenState extends ConsumerState<CustomerDashboardScree
                           ),
                         ),
                         const SizedBox(height: 16),
-                        Wrap(
-                          spacing: 16,
-                          runSpacing: 16,
-                          children: [
-                            _buildActionCard(
-                              context,
-                              title: 'Purchase License',
-                              description: 'Buy a license for your domains',
-                              icon: Icons.shopping_cart,
-                              onTap: () => context.go('/pricing'),
-                            ),
-                            _buildActionCard(
-                              context,
-                              title: 'View Licenses',
-                              description: 'Manage your existing licenses',
-                              icon: Icons.key,
-                              onTap: () => context.go('/portal/licenses'),
-                            ),
-                            _buildActionCard(
-                              context,
-                              title: 'Install Guide',
-                              description: 'Get started with Yaimbo',
-                              icon: Icons.download,
-                              onTap: () => context.go('/install'),
-                            ),
-                            _buildActionCard(
-                              context,
-                              title: 'Documentation',
-                              description: 'Learn how to use Yaimbo',
-                              icon: Icons.book,
-                              onTap: () => context.go('/docs'),
-                            ),
-                          ],
+                        LayoutBuilder(
+                          builder: (context, constraints) {
+                            final width = constraints.maxWidth;
+                            final int columns;
+                            if (width > 1200) {
+                              columns = 4;
+                            } else if (width > 800) {
+                              columns = 2;
+                            } else {
+                              columns = 1;
+                            }
+                            const spacing = 16.0;
+                            const cardHeight = 120.0;
+                            final cardWidth = (width - (columns - 1) * spacing) / columns;
+
+                            final actions = [
+                              _buildActionCard(
+                                context,
+                                title: 'Upgrade Plan',
+                                description: 'Unlock more domains and features',
+                                icon: Icons.rocket_launch,
+                                onTap: () => context.go('/portal/upgrade'),
+                                width: cardWidth,
+                                height: cardHeight,
+                              ),
+                              _buildActionCard(
+                                context,
+                                title: 'View Licenses',
+                                description: 'Manage your existing licenses',
+                                icon: Icons.key,
+                                onTap: () => context.go('/portal/licenses'),
+                                width: cardWidth,
+                                height: cardHeight,
+                              ),
+                              _buildActionCard(
+                                context,
+                                title: 'Install Guide',
+                                description: 'Get started with Yaimbo',
+                                icon: Icons.download,
+                                onTap: () => context.go('/install'),
+                                width: cardWidth,
+                                height: cardHeight,
+                              ),
+                              _buildActionCard(
+                                context,
+                                title: 'Documentation',
+                                description: 'Learn how to use Yaimbo',
+                                icon: Icons.book,
+                                onTap: () => context.go('/docs'),
+                                width: cardWidth,
+                                height: cardHeight,
+                              ),
+                            ];
+
+                            return Wrap(
+                              spacing: spacing,
+                              runSpacing: spacing,
+                              children: actions,
+                            );
+                          },
                         ),
 
                         // Recent licenses
@@ -385,17 +410,17 @@ class _CustomerDashboardScreenState extends ConsumerState<CustomerDashboardScree
     required String description,
     required IconData icon,
     required VoidCallback onTap,
+    double? width,
+    double? height,
   }) {
     final theme = Theme.of(context);
-    final screenWidth = MediaQuery.of(context).size.width;
-    final isWide = screenWidth > 800;
 
     return InkWell(
       onTap: onTap,
       borderRadius: BorderRadius.circular(12),
       child: Container(
-        width: isWide ? 280 : double.infinity,
-        constraints: const BoxConstraints(minHeight: 80),
+        width: width,
+        height: height,
         padding: const EdgeInsets.all(20),
         decoration: BoxDecoration(
           color: theme.colorScheme.surface,
@@ -434,6 +459,44 @@ class _CustomerDashboardScreenState extends ConsumerState<CustomerDashboardScree
             ),
           ],
         ),
+      ),
+    );
+  }
+
+  /// Build an info chip for displaying license details
+  Widget _buildInfoChip(
+    BuildContext context, {
+    required String label,
+    required String value,
+    required Color color,
+  }) {
+    final theme = Theme.of(context);
+    return Container(
+      padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+      decoration: BoxDecoration(
+        color: color.withAlpha(20),
+        borderRadius: BorderRadius.circular(20),
+        border: Border.all(color: color.withAlpha(50)),
+      ),
+      child: Row(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          Text(
+            label,
+            style: theme.textTheme.bodySmall?.copyWith(
+              color: color.withAlpha(200),
+              fontWeight: FontWeight.w500,
+            ),
+          ),
+          const SizedBox(width: 6),
+          Text(
+            value,
+            style: theme.textTheme.bodySmall?.copyWith(
+              color: color,
+              fontWeight: FontWeight.bold,
+            ),
+          ),
+        ],
       ),
     );
   }
@@ -515,8 +578,8 @@ class _CustomerDashboardScreenState extends ConsumerState<CustomerDashboardScree
             ),
             const SizedBox(height: 20),
             ElevatedButton.icon(
-              onPressed: () => context.go('/pricing'),
-              icon: const Icon(Icons.shopping_cart),
+              onPressed: () => context.go('/portal/upgrade'),
+              icon: const Icon(Icons.rocket_launch),
               label: const Text('View Plans'),
               style: ElevatedButton.styleFrom(
                 padding: const EdgeInsets.symmetric(horizontal: 24, vertical: 12),
@@ -554,18 +617,39 @@ class _CustomerDashboardScreenState extends ConsumerState<CustomerDashboardScree
             padding: const EdgeInsets.all(20),
             child: Row(
               children: [
-                Container(
-                  width: 56,
-                  height: 56,
-                  decoration: BoxDecoration(
-                    color: theme.colorScheme.primary.withAlpha(30),
-                    borderRadius: BorderRadius.circular(12),
-                  ),
-                  child: Icon(
-                    Icons.verified_user,
-                    color: theme.colorScheme.primary,
-                    size: 28,
-                  ),
+                Stack(
+                  children: [
+                    Container(
+                      width: 56,
+                      height: 56,
+                      decoration: BoxDecoration(
+                        color: theme.colorScheme.primary.withAlpha(30),
+                        borderRadius: BorderRadius.circular(12),
+                      ),
+                      child: Icon(
+                        Icons.workspace_premium,
+                        color: theme.colorScheme.primary,
+                        size: 32,
+                      ),
+                    ),
+                    // Status badge overlay
+                    Positioned(
+                      right: -2,
+                      bottom: -2,
+                      child: Container(
+                        padding: const EdgeInsets.all(2),
+                        decoration: BoxDecoration(
+                          color: theme.colorScheme.surface,
+                          shape: BoxShape.circle,
+                        ),
+                        child: Icon(
+                          isExpired ? Icons.cancel : Icons.check_circle,
+                          color: statusColor,
+                          size: 18,
+                        ),
+                      ),
+                    ),
+                  ],
                 ),
                 const SizedBox(width: 16),
                 Expanded(
@@ -638,6 +722,43 @@ class _CustomerDashboardScreenState extends ConsumerState<CustomerDashboardScree
                       ],
                     ),
                   ),
+              ],
+            ),
+          ),
+
+          // Info chips row
+          Padding(
+            padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 12),
+            child: Row(
+              children: [
+                _buildInfoChip(
+                  context,
+                  label: 'Valid',
+                  value: isExpired
+                      ? 'Expired'
+                      : daysLeft <= 14
+                          ? '$daysLeft days'
+                          : '$daysLeft days',
+                  color: isExpired
+                      ? Colors.red
+                      : daysLeft <= 14
+                          ? Colors.orange
+                          : Colors.green,
+                ),
+                const SizedBox(width: 12),
+                _buildInfoChip(
+                  context,
+                  label: 'Domains',
+                  value: '${primaryLicense.maxDomains}',
+                  color: theme.colorScheme.primary,
+                ),
+                const SizedBox(width: 12),
+                _buildInfoChip(
+                  context,
+                  label: 'Instance',
+                  value: primaryLicense.boundInstanceId != null ? 'Bound' : 'Unbound',
+                  color: primaryLicense.boundInstanceId != null ? Colors.green : Colors.grey,
+                ),
               ],
             ),
           ),
@@ -740,37 +861,14 @@ class _CustomerDashboardScreenState extends ConsumerState<CustomerDashboardScree
                         ),
                 ),
                 const SizedBox(height: 16),
-                // Action buttons
-                Row(
-                  children: [
-                    Expanded(
-                      child: ElevatedButton.icon(
-                        onPressed: _isCopyingKey
-                            ? null
-                            : () => _copyLicenseKey(context, primaryLicense),
-                        icon: _isCopyingKey
-                            ? const SizedBox(
-                                width: 16,
-                                height: 16,
-                                child: CircularProgressIndicator(strokeWidth: 2),
-                              )
-                            : const Icon(Icons.copy, size: 18),
-                        label: Text(_isCopyingKey ? 'Copying...' : 'Copy License Key'),
-                        style: ElevatedButton.styleFrom(
-                          padding: const EdgeInsets.symmetric(vertical: 12),
-                        ),
-                      ),
-                    ),
-                    const SizedBox(width: 12),
-                    OutlinedButton.icon(
-                      onPressed: () => context.go('/portal/licenses/${primaryLicense.id}'),
-                      icon: const Icon(Icons.open_in_new, size: 18),
-                      label: const Text('View Details'),
-                      style: OutlinedButton.styleFrom(
-                        padding: const EdgeInsets.symmetric(vertical: 12, horizontal: 16),
-                      ),
-                    ),
-                  ],
+                // Action button
+                ElevatedButton.icon(
+                  onPressed: () => context.go('/portal/licenses/${primaryLicense.id}'),
+                  icon: const Icon(Icons.open_in_new, size: 18),
+                  label: const Text('View License Details'),
+                  style: ElevatedButton.styleFrom(
+                    padding: const EdgeInsets.symmetric(vertical: 12, horizontal: 24),
+                  ),
                 ),
                 if (licenseState.licenses.length > 1) ...[
                   const SizedBox(height: 12),
@@ -790,65 +888,5 @@ class _CustomerDashboardScreenState extends ConsumerState<CustomerDashboardScree
         ],
       ),
     );
-  }
-
-  /// Copy the license key to clipboard
-  Future<void> _copyLicenseKey(BuildContext context, License license) async {
-    setState(() => _isCopyingKey = true);
-
-    try {
-      String? keyToCopy = _loadedLicenseKey;
-
-      // If we haven't loaded the key yet, load it now
-      if (keyToCopy == null) {
-        final api = ref.read(apiServiceProvider);
-        try {
-          final download = await api.downloadLicense(license.id);
-          keyToCopy = download.licenseKey;
-          _loadedLicenseKey = keyToCopy;
-        } catch (e) {
-          // Fall back to the key on the license object if available
-          keyToCopy = license.licenseKey;
-        }
-      }
-
-      if (keyToCopy != null) {
-        await Clipboard.setData(ClipboardData(text: keyToCopy));
-        if (mounted) {
-          ScaffoldMessenger.of(context).showSnackBar(
-            const SnackBar(
-              content: Row(
-                children: [
-                  Icon(Icons.check_circle, color: Colors.white, size: 20),
-                  SizedBox(width: 12),
-                  Text('License key copied to clipboard'),
-                ],
-              ),
-              backgroundColor: Colors.green,
-              duration: Duration(seconds: 2),
-            ),
-          );
-        }
-      } else {
-        if (mounted) {
-          ScaffoldMessenger.of(context).showSnackBar(
-            SnackBar(
-              content: const Row(
-                children: [
-                  Icon(Icons.error, color: Colors.white, size: 20),
-                  SizedBox(width: 12),
-                  Text('Could not retrieve license key'),
-                ],
-              ),
-              backgroundColor: Theme.of(context).colorScheme.error,
-            ),
-          );
-        }
-      }
-    } finally {
-      if (mounted) {
-        setState(() => _isCopyingKey = false);
-      }
-    }
   }
 }

@@ -26,6 +26,7 @@ import 'ui/auth/verify_email_screen.dart';
 import 'ui/customer/dashboard_screen.dart';
 import 'ui/customer/licenses_screen.dart';
 import 'ui/customer/license_detail_screen.dart';
+import 'ui/customer/upgrade_screen.dart';
 import 'ui/dev/dev_overview_screen.dart';
 import 'ui/dev/dev_licenses_screen.dart';
 import 'ui/dev/dev_customers_screen.dart';
@@ -236,6 +237,11 @@ final routerProvider = Provider<GoRouter>((ref) {
               final id = state.pathParameters['id']!;
               return LicenseDetailScreen(licenseId: id);
             },
+          ),
+          GoRoute(
+            path: 'upgrade',
+            name: 'upgrade',
+            builder: (context, state) => const UpgradeScreen(),
           ),
         ],
       ),

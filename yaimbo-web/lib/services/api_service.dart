@@ -592,6 +592,9 @@ class License {
   final String status;
   final String? boundInstanceId;
   final DateTime? boundAt;
+  final String tier;
+  final int maxTenants;
+  final bool apiAccess;
 
   License({
     required this.id,
@@ -604,6 +607,9 @@ class License {
     required this.status,
     this.boundInstanceId,
     this.boundAt,
+    this.tier = 'free',
+    this.maxTenants = 1,
+    this.apiAccess = false,
   });
 
   bool get isExpired => DateTime.now().isAfter(expiresAt);
@@ -631,6 +637,9 @@ class License {
       boundAt: json['bound_at'] != null
           ? DateTime.parse(json['bound_at'] as String)
           : null,
+      tier: json['tier'] as String? ?? 'free',
+      maxTenants: json['max_tenants'] as int? ?? 1,
+      apiAccess: json['api_access'] as bool? ?? false,
     );
   }
 }

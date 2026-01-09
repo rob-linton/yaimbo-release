@@ -33,9 +33,9 @@ class _LicensesScreenState extends ConsumerState<LicensesScreen> {
       currentPath: '/portal/licenses',
       actions: [
         ElevatedButton.icon(
-          onPressed: () => context.go('/pricing'),
-          icon: const Icon(Icons.add),
-          label: const Text('Purchase'),
+          onPressed: () => context.go('/portal/upgrade'),
+          icon: const Icon(Icons.rocket_launch),
+          label: const Text('Upgrade'),
         ),
       ],
       child: SingleChildScrollView(
@@ -457,9 +457,9 @@ class _LicensesScreenState extends ConsumerState<LicensesScreen> {
           ),
           const SizedBox(height: 24),
           ElevatedButton.icon(
-            onPressed: () => context.go('/pricing'),
-            icon: const Icon(Icons.shopping_cart),
-            label: const Text('Purchase License'),
+            onPressed: () => context.go('/portal/upgrade'),
+            icon: const Icon(Icons.rocket_launch),
+            label: const Text('View Plans'),
           ),
         ],
       ),
