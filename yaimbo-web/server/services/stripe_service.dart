@@ -91,8 +91,53 @@ class StripeService {
   }
 
   /// Cancel subscription
-  Future<void> cancelSubscription(String subscriptionId) async {
-    await _delete('/subscriptions/$subscriptionId');
+  ///
+  /// [atPeriodEnd] - If true, cancels at the end of the billing period (default).
+  /// If false, cancels immediately.
+  Future<StripeSubscription> cancelSubscription(
+    String subscriptionId, {
+    bool atPeriodEnd = true,
+  }) async {
+    if (atPeriodEnd) {
+      // Graceful cancel - subscription continues until period end
+      final response = await _post('/subscriptions/$subscriptionId', {
+        'cancel_at_period_end': 'true',
+      });
+      return StripeSubscription.fromJson(response);
+    } else {
+      // Immediate cancel
+      final response = await _delete('/subscriptions/$subscriptionId');
+      return StripeSubscription.fromJson(response);
+    }
+  }
+
+  /// Update subscription to a new price (for upgrades/downgrades)
+  ///
+  /// [prorationBehavior] can be:
+  /// - 'create_prorations' (default): Adds prorated amount to next invoice
+  /// - 'always_invoice': Creates an invoice immediately for proration
+  /// - 'none': No proration (starts new price at next billing cycle)
+  Future<StripeSubscriptionWithItems> updateSubscription(
+    String subscriptionId,
+    String newPriceId, {
+    String prorationBehavior = 'create_prorations',
+  }) async {
+    // First get the current subscription to find the item ID
+    final sub = await getSubscriptionWithItems(subscriptionId);
+    if (sub == null || sub.items.isEmpty) {
+      throw StripeException('Subscription not found or has no items');
+    }
+
+    final itemId = sub.items.first.id;
+
+    // Update the subscription item's price
+    final response = await _post('/subscriptions/$subscriptionId', {
+      'items[0][id]': itemId,
+      'items[0][price]': newPriceId,
+      'proration_behavior': prorationBehavior,
+    });
+
+    return StripeSubscriptionWithItems.fromJson(response);
   }
 
   /// Create a checkout session for metered (usage-based) pricing (Agency tier)
@@ -276,14 +321,12 @@ class StripeService {
     return _handleResponse(response);
   }
 
-  Future<void> _delete(String path) async {
+  Future<Map<String, dynamic>> _delete(String path) async {
     final response = await http.delete(
       Uri.parse('$_baseUrl$path'),
       headers: _headers,
     );
-    if (response.statusCode >= 400) {
-      throw StripeException(_parseError(response.body));
-    }
+    return _handleResponse(response);
   }
 
   Map<String, String> get _headers => {

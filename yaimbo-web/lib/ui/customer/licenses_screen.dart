@@ -18,6 +18,18 @@ class LicensesScreen extends ConsumerStatefulWidget {
 
 class _LicensesScreenState extends ConsumerState<LicensesScreen> {
   bool _isOpeningBillingPortal = false;
+  bool _isProcessingAction = false;
+
+  // Tier display names and descriptions
+  static const _tierInfo = {
+    'free': {'name': 'Free', 'domains': 1, 'tenants': 1},
+    'personal': {'name': 'Personal', 'domains': 3, 'tenants': 1},
+    'professional': {'name': 'Professional', 'domains': 10, 'tenants': 2},
+    'business': {'name': 'Business', 'domains': 50, 'tenants': 5},
+    'agency': {'name': 'Agency', 'domains': 0, 'tenants': 0}, // 0 = unlimited
+  };
+
+  static const _tierOrder = ['free', 'personal', 'professional', 'business', 'agency'];
 
   @override
   void initState() {
@@ -81,8 +93,8 @@ class _LicensesScreenState extends ConsumerState<LicensesScreen> {
         const SizedBox(width: 12),
         ElevatedButton.icon(
           onPressed: () => context.go('/portal/upgrade'),
-          icon: const Icon(Icons.rocket_launch),
-          label: const Text('Upgrade'),
+          icon: const Icon(Icons.add),
+          label: const Text('New License'),
         ),
       ],
       child: SingleChildScrollView(
@@ -244,11 +256,30 @@ class _LicensesScreenState extends ConsumerState<LicensesScreen> {
                 ),
                 if (license.isBound) ...[
                   const SizedBox(height: 12),
-                  _buildDetailRow(
-                    context,
-                    icon: Icons.computer,
-                    label: 'Bound to Instance',
-                    value: license.boundInstanceId?.substring(0, 8) ?? '',
+                  _buildBoundInstanceRow(context, license),
+                ],
+                // Show cancellation notice if scheduled
+                if (license.isCancelledAtPeriodEnd && license.cancelsAt != null) ...[
+                  const SizedBox(height: 12),
+                  Container(
+                    padding: const EdgeInsets.all(12),
+                    decoration: BoxDecoration(
+                      color: Colors.orange.withAlpha(20),
+                      borderRadius: BorderRadius.circular(8),
+                      border: Border.all(color: Colors.orange.withAlpha(100)),
+                    ),
+                    child: Row(
+                      children: [
+                        const Icon(Icons.schedule, color: Colors.orange, size: 20),
+                        const SizedBox(width: 8),
+                        Expanded(
+                          child: Text(
+                            'Subscription cancels on ${_formatDateWithMonthName(license.cancelsAt!)}',
+                            style: const TextStyle(color: Colors.orange),
+                          ),
+                        ),
+                      ],
+                    ),
                   ),
                 ],
                 const SizedBox(height: 20),
@@ -270,19 +301,56 @@ class _LicensesScreenState extends ConsumerState<LicensesScreen> {
                         label: const Text('Copy Key'),
                       ),
                     ),
-                    if (license.isBound) ...[
-                      const SizedBox(width: 12),
-                      Expanded(
-                        child: OutlinedButton.icon(
-                          onPressed: () => _confirmRelease(context, license),
-                          icon: const Icon(Icons.link_off),
-                          label: const Text('Release'),
-                          style: OutlinedButton.styleFrom(
-                            foregroundColor: Colors.orange,
+                    const SizedBox(width: 8),
+                    // Actions menu
+                    PopupMenuButton<String>(
+                      icon: const Icon(Icons.more_vert),
+                      tooltip: 'More actions',
+                      enabled: !_isProcessingAction,
+                      onSelected: (action) => _handleLicenseAction(license, action),
+                      itemBuilder: (context) => [
+                        if (license.canUpgrade)
+                          const PopupMenuItem(
+                            value: 'upgrade',
+                            child: ListTile(
+                              leading: Icon(Icons.arrow_upward, color: Colors.green),
+                              title: Text('Upgrade'),
+                              contentPadding: EdgeInsets.zero,
+                              visualDensity: VisualDensity.compact,
+                            ),
                           ),
-                        ),
-                      ),
-                    ],
+                        if (license.canDowngrade)
+                          const PopupMenuItem(
+                            value: 'downgrade',
+                            child: ListTile(
+                              leading: Icon(Icons.arrow_downward, color: Colors.orange),
+                              title: Text('Downgrade'),
+                              contentPadding: EdgeInsets.zero,
+                              visualDensity: VisualDensity.compact,
+                            ),
+                          ),
+                        if (license.isBound)
+                          const PopupMenuItem(
+                            value: 'release',
+                            child: ListTile(
+                              leading: Icon(Icons.link_off, color: Colors.orange),
+                              title: Text('Release'),
+                              contentPadding: EdgeInsets.zero,
+                              visualDensity: VisualDensity.compact,
+                            ),
+                          ),
+                        if (license.canCancel)
+                          const PopupMenuItem(
+                            value: 'cancel',
+                            child: ListTile(
+                              leading: Icon(Icons.cancel, color: Colors.red),
+                              title: Text('Cancel Subscription'),
+                              contentPadding: EdgeInsets.zero,
+                              visualDensity: VisualDensity.compact,
+                            ),
+                          ),
+                      ],
+                    ),
                   ],
                 ),
               ],
@@ -319,6 +387,41 @@ class _LicensesScreenState extends ConsumerState<LicensesScreen> {
             fontWeight: FontWeight.bold,
             color: valueColor,
           ),
+        ),
+      ],
+    );
+  }
+
+  Widget _buildBoundInstanceRow(BuildContext context, License license) {
+    final theme = Theme.of(context);
+
+    return Row(
+      children: [
+        const Icon(Icons.computer, size: 20, color: Colors.orange),
+        const SizedBox(width: 12),
+        Text(
+          'Bound to Instance',
+          style: theme.textTheme.bodyMedium?.copyWith(
+            color: Colors.orange,
+          ),
+        ),
+        const Spacer(),
+        Text(
+          license.boundInstanceId?.substring(0, 8) ?? '',
+          style: theme.textTheme.bodyMedium?.copyWith(
+            fontWeight: FontWeight.bold,
+            color: Colors.orange,
+          ),
+        ),
+        const SizedBox(width: 8),
+        IconButton(
+          onPressed: () => _confirmRelease(context, license),
+          icon: const Icon(Icons.link_off, size: 18),
+          color: Colors.orange,
+          tooltip: 'Release license',
+          constraints: const BoxConstraints(),
+          padding: EdgeInsets.zero,
+          visualDensity: VisualDensity.compact,
         ),
       ],
     );
@@ -474,6 +577,496 @@ class _LicensesScreenState extends ConsumerState<LicensesScreen> {
         ScaffoldMessenger.of(context).showSnackBar(
           const SnackBar(content: Text('License released successfully')),
         );
+      }
+    }
+  }
+
+  void _handleLicenseAction(License license, String action) {
+    switch (action) {
+      case 'upgrade':
+        _showUpgradeDialog(license);
+        break;
+      case 'downgrade':
+        _showDowngradeDialog(license);
+        break;
+      case 'release':
+        _confirmRelease(context, license);
+        break;
+      case 'cancel':
+        _showCancelDialog(license);
+        break;
+    }
+  }
+
+  List<String> _getAvailableTiersAbove(String currentTier) {
+    final currentIndex = _tierOrder.indexOf(currentTier);
+    if (currentIndex == -1) return [];
+    return _tierOrder.sublist(currentIndex + 1);
+  }
+
+  List<String> _getAvailableTiersBelow(String currentTier) {
+    final currentIndex = _tierOrder.indexOf(currentTier);
+    if (currentIndex <= 0) return [];
+    // Don't allow downgrade to free
+    return _tierOrder.sublist(1, currentIndex);
+  }
+
+  Future<void> _showUpgradeDialog(License license) async {
+    final theme = Theme.of(context);
+    final availableTiers = _getAvailableTiersAbove(license.tier);
+
+    if (availableTiers.isEmpty) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(content: Text('Already at the highest tier')),
+      );
+      return;
+    }
+
+    String? selectedTier;
+    bool yearly = false;
+
+    final result = await showDialog<Map<String, dynamic>>(
+      context: context,
+      builder: (context) => StatefulBuilder(
+        builder: (context, setDialogState) {
+          selectedTier ??= availableTiers.first;
+
+          return AlertDialog(
+            title: Row(
+              children: [
+                Icon(Icons.arrow_upward, color: theme.colorScheme.primary),
+                const SizedBox(width: 12),
+                const Text('Upgrade License'),
+              ],
+            ),
+            content: SizedBox(
+              width: 400,
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Text(
+                    'Current tier: ${_tierInfo[license.tier]?['name'] ?? license.tier}',
+                    style: theme.textTheme.bodyMedium?.copyWith(
+                      color: theme.colorScheme.onSurface.withAlpha(180),
+                    ),
+                  ),
+                  const SizedBox(height: 16),
+                  const Text('Select new tier:'),
+                  const SizedBox(height: 8),
+                  ...availableTiers.map((tier) {
+                    final info = _tierInfo[tier]!;
+                    final domains = info['domains'] as int;
+                    return RadioListTile<String>(
+                      value: tier,
+                      groupValue: selectedTier,
+                      title: Text(info['name'] as String),
+                      subtitle: Text(
+                        domains == 0 ? 'Unlimited domains' : '$domains domains',
+                      ),
+                      onChanged: (value) {
+                        setDialogState(() => selectedTier = value);
+                      },
+                    );
+                  }),
+                  const SizedBox(height: 16),
+                  SwitchListTile(
+                    title: const Text('Annual billing'),
+                    subtitle: const Text('Save ~17% with yearly'),
+                    value: yearly,
+                    onChanged: (value) {
+                      setDialogState(() => yearly = value);
+                    },
+                  ),
+                  const SizedBox(height: 16),
+                  Container(
+                    padding: const EdgeInsets.all(12),
+                    decoration: BoxDecoration(
+                      color: theme.colorScheme.primaryContainer.withAlpha(50),
+                      borderRadius: BorderRadius.circular(8),
+                    ),
+                    child: Row(
+                      children: [
+                        Icon(Icons.info_outline,
+                          color: theme.colorScheme.primary,
+                          size: 20,
+                        ),
+                        const SizedBox(width: 8),
+                        Expanded(
+                          child: Text(
+                            license.hasSubscription
+                                ? 'Your subscription will be updated and prorated.'
+                                : 'You\'ll be redirected to checkout.',
+                            style: theme.textTheme.bodySmall,
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
+                ],
+              ),
+            ),
+            actions: [
+              TextButton(
+                onPressed: () => Navigator.of(context).pop(),
+                child: const Text('Cancel'),
+              ),
+              ElevatedButton.icon(
+                onPressed: () => Navigator.of(context).pop({
+                  'tier': selectedTier,
+                  'yearly': yearly,
+                }),
+                icon: const Icon(Icons.arrow_upward),
+                label: const Text('Upgrade'),
+              ),
+            ],
+          );
+        },
+      ),
+    );
+
+    if (result != null && mounted) {
+      await _performUpgrade(license, result['tier'] as String, result['yearly'] as bool);
+    }
+  }
+
+  Future<void> _performUpgrade(License license, String tier, bool yearly) async {
+    setState(() => _isProcessingAction = true);
+
+    try {
+      final upgradeResult = await ref.read(licenseStateProvider.notifier).upgradeLicense(
+        license.id,
+        tier: tier,
+        yearly: yearly,
+      );
+
+      if (!mounted) return;
+
+      if (upgradeResult.success) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(
+            content: Text('License upgraded successfully'),
+            backgroundColor: Colors.green,
+          ),
+        );
+      } else if (upgradeResult.checkoutUrl != null) {
+        // Free tier upgrade - redirect to checkout
+        final uri = Uri.parse(upgradeResult.checkoutUrl!);
+        if (await canLaunchUrl(uri)) {
+          await launchUrl(uri, mode: LaunchMode.externalApplication);
+        }
+      } else {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(
+            content: Text(upgradeResult.error ?? 'Failed to upgrade license'),
+            backgroundColor: Theme.of(context).colorScheme.error,
+          ),
+        );
+      }
+    } finally {
+      if (mounted) {
+        setState(() => _isProcessingAction = false);
+      }
+    }
+  }
+
+  Future<void> _showDowngradeDialog(License license) async {
+    final theme = Theme.of(context);
+    final availableTiers = _getAvailableTiersBelow(license.tier);
+
+    if (availableTiers.isEmpty) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(content: Text('Cannot downgrade from this tier')),
+      );
+      return;
+    }
+
+    String? selectedTier;
+    bool yearly = false;
+
+    final result = await showDialog<Map<String, dynamic>>(
+      context: context,
+      builder: (context) => StatefulBuilder(
+        builder: (context, setDialogState) {
+          selectedTier ??= availableTiers.last; // Default to closest lower tier
+
+          return AlertDialog(
+            title: Row(
+              children: [
+                const Icon(Icons.arrow_downward, color: Colors.orange),
+                const SizedBox(width: 12),
+                const Text('Downgrade License'),
+              ],
+            ),
+            content: SizedBox(
+              width: 400,
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Text(
+                    'Current tier: ${_tierInfo[license.tier]?['name'] ?? license.tier}',
+                    style: theme.textTheme.bodyMedium?.copyWith(
+                      color: theme.colorScheme.onSurface.withAlpha(180),
+                    ),
+                  ),
+                  const SizedBox(height: 16),
+                  Container(
+                    padding: const EdgeInsets.all(12),
+                    decoration: BoxDecoration(
+                      color: Colors.orange.withAlpha(20),
+                      borderRadius: BorderRadius.circular(8),
+                      border: Border.all(color: Colors.orange.withAlpha(100)),
+                    ),
+                    child: Row(
+                      children: [
+                        const Icon(Icons.warning_amber, color: Colors.orange, size: 20),
+                        const SizedBox(width: 8),
+                        Expanded(
+                          child: Text(
+                            'Downgrading will reduce your domain and tenant limits. '
+                            'Make sure you\'re within the new tier\'s limits.',
+                            style: theme.textTheme.bodySmall?.copyWith(
+                              color: Colors.orange.shade800,
+                            ),
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
+                  const SizedBox(height: 16),
+                  const Text('Select new tier:'),
+                  const SizedBox(height: 8),
+                  ...availableTiers.map((tier) {
+                    final info = _tierInfo[tier]!;
+                    final tierDomains = info['domains'] as int;
+                    return RadioListTile<String>(
+                      value: tier,
+                      groupValue: selectedTier,
+                      title: Text(info['name'] as String),
+                      subtitle: Text('$tierDomains domains'),
+                      onChanged: (value) {
+                        setDialogState(() => selectedTier = value);
+                      },
+                    );
+                  }),
+                  const SizedBox(height: 16),
+                  SwitchListTile(
+                    title: const Text('Annual billing'),
+                    subtitle: const Text('Save ~17% with yearly'),
+                    value: yearly,
+                    onChanged: (value) {
+                      setDialogState(() => yearly = value);
+                    },
+                  ),
+                ],
+              ),
+            ),
+            actions: [
+              TextButton(
+                onPressed: () => Navigator.of(context).pop(),
+                child: const Text('Cancel'),
+              ),
+              ElevatedButton.icon(
+                onPressed: () => Navigator.of(context).pop({
+                  'tier': selectedTier,
+                  'yearly': yearly,
+                }),
+                style: ElevatedButton.styleFrom(
+                  backgroundColor: Colors.orange,
+                  foregroundColor: Colors.white,
+                ),
+                icon: const Icon(Icons.arrow_downward),
+                label: const Text('Downgrade'),
+              ),
+            ],
+          );
+        },
+      ),
+    );
+
+    if (result != null && mounted) {
+      await _performDowngrade(license, result['tier'] as String, result['yearly'] as bool);
+    }
+  }
+
+  Future<void> _performDowngrade(License license, String tier, bool yearly) async {
+    setState(() => _isProcessingAction = true);
+
+    try {
+      final downgradeResult = await ref.read(licenseStateProvider.notifier).downgradeLicense(
+        license.id,
+        tier: tier,
+        yearly: yearly,
+      );
+
+      if (!mounted) return;
+
+      if (downgradeResult.success) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(
+            content: Text('License downgraded successfully'),
+            backgroundColor: Colors.green,
+          ),
+        );
+      } else {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(
+            content: Text(downgradeResult.error ?? 'Failed to downgrade license'),
+            backgroundColor: Theme.of(context).colorScheme.error,
+          ),
+        );
+      }
+    } finally {
+      if (mounted) {
+        setState(() => _isProcessingAction = false);
+      }
+    }
+  }
+
+  Future<void> _showCancelDialog(License license) async {
+    final theme = Theme.of(context);
+
+    final confirmed = await showDialog<bool>(
+      context: context,
+      builder: (context) => AlertDialog(
+        title: Row(
+          children: [
+            Icon(Icons.cancel, color: theme.colorScheme.error),
+            const SizedBox(width: 12),
+            const Text('Cancel Subscription?'),
+          ],
+        ),
+        content: SizedBox(
+          width: 400,
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Text(
+                'Your license will remain active until:',
+                style: theme.textTheme.bodyMedium,
+              ),
+              const SizedBox(height: 8),
+              Container(
+                width: double.infinity,
+                padding: const EdgeInsets.all(16),
+                decoration: BoxDecoration(
+                  color: theme.colorScheme.surfaceContainerHighest,
+                  borderRadius: BorderRadius.circular(8),
+                ),
+                child: Text(
+                  _formatDateWithMonthName(license.expiresAt),
+                  style: theme.textTheme.titleLarge?.copyWith(
+                    fontWeight: FontWeight.bold,
+                  ),
+                  textAlign: TextAlign.center,
+                ),
+              ),
+              const SizedBox(height: 16),
+              Text(
+                'After this date:',
+                style: theme.textTheme.bodyMedium?.copyWith(
+                  fontWeight: FontWeight.bold,
+                ),
+              ),
+              const SizedBox(height: 8),
+              _buildCancelWarningItem('Your Yaimbo instances will show as unlicensed'),
+              _buildCancelWarningItem('Domain limits will revert to free tier (1 domain)'),
+              _buildCancelWarningItem('API access will be disabled'),
+              const SizedBox(height: 16),
+              Container(
+                padding: const EdgeInsets.all(12),
+                decoration: BoxDecoration(
+                  color: theme.colorScheme.errorContainer.withAlpha(50),
+                  borderRadius: BorderRadius.circular(8),
+                ),
+                child: Row(
+                  children: [
+                    Icon(Icons.info_outline,
+                      color: theme.colorScheme.error,
+                      size: 20,
+                    ),
+                    const SizedBox(width: 8),
+                    Expanded(
+                      child: Text(
+                        'You can resubscribe anytime to restore your license.',
+                        style: theme.textTheme.bodySmall,
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+            ],
+          ),
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.of(context).pop(false),
+            child: const Text('Keep License'),
+          ),
+          ElevatedButton.icon(
+            onPressed: () => Navigator.of(context).pop(true),
+            style: ElevatedButton.styleFrom(
+              backgroundColor: theme.colorScheme.error,
+              foregroundColor: theme.colorScheme.onError,
+            ),
+            icon: const Icon(Icons.cancel),
+            label: const Text('Cancel Subscription'),
+          ),
+        ],
+      ),
+    );
+
+    if (confirmed == true && mounted) {
+      await _performCancel(license);
+    }
+  }
+
+  Widget _buildCancelWarningItem(String text) {
+    return Padding(
+      padding: const EdgeInsets.symmetric(vertical: 4),
+      child: Row(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          const Text('• ', style: TextStyle(fontWeight: FontWeight.bold)),
+          Expanded(child: Text(text)),
+        ],
+      ),
+    );
+  }
+
+  Future<void> _performCancel(License license) async {
+    setState(() => _isProcessingAction = true);
+
+    try {
+      final cancelResult = await ref.read(licenseStateProvider.notifier).cancelLicense(license.id);
+
+      if (!mounted) return;
+
+      if (cancelResult.success) {
+        final cancelsAt = cancelResult.cancelsAt;
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(
+            content: Text(
+              cancelsAt != null
+                  ? 'Subscription will cancel on ${_formatDateWithMonthName(cancelsAt)}'
+                  : 'Subscription cancelled',
+            ),
+            backgroundColor: Colors.green,
+          ),
+        );
+      } else {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(
+            content: Text(cancelResult.error ?? 'Failed to cancel subscription'),
+            backgroundColor: Theme.of(context).colorScheme.error,
+          ),
+        );
+      }
+    } finally {
+      if (mounted) {
+        setState(() => _isProcessingAction = false);
       }
     }
   }

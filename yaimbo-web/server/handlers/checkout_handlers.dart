@@ -176,6 +176,48 @@ class CheckoutHandlers {
     }
   }
 
+  /// Get the Stripe price ID for a tier and billing period
+  ///
+  /// Returns null if the price is not configured.
+  /// Used by LicenseHandlers for upgrade/downgrade operations.
+  String? getPriceId(String tier, bool yearly) {
+    final key = '${tier}_${yearly ? 'yearly' : 'monthly'}';
+    final priceId = _priceIds[key];
+    return (priceId != null && priceId.isNotEmpty) ? priceId : null;
+  }
+
+  /// Get tier limits for a given tier
+  ///
+  /// Returns {maxDomains, maxTenants, apiAccess} for the specified tier.
+  static Map<String, dynamic> getTierLimits(String tier) {
+    switch (tier) {
+      case 'free':
+        return {'maxDomains': 1, 'maxTenants': 1, 'apiAccess': false};
+      case 'personal':
+        return {'maxDomains': 3, 'maxTenants': 1, 'apiAccess': false};
+      case 'professional':
+        return {'maxDomains': 10, 'maxTenants': 2, 'apiAccess': true};
+      case 'business':
+        return {'maxDomains': 50, 'maxTenants': 5, 'apiAccess': true};
+      case 'agency':
+        return {'maxDomains': 0, 'maxTenants': 0, 'apiAccess': true}; // 0 = unlimited
+      default:
+        return {'maxDomains': 1, 'maxTenants': 1, 'apiAccess': false};
+    }
+  }
+
+  /// Get tier rank for comparison (higher = better tier)
+  static int getTierRank(String tier) {
+    switch (tier) {
+      case 'free': return 0;
+      case 'personal': return 1;
+      case 'professional': return 2;
+      case 'business': return 3;
+      case 'agency': return 4;
+      default: return 0;
+    }
+  }
+
   Response _errorResponse(int status, String message) {
     return Response(status,
       body: jsonEncode({'error': message}),

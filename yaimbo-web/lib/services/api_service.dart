@@ -232,6 +232,83 @@ class ApiService {
     }
   }
 
+  /// Upgrade license to a higher tier
+  Future<LicenseUpdateResult> upgradeLicense(
+    String id, {
+    required String tier,
+    bool yearly = false,
+  }) async {
+    final response = await _post('/api/licenses/$id/upgrade', {
+      'tier': tier,
+      'yearly': yearly,
+    });
+
+    if (response.statusCode == 200) {
+      final data = jsonDecode(response.body) as Map<String, dynamic>;
+      return LicenseUpdateResult.fromJson(data);
+    }
+
+    // Try to parse error response
+    try {
+      final data = jsonDecode(response.body) as Map<String, dynamic>;
+      return LicenseUpdateResult(
+        success: false,
+        error: data['error'] as String? ?? 'Upgrade failed',
+      );
+    } catch (_) {
+      throw ApiException.fromResponse(response);
+    }
+  }
+
+  /// Downgrade license to a lower tier
+  Future<LicenseUpdateResult> downgradeLicense(
+    String id, {
+    required String tier,
+    bool yearly = false,
+  }) async {
+    final response = await _post('/api/licenses/$id/downgrade', {
+      'tier': tier,
+      'yearly': yearly,
+    });
+
+    if (response.statusCode == 200) {
+      final data = jsonDecode(response.body) as Map<String, dynamic>;
+      return LicenseUpdateResult.fromJson(data);
+    }
+
+    // Try to parse error response
+    try {
+      final data = jsonDecode(response.body) as Map<String, dynamic>;
+      return LicenseUpdateResult(
+        success: false,
+        error: data['error'] as String? ?? 'Downgrade failed',
+      );
+    } catch (_) {
+      throw ApiException.fromResponse(response);
+    }
+  }
+
+  /// Cancel license subscription (keeps valid until period end)
+  Future<LicenseCancelResult> cancelLicense(String id) async {
+    final response = await _post('/api/licenses/$id/cancel', {});
+
+    if (response.statusCode == 200) {
+      final data = jsonDecode(response.body) as Map<String, dynamic>;
+      return LicenseCancelResult.fromJson(data);
+    }
+
+    // Try to parse error response
+    try {
+      final data = jsonDecode(response.body) as Map<String, dynamic>;
+      return LicenseCancelResult(
+        success: false,
+        error: data['error'] as String? ?? 'Cancel failed',
+      );
+    } catch (_) {
+      throw ApiException.fromResponse(response);
+    }
+  }
+
   // ============== Stripe API ==============
 
   /// Get Stripe publishable key
@@ -722,6 +799,9 @@ class License {
   final String tier;
   final int maxTenants;
   final bool apiAccess;
+  final String? stripeSubscriptionId;
+  final bool cancelAtPeriodEnd;
+  final DateTime? cancelsAt;
 
   License({
     required this.id,
@@ -737,6 +817,9 @@ class License {
     this.tier = 'free',
     this.maxTenants = 1,
     this.apiAccess = false,
+    this.stripeSubscriptionId,
+    this.cancelAtPeriodEnd = false,
+    this.cancelsAt,
   });
 
   bool get isExpired => DateTime.now().isAfter(expiresAt);
@@ -747,6 +830,37 @@ class License {
   }
 
   bool get isBound => boundInstanceId != null;
+
+  /// Whether this license has an active paid subscription
+  bool get hasSubscription => stripeSubscriptionId != null;
+
+  /// Whether the subscription is scheduled to cancel at period end
+  bool get isCancelledAtPeriodEnd => cancelAtPeriodEnd && cancelsAt != null;
+
+  /// Whether this license can be upgraded (not at max tier)
+  bool get canUpgrade => status == 'active' && _getTierRank(tier) < 4;
+
+  /// Whether this license can be downgraded (has subscription and not at min tier)
+  bool get canDowngrade =>
+      status == 'active' &&
+      hasSubscription &&
+      _getTierRank(tier) > 0 &&
+      !cancelAtPeriodEnd;
+
+  /// Whether this license subscription can be cancelled
+  bool get canCancel =>
+      status == 'active' && hasSubscription && !cancelAtPeriodEnd;
+
+  static int _getTierRank(String tier) {
+    switch (tier) {
+      case 'free': return 0;
+      case 'personal': return 1;
+      case 'professional': return 2;
+      case 'business': return 3;
+      case 'agency': return 4;
+      default: return 0;
+    }
+  }
 
   factory License.fromJson(Map<String, dynamic> json) {
     return License(
@@ -767,6 +881,72 @@ class License {
       tier: json['tier'] as String? ?? 'free',
       maxTenants: json['max_tenants'] as int? ?? 1,
       apiAccess: json['api_access'] as bool? ?? false,
+      stripeSubscriptionId: json['stripe_subscription_id'] as String?,
+      cancelAtPeriodEnd: json['cancel_at_period_end'] as bool? ?? false,
+      cancelsAt: json['cancels_at'] != null
+          ? DateTime.parse(json['cancels_at'] as String)
+          : null,
+    );
+  }
+}
+
+/// License update result (for upgrade/downgrade operations)
+class LicenseUpdateResult {
+  final bool success;
+  final License? license;
+  final String? checkoutUrl;
+  final String? sessionId;
+  final bool requiresCheckout;
+  final String? message;
+  final String? error;
+
+  LicenseUpdateResult({
+    required this.success,
+    this.license,
+    this.checkoutUrl,
+    this.sessionId,
+    this.requiresCheckout = false,
+    this.message,
+    this.error,
+  });
+
+  factory LicenseUpdateResult.fromJson(Map<String, dynamic> json) {
+    return LicenseUpdateResult(
+      success: json['success'] as bool? ?? false,
+      license: json['license'] != null
+          ? License.fromJson(json['license'] as Map<String, dynamic>)
+          : null,
+      checkoutUrl: json['checkout_url'] as String?,
+      sessionId: json['session_id'] as String?,
+      requiresCheckout: json['requires_checkout'] as bool? ?? false,
+      message: json['message'] as String?,
+      error: json['error'] as String?,
+    );
+  }
+}
+
+/// License cancel result
+class LicenseCancelResult {
+  final bool success;
+  final DateTime? cancelsAt;
+  final String? message;
+  final String? error;
+
+  LicenseCancelResult({
+    required this.success,
+    this.cancelsAt,
+    this.message,
+    this.error,
+  });
+
+  factory LicenseCancelResult.fromJson(Map<String, dynamic> json) {
+    return LicenseCancelResult(
+      success: json['success'] as bool? ?? false,
+      cancelsAt: json['cancels_at'] != null
+          ? DateTime.parse(json['cancels_at'] as String)
+          : null,
+      message: json['message'] as String?,
+      error: json['error'] as String?,
     );
   }
 }

@@ -198,19 +198,8 @@ Future<void> main(List<String> args) async {
     );
     router.post('/api/instances/<id>/email/send', instanceHandlers.sendEmail);
 
-    // License API endpoints (require database)
-    final licenseHandlers = LicenseHandlers(
-      licenseService: licenseService,
-      db: db,
-    );
-    router.get('/api/licenses/<id>/download', licenseHandlers.download);
-    router.get('/api/licenses/<id>/status', licenseHandlers.status);
-    router.post('/api/licenses/<id>/activate', licenseHandlers.activate);
-    router.post('/api/licenses/<id>/release', licenseHandlers.release);
-    router.post('/api/licenses/verify', licenseHandlers.verify);
-    router.post('/api/licenses/lookup', licenseHandlers.lookupByEmail);
-
-    // Webhook endpoints (require database and Stripe)
+    // Webhook and checkout endpoints (require database and Stripe)
+    CheckoutHandlers? checkoutHandlers;
     if (stripe != null) {
       final webhookHandlers = WebhookHandlers(
         stripe: stripe,
@@ -221,7 +210,7 @@ Future<void> main(List<String> args) async {
       router.post('/api/webhooks/stripe', webhookHandlers.stripeWebhook);
 
       // Checkout endpoints (require Stripe)
-      final checkoutHandlers = CheckoutHandlers(
+      checkoutHandlers = CheckoutHandlers(
         stripe: stripe,
         db: db,
         baseUrl: baseUrl,
@@ -230,6 +219,23 @@ Future<void> main(List<String> args) async {
       router.get('/api/stripe/checkout/<sessionId>', checkoutHandlers.getCheckoutStatus);
       router.post('/api/stripe/portal', checkoutHandlers.createPortalSession);
     }
+
+    // License API endpoints (require database, stripe optional for upgrade/downgrade/cancel)
+    final licenseHandlers = LicenseHandlers(
+      licenseService: licenseService,
+      db: db,
+      stripe: stripe,
+      checkoutHandlers: checkoutHandlers,
+    );
+    router.get('/api/licenses/<id>/download', licenseHandlers.download);
+    router.get('/api/licenses/<id>/status', licenseHandlers.status);
+    router.post('/api/licenses/<id>/activate', licenseHandlers.activate);
+    router.post('/api/licenses/<id>/release', licenseHandlers.release);
+    router.post('/api/licenses/verify', licenseHandlers.verify);
+    router.post('/api/licenses/lookup', licenseHandlers.lookupByEmail);
+    router.post('/api/licenses/<id>/upgrade', licenseHandlers.upgrade);
+    router.post('/api/licenses/<id>/downgrade', licenseHandlers.downgrade);
+    router.post('/api/licenses/<id>/cancel', licenseHandlers.cancel);
 
     // Developer dashboard endpoints
     final developerHandlers = DeveloperHandlers(

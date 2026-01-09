@@ -358,6 +358,9 @@ fh:config:smtp                    HASH    host, port, user, password
 | GET | `/api/licenses/:id/status` | License ID | Check license status |
 | POST | `/api/licenses/:id/activate` | License ID | Bind to instance |
 | POST | `/api/licenses/:id/release` | Customer | Release instance binding |
+| POST | `/api/licenses/:id/upgrade` | Customer | Upgrade to higher tier |
+| POST | `/api/licenses/:id/downgrade` | Customer | Downgrade to lower tier |
+| POST | `/api/licenses/:id/cancel` | Customer | Cancel subscription (keeps until period end) |
 | POST | `/api/phone-home` | License key | Receive usage data |
 | POST | `/api/webhooks/stripe` | Stripe sig | Handle payments |
 

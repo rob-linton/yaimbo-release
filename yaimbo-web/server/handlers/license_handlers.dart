@@ -4,16 +4,22 @@ import 'package:shelf/shelf.dart';
 
 import '../services/license_generation_service.dart';
 import '../services/database_service.dart';
+import '../services/stripe_service.dart';
 import '../models/license.dart';
+import 'checkout_handlers.dart';
 
 /// License API handlers
 class LicenseHandlers {
   final LicenseGenerationService licenseService;
   final DatabaseService db;
+  final StripeService? stripe;
+  final CheckoutHandlers? checkoutHandlers;
 
   LicenseHandlers({
     required this.licenseService,
     required this.db,
+    this.stripe,
+    this.checkoutHandlers,
   });
 
   /// GET /api/licenses/:id/download - Download license key by ID
@@ -376,5 +382,374 @@ class LicenseHandlers {
         headers: {'content-type': 'application/json'},
       );
     }
+  }
+
+  /// POST /api/licenses/:id/upgrade - Upgrade license to a higher tier
+  /// Requires: JWT authentication, customer must own the license
+  Future<Response> upgrade(Request request, String id) async {
+    try {
+      // Check services are available
+      if (stripe == null || checkoutHandlers == null) {
+        return _errorResponse(503, 'Subscription management not available');
+      }
+
+      // Verify authentication
+      final customerId = request.context['customerId'] as String?;
+      if (customerId == null) {
+        return _errorResponse(401, 'Authentication required');
+      }
+
+      // Parse request body
+      final body = await request.readAsString();
+      final data = jsonDecode(body) as Map<String, dynamic>;
+      final newTier = data['tier'] as String?;
+      final yearly = data['yearly'] as bool? ?? false;
+
+      if (newTier == null) {
+        return _errorResponse(400, 'tier is required');
+      }
+
+      // Validate tier
+      final validTiers = ['personal', 'professional', 'business', 'agency'];
+      if (!validTiers.contains(newTier)) {
+        return _errorResponse(400, 'Invalid tier. Must be: ${validTiers.join(', ')}');
+      }
+
+      // Get license
+      final license = await db.getLicenseById(id);
+      if (license == null) {
+        return _errorResponse(404, 'License not found');
+      }
+
+      // Verify ownership
+      if (license.customerId != customerId) {
+        return _errorResponse(403, 'Access denied - you do not own this license');
+      }
+
+      // Check license is active
+      if (license.status != LicenseStatus.active) {
+        return _errorResponse(400, 'License is not active');
+      }
+
+      // Verify this is an upgrade (new tier rank > current tier rank)
+      final currentRank = CheckoutHandlers.getTierRank(license.tier);
+      final newRank = CheckoutHandlers.getTierRank(newTier);
+
+      if (newRank <= currentRank) {
+        return _errorResponse(400, 'Can only upgrade to a higher tier. Use /downgrade for lower tiers.');
+      }
+
+      // Handle free tier upgrade - need to create checkout session
+      if (license.tier == 'free' || license.stripeSubscriptionId == null) {
+        // Get customer
+        final customer = await db.getCustomerById(customerId);
+        if (customer == null) {
+          return _errorResponse(404, 'Customer not found');
+        }
+
+        // Get price ID
+        final priceId = checkoutHandlers!.getPriceId(newTier, yearly);
+        if (priceId == null) {
+          return _errorResponse(500, 'Price not configured for tier: $newTier');
+        }
+
+        // Create checkout session
+        final baseUrl = request.requestedUri.origin;
+        final successUrl = '$baseUrl/portal/licenses?checkout=success&session_id={CHECKOUT_SESSION_ID}';
+        final cancelUrl = '$baseUrl/portal/licenses?checkout=cancelled';
+
+        final metadata = {
+          'customer_id': customerId,
+          'tier': newTier,
+          'license_type': yearly ? 'yearly' : 'monthly',
+          'upgrade_from_license': id,
+        };
+
+        CheckoutSession session;
+        if (newTier == 'agency') {
+          session = await stripe!.createMeteredCheckoutSession(
+            customerEmail: customer.email,
+            priceId: priceId,
+            successUrl: successUrl,
+            cancelUrl: cancelUrl,
+            metadata: metadata,
+          );
+        } else {
+          session = await stripe!.createCheckoutSession(
+            customerId: customerId,
+            customerEmail: customer.email,
+            priceId: priceId,
+            quantity: 1,
+            successUrl: successUrl,
+            cancelUrl: cancelUrl,
+            metadata: metadata,
+          );
+        }
+
+        return Response.ok(
+          jsonEncode({
+            'success': false,
+            'requires_checkout': true,
+            'checkout_url': session.url,
+            'session_id': session.id,
+            'message': 'Please complete checkout to upgrade',
+          }),
+          headers: {'content-type': 'application/json'},
+        );
+      }
+
+      // Paid tier upgrade - update Stripe subscription
+      final priceId = checkoutHandlers!.getPriceId(newTier, yearly);
+      if (priceId == null) {
+        return _errorResponse(500, 'Price not configured for tier: $newTier');
+      }
+
+      try {
+        // Update Stripe subscription
+        await stripe!.updateSubscription(
+          license.stripeSubscriptionId!,
+          priceId,
+          prorationBehavior: 'create_prorations',
+        );
+
+        // Update license in database
+        final tierLimits = CheckoutHandlers.getTierLimits(newTier);
+        await db.updateLicense(id, {
+          'tier': newTier,
+          'max_domains': tierLimits['maxDomains'],
+          'max_tenants': tierLimits['maxTenants'],
+          'api_access': tierLimits['apiAccess'],
+          'type': yearly ? 'yearly' : 'monthly',
+        });
+
+        // Get updated license
+        final updatedLicense = await db.getLicenseById(id);
+
+        return Response.ok(
+          jsonEncode({
+            'success': true,
+            'message': 'License upgraded to $newTier',
+            'license': _licenseToJson(updatedLicense!),
+          }),
+          headers: {'content-type': 'application/json'},
+        );
+      } on StripeException catch (e) {
+        return _errorResponse(400, 'Stripe error: ${e.message}');
+      }
+    } catch (e) {
+      print('Error upgrading license: $e');
+      return _errorResponse(500, 'Failed to upgrade license: $e');
+    }
+  }
+
+  /// POST /api/licenses/:id/downgrade - Downgrade license to a lower tier
+  /// Requires: JWT authentication, customer must own the license
+  Future<Response> downgrade(Request request, String id) async {
+    try {
+      // Check services are available
+      if (stripe == null || checkoutHandlers == null) {
+        return _errorResponse(503, 'Subscription management not available');
+      }
+
+      // Verify authentication
+      final customerId = request.context['customerId'] as String?;
+      if (customerId == null) {
+        return _errorResponse(401, 'Authentication required');
+      }
+
+      // Parse request body
+      final body = await request.readAsString();
+      final data = jsonDecode(body) as Map<String, dynamic>;
+      final newTier = data['tier'] as String?;
+      final yearly = data['yearly'] as bool? ?? false;
+
+      if (newTier == null) {
+        return _errorResponse(400, 'tier is required');
+      }
+
+      // Validate tier (free is a valid downgrade target)
+      final validTiers = ['free', 'personal', 'professional', 'business'];
+      if (!validTiers.contains(newTier)) {
+        return _errorResponse(400, 'Invalid tier. Must be: ${validTiers.join(', ')}');
+      }
+
+      // Get license
+      final license = await db.getLicenseById(id);
+      if (license == null) {
+        return _errorResponse(404, 'License not found');
+      }
+
+      // Verify ownership
+      if (license.customerId != customerId) {
+        return _errorResponse(403, 'Access denied - you do not own this license');
+      }
+
+      // Check license is active
+      if (license.status != LicenseStatus.active) {
+        return _errorResponse(400, 'License is not active');
+      }
+
+      // Must have a subscription to downgrade
+      if (license.stripeSubscriptionId == null) {
+        return _errorResponse(400, 'No subscription to downgrade. This is a free license.');
+      }
+
+      // Verify this is a downgrade (new tier rank < current tier rank)
+      final currentRank = CheckoutHandlers.getTierRank(license.tier);
+      final newRank = CheckoutHandlers.getTierRank(newTier);
+
+      if (newRank >= currentRank) {
+        return _errorResponse(400, 'Can only downgrade to a lower tier. Use /upgrade for higher tiers.');
+      }
+
+      try {
+        if (newTier == 'free') {
+          // Downgrade to free = cancel subscription
+          await stripe!.cancelSubscription(
+            license.stripeSubscriptionId!,
+            atPeriodEnd: true,
+          );
+
+          // Update license (will become free when subscription ends)
+          // For now, mark it as pending cancellation but keep current tier until period end
+          return Response.ok(
+            jsonEncode({
+              'success': true,
+              'message': 'Subscription cancelled. License will become free tier on ${license.expiresAt.toIso8601String()}',
+              'cancels_at': license.expiresAt.toIso8601String(),
+            }),
+            headers: {'content-type': 'application/json'},
+          );
+        }
+
+        // Paid tier downgrade - update Stripe subscription
+        final priceId = checkoutHandlers!.getPriceId(newTier, yearly);
+        if (priceId == null) {
+          return _errorResponse(500, 'Price not configured for tier: $newTier');
+        }
+
+        // Update Stripe subscription
+        await stripe!.updateSubscription(
+          license.stripeSubscriptionId!,
+          priceId,
+          prorationBehavior: 'create_prorations',
+        );
+
+        // Update license in database
+        final tierLimits = CheckoutHandlers.getTierLimits(newTier);
+        await db.updateLicense(id, {
+          'tier': newTier,
+          'max_domains': tierLimits['maxDomains'],
+          'max_tenants': tierLimits['maxTenants'],
+          'api_access': tierLimits['apiAccess'],
+          'type': yearly ? 'yearly' : 'monthly',
+        });
+
+        // Get updated license
+        final updatedLicense = await db.getLicenseById(id);
+
+        return Response.ok(
+          jsonEncode({
+            'success': true,
+            'message': 'License downgraded to $newTier',
+            'license': _licenseToJson(updatedLicense!),
+          }),
+          headers: {'content-type': 'application/json'},
+        );
+      } on StripeException catch (e) {
+        return _errorResponse(400, 'Stripe error: ${e.message}');
+      }
+    } catch (e) {
+      print('Error downgrading license: $e');
+      return _errorResponse(500, 'Failed to downgrade license: $e');
+    }
+  }
+
+  /// POST /api/licenses/:id/cancel - Cancel license subscription
+  /// Keeps license valid until end of billing period
+  /// Requires: JWT authentication, customer must own the license
+  Future<Response> cancel(Request request, String id) async {
+    try {
+      // Check services are available
+      if (stripe == null) {
+        return _errorResponse(503, 'Subscription management not available');
+      }
+
+      // Verify authentication
+      final customerId = request.context['customerId'] as String?;
+      if (customerId == null) {
+        return _errorResponse(401, 'Authentication required');
+      }
+
+      // Get license
+      final license = await db.getLicenseById(id);
+      if (license == null) {
+        return _errorResponse(404, 'License not found');
+      }
+
+      // Verify ownership
+      if (license.customerId != customerId) {
+        return _errorResponse(403, 'Access denied - you do not own this license');
+      }
+
+      // Check license is active
+      if (license.status != LicenseStatus.active) {
+        return _errorResponse(400, 'License is not active');
+      }
+
+      // Must have a subscription to cancel
+      if (license.stripeSubscriptionId == null) {
+        return _errorResponse(400, 'No subscription to cancel. This is a free license.');
+      }
+
+      try {
+        // Cancel at period end
+        final sub = await stripe!.cancelSubscription(
+          license.stripeSubscriptionId!,
+          atPeriodEnd: true,
+        );
+
+        // Return success with cancellation date
+        return Response.ok(
+          jsonEncode({
+            'success': true,
+            'message': 'Subscription cancelled. License remains valid until ${license.expiresAt.toIso8601String()}',
+            'cancels_at': license.expiresAt.toIso8601String(),
+            'cancel_at_period_end': sub.cancelAtPeriodEnd,
+          }),
+          headers: {'content-type': 'application/json'},
+        );
+      } on StripeException catch (e) {
+        return _errorResponse(400, 'Stripe error: ${e.message}');
+      }
+    } catch (e) {
+      print('Error cancelling license: $e');
+      return _errorResponse(500, 'Failed to cancel license: $e');
+    }
+  }
+
+  // Helper to convert License to JSON
+  Map<String, dynamic> _licenseToJson(License license) {
+    return {
+      'id': license.id,
+      'tier': license.tier,
+      'type': license.type,
+      'status': license.status.name,
+      'max_domains': license.maxDomains,
+      'max_tenants': license.maxTenants,
+      'api_access': license.apiAccess,
+      'issued_at': license.issuedAt.toIso8601String(),
+      'expires_at': license.expiresAt.toIso8601String(),
+      'is_expired': license.isExpired,
+      'bound_instance_id': license.boundInstanceId,
+      'is_bound': license.isBound,
+    };
+  }
+
+  Response _errorResponse(int status, String message) {
+    return Response(status,
+      body: jsonEncode({'error': message}),
+      headers: {'content-type': 'application/json'},
+    );
   }
 }

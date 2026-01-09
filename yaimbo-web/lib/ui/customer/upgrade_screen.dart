@@ -426,16 +426,9 @@ class _UpgradeScreenState extends ConsumerState<UpgradeScreen> {
     return Container(
       padding: const EdgeInsets.all(24),
       decoration: BoxDecoration(
-        gradient: LinearGradient(
-          colors: [
-            Colors.purple.withAlpha(20),
-            Colors.purple.withAlpha(8),
-          ],
-          begin: Alignment.topLeft,
-          end: Alignment.bottomRight,
-        ),
+        color: theme.colorScheme.surfaceContainerHighest.withAlpha(80),
         borderRadius: BorderRadius.circular(16),
-        border: Border.all(color: Colors.purple.withAlpha(40)),
+        border: Border.all(color: theme.colorScheme.outline.withAlpha(30)),
       ),
       child: Row(
         crossAxisAlignment: CrossAxisAlignment.start,
@@ -443,12 +436,12 @@ class _UpgradeScreenState extends ConsumerState<UpgradeScreen> {
           Container(
             padding: const EdgeInsets.all(12),
             decoration: BoxDecoration(
-              color: Colors.purple.withAlpha(30),
+              color: theme.colorScheme.primary.withAlpha(20),
               borderRadius: BorderRadius.circular(12),
             ),
-            child: const Icon(
+            child: Icon(
               Icons.rocket_launch,
-              color: Colors.purple,
+              color: theme.colorScheme.primary,
               size: 32,
             ),
           ),
@@ -461,14 +454,13 @@ class _UpgradeScreenState extends ConsumerState<UpgradeScreen> {
                   'Built for Agencies & Resellers',
                   style: theme.textTheme.titleLarge?.copyWith(
                     fontWeight: FontWeight.bold,
-                    color: Colors.purple.shade300,
                   ),
                 ),
                 const SizedBox(height: 8),
                 Text(
                   'The Agency tier is designed for agencies and MSPs who want to white-label Yaimbo and resell it to their clients with their own branding.',
                   style: theme.textTheme.bodyMedium?.copyWith(
-                    color: theme.colorScheme.onSurface.withAlpha(200),
+                    color: theme.colorScheme.onSurface.withAlpha(180),
                   ),
                 ),
                 const SizedBox(height: 16),
@@ -511,14 +503,15 @@ class _UpgradeScreenState extends ConsumerState<UpgradeScreen> {
     required IconData icon,
     required String text,
   }) {
+    final theme = Theme.of(context);
     return Row(
       mainAxisSize: MainAxisSize.min,
       children: [
-        Icon(icon, size: 18, color: Colors.purple),
+        Icon(icon, size: 18, color: theme.colorScheme.primary),
         const SizedBox(width: 6),
         Text(
           text,
-          style: Theme.of(context).textTheme.bodyMedium?.copyWith(
+          style: theme.textTheme.bodyMedium?.copyWith(
                 fontWeight: FontWeight.w500,
               ),
         ),
@@ -532,16 +525,9 @@ class _UpgradeScreenState extends ConsumerState<UpgradeScreen> {
     return Container(
       padding: const EdgeInsets.all(24),
       decoration: BoxDecoration(
-        gradient: LinearGradient(
-          colors: [
-            Colors.deepPurple.shade400.withAlpha(25),
-            Colors.purple.shade400.withAlpha(10),
-          ],
-          begin: Alignment.topLeft,
-          end: Alignment.bottomRight,
-        ),
+        color: theme.colorScheme.surfaceContainerHighest.withAlpha(80),
         borderRadius: BorderRadius.circular(16),
-        border: Border.all(color: Colors.deepPurple.withAlpha(40)),
+        border: Border.all(color: theme.colorScheme.outline.withAlpha(30)),
       ),
       child: Row(
         crossAxisAlignment: CrossAxisAlignment.start,
@@ -549,12 +535,12 @@ class _UpgradeScreenState extends ConsumerState<UpgradeScreen> {
           Container(
             padding: const EdgeInsets.all(12),
             decoration: BoxDecoration(
-              color: Colors.deepPurple.withAlpha(30),
+              color: theme.colorScheme.primary.withAlpha(20),
               borderRadius: BorderRadius.circular(12),
             ),
-            child: const Icon(
+            child: Icon(
               Icons.favorite,
-              color: Colors.deepPurple,
+              color: theme.colorScheme.primary,
               size: 32,
             ),
           ),
@@ -567,21 +553,23 @@ class _UpgradeScreenState extends ConsumerState<UpgradeScreen> {
                   'Why We Built Yaimbo',
                   style: theme.textTheme.titleLarge?.copyWith(
                     fontWeight: FontWeight.bold,
-                    color: Colors.deepPurple.shade300,
                   ),
                 ),
                 const SizedBox(height: 16),
                 _buildPhilosophyItem(
+                  context,
                   icon: Icons.shield_outlined,
                   text: "We believe the web should be a safer place — and we're building the tools to make it happen.",
                 ),
                 const SizedBox(height: 12),
                 _buildPhilosophyItem(
+                  context,
                   icon: Icons.all_inclusive,
                   text: "Free forever for one domain. Whether you're a Fortune 500 or a solo developer shipping your first app — everyone deserves enterprise-grade protection.",
                 ),
                 const SizedBox(height: 12),
                 _buildPhilosophyItem(
+                  context,
                   icon: Icons.lock_outline,
                   text: "Security shouldn't be a premium feature. Every tier gets full WAF, DoS protection, and bot blocking — no compromises.",
                 ),
@@ -593,7 +581,8 @@ class _UpgradeScreenState extends ConsumerState<UpgradeScreen> {
     );
   }
 
-  Widget _buildPhilosophyItem({
+  Widget _buildPhilosophyItem(
+    BuildContext context, {
     required IconData icon,
     required String text,
   }) {
@@ -601,13 +590,13 @@ class _UpgradeScreenState extends ConsumerState<UpgradeScreen> {
     return Row(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
-        Icon(icon, size: 20, color: Colors.deepPurple),
+        Icon(icon, size: 20, color: theme.colorScheme.primary),
         const SizedBox(width: 12),
         Expanded(
           child: Text(
             text,
             style: theme.textTheme.bodyMedium?.copyWith(
-              color: theme.colorScheme.onSurface.withAlpha(200),
+              color: theme.colorScheme.onSurface.withAlpha(180),
               height: 1.4,
             ),
           ),

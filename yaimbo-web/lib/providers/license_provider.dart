@@ -110,6 +110,91 @@ class LicenseStateNotifier extends StateNotifier<LicenseState> {
     }
   }
 
+  /// Upgrade license to a higher tier
+  Future<LicenseUpdateResult> upgradeLicense(
+    String licenseId, {
+    required String tier,
+    bool yearly = false,
+  }) async {
+    try {
+      final result = await _api.upgradeLicense(
+        licenseId,
+        tier: tier,
+        yearly: yearly,
+      );
+
+      if (result.success) {
+        // Reload licenses to reflect changes
+        await loadLicenses();
+      } else if (result.error != null) {
+        state = state.copyWith(error: result.error);
+      }
+
+      return result;
+    } on ApiException catch (e) {
+      state = state.copyWith(error: e.message);
+      return LicenseUpdateResult(success: false, error: e.message);
+    } catch (e) {
+      final message = 'Failed to upgrade license: $e';
+      state = state.copyWith(error: message);
+      return LicenseUpdateResult(success: false, error: message);
+    }
+  }
+
+  /// Downgrade license to a lower tier
+  Future<LicenseUpdateResult> downgradeLicense(
+    String licenseId, {
+    required String tier,
+    bool yearly = false,
+  }) async {
+    try {
+      final result = await _api.downgradeLicense(
+        licenseId,
+        tier: tier,
+        yearly: yearly,
+      );
+
+      if (result.success) {
+        // Reload licenses to reflect changes
+        await loadLicenses();
+      } else if (result.error != null) {
+        state = state.copyWith(error: result.error);
+      }
+
+      return result;
+    } on ApiException catch (e) {
+      state = state.copyWith(error: e.message);
+      return LicenseUpdateResult(success: false, error: e.message);
+    } catch (e) {
+      final message = 'Failed to downgrade license: $e';
+      state = state.copyWith(error: message);
+      return LicenseUpdateResult(success: false, error: message);
+    }
+  }
+
+  /// Cancel license subscription
+  Future<LicenseCancelResult> cancelLicense(String licenseId) async {
+    try {
+      final result = await _api.cancelLicense(licenseId);
+
+      if (result.success) {
+        // Reload licenses to reflect changes
+        await loadLicenses();
+      } else if (result.error != null) {
+        state = state.copyWith(error: result.error);
+      }
+
+      return result;
+    } on ApiException catch (e) {
+      state = state.copyWith(error: e.message);
+      return LicenseCancelResult(success: false, error: e.message);
+    } catch (e) {
+      final message = 'Failed to cancel license: $e';
+      state = state.copyWith(error: message);
+      return LicenseCancelResult(success: false, error: message);
+    }
+  }
+
   /// Clear error
   void clearError() {
     state = LicenseState(
