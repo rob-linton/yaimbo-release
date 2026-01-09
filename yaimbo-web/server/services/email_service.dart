@@ -62,26 +62,21 @@ class EmailService {
 <!DOCTYPE html>
 <html>
 <head>
-  <style>
-    body { font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif; line-height: 1.6; color: #333; max-width: 600px; margin: 0 auto; padding: 20px; }
-    .header { background: linear-gradient(135deg, #667eea 0%, #764ba2 100%); color: white; padding: 30px; text-align: center; border-radius: 8px 8px 0 0; }
-    .content { background: #f9f9f9; padding: 30px; border-radius: 0 0 8px 8px; }
-    .footer { text-align: center; margin-top: 20px; color: #666; font-size: 12px; }
-  </style>
+  <meta charset="UTF-8">
 </head>
-<body>
-  <div class="header">
-    <h1>License Renewed!</h1>
+<body style="font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif; line-height: 1.6; color: #333; max-width: 600px; margin: 0 auto; padding: 20px;">
+  <div style="background: linear-gradient(135deg, #667eea 0%, #764ba2 100%); color: white; padding: 30px; text-align: center; border-radius: 8px 8px 0 0;">
+    <h1 style="margin: 0; font-size: 24px;">License Renewed!</h1>
   </div>
-  <div class="content">
-    <p>Hi $customerName,</p>
-    <p>Great news! Your Yaimbo license has been successfully renewed.</p>
-    <p><strong>New expiry date:</strong> ${_formatDate(newExpiresAt)}</p>
-    <p>Your existing license key remains valid - no action required.</p>
-    <p>Thank you for continuing to use Yaimbo!</p>
+  <div style="background: #f9f9f9; padding: 30px; border-radius: 0 0 8px 8px;">
+    <p style="margin: 0 0 15px 0;">Hi $customerName,</p>
+    <p style="margin: 0 0 15px 0;">Great news! Your Yaimbo license has been successfully renewed.</p>
+    <p style="margin: 0 0 15px 0;"><strong>New expiry date:</strong> ${_formatDate(newExpiresAt)}</p>
+    <p style="margin: 0 0 15px 0;">Your existing license key remains valid - no action required.</p>
+    <p style="margin: 0;">Thank you for continuing to use Yaimbo!</p>
   </div>
-  <div class="footer">
-    <p>&copy; ${DateTime.now().year} Yaimbo. All rights reserved.</p>
+  <div style="text-align: center; margin-top: 20px; color: #666; font-size: 12px;">
+    <p style="margin: 0;">&copy; ${DateTime.now().year} Yaimbo. All rights reserved.</p>
   </div>
 </body>
 </html>
@@ -107,35 +102,29 @@ class EmailService {
 <!DOCTYPE html>
 <html>
 <head>
-  <style>
-    body { font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif; line-height: 1.6; color: #333; max-width: 600px; margin: 0 auto; padding: 20px; }
-    .header { background: #e53e3e; color: white; padding: 30px; text-align: center; border-radius: 8px 8px 0 0; }
-    .content { background: #f9f9f9; padding: 30px; border-radius: 0 0 8px 8px; }
-    .btn { display: inline-block; background: #667eea; color: white; padding: 12px 24px; text-decoration: none; border-radius: 6px; margin: 20px 0; }
-    .footer { text-align: center; margin-top: 20px; color: #666; font-size: 12px; }
-  </style>
+  <meta charset="UTF-8">
 </head>
-<body>
-  <div class="header">
-    <h1>Payment Failed</h1>
+<body style="font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif; line-height: 1.6; color: #333; max-width: 600px; margin: 0 auto; padding: 20px;">
+  <div style="background: #e53e3e; color: white; padding: 30px; text-align: center; border-radius: 8px 8px 0 0;">
+    <h1 style="margin: 0; font-size: 24px;">Payment Failed</h1>
   </div>
-  <div class="content">
-    <p>Hi $customerName,</p>
-    <p>We were unable to process your payment for your Yaimbo license renewal.</p>
-    <p>Please update your payment method to avoid any interruption to your service.</p>
-    <p style="text-align: center;">
-      <a href="$renewalUrl" class="btn">Update Payment Method</a>
+  <div style="background: #f9f9f9; padding: 30px; border-radius: 0 0 8px 8px;">
+    <p style="margin: 0 0 15px 0;">Hi $customerName,</p>
+    <p style="margin: 0 0 15px 0;">We were unable to process your payment for your Yaimbo license renewal.</p>
+    <p style="margin: 0 0 15px 0;">Please update your payment method to avoid any interruption to your service.</p>
+    <p style="text-align: center; margin: 25px 0;">
+      <a href="$renewalUrl" style="display: inline-block; background: #667eea; color: white; padding: 12px 24px; text-decoration: none; border-radius: 6px; font-weight: 600;">Update Payment Method</a>
     </p>
-    <p><strong>What happens next?</strong></p>
-    <ul>
-      <li>We'll retry the payment automatically in a few days</li>
-      <li>If payment continues to fail, your license may expire</li>
-      <li>Your existing sites will continue to work during this time</li>
+    <p style="margin: 0 0 10px 0;"><strong>What happens next?</strong></p>
+    <ul style="margin: 0 0 15px 0; padding-left: 20px;">
+      <li style="margin: 5px 0;">We'll retry the payment automatically in a few days</li>
+      <li style="margin: 5px 0;">If payment continues to fail, your license may expire</li>
+      <li style="margin: 5px 0;">Your existing sites will continue to work during this time</li>
     </ul>
-    <p>If you have any questions, please contact our support team.</p>
+    <p style="margin: 0;">If you have any questions, please contact our support team.</p>
   </div>
-  <div class="footer">
-    <p>&copy; ${DateTime.now().year} Yaimbo. All rights reserved.</p>
+  <div style="text-align: center; margin-top: 20px; color: #666; font-size: 12px;">
+    <p style="margin: 0;">&copy; ${DateTime.now().year} Yaimbo. All rights reserved.</p>
   </div>
 </body>
 </html>
@@ -162,35 +151,27 @@ class EmailService {
 <!DOCTYPE html>
 <html>
 <head>
-  <style>
-    body { font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif; line-height: 1.6; color: #333; max-width: 600px; margin: 0 auto; padding: 20px; }
-    .header { background: linear-gradient(135deg, #667eea 0%, #764ba2 100%); color: white; padding: 30px; text-align: center; border-radius: 8px 8px 0 0; }
-    .content { background: #f9f9f9; padding: 30px; border-radius: 0 0 8px 8px; }
-    .btn { display: inline-block; background: #667eea; color: white; padding: 14px 28px; text-decoration: none; border-radius: 6px; margin: 20px 0; font-weight: 600; }
-    .btn:hover { background: #5a6fd6; }
-    .footer { text-align: center; margin-top: 20px; color: #666; font-size: 12px; }
-    .link-fallback { font-size: 12px; color: #666; word-break: break-all; margin-top: 20px; padding: 15px; background: #eee; border-radius: 4px; }
-  </style>
+  <meta charset="UTF-8">
 </head>
-<body>
-  <div class="header">
-    <h1>Verify Your Email</h1>
+<body style="font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif; line-height: 1.6; color: #333; max-width: 600px; margin: 0 auto; padding: 20px;">
+  <div style="background: linear-gradient(135deg, #667eea 0%, #764ba2 100%); color: white; padding: 30px; text-align: center; border-radius: 8px 8px 0 0;">
+    <h1 style="margin: 0; font-size: 24px;">Verify Your Email</h1>
   </div>
-  <div class="content">
-    <p>Welcome to Yaimbo!</p>
-    <p>Please verify your email address to complete your registration and access your account.</p>
-    <p style="text-align: center;">
-      <a href="$verifyUrl" class="btn">Verify Email Address</a>
+  <div style="background: #f9f9f9; padding: 30px; border-radius: 0 0 8px 8px;">
+    <p style="margin: 0 0 15px 0;">Welcome to Yaimbo!</p>
+    <p style="margin: 0 0 15px 0;">Please verify your email address to complete your registration and access your account.</p>
+    <p style="text-align: center; margin: 25px 0;">
+      <a href="$verifyUrl" style="display: inline-block; background: #667eea; color: white; padding: 14px 28px; text-decoration: none; border-radius: 6px; font-weight: 600;">Verify Email Address</a>
     </p>
-    <p>This link will expire in 24 hours.</p>
-    <p>If you didn't create an account with Yaimbo, you can safely ignore this email.</p>
-    <div class="link-fallback">
+    <p style="margin: 0 0 15px 0;">This link will expire in 24 hours.</p>
+    <p style="margin: 0 0 15px 0;">If you didn't create an account with Yaimbo, you can safely ignore this email.</p>
+    <div style="font-size: 12px; color: #666; word-break: break-all; margin-top: 20px; padding: 15px; background: #eee; border-radius: 4px;">
       <strong>Can't click the button?</strong> Copy and paste this link into your browser:<br>
       $verifyUrl
     </div>
   </div>
-  <div class="footer">
-    <p>&copy; ${DateTime.now().year} Yaimbo. All rights reserved.</p>
+  <div style="text-align: center; margin-top: 20px; color: #666; font-size: 12px;">
+    <p style="margin: 0;">&copy; ${DateTime.now().year} Yaimbo. All rights reserved.</p>
   </div>
 </body>
 </html>
@@ -239,57 +220,46 @@ If you didn't create an account with Yaimbo, you can safely ignore this email.
 <!DOCTYPE html>
 <html>
 <head>
-  <style>
-    body { font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif; line-height: 1.6; color: #333; max-width: 600px; margin: 0 auto; padding: 20px; }
-    .header { background: linear-gradient(135deg, #667eea 0%, #764ba2 100%); color: white; padding: 30px; text-align: center; border-radius: 8px 8px 0 0; }
-    .content { background: #f9f9f9; padding: 30px; border-radius: 0 0 8px 8px; }
-    .details { background: white; padding: 20px; border-radius: 8px; margin: 20px 0; }
-    .details table { width: 100%; border-collapse: collapse; }
-    .details td { padding: 8px 0; border-bottom: 1px solid #eee; }
-    .details td:first-child { font-weight: bold; color: #666; }
-    .btn { display: inline-block; background: #667eea; color: white; padding: 12px 24px; text-decoration: none; border-radius: 6px; margin: 20px 0; }
-    .footer { text-align: center; margin-top: 20px; color: #666; font-size: 12px; }
-    .notice { background: #e8f4fd; border-left: 4px solid #3b82f6; padding: 15px; margin: 20px 0; border-radius: 0 8px 8px 0; }
-  </style>
+  <meta charset="UTF-8">
 </head>
-<body>
-  <div class="header">
-    <h1>Subscription Renewal Notice</h1>
+<body style="font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif; line-height: 1.6; color: #333; max-width: 600px; margin: 0 auto; padding: 20px;">
+  <div style="background: linear-gradient(135deg, #667eea 0%, #764ba2 100%); color: white; padding: 30px; text-align: center; border-radius: 8px 8px 0 0;">
+    <h1 style="margin: 0; font-size: 24px;">Subscription Renewal Notice</h1>
   </div>
-  <div class="content">
-    <p>Hi $customerName,</p>
-    <p>This is a friendly reminder that your Yaimbo subscription will automatically renew in 7 days.</p>
+  <div style="background: #f9f9f9; padding: 30px; border-radius: 0 0 8px 8px;">
+    <p style="margin: 0 0 15px 0;">Hi $customerName,</p>
+    <p style="margin: 0 0 15px 0;">This is a friendly reminder that your Yaimbo subscription will automatically renew in 7 days.</p>
 
-    <div class="details">
-      <table>
+    <div style="background: white; padding: 20px; border-radius: 8px; margin: 20px 0;">
+      <table style="width: 100%; border-collapse: collapse;">
         <tr>
-          <td>Plan</td>
-          <td>${_formatTier(tier)}</td>
+          <td style="padding: 8px 0; border-bottom: 1px solid #eee; font-weight: bold; color: #666;">Plan</td>
+          <td style="padding: 8px 0; border-bottom: 1px solid #eee;">${_formatTier(tier)}</td>
         </tr>
         <tr>
-          <td>Amount</td>
-          <td>$formattedAmount/$periodText</td>
+          <td style="padding: 8px 0; border-bottom: 1px solid #eee; font-weight: bold; color: #666;">Amount</td>
+          <td style="padding: 8px 0; border-bottom: 1px solid #eee;">$formattedAmount/$periodText</td>
         </tr>
         <tr>
-          <td>Renewal Date</td>
-          <td>${_formatDate(renewalDate)}</td>
+          <td style="padding: 8px 0; border-bottom: 1px solid #eee; font-weight: bold; color: #666;">Renewal Date</td>
+          <td style="padding: 8px 0; border-bottom: 1px solid #eee;">${_formatDate(renewalDate)}</td>
         </tr>
       </table>
     </div>
 
-    <div class="notice">
+    <div style="background: #e8f4fd; border-left: 4px solid #3b82f6; padding: 15px; margin: 20px 0; border-radius: 0 8px 8px 0;">
       <strong>No action needed</strong> - Your service will continue uninterrupted and your payment method will be charged automatically.
     </div>
 
-    <p>If you need to update your payment method or cancel your subscription:</p>
-    <p style="text-align: center;">
-      <a href="$manageUrl" class="btn">Manage Subscription</a>
+    <p style="margin: 0 0 15px 0;">If you need to update your payment method or cancel your subscription:</p>
+    <p style="text-align: center; margin: 25px 0;">
+      <a href="$manageUrl" style="display: inline-block; background: #667eea; color: white; padding: 12px 24px; text-decoration: none; border-radius: 6px; font-weight: 600;">Manage Subscription</a>
     </p>
 
-    <p>Thank you for using Yaimbo!</p>
+    <p style="margin: 0;">Thank you for using Yaimbo!</p>
   </div>
-  <div class="footer">
-    <p>&copy; ${DateTime.now().year} Yaimbo. All rights reserved.</p>
+  <div style="text-align: center; margin-top: 20px; color: #666; font-size: 12px;">
+    <p style="margin: 0;">&copy; ${DateTime.now().year} Yaimbo. All rights reserved.</p>
   </div>
 </body>
 </html>
@@ -341,34 +311,26 @@ Thank you for using Yaimbo!
 <!DOCTYPE html>
 <html>
 <head>
-  <style>
-    body { font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif; line-height: 1.6; color: #333; max-width: 600px; margin: 0 auto; padding: 20px; }
-    .header { background: linear-gradient(135deg, #667eea 0%, #764ba2 100%); color: white; padding: 30px; text-align: center; border-radius: 8px 8px 0 0; }
-    .content { background: #f9f9f9; padding: 30px; border-radius: 0 0 8px 8px; }
-    .btn { display: inline-block; background: #667eea; color: white; padding: 14px 28px; text-decoration: none; border-radius: 6px; margin: 20px 0; font-weight: 600; }
-    .btn:hover { background: #5a6fd6; }
-    .footer { text-align: center; margin-top: 20px; color: #666; font-size: 12px; }
-    .link-fallback { font-size: 12px; color: #666; word-break: break-all; margin-top: 20px; padding: 15px; background: #eee; border-radius: 4px; }
-  </style>
+  <meta charset="UTF-8">
 </head>
-<body>
-  <div class="header">
-    <h1>You've Been Invited!</h1>
+<body style="font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif; line-height: 1.6; color: #333; max-width: 600px; margin: 0 auto; padding: 20px;">
+  <div style="background: linear-gradient(135deg, #667eea 0%, #764ba2 100%); color: white; padding: 30px; text-align: center; border-radius: 8px 8px 0 0;">
+    <h1 style="margin: 0; font-size: 24px;">You've Been Invited!</h1>
   </div>
-  <div class="content">
-    <p>You've been invited to join <strong>$displayName</strong> on Yaimbo.</p>
-    <p>Click the button below to accept your invitation and set up your account:</p>
-    <p style="text-align: center;">
-      <a href="$inviteUrl" class="btn">Accept Invitation</a>
+  <div style="background: #f9f9f9; padding: 30px; border-radius: 0 0 8px 8px;">
+    <p style="margin: 0 0 15px 0;">You've been invited to join <strong>$displayName</strong> on Yaimbo.</p>
+    <p style="margin: 0 0 15px 0;">Click the button below to accept your invitation and set up your account:</p>
+    <p style="text-align: center; margin: 25px 0;">
+      <a href="$inviteUrl" style="display: inline-block; background: #667eea; color: white; padding: 14px 28px; text-decoration: none; border-radius: 6px; font-weight: 600;">Accept Invitation</a>
     </p>
-    <p>This invitation link will expire in 72 hours.</p>
-    <div class="link-fallback">
+    <p style="margin: 0 0 15px 0;">This invitation link will expire in 72 hours.</p>
+    <div style="font-size: 12px; color: #666; word-break: break-all; margin-top: 20px; padding: 15px; background: #eee; border-radius: 4px;">
       <strong>Can't click the button?</strong> Copy and paste this link into your browser:<br>
       $inviteUrl
     </div>
   </div>
-  <div class="footer">
-    <p>&copy; ${DateTime.now().year} Yaimbo. All rights reserved.</p>
+  <div style="text-align: center; margin-top: 20px; color: #666; font-size: 12px;">
+    <p style="margin: 0;">&copy; ${DateTime.now().year} Yaimbo. All rights reserved.</p>
   </div>
 </body>
 </html>
@@ -408,34 +370,28 @@ This invitation link will expire in 72 hours.
 <!DOCTYPE html>
 <html>
 <head>
-  <style>
-    body { font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif; line-height: 1.6; color: #333; max-width: 600px; margin: 0 auto; padding: 20px; }
-    .header { background: $headerColor; color: white; padding: 30px; text-align: center; border-radius: 8px 8px 0 0; }
-    .content { background: #f9f9f9; padding: 30px; border-radius: 0 0 8px 8px; }
-    .btn { display: inline-block; background: #667eea; color: white; padding: 14px 28px; text-decoration: none; border-radius: 6px; margin: 20px 0; font-weight: 600; }
-    .footer { text-align: center; margin-top: 20px; color: #666; font-size: 12px; }
-  </style>
+  <meta charset="UTF-8">
 </head>
-<body>
-  <div class="header">
-    <h1>License Expiring Soon</h1>
+<body style="font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif; line-height: 1.6; color: #333; max-width: 600px; margin: 0 auto; padding: 20px;">
+  <div style="background: $headerColor; color: white; padding: 30px; text-align: center; border-radius: 8px 8px 0 0;">
+    <h1 style="margin: 0 0 10px 0; font-size: 24px;">License Expiring Soon</h1>
     <p style="font-size: 24px; margin: 0;">$daysRemaining days remaining</p>
   </div>
-  <div class="content">
-    <p>Your Yaimbo license will expire in <strong>$daysRemaining days</strong>.</p>
-    <p>To ensure uninterrupted service, please renew your license before it expires.</p>
-    <p style="text-align: center;">
-      <a href="https://yaimbo.example.com/dashboard" class="btn">Renew License</a>
+  <div style="background: #f9f9f9; padding: 30px; border-radius: 0 0 8px 8px;">
+    <p style="margin: 0 0 15px 0;">Your Yaimbo license will expire in <strong>$daysRemaining days</strong>.</p>
+    <p style="margin: 0 0 15px 0;">To ensure uninterrupted service, please renew your license before it expires.</p>
+    <p style="text-align: center; margin: 25px 0;">
+      <a href="https://yaimbo.example.com/dashboard" style="display: inline-block; background: #667eea; color: white; padding: 14px 28px; text-decoration: none; border-radius: 6px; font-weight: 600;">Renew License</a>
     </p>
-    <p><strong>What happens if I don't renew?</strong></p>
-    <ul>
-      <li>Your existing sites will continue to work</li>
-      <li>You won't be able to add new domains or routes</li>
-      <li>After 14 days grace period, a header will be added to responses</li>
+    <p style="margin: 0 0 10px 0;"><strong>What happens if I don't renew?</strong></p>
+    <ul style="margin: 0; padding-left: 20px;">
+      <li style="margin: 5px 0;">Your existing sites will continue to work</li>
+      <li style="margin: 5px 0;">You won't be able to add new domains or routes</li>
+      <li style="margin: 5px 0;">After 14 days grace period, a header will be added to responses</li>
     </ul>
   </div>
-  <div class="footer">
-    <p>&copy; ${DateTime.now().year} Yaimbo. All rights reserved.</p>
+  <div style="text-align: center; margin-top: 20px; color: #666; font-size: 12px;">
+    <p style="margin: 0;">&copy; ${DateTime.now().year} Yaimbo. All rights reserved.</p>
   </div>
 </body>
 </html>
@@ -474,33 +430,27 @@ What happens if I don't renew?
 <!DOCTYPE html>
 <html>
 <head>
-  <style>
-    body { font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif; line-height: 1.6; color: #333; max-width: 600px; margin: 0 auto; padding: 20px; }
-    .header { background: #e53e3e; color: white; padding: 30px; text-align: center; border-radius: 8px 8px 0 0; }
-    .content { background: #f9f9f9; padding: 30px; border-radius: 0 0 8px 8px; }
-    .btn { display: inline-block; background: #38a169; color: white; padding: 14px 28px; text-decoration: none; border-radius: 6px; margin: 20px 0; font-weight: 600; }
-    .footer { text-align: center; margin-top: 20px; color: #666; font-size: 12px; }
-  </style>
+  <meta charset="UTF-8">
 </head>
-<body>
-  <div class="header">
-    <h1>License Expired</h1>
+<body style="font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif; line-height: 1.6; color: #333; max-width: 600px; margin: 0 auto; padding: 20px;">
+  <div style="background: #e53e3e; color: white; padding: 30px; text-align: center; border-radius: 8px 8px 0 0;">
+    <h1 style="margin: 0; font-size: 24px;">License Expired</h1>
   </div>
-  <div class="content">
-    <p>Your Yaimbo license has expired.</p>
-    <p>Don't worry - your existing sites are still running. However, you won't be able to add new domains or routes until you renew.</p>
-    <p style="text-align: center;">
-      <a href="https://yaimbo.example.com/dashboard" class="btn">Renew Now</a>
+  <div style="background: #f9f9f9; padding: 30px; border-radius: 0 0 8px 8px;">
+    <p style="margin: 0 0 15px 0;">Your Yaimbo license has expired.</p>
+    <p style="margin: 0 0 15px 0;">Don't worry - your existing sites are still running. However, you won't be able to add new domains or routes until you renew.</p>
+    <p style="text-align: center; margin: 25px 0;">
+      <a href="https://yaimbo.example.com/dashboard" style="display: inline-block; background: #38a169; color: white; padding: 14px 28px; text-decoration: none; border-radius: 6px; font-weight: 600;">Renew Now</a>
     </p>
-    <p><strong>Current limitations:</strong></p>
-    <ul>
-      <li>Cannot add new domains or routes</li>
-      <li>After 14 days grace period, a header will be added to responses</li>
+    <p style="margin: 0 0 10px 0;"><strong>Current limitations:</strong></p>
+    <ul style="margin: 0 0 15px 0; padding-left: 20px;">
+      <li style="margin: 5px 0;">Cannot add new domains or routes</li>
+      <li style="margin: 5px 0;">After 14 days grace period, a header will be added to responses</li>
     </ul>
-    <p>Renew now to restore full functionality and remove any limitations.</p>
+    <p style="margin: 0;">Renew now to restore full functionality and remove any limitations.</p>
   </div>
-  <div class="footer">
-    <p>&copy; ${DateTime.now().year} Yaimbo. All rights reserved.</p>
+  <div style="text-align: center; margin-top: 20px; color: #666; font-size: 12px;">
+    <p style="margin: 0;">&copy; ${DateTime.now().year} Yaimbo. All rights reserved.</p>
   </div>
 </body>
 </html>
@@ -545,35 +495,27 @@ Renew now to restore full functionality.
 <!DOCTYPE html>
 <html>
 <head>
-  <style>
-    body { font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif; line-height: 1.6; color: #333; max-width: 600px; margin: 0 auto; padding: 20px; }
-    .header { background: linear-gradient(135deg, #667eea 0%, #764ba2 100%); color: white; padding: 30px; text-align: center; border-radius: 8px 8px 0 0; }
-    .content { background: #f9f9f9; padding: 30px; border-radius: 0 0 8px 8px; }
-    .btn { display: inline-block; background: #667eea; color: white; padding: 14px 28px; text-decoration: none; border-radius: 6px; margin: 20px 0; font-weight: 600; }
-    .btn:hover { background: #5a6fd6; }
-    .footer { text-align: center; margin-top: 20px; color: #666; font-size: 12px; }
-    .link-fallback { font-size: 12px; color: #666; word-break: break-all; margin-top: 20px; padding: 15px; background: #eee; border-radius: 4px; }
-  </style>
+  <meta charset="UTF-8">
 </head>
-<body>
-  <div class="header">
-    <h1>Password Reset</h1>
+<body style="font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif; line-height: 1.6; color: #333; max-width: 600px; margin: 0 auto; padding: 20px;">
+  <div style="background: linear-gradient(135deg, #667eea 0%, #764ba2 100%); color: white; padding: 30px; text-align: center; border-radius: 8px 8px 0 0;">
+    <h1 style="margin: 0; font-size: 24px;">Password Reset</h1>
   </div>
-  <div class="content">
-    <p>A password reset was requested$contextText.</p>
-    <p>Click the button below to reset your password:</p>
-    <p style="text-align: center;">
-      <a href="$resetUrl" class="btn">Reset Password</a>
+  <div style="background: #f9f9f9; padding: 30px; border-radius: 0 0 8px 8px;">
+    <p style="margin: 0 0 15px 0;">A password reset was requested$contextText.</p>
+    <p style="margin: 0 0 15px 0;">Click the button below to reset your password:</p>
+    <p style="text-align: center; margin: 25px 0;">
+      <a href="$resetUrl" style="display: inline-block; background: #667eea; color: white; padding: 14px 28px; text-decoration: none; border-radius: 6px; font-weight: 600;">Reset Password</a>
     </p>
-    <p>This link will expire in 1 hour.</p>
-    <p>If you didn't request this password reset, you can safely ignore this email.</p>
-    <div class="link-fallback">
+    <p style="margin: 0 0 15px 0;">This link will expire in 1 hour.</p>
+    <p style="margin: 0 0 15px 0;">If you didn't request this password reset, you can safely ignore this email.</p>
+    <div style="font-size: 12px; color: #666; word-break: break-all; margin-top: 20px; padding: 15px; background: #eee; border-radius: 4px;">
       <strong>Can't click the button?</strong> Copy and paste this link into your browser:<br>
       $resetUrl
     </div>
   </div>
-  <div class="footer">
-    <p>&copy; ${DateTime.now().year} Yaimbo. All rights reserved.</p>
+  <div style="text-align: center; margin-top: 20px; color: #666; font-size: 12px;">
+    <p style="margin: 0;">&copy; ${DateTime.now().year} Yaimbo. All rights reserved.</p>
   </div>
 </body>
 </html>
@@ -614,39 +556,34 @@ If you didn't request this password reset, you can safely ignore this email.
     final urgency = daysRemaining <= 3 ? 'URGENT: ' : '';
     final subject = '${urgency}Your Yaimbo License Expires in $daysRemaining Days';
 
+    final headerColor = daysRemaining <= 3 ? '#e53e3e' : '#ed8936';
     final htmlBody = '''
 <!DOCTYPE html>
 <html>
 <head>
-  <style>
-    body { font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif; line-height: 1.6; color: #333; max-width: 600px; margin: 0 auto; padding: 20px; }
-    .header { background: ${daysRemaining <= 3 ? '#e53e3e' : '#ed8936'}; color: white; padding: 30px; text-align: center; border-radius: 8px 8px 0 0; }
-    .content { background: #f9f9f9; padding: 30px; border-radius: 0 0 8px 8px; }
-    .btn { display: inline-block; background: #667eea; color: white; padding: 12px 24px; text-decoration: none; border-radius: 6px; margin: 20px 0; }
-    .footer { text-align: center; margin-top: 20px; color: #666; font-size: 12px; }
-  </style>
+  <meta charset="UTF-8">
 </head>
-<body>
-  <div class="header">
-    <h1>License Expiring Soon</h1>
+<body style="font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif; line-height: 1.6; color: #333; max-width: 600px; margin: 0 auto; padding: 20px;">
+  <div style="background: $headerColor; color: white; padding: 30px; text-align: center; border-radius: 8px 8px 0 0;">
+    <h1 style="margin: 0 0 10px 0; font-size: 24px;">License Expiring Soon</h1>
     <p style="font-size: 24px; margin: 0;">$daysRemaining days remaining</p>
   </div>
-  <div class="content">
-    <p>Hi $customerName,</p>
-    <p>Your Yaimbo license will expire in <strong>$daysRemaining days</strong>.</p>
-    <p>To ensure uninterrupted service, please renew your license before it expires.</p>
-    <p style="text-align: center;">
-      <a href="$renewalUrl" class="btn">Renew License</a>
+  <div style="background: #f9f9f9; padding: 30px; border-radius: 0 0 8px 8px;">
+    <p style="margin: 0 0 15px 0;">Hi $customerName,</p>
+    <p style="margin: 0 0 15px 0;">Your Yaimbo license will expire in <strong>$daysRemaining days</strong>.</p>
+    <p style="margin: 0 0 15px 0;">To ensure uninterrupted service, please renew your license before it expires.</p>
+    <p style="text-align: center; margin: 25px 0;">
+      <a href="$renewalUrl" style="display: inline-block; background: #667eea; color: white; padding: 12px 24px; text-decoration: none; border-radius: 6px; font-weight: 600;">Renew License</a>
     </p>
-    <p><strong>What happens if I don't renew?</strong></p>
-    <ul>
-      <li>Your existing sites will continue to work</li>
-      <li>You won't be able to add new domains or routes</li>
-      <li>After 14 days grace period, a header will be added to responses</li>
+    <p style="margin: 0 0 10px 0;"><strong>What happens if I don't renew?</strong></p>
+    <ul style="margin: 0; padding-left: 20px;">
+      <li style="margin: 5px 0;">Your existing sites will continue to work</li>
+      <li style="margin: 5px 0;">You won't be able to add new domains or routes</li>
+      <li style="margin: 5px 0;">After 14 days grace period, a header will be added to responses</li>
     </ul>
   </div>
-  <div class="footer">
-    <p>&copy; ${DateTime.now().year} Yaimbo. All rights reserved.</p>
+  <div style="text-align: center; margin-top: 20px; color: #666; font-size: 12px;">
+    <p style="margin: 0;">&copy; ${DateTime.now().year} Yaimbo. All rights reserved.</p>
   </div>
 </body>
 </html>
@@ -674,77 +611,62 @@ If you didn't request this password reset, you can safely ignore this email.
 <!DOCTYPE html>
 <html>
 <head>
-  <style>
-    body { font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif; line-height: 1.6; color: #333; max-width: 600px; margin: 0 auto; padding: 20px; }
-    .header { background: linear-gradient(135deg, #667eea 0%, #764ba2 100%); color: white; padding: 30px; text-align: center; border-radius: 8px 8px 0 0; }
-    .content { background: #f9f9f9; padding: 30px; border-radius: 0 0 8px 8px; }
-    .details { background: white; padding: 20px; border-radius: 8px; margin: 20px 0; }
-    .details table { width: 100%; border-collapse: collapse; }
-    .details td { padding: 8px 0; border-bottom: 1px solid #eee; }
-    .details td:first-child { font-weight: bold; color: #666; }
-    .btn { display: inline-block; background: #667eea; color: white; padding: 14px 28px; text-decoration: none; border-radius: 6px; margin: 20px 0; font-weight: 600; }
-    .btn:hover { background: #5a6fd6; }
-    .footer { text-align: center; margin-top: 20px; color: #666; font-size: 12px; }
-    .steps { background: white; padding: 20px; border-radius: 8px; margin: 20px 0; }
-    .steps ol { margin: 0; padding-left: 20px; }
-    .steps li { margin: 10px 0; }
-    .link-fallback { font-size: 12px; color: #666; word-break: break-all; margin-top: 20px; padding: 15px; background: #eee; border-radius: 4px; }
-  </style>
+  <meta charset="UTF-8">
 </head>
-<body>
-  <div class="header">
-    <h1>Welcome to Yaimbo!</h1>
-    <p>Your license is ready</p>
+<body style="font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif; line-height: 1.6; color: #333; max-width: 600px; margin: 0 auto; padding: 20px;">
+  <div style="background: linear-gradient(135deg, #667eea 0%, #764ba2 100%); color: white; padding: 30px; text-align: center; border-radius: 8px 8px 0 0;">
+    <h1 style="margin: 0 0 10px 0; font-size: 24px;">Welcome to Yaimbo!</h1>
+    <p style="margin: 0; opacity: 0.9;">Your license is ready</p>
   </div>
-  <div class="content">
-    <p>Hi $customerName,</p>
-    <p>Thank you for choosing Yaimbo! Your license is ready and waiting for you in your dashboard.</p>
+  <div style="background: #f9f9f9; padding: 30px; border-radius: 0 0 8px 8px;">
+    <p style="margin: 0 0 15px 0;">Hi $customerName,</p>
+    <p style="margin: 0 0 15px 0;">Thank you for choosing Yaimbo! Your license is ready and waiting for you in your dashboard.</p>
 
-    <div class="details">
-      <table>
+    <div style="background: white; padding: 20px; border-radius: 8px; margin: 20px 0;">
+      <table style="width: 100%; border-collapse: collapse;">
         <tr>
-          <td>Plan</td>
-          <td>$tierDisplay</td>
+          <td style="padding: 8px 0; border-bottom: 1px solid #eee; font-weight: bold; color: #666;">Plan</td>
+          <td style="padding: 8px 0; border-bottom: 1px solid #eee;">$tierDisplay</td>
         </tr>
         <tr>
-          <td>Billing</td>
-          <td>${_formatLicenseType(licenseType)}</td>
+          <td style="padding: 8px 0; border-bottom: 1px solid #eee; font-weight: bold; color: #666;">Billing</td>
+          <td style="padding: 8px 0; border-bottom: 1px solid #eee;">${_formatLicenseType(licenseType)}</td>
         </tr>
         <tr>
-          <td>Max Domains</td>
-          <td>$domainsDisplay</td>
+          <td style="padding: 8px 0; border-bottom: 1px solid #eee; font-weight: bold; color: #666;">Max Domains</td>
+          <td style="padding: 8px 0; border-bottom: 1px solid #eee;">$domainsDisplay</td>
         </tr>
         <tr>
-          <td>Expires</td>
-          <td>${_formatDate(expiresAt)}</td>
+          <td style="padding: 8px 0; border-bottom: 1px solid #eee; font-weight: bold; color: #666;">Expires</td>
+          <td style="padding: 8px 0; border-bottom: 1px solid #eee;">${_formatDate(expiresAt)}</td>
         </tr>
       </table>
     </div>
 
-    <p style="text-align: center;">
-      <a href="$dashboardUrl" class="btn">View License in Dashboard</a>
+    <p style="text-align: center; margin: 25px 0;">
+      <a href="$dashboardUrl" style="display: inline-block; background: #667eea; color: white; padding: 14px 28px; text-decoration: none; border-radius: 6px; font-weight: 600;">View License in Dashboard</a>
     </p>
 
-    <div class="steps">
-      <h3>How to Activate</h3>
-      <ol>
-        <li>Log in to your Yaimbo portal dashboard</li>
-        <li>Copy your license key from the dashboard</li>
-        <li>Open your Yaimbo admin instance</li>
-        <li>Go to Settings → License and paste your key</li>
+    <div style="background: white; padding: 20px; border-radius: 8px; margin: 20px 0;">
+      <h3 style="margin: 0 0 15px 0; font-size: 16px;">How to Activate</h3>
+      <ol style="margin: 0; padding-left: 20px;">
+        <li style="margin: 10px 0;">Log in to your Yaimbo portal dashboard</li>
+        <li style="margin: 10px 0;">Copy your license key from the dashboard</li>
+        <li style="margin: 10px 0;">Open your Yaimbo admin instance</li>
+        <li style="margin: 10px 0;">Go to Settings → License and paste your key</li>
       </ol>
     </div>
 
-    <div class="link-fallback">
+    <div style="font-size: 12px; color: #666; word-break: break-all; margin-top: 20px; padding: 15px; background: #eee; border-radius: 4px;">
       <strong>Can't click the button?</strong> Copy and paste this link into your browser:<br>
       $dashboardUrl
     </div>
 
-    <p>If you have any questions, please contact our support team.</p>
+    <p style="margin: 15px 0 0 0;">If you have any questions, please contact our support team.</p>
   </div>
-  <div class="footer">
-    <p>&copy; ${DateTime.now().year} Yaimbo. All rights reserved.</p>
-    <p>This email was sent to you because you purchased a Yaimbo license.</p>
+  <div style="text-align: center; margin-top: 20px; color: #666; font-size: 12px;">
+    <p style="margin: 0 0 5px 0;">&copy; ${DateTime.now().year} Yaimbo. All rights reserved.</p>
+    <p style="margin: 0;">This email was sent to you because you purchased a Yaimbo license.</p>
   </div>
 </body>
 </html>
