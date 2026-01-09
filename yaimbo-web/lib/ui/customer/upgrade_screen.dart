@@ -580,6 +580,9 @@ class _UpgradeScreenState extends ConsumerState<UpgradeScreen> {
                   ],
                 ),
               )),
+
+          // Spacer pushes button to bottom for equal-height cards
+          const Spacer(),
           const SizedBox(height: 20),
 
           // CTA Button
@@ -652,88 +655,233 @@ class _UpgradeScreenState extends ConsumerState<UpgradeScreen> {
   Widget _buildFeaturesComparison(BuildContext context) {
     final theme = Theme.of(context);
 
+    final features = [
+      _ComparisonFeature(
+        name: 'Domains',
+        icon: Icons.language,
+        values: ['1', '3', '10', '50', '∞'],
+      ),
+      _ComparisonFeature(
+        name: 'Tenants',
+        icon: Icons.business,
+        values: ['1', '1', '2', '5', '∞'],
+      ),
+      _ComparisonFeature(
+        name: 'REST API Access',
+        icon: Icons.api,
+        values: [false, false, true, true, true],
+      ),
+      _ComparisonFeature(
+        name: 'Priority Support',
+        icon: Icons.support_agent,
+        values: [false, false, true, true, true],
+      ),
+      _ComparisonFeature(
+        name: 'Custom Integrations',
+        icon: Icons.integration_instructions,
+        values: [false, false, false, true, true],
+      ),
+      _ComparisonFeature(
+        name: 'White-label Reselling',
+        icon: Icons.storefront,
+        values: [false, false, false, false, true],
+      ),
+    ];
+
+    final plans = ['Free', 'Personal', 'Professional', 'Business', 'Agency'];
+
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
-        Text(
-          'Compare Plans',
-          style: theme.textTheme.titleLarge?.copyWith(
-            fontWeight: FontWeight.bold,
-          ),
+        Row(
+          children: [
+            Icon(Icons.compare_arrows, color: theme.colorScheme.primary),
+            const SizedBox(width: 12),
+            Text(
+              'Compare Plans',
+              style: theme.textTheme.titleLarge?.copyWith(
+                fontWeight: FontWeight.bold,
+              ),
+            ),
+          ],
         ),
-        const SizedBox(height: 16),
+        const SizedBox(height: 20),
         Container(
           decoration: BoxDecoration(
             color: theme.colorScheme.surface,
-            borderRadius: BorderRadius.circular(12),
+            borderRadius: BorderRadius.circular(16),
             border: Border.all(color: theme.colorScheme.outline.withAlpha(50)),
-          ),
-          child: Table(
-            columnWidths: const {
-              0: FlexColumnWidth(2),
-              1: FlexColumnWidth(1),
-              2: FlexColumnWidth(1),
-              3: FlexColumnWidth(1),
-              4: FlexColumnWidth(1),
-              5: FlexColumnWidth(1),
-            },
-            children: [
-              _buildTableHeader(context),
-              _buildTableRow(context, 'Domains', ['1', '3', '10', '50', 'Unlimited']),
-              _buildTableRow(context, 'Tenants', ['1', '1', '2', '5', 'Unlimited']),
-              _buildTableRow(context, 'REST API', ['No', 'No', 'Yes', 'Yes', 'Yes']),
-              _buildTableRow(context, 'Support', ['Community', 'Email', 'Priority', 'Priority', 'Priority']),
+            boxShadow: [
+              BoxShadow(
+                color: Colors.black.withAlpha(10),
+                blurRadius: 10,
+                offset: const Offset(0, 4),
+              ),
             ],
           ),
+          child: ClipRRect(
+            borderRadius: BorderRadius.circular(16),
+            child: Column(
+              children: [
+                // Header row
+                Container(
+                  decoration: BoxDecoration(
+                    gradient: LinearGradient(
+                      colors: [
+                        theme.colorScheme.primary.withAlpha(20),
+                        theme.colorScheme.primary.withAlpha(10),
+                      ],
+                    ),
+                  ),
+                  padding: const EdgeInsets.symmetric(vertical: 16),
+                  child: Row(
+                    children: [
+                      const SizedBox(width: 200, child: SizedBox()), // Feature column spacer
+                      ...plans.map((plan) {
+                        final isRecommended = plan == 'Professional';
+                        return Expanded(
+                          child: Column(
+                            children: [
+                              Text(
+                                plan,
+                                style: TextStyle(
+                                  fontWeight: FontWeight.bold,
+                                  fontSize: 14,
+                                  color: isRecommended
+                                      ? theme.colorScheme.primary
+                                      : theme.colorScheme.onSurface,
+                                ),
+                              ),
+                              if (isRecommended)
+                                Container(
+                                  margin: const EdgeInsets.only(top: 4),
+                                  padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 2),
+                                  decoration: BoxDecoration(
+                                    color: theme.colorScheme.primary,
+                                    borderRadius: BorderRadius.circular(10),
+                                  ),
+                                  child: const Text(
+                                    'BEST VALUE',
+                                    style: TextStyle(
+                                      color: Colors.white,
+                                      fontSize: 9,
+                                      fontWeight: FontWeight.bold,
+                                    ),
+                                  ),
+                                ),
+                            ],
+                          ),
+                        );
+                      }),
+                    ],
+                  ),
+                ),
+                // Feature rows
+                ...features.asMap().entries.map((entry) {
+                  final index = entry.key;
+                  final feature = entry.value;
+                  final isEven = index % 2 == 0;
+                  return Container(
+                    decoration: BoxDecoration(
+                      color: isEven
+                          ? Colors.transparent
+                          : theme.colorScheme.surfaceContainerHighest.withAlpha(50),
+                    ),
+                    padding: const EdgeInsets.symmetric(vertical: 14),
+                    child: Row(
+                      children: [
+                        SizedBox(
+                          width: 200,
+                          child: Padding(
+                            padding: const EdgeInsets.only(left: 16),
+                            child: Row(
+                              children: [
+                                Icon(
+                                  feature.icon,
+                                  size: 18,
+                                  color: theme.colorScheme.primary.withAlpha(180),
+                                ),
+                                const SizedBox(width: 10),
+                                Expanded(
+                                  child: Text(
+                                    feature.name,
+                                    style: TextStyle(
+                                      fontWeight: FontWeight.w500,
+                                      color: theme.colorScheme.onSurface.withAlpha(220),
+                                    ),
+                                  ),
+                                ),
+                              ],
+                            ),
+                          ),
+                        ),
+                        ...feature.values.map((value) {
+                          return Expanded(
+                            child: Center(
+                              child: _buildComparisonValue(context, value),
+                            ),
+                          );
+                        }),
+                      ],
+                    ),
+                  );
+                }),
+                const SizedBox(height: 8),
+              ],
+            ),
+          ),
         ),
       ],
     );
   }
 
-  TableRow _buildTableHeader(BuildContext context) {
+  Widget _buildComparisonValue(BuildContext context, dynamic value) {
     final theme = Theme.of(context);
-    return TableRow(
-      decoration: BoxDecoration(
-        color: theme.colorScheme.surfaceContainerHighest,
-        borderRadius: const BorderRadius.only(
-          topLeft: Radius.circular(12),
-          topRight: Radius.circular(12),
-        ),
-      ),
-      children: [
-        _buildTableCell(context, 'Feature', isHeader: true),
-        _buildTableCell(context, 'Free', isHeader: true),
-        _buildTableCell(context, 'Personal', isHeader: true),
-        _buildTableCell(context, 'Professional', isHeader: true),
-        _buildTableCell(context, 'Business', isHeader: true),
-        _buildTableCell(context, 'Agency', isHeader: true),
-      ],
-    );
-  }
 
-  TableRow _buildTableRow(BuildContext context, String feature, List<String> values) {
-    return TableRow(
-      children: [
-        _buildTableCell(context, feature, isFeature: true),
-        ...values.map((v) => _buildTableCell(context, v)),
-      ],
-    );
-  }
-
-  Widget _buildTableCell(BuildContext context, String text, {bool isHeader = false, bool isFeature = false}) {
-    final theme = Theme.of(context);
-    return Padding(
-      padding: const EdgeInsets.all(16),
-      child: Text(
-        text,
-        style: TextStyle(
-          fontWeight: isHeader || isFeature ? FontWeight.bold : FontWeight.normal,
-          color: isHeader
-              ? theme.colorScheme.onSurface
-              : theme.colorScheme.onSurface.withAlpha(200),
+    if (value is bool) {
+      return Container(
+        padding: const EdgeInsets.all(4),
+        decoration: BoxDecoration(
+          color: value
+              ? Colors.green.withAlpha(20)
+              : Colors.red.withAlpha(10),
+          shape: BoxShape.circle,
         ),
-        textAlign: isFeature ? TextAlign.left : TextAlign.center,
-      ),
-    );
+        child: Icon(
+          value ? Icons.check : Icons.close,
+          size: 18,
+          color: value ? Colors.green : Colors.red.withAlpha(100),
+        ),
+      );
+    } else {
+      // String value (numbers or "∞")
+      return Container(
+        padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 4),
+        decoration: BoxDecoration(
+          color: theme.colorScheme.primary.withAlpha(15),
+          borderRadius: BorderRadius.circular(12),
+        ),
+        child: Text(
+          value.toString(),
+          style: TextStyle(
+            fontWeight: FontWeight.bold,
+            fontSize: value == '∞' ? 18 : 14,
+            color: theme.colorScheme.primary,
+          ),
+        ),
+      );
+    }
   }
+}
+
+class _ComparisonFeature {
+  final String name;
+  final IconData icon;
+  final List<dynamic> values; // Can be String, int, or bool
+
+  const _ComparisonFeature({
+    required this.name,
+    required this.icon,
+    required this.values,
+  });
 }
