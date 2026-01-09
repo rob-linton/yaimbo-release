@@ -70,6 +70,7 @@ services:
 | `customers` | User accounts (buyers and developers) | ~thousands |
 | `licenses` | License keys and their status | ~thousands |
 | `instance_reports` | Phone-home analytics data | ~millions |
+| `renewal_notifications` | Tracks sent renewal emails (dedup) | ~thousands |
 
 ### customers
 
@@ -87,7 +88,10 @@ CREATE TABLE customers (
   verification_token VARCHAR(255),
   verification_token_expires_at TIMESTAMP,
   verification_resend_count INT DEFAULT 0,
-  verification_resend_reset_at TIMESTAMP
+  verification_resend_reset_at TIMESTAMP,
+  pending_instance_id VARCHAR(255),
+  refresh_token VARCHAR(255),
+  refresh_token_expires_at TIMESTAMP
 );
 ```
 
@@ -104,6 +108,9 @@ CREATE TABLE customers (
 | `verification_token_expires_at` | TIMESTAMP | Token expiration (24 hours from creation) |
 | `verification_resend_count` | INT | Resend attempts in current hour |
 | `verification_resend_reset_at` | TIMESTAMP | When resend counter resets |
+| `pending_instance_id` | VARCHAR(255) | Instance ID waiting for email verification to complete binding |
+| `refresh_token` | VARCHAR(255) | Refresh token for instance auth (longer lived than JWT) |
+| `refresh_token_expires_at` | TIMESTAMP | When refresh token expires |
 
 ### licenses
 
@@ -190,6 +197,22 @@ CREATE INDEX idx_instance_reports_reported_at ON instance_reports(reported_at);
   {"name": "app.example.com", "requests": 500, "bytes_in": 25000, "bytes_out": 75000}
 ]
 ```
+
+### renewal_notifications
+
+Tracks sent renewal notification emails to avoid duplicates.
+
+```sql
+CREATE TABLE renewal_notifications (
+  notification_key VARCHAR(255) PRIMARY KEY,
+  sent_at TIMESTAMP NOT NULL
+);
+```
+
+| Column | Type | Description |
+|--------|------|-------------|
+| `notification_key` | VARCHAR(255) | Unique key for notification (e.g., `{license_id}:{billing_period}`) |
+| `sent_at` | TIMESTAMP | When notification was sent |
 
 ---
 
@@ -354,7 +377,10 @@ CREATE TABLE IF NOT EXISTS customers (
   verification_token VARCHAR(255),
   verification_token_expires_at TIMESTAMP,
   verification_resend_count INT DEFAULT 0,
-  verification_resend_reset_at TIMESTAMP
+  verification_resend_reset_at TIMESTAMP,
+  pending_instance_id VARCHAR(255),
+  refresh_token VARCHAR(255),
+  refresh_token_expires_at TIMESTAMP
 );
 
 CREATE TABLE IF NOT EXISTS licenses (
@@ -385,6 +411,11 @@ CREATE TABLE IF NOT EXISTS instance_reports (
   total_bytes_in BIGINT NOT NULL,
   total_bytes_out BIGINT NOT NULL,
   domains JSONB
+);
+
+CREATE TABLE IF NOT EXISTS renewal_notifications (
+  notification_key VARCHAR(255) PRIMARY KEY,
+  sent_at TIMESTAMP NOT NULL
 );
 
 CREATE INDEX IF NOT EXISTS idx_licenses_customer_id ON licenses(customer_id);
