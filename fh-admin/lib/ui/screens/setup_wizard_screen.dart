@@ -1426,6 +1426,12 @@ class _SetupWizardScreenState extends ConsumerState<SetupWizardScreen> {
                           buttonText = 'Continue';
                         }
 
+                        // Hide stepper buttons on step 0 when account not linked
+                        // (the form has its own Login/Create Account button)
+                        if (_currentStep == 0 && !setupStatus.accountLinked) {
+                          return const SizedBox.shrink();
+                        }
+
                         return Padding(
                           padding: const EdgeInsets.only(top: 24),
                           child: Row(
