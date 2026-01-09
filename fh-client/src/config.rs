@@ -1,3 +1,6 @@
+// AdminConfig fields for future admin proxy configuration
+#![allow(dead_code)]
+
 use arc_swap::ArcSwap;
 use notify::{Event, RecommendedWatcher, RecursiveMode, Watcher};
 use serde::Deserialize;

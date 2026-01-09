@@ -3,6 +3,9 @@
 //! This module handles loading compiled WAF rules from Redis
 //! and building the CompiledWafConfig for a tenant.
 
+// CRS_CATEGORY_PREFIX for future category metadata loading
+#![allow(dead_code)]
+
 use super::{
     CompiledRule, CompiledWafConfig, PerformanceTier, RuleAction, Severity, Transformation,
     WafMode, WafOperator, WafVariable,

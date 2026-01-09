@@ -161,6 +161,9 @@ async fn main() -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
 
                 // Start hourly cache cleanup task for expired tenants
                 shared_routes.clone().start_cache_cleanup_task();
+
+                // Start DoS protection maintenance task (runs every 1s)
+                dos_protection::start_maintenance_task(shared_routes.dos_engine().clone());
             }
 
             Some(state)
@@ -664,6 +667,20 @@ async fn handle_request(
         if let Some(tenant_id) = shared_routes.lookup_tenant(&host) {
             // Get WAF config
             if let Some(waf_config) = shared_routes.get_waf_config(&tenant_id) {
+                // Check if path is whitelisted - skip WAF entirely
+                if WafEngine::should_bypass(&waf_config, &path, &client_ip) {
+                    debug!("WAF test mode: path {} is whitelisted, skipping evaluation", path);
+                    return Ok(Response::builder()
+                        .status(StatusCode::OK)
+                        .header("content-type", "application/json")
+                        .body(
+                            http_body_util::Full::new(Bytes::from(r#"{"bypassed":true,"reason":"path_whitelisted"}"#))
+                                .map_err(|never| match never {})
+                                .boxed()
+                        )
+                        .unwrap());
+                }
+
                 // Buffer request body for Phase 2 evaluation
                 let (parts, body) = req.into_parts();
                 let body_bytes = match body.collect().await {
@@ -855,29 +872,28 @@ async fn handle_request(
                 }
                 DosDecision::Challenge { challenge_type, reason } => {
                     // For now, treat challenge as a 429 with retry-after header
-                    if let dos_protection::ChallengeType::Backoff { retry_after_secs } = challenge_type {
-                        if let Some(ref rs) = state {
-                            rs.increment_tenant_rps(&tenant_id);
-                            let latency_us = start_time.elapsed().as_micros() as u64;
+                    let dos_protection::ChallengeType::Backoff { retry_after_secs } = challenge_type;
+                    if let Some(ref rs) = state {
+                        rs.increment_tenant_rps(&tenant_id);
+                        let latency_us = start_time.elapsed().as_micros() as u64;
 
-                            rs.record_request_metrics(RequestMetrics {
-                                tenant_id: tenant_id.clone(),
-                                route_id: "dos_challenged".to_string(),
-                                method: method.clone(),
-                                status_code: 429,
-                                bytes_in: 0,
-                                bytes_out: 0,
-                                latency_us,
-                                is_error: false,
-                                error_info: None,
-                            });
+                        rs.record_request_metrics(RequestMetrics {
+                            tenant_id: tenant_id.clone(),
+                            route_id: "dos_challenged".to_string(),
+                            method: method.clone(),
+                            status_code: 429,
+                            bytes_in: 0,
+                            bytes_out: 0,
+                            latency_us,
+                            is_error: false,
+                            error_info: None,
+                        });
 
-                            // Record DoS-specific metrics for challenge
-                            rs.record_dos_block(&tenant_id, &client_ip, &reason, "challenge", retry_after_secs, &path);
-                        }
-                        debug!("DoS challenge: {} for tenant {} - {}", client_ip, tenant_id, reason);
-                        return Ok(dos_response(429, &reason, retry_after_secs));
+                        // Record DoS-specific metrics for challenge
+                        rs.record_dos_block(&tenant_id, &client_ip, &reason, "challenge", retry_after_secs, &path);
                     }
+                    debug!("DoS challenge: {} for tenant {} - {}", client_ip, tenant_id, reason);
+                    return Ok(dos_response(429, &reason, retry_after_secs));
                 }
                 DosDecision::Allow => {
                     // Continue to other checks
@@ -1000,6 +1016,11 @@ async fn handle_request(
 
         // WAF Phase 1 evaluation (headers only - before body is read)
         if let Some(waf_config) = shared_routes.get_waf_config(&tenant_id) {
+            // Check if path is whitelisted - skip WAF entirely
+            if WafEngine::should_bypass(&waf_config, &path, &client_ip) {
+                debug!("WAF bypassed for whitelisted path: {}", path);
+                // Continue to routing without WAF evaluation
+            } else {
             // Get cache and tenant generation for instant invalidation support
             let waf_cache = shared_routes.waf_cache();
             let generation = waf_cache.get_tenant_generation(&tenant_id);
@@ -1131,8 +1152,9 @@ async fn handle_request(
                     // No WAF matches, continue
                 }
             }
-        }
-        } // end if !is_whitelisted
+            } // end match
+            } // end else (not whitelisted)
+        } // end if let Some(waf_config)
     }
 
     // Domain-first route lookup (with lazy loading)

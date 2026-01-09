@@ -3,6 +3,9 @@
 //! Implements rustls ResolvesServerCert to select the appropriate certificate
 //! based on the hostname provided in the TLS ClientHello.
 
+// cert_store method for future certificate management
+#![allow(dead_code)]
+
 use rustls::server::{ClientHello, ResolvesServerCert};
 use rustls::sign::CertifiedKey;
 use std::sync::Arc;

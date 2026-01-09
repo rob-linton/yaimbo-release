@@ -447,6 +447,7 @@ mod tests {
             default_health_check_interval: 10,
             max_retries: 1,
             max_body_size: 10 * 1024 * 1024, // 10MB
+            tenant_cache_ttl_secs: 86400,    // 24 hours
         }
     }
 

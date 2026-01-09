@@ -35,6 +35,9 @@
 //! 4. **Cost-Based Rule Ordering**: Rules are sorted by operator cost so cheap
 //!    rules run first, allowing early detection.
 
+// Many types/methods are part of the public API for future phases and dashboard integration
+#![allow(dead_code)]
+
 pub mod cache;
 pub mod context;
 pub mod engine;
@@ -44,11 +47,10 @@ pub mod prefilter;
 pub mod transformations;
 
 // Re-export key types for convenient access
-pub use cache::{CachedWafResult, WafResultCache};
-pub use context::{TransformCache, WafRequestContext, WafResponseContext};
+pub use cache::WafResultCache;
+pub use context::{WafRequestContext, WafResponseContext};
 pub use engine::WafEngine;
 pub use loader::load_waf_config;
-pub use prefilter::{CategoryPrefilter, PREFILTER};
 
 // Re-export types needed for WAF test mode
 // (RuleMatch and Severity are defined in this file)

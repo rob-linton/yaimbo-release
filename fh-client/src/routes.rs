@@ -1,3 +1,6 @@
+// DynamicRoutes methods for future admin API and dashboard
+#![allow(dead_code)]
+
 use arc_swap::ArcSwap;
 use dashmap::DashSet;
 use fred::clients::SubscriberClient;
@@ -1215,7 +1218,7 @@ impl DynamicRoutes {
     }
 
     /// Get the DoS protection engine
-    pub fn dos_engine(&self) -> &DosProtectionEngine {
+    pub fn dos_engine(&self) -> &Arc<DosProtectionEngine> {
         &self.dos_engine
     }
 
@@ -1281,7 +1284,7 @@ impl DynamicRoutes {
             tenant.permanent_blocks.remove(pattern);
 
             // For exact IP blocks, also remove from the compiled rules
-            let mut rules = tenant.block_rules.write();
+            let rules = tenant.block_rules.write();
             rules.exact_ips.remove(pattern);
 
             // For complex rules (CIDR, patterns), we need to invalidate and reload

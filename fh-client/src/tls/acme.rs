@@ -1,5 +1,8 @@
 //! ACME/Let's Encrypt client for automatic certificate management
 
+// AcmeClient superseded by AcmeClientWithSharedChallenges in renewal.rs
+#![allow(dead_code)]
+
 use dashmap::DashMap;
 use instant_acme::{
     Account, AccountCredentials, AuthorizationStatus, ChallengeType,

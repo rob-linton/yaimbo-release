@@ -1,3 +1,6 @@
+// StickySessionResult.is_new_selection for future sticky session logging
+#![allow(dead_code)]
+
 use futures_util::{SinkExt, StreamExt};
 use hyper::body::Incoming;
 use hyper::upgrade::Upgraded;

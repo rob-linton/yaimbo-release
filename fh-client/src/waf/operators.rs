@@ -3,6 +3,9 @@
 //! This module provides the matching logic for each WAF operator type.
 //! Uses libinjection for accurate SQLi and XSS detection.
 
+// get_sqli_fingerprint for future SQL injection logging
+#![allow(dead_code)]
+
 use super::WafOperator;
 use std::net::IpAddr;
 

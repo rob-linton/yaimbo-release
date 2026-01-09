@@ -1,5 +1,8 @@
 //! Self-signed certificate generation for initial bootstrap
 
+// DER conversion methods for future rustls integration
+#![allow(dead_code)]
+
 use rcgen::{
     CertificateParams, DistinguishedName, DnType, KeyPair, SanType,
     PKCS_ECDSA_P256_SHA256,

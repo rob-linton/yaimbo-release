@@ -10,6 +10,9 @@
 //! - `fh:geo:asn:v6` - ZSET: IPv6 ASN ranges
 //! - `fh:geo:status` - STRING: "ready" | "loading" | "error" | "not_configured"
 
+// Helper functions and status check for future GeoIP management features
+#![allow(dead_code)]
+
 use fred::prelude::*;
 use std::net::{IpAddr, Ipv4Addr, Ipv6Addr};
 use tracing::debug;

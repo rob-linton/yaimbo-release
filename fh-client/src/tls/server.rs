@@ -5,6 +5,9 @@
 //! - HTTPS on port 443: TLS termination with SNI
 //! - HTTP on port 8080: Health checks (internal)
 
+// TlsServer struct fields stored for future configuration use
+#![allow(dead_code)]
+
 use hyper::server::conn::http1;
 use hyper::service::service_fn;
 use hyper::{body::Incoming, Request, Response, StatusCode};

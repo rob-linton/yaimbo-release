@@ -9,15 +9,18 @@
 //!
 //! Designed for minimal latency impact (<500ns) at high RPS (40K+).
 
+// Many methods are part of the public API for future dashboard integration
+#![allow(dead_code)]
+
 use arc_swap::ArcSwap;
 use dashmap::DashMap;
 use serde::{Deserialize, Serialize};
 use std::collections::hash_map::DefaultHasher;
 use std::hash::{Hash, Hasher};
-use std::sync::atomic::{AtomicBool, AtomicI64, AtomicU64, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::Arc;
-use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
-use tracing::{debug, info, warn};
+use std::time::{SystemTime, UNIX_EPOCH};
+use tracing::{debug, info};
 
 /// DoS protection decision result
 #[derive(Debug, Clone)]
@@ -1022,7 +1025,7 @@ impl DosProtectionEngine {
 
         // Handle IP decision based on mode
         match (&ip_decision, &config.mode) {
-            (DosDecision::Block { reason, ttl_secs }, DosMode::Block) => {
+            (DosDecision::Block { reason, ttl_secs: _ }, DosMode::Block) => {
                 // Check if we should auto-block
                 if ip_limiter.total_violations() >= config.auto_block_threshold {
                     let now = SystemTime::now()
@@ -1359,6 +1362,32 @@ pub struct DosMetrics {
     pub active_ip_limiters: u64,
     pub blocked_ips: u64,
     pub adaptive_learning: bool,
+}
+
+/// Start DoS protection maintenance background task
+///
+/// Runs every second to:
+/// - Evict expired IP blocks
+/// - Decay penalties for well-behaved IPs
+/// - Clean up DDoS/slowloris detectors
+/// - LRU evict IP limiters when over capacity
+pub fn start_maintenance_task(engine: Arc<DosProtectionEngine>) {
+    use tokio::time::{interval, MissedTickBehavior};
+
+    info!("Starting DoS protection maintenance task (runs every 1s)");
+
+    let mut tick_interval = interval(std::time::Duration::from_secs(1));
+    tick_interval.set_missed_tick_behavior(MissedTickBehavior::Skip);
+
+    tokio::spawn(async move {
+        // Skip first immediate tick
+        tick_interval.tick().await;
+
+        loop {
+            tick_interval.tick().await;
+            engine.maintenance();
+        }
+    });
 }
 
 #[cfg(test)]

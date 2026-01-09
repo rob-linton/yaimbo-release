@@ -1,3 +1,6 @@
+// WafBlockInfo.matched_data and HttpStickyResult.is_new_selection for future logging
+#![allow(dead_code)]
+
 use bytes::Bytes;
 use http_body_util::{combinators::BoxBody, BodyExt, Full};
 use hyper::body::Incoming;
@@ -312,6 +315,13 @@ impl ProxyClient {
 
         // WAF Phase 2 evaluation (after body is available)
         if let Some((waf_config, waf_ctx_opt)) = waf_params {
+            // Check if path is whitelisted - skip Phase 2 entirely
+            let path = parts.uri.path();
+            let client_ip = client_addr.ip().to_string();
+            if WafEngine::should_bypass(&waf_config, path, &client_ip) {
+                debug!("WAF Phase 2 bypassed for whitelisted path: {}", path);
+                // Continue without Phase 2 evaluation
+            } else {
             // Get content-type for body parsing
             let content_type = parts.headers
                 .get(hyper::header::CONTENT_TYPE)
@@ -409,7 +419,8 @@ impl ProxyClient {
                 }
                 WafResult::Allow => {}
             }
-        }
+            } // end else (not whitelisted)
+        } // end if let Some(waf_params)
 
         // Select first upstream (use provided initial_upstream for sticky sessions, or lb.select())
         let upstream = match initial_upstream {

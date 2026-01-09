@@ -8,6 +8,9 @@
 //! Categories are derived from honeypot analysis and can be
 //! enabled/disabled per tenant via Redis configuration.
 
+// BotCategory metadata fields and PathMatcher for future admin dashboard
+#![allow(dead_code)]
+
 use globset::{GlobBuilder, GlobMatcher};
 use regex::Regex;
 use serde::{Deserialize, Serialize};

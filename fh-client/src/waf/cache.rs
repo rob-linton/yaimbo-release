@@ -9,6 +9,9 @@
 //! - Static asset requests
 //! - Health check probes
 
+// Cache stats and configuration methods for future dashboard integration
+#![allow(dead_code)]
+
 use super::WafResult;
 use dashmap::DashMap;
 use moka::sync::Cache;

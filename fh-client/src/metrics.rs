@@ -9,6 +9,9 @@
 //! Command count is constant (~89 commands per flush) regardless of RPS,
 //! compared to 2000+ commands in the previous tier-based system.
 
+// ConnectionProfile fields and methods for future per-connection analytics
+#![allow(dead_code)]
+
 use dashmap::DashMap;
 use fred::prelude::*;
 use parking_lot::RwLock;

@@ -3,6 +3,9 @@
 //! This module provides the request context structure that holds
 //! all request data needed for WAF rule evaluation.
 
+// Response context and transformation cache for future phase 3/4 support
+#![allow(dead_code)]
+
 use super::{Transformation, WafVariable};
 use quick_xml::events::Event;
 use quick_xml::Reader;

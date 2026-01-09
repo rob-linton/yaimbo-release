@@ -4,6 +4,9 @@
 //! fh-client injects an X-Yaimbo-License header into responses to notify
 //! site owners of the license issue.
 
+// Header injection methods for future license enforcement
+#![allow(dead_code)]
+
 use arc_swap::ArcSwap;
 use fred::prelude::*;
 use std::sync::Arc;

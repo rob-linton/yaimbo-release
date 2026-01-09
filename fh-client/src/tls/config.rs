@@ -1,5 +1,8 @@
 //! TLS configuration types
 
+// Configuration types for future TLS management features
+#![allow(dead_code)]
+
 use serde::{Deserialize, Serialize};
 
 /// TLS mode for a domain

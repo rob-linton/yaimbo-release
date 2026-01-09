@@ -1,5 +1,8 @@
 //! Certificate storage with hot-reload support
 
+// has_cert method for future certificate management features
+#![allow(dead_code)]
+
 use arc_swap::ArcSwap;
 use dashmap::DashMap;
 use rustls::pki_types::{CertificateDer, PrivateKeyDer, PrivatePkcs8KeyDer};

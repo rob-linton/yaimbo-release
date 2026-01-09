@@ -9,6 +9,9 @@
 //! GeoIP-based rules (Country/ASN) require external MaxMind database integration
 //! and are documented in IP.md but not implemented in this module.
 
+// CompiledRule and BlockRuleMeta for future rule metadata display
+#![allow(dead_code)]
+
 use dashmap::DashSet;
 use globset::{GlobBuilder, GlobMatcher};
 use ipnetwork::IpNetwork;
