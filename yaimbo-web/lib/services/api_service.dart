@@ -1038,3 +1038,47 @@ class AttackStats {
     );
   }
 }
+
+/// Attack map data combining flows, origins, destinations, and totals
+class AttackMapData {
+  final List<AttackFlow> flows;
+  final List<AttackOrigin> origins;
+  final List<AttackDestination> destinations;
+  final AttackPeriod period;
+  final AttackTotals totals;
+
+  AttackMapData({
+    this.flows = const [],
+    this.origins = const [],
+    this.destinations = const [],
+    required this.period,
+    required this.totals,
+  });
+
+  factory AttackMapData.fromJson(Map<String, dynamic> json) {
+    final flowsJson = json['flows'] as List<dynamic>? ?? [];
+    final originsJson = json['origins'] as List<dynamic>? ?? [];
+    final destinationsJson = json['destinations'] as List<dynamic>? ?? [];
+
+    return AttackMapData(
+      flows: flowsJson
+          .map((e) => AttackFlow.fromJson(e as Map<String, dynamic>))
+          .toList(),
+      origins: originsJson
+          .map((e) => AttackOrigin.fromJson(e as Map<String, dynamic>))
+          .toList(),
+      destinations: destinationsJson
+          .map((e) => AttackDestination.fromJson(e as Map<String, dynamic>))
+          .toList(),
+      period: json['period'] != null
+          ? AttackPeriod.fromJson(json['period'] as Map<String, dynamic>)
+          : AttackPeriod(
+              start: DateTime.now().subtract(const Duration(days: 1)),
+              end: DateTime.now(),
+            ),
+      totals: json['totals'] != null
+          ? AttackTotals.fromJson(json['totals'] as Map<String, dynamic>)
+          : AttackTotals(),
+    );
+  }
+}
