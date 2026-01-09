@@ -3,6 +3,7 @@ import 'dart:io';
 
 import 'package:shelf/shelf.dart';
 
+import '../auth_service.dart';
 import '../services/initialization_service.dart';
 import '../services/yaimbo_auth_service.dart';
 import '../redis_service.dart';
@@ -12,11 +13,13 @@ import '../redis_service.dart';
 class SetupHandlers {
   final InitializationService initService;
   final RedisService redisService;
+  final AuthService authService;
   final YaimboAuthService? yaimboAuthService;
 
   SetupHandlers({
     required this.initService,
     required this.redisService,
+    required this.authService,
     this.yaimboAuthService,
   });
 
@@ -469,11 +472,20 @@ class SetupHandlers {
       // Mark as initialized
       await initService.markInitialized();
 
+      // Create super admin session token for auto-login
+      final accountEmail = await yaimboAuthService!.getAccountEmail();
+      String? token;
+      if (accountEmail != null) {
+        token = await authService.loginAsSuperAdminViaYaimbo(accountEmail);
+      }
+
       return Response.ok(
         jsonEncode({
           'success': true,
           'message': 'Setup completed successfully',
           'initialized': true,
+          if (token != null) 'token': token,
+          if (accountEmail != null) 'email': accountEmail,
         }),
         headers: {'content-type': 'application/json'},
       );

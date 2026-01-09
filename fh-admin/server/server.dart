@@ -94,6 +94,7 @@ Future<void> startServer(ServerConfig config) async {
   final setupHandlers = SetupHandlers(
     initService: initService,
     redisService: redisService,
+    authService: authService,
     yaimboAuthService: yaimboAuthService,
   );
 

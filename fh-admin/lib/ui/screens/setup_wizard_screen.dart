@@ -27,7 +27,7 @@ class _SetupWizardScreenState extends ConsumerState<SetupWizardScreen> {
   final _emailController = TextEditingController();
   final _passwordController = TextEditingController();
   bool _obscurePassword = true;
-  bool _isLoginMode = true; // true = login, false = register
+  bool _isLoginMode = false; // true = login, false = register
   Timer? _verificationTimer;
 
   // Step 1: TLS Configuration
@@ -1316,9 +1316,16 @@ class _SetupWizardScreenState extends ConsumerState<SetupWizardScreen> {
     } else if (_currentStep == 2) {
       // Complete setup
       final setupNotifier = ref.read(setupProvider.notifier);
-      final completed = await setupNotifier.completeSetup();
+      final token = await setupNotifier.completeSetup();
 
-      if (completed && mounted) {
+      // Check if setup completed successfully (state will be initialized)
+      final setupState = ref.read(setupProvider);
+      if (setupState.initialized && mounted) {
+        // Auto-login with the token from setup (if available)
+        if (token != null) {
+          ref.read(authProvider.notifier).setTokenFromSetup(token);
+        }
+
         // If TLS was configured, redirect to the domain URL
         if (_configureTls && _tlsDomain.isNotEmpty && _certificateIssued) {
           html.window.location.replace('https://$_tlsDomain/_admin');

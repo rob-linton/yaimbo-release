@@ -132,25 +132,25 @@ class SetupNotifier extends StateNotifier<SetupStatus> {
     }
   }
 
-  /// Complete setup
-  Future<bool> completeSetup() async {
+  /// Complete setup - returns the auth token if successful
+  Future<String?> completeSetup() async {
     state = state.copyWith(isLoading: true, error: null);
 
     try {
-      await apiClient.completeSetup();
+      final result = await apiClient.completeSetup();
       state = SetupStatus(
         initialized: true,
         hasPassword: true,
         needsSetup: false,
         isLoading: false,
       );
-      return true;
+      return result['token'] as String?;
     } catch (e) {
       state = state.copyWith(
         isLoading: false,
         error: e.toString(),
       );
-      return false;
+      return null;
     }
   }
 

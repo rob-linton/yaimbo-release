@@ -224,6 +224,19 @@ class AuthNotifier extends StateNotifier<AuthState> {
     }
   }
 
+  /// Set auth state from setup completion (auto-login after setup)
+  void setTokenFromSetup(String token) {
+    html.window.localStorage['fh_admin_token'] = token;
+    apiClient.setToken(token);
+
+    state = AuthState(
+      isAuthenticated: true,
+      tenantId: '__super__',
+      isSuperAdmin: true,
+      role: 'admin',
+    );
+  }
+
   Future<void> logout() async {
     try {
       await apiClient.logout();
