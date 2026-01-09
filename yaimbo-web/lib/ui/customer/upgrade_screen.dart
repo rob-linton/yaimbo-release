@@ -124,7 +124,7 @@ const List<PricingPlan> _plans = [
       'Unlimited tenants',
       'Full REST API access',
       'Priority support',
-      'Custom integrations',
+      'White-label reselling',
       'Usage-based billing',
     ],
   ),
@@ -138,7 +138,7 @@ class UpgradeScreen extends ConsumerStatefulWidget {
 }
 
 class _UpgradeScreenState extends ConsumerState<UpgradeScreen> {
-  bool _isYearly = true;
+  bool _isYearly = false; // Default to monthly
   String? _loadingPlanId;
 
   @override
@@ -375,21 +375,39 @@ class _UpgradeScreenState extends ConsumerState<UpgradeScreen> {
         }
 
         const spacing = 16.0;
-        final cardWidth = (width - (columns - 1) * spacing) / columns;
 
-        return Wrap(
-          spacing: spacing,
-          runSpacing: spacing,
-          children: _plans.map((plan) {
-            return _buildPlanCard(
-              context,
-              plan: plan,
-              width: cardWidth,
-              isCurrent: plan.id == currentTier,
-              isUpgrade: _getPlanRank(plan.id) > _getPlanRank(currentTier),
-            );
-          }).toList(),
-        );
+        // Build rows of cards with equal heights using IntrinsicHeight
+        final List<Widget> rows = [];
+        for (var i = 0; i < _plans.length; i += columns) {
+          final rowPlans = _plans.skip(i).take(columns).toList();
+          rows.add(
+            Padding(
+              padding: EdgeInsets.only(bottom: i + columns < _plans.length ? spacing : 0),
+              child: IntrinsicHeight(
+                child: Row(
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  children: rowPlans.asMap().entries.map((entry) {
+                    final index = entry.key;
+                    final plan = entry.value;
+                    return Expanded(
+                      child: Padding(
+                        padding: EdgeInsets.only(left: index > 0 ? spacing : 0),
+                        child: _buildPlanCard(
+                          context,
+                          plan: plan,
+                          isCurrent: plan.id == currentTier,
+                          isUpgrade: _getPlanRank(plan.id) > _getPlanRank(currentTier),
+                        ),
+                      ),
+                    );
+                  }).toList(),
+                ),
+              ),
+            ),
+          );
+        }
+
+        return Column(children: rows);
       },
     );
   }
@@ -414,7 +432,6 @@ class _UpgradeScreenState extends ConsumerState<UpgradeScreen> {
   Widget _buildPlanCard(
     BuildContext context, {
     required PricingPlan plan,
-    required double width,
     required bool isCurrent,
     required bool isUpgrade,
   }) {
@@ -423,7 +440,6 @@ class _UpgradeScreenState extends ConsumerState<UpgradeScreen> {
     final period = _isYearly ? '/year' : '/month';
 
     return Container(
-      width: width,
       padding: const EdgeInsets.all(24),
       decoration: BoxDecoration(
         color: theme.colorScheme.surface,
