@@ -246,6 +246,48 @@ class ApiService {
     throw ApiException.fromResponse(response);
   }
 
+  /// Create a Stripe checkout session for subscription
+  Future<CheckoutSession> createCheckoutSession({
+    required String tier,
+    required bool yearly,
+  }) async {
+    final response = await _post('/api/stripe/checkout', {
+      'tier': tier,
+      'yearly': yearly,
+    });
+
+    if (response.statusCode == 200) {
+      final data = jsonDecode(response.body) as Map<String, dynamic>;
+      return CheckoutSession.fromJson(data);
+    }
+
+    throw ApiException.fromResponse(response);
+  }
+
+  /// Get checkout session status
+  Future<CheckoutStatus> getCheckoutStatus(String sessionId) async {
+    final response = await _get('/api/stripe/checkout/$sessionId');
+
+    if (response.statusCode == 200) {
+      final data = jsonDecode(response.body) as Map<String, dynamic>;
+      return CheckoutStatus.fromJson(data);
+    }
+
+    throw ApiException.fromResponse(response);
+  }
+
+  /// Create a Stripe billing portal session
+  Future<String> createBillingPortalSession() async {
+    final response = await _post('/api/stripe/portal', {});
+
+    if (response.statusCode == 200) {
+      final data = jsonDecode(response.body) as Map<String, dynamic>;
+      return data['portal_url'] as String;
+    }
+
+    throw ApiException.fromResponse(response);
+  }
+
   // ============== Public API ==============
 
   /// Get public key for license verification
@@ -696,4 +738,53 @@ class LicenseVerification {
       payload: json['payload'] as Map<String, dynamic>?,
     );
   }
+}
+
+/// Checkout session response
+class CheckoutSession {
+  final String sessionId;
+  final String url;
+
+  CheckoutSession({
+    required this.sessionId,
+    required this.url,
+  });
+
+  factory CheckoutSession.fromJson(Map<String, dynamic> json) {
+    return CheckoutSession(
+      sessionId: json['session_id'] as String,
+      url: json['checkout_url'] as String,
+    );
+  }
+}
+
+/// Checkout status response
+class CheckoutStatus {
+  final String sessionId;
+  final String status;
+  final String? customerEmail;
+  final String? tier;
+  final String? licenseId;
+
+  CheckoutStatus({
+    required this.sessionId,
+    required this.status,
+    this.customerEmail,
+    this.tier,
+    this.licenseId,
+  });
+
+  factory CheckoutStatus.fromJson(Map<String, dynamic> json) {
+    return CheckoutStatus(
+      sessionId: json['session_id'] as String,
+      status: json['status'] as String,
+      customerEmail: json['customer_email'] as String?,
+      tier: json['tier'] as String?,
+      licenseId: json['license_id'] as String?,
+    );
+  }
+
+  bool get isComplete => status == 'complete';
+  bool get isPending => status == 'open' || status == 'pending';
+  bool get isExpired => status == 'expired';
 }

@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
+import 'package:url_launcher/url_launcher.dart';
 
 import '../../providers/auth_provider.dart';
 import '../../providers/license_provider.dart';
@@ -18,6 +19,7 @@ class _CustomerDashboardScreenState extends ConsumerState<CustomerDashboardScree
   bool _showLicenseKey = false;
   String? _loadedLicenseKey;
   String? _cachedLicenseId; // Track which license the cached key belongs to
+  bool _isOpeningBillingPortal = false;
 
   @override
   void initState() {
@@ -26,6 +28,37 @@ class _CustomerDashboardScreenState extends ConsumerState<CustomerDashboardScree
     Future.microtask(() {
       ref.read(licenseStateProvider.notifier).loadLicenses();
     });
+  }
+
+  Future<void> _openBillingPortal() async {
+    if (_isOpeningBillingPortal) return;
+
+    setState(() => _isOpeningBillingPortal = true);
+
+    try {
+      final apiService = ref.read(apiServiceProvider);
+      final portalUrl = await apiService.createBillingPortalSession();
+
+      final uri = Uri.parse(portalUrl);
+      if (await canLaunchUrl(uri)) {
+        await launchUrl(uri, mode: LaunchMode.externalApplication);
+      } else {
+        throw Exception('Could not open billing portal');
+      }
+    } catch (e) {
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(
+            content: Text('Failed to open billing portal: ${e.toString()}'),
+            backgroundColor: Theme.of(context).colorScheme.error,
+          ),
+        );
+      }
+    } finally {
+      if (mounted) {
+        setState(() => _isOpeningBillingPortal = false);
+      }
+    }
   }
 
   @override
@@ -220,6 +253,16 @@ class _CustomerDashboardScreenState extends ConsumerState<CustomerDashboardScree
                               ),
                               _buildActionCard(
                                 context,
+                                title: 'Manage Billing',
+                                description: 'Update payment and subscriptions',
+                                icon: Icons.credit_card,
+                                onTap: _isOpeningBillingPortal ? null : _openBillingPortal,
+                                width: cardWidth,
+                                height: cardHeight,
+                                isLoading: _isOpeningBillingPortal,
+                              ),
+                              _buildActionCard(
+                                context,
                                 title: 'Install Guide',
                                 description: 'Get started with Yaimbo',
                                 icon: Icons.download,
@@ -409,9 +452,10 @@ class _CustomerDashboardScreenState extends ConsumerState<CustomerDashboardScree
     required String title,
     required String description,
     required IconData icon,
-    required VoidCallback onTap,
+    VoidCallback? onTap,
     double? width,
     double? height,
+    bool isLoading = false,
   }) {
     final theme = Theme.of(context);
 
@@ -429,7 +473,16 @@ class _CustomerDashboardScreenState extends ConsumerState<CustomerDashboardScree
         ),
         child: Row(
           children: [
-            Icon(icon, color: theme.colorScheme.primary, size: 32),
+            isLoading
+                ? SizedBox(
+                    width: 32,
+                    height: 32,
+                    child: CircularProgressIndicator(
+                      strokeWidth: 2,
+                      color: theme.colorScheme.primary,
+                    ),
+                  )
+                : Icon(icon, color: theme.colorScheme.primary, size: 32),
             const SizedBox(width: 16),
             Expanded(
               child: Column(

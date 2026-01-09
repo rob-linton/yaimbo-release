@@ -2,7 +2,9 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
+import 'package:url_launcher/url_launcher.dart';
 
+import '../../providers/auth_provider.dart';
 import '../../providers/license_provider.dart';
 import '../../services/api_service.dart';
 import 'customer_layout.dart';
@@ -15,12 +17,45 @@ class LicensesScreen extends ConsumerStatefulWidget {
 }
 
 class _LicensesScreenState extends ConsumerState<LicensesScreen> {
+  bool _isOpeningBillingPortal = false;
+
   @override
   void initState() {
     super.initState();
     Future.microtask(() {
       ref.read(licenseStateProvider.notifier).loadLicenses();
     });
+  }
+
+  Future<void> _openBillingPortal() async {
+    if (_isOpeningBillingPortal) return;
+
+    setState(() => _isOpeningBillingPortal = true);
+
+    try {
+      final apiService = ref.read(apiServiceProvider);
+      final portalUrl = await apiService.createBillingPortalSession();
+
+      final uri = Uri.parse(portalUrl);
+      if (await canLaunchUrl(uri)) {
+        await launchUrl(uri, mode: LaunchMode.externalApplication);
+      } else {
+        throw Exception('Could not open billing portal');
+      }
+    } catch (e) {
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(
+            content: Text('Failed to open billing portal: ${e.toString()}'),
+            backgroundColor: Theme.of(context).colorScheme.error,
+          ),
+        );
+      }
+    } finally {
+      if (mounted) {
+        setState(() => _isOpeningBillingPortal = false);
+      }
+    }
   }
 
   @override
@@ -32,6 +67,18 @@ class _LicensesScreenState extends ConsumerState<LicensesScreen> {
       title: 'Licenses',
       currentPath: '/portal/licenses',
       actions: [
+        OutlinedButton.icon(
+          onPressed: _isOpeningBillingPortal ? null : _openBillingPortal,
+          icon: _isOpeningBillingPortal
+              ? const SizedBox(
+                  height: 16,
+                  width: 16,
+                  child: CircularProgressIndicator(strokeWidth: 2),
+                )
+              : const Icon(Icons.credit_card),
+          label: const Text('Manage Billing'),
+        ),
+        const SizedBox(width: 12),
         ElevatedButton.icon(
           onPressed: () => context.go('/portal/upgrade'),
           icon: const Icon(Icons.rocket_launch),

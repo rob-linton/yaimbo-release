@@ -27,6 +27,8 @@ import 'ui/customer/dashboard_screen.dart';
 import 'ui/customer/licenses_screen.dart';
 import 'ui/customer/license_detail_screen.dart';
 import 'ui/customer/upgrade_screen.dart';
+import 'ui/customer/checkout_success_screen.dart';
+import 'ui/customer/checkout_cancel_screen.dart';
 import 'ui/dev/dev_overview_screen.dart';
 import 'ui/dev/dev_licenses_screen.dart';
 import 'ui/dev/dev_customers_screen.dart';
@@ -242,6 +244,19 @@ final routerProvider = Provider<GoRouter>((ref) {
             path: 'upgrade',
             name: 'upgrade',
             builder: (context, state) => const UpgradeScreen(),
+          ),
+          GoRoute(
+            path: 'checkout/success',
+            name: 'checkout-success',
+            builder: (context, state) {
+              final sessionId = state.uri.queryParameters['session_id'];
+              return CheckoutSuccessScreen(sessionId: sessionId);
+            },
+          ),
+          GoRoute(
+            path: 'checkout/cancel',
+            name: 'checkout-cancel',
+            builder: (context, state) => const CheckoutCancelScreen(),
           ),
         ],
       ),

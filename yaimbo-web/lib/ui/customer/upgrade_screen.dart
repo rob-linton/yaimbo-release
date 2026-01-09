@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:url_launcher/url_launcher.dart';
 
+import '../../providers/auth_provider.dart';
 import '../../providers/license_provider.dart';
 import '../../services/api_service.dart';
 import 'customer_layout.dart';
@@ -17,6 +18,8 @@ class PricingPlan {
   final bool apiAccess;
   final List<String> features;
   final bool isRecommended;
+  final bool isMetered; // For usage-based billing (Agency)
+  final String? priceLabel; // Custom price label for metered plans
 
   const PricingPlan({
     required this.id,
@@ -28,6 +31,8 @@ class PricingPlan {
     required this.apiAccess,
     required this.features,
     this.isRecommended = false,
+    this.isMetered = false,
+    this.priceLabel,
   });
 
   String get monthlyPriceFormatted => '\$${(monthlyPrice / 100).toStringAsFixed(0)}';
@@ -104,6 +109,25 @@ const List<PricingPlan> _plans = [
       'Custom integrations',
     ],
   ),
+  PricingPlan(
+    id: 'agency',
+    name: 'Agency',
+    monthlyPrice: 10000, // $100 per tenant/month
+    yearlyPrice: 100000, // $1000 per tenant/year
+    maxDomains: 0, // 0 = unlimited
+    maxTenants: 0, // 0 = unlimited
+    apiAccess: true,
+    isMetered: true,
+    priceLabel: 'per tenant',
+    features: [
+      'Unlimited domains',
+      'Unlimited tenants',
+      'Full REST API access',
+      'Priority support',
+      'Custom integrations',
+      'Usage-based billing',
+    ],
+  ),
 ];
 
 class UpgradeScreen extends ConsumerStatefulWidget {
@@ -115,6 +139,7 @@ class UpgradeScreen extends ConsumerStatefulWidget {
 
 class _UpgradeScreenState extends ConsumerState<UpgradeScreen> {
   bool _isYearly = true;
+  String? _loadingPlanId;
 
   @override
   void initState() {
@@ -154,10 +179,6 @@ class _UpgradeScreenState extends ConsumerState<UpgradeScreen> {
             // Plan cards
             _buildPlanCards(context, currentTier),
             const SizedBox(height: 48),
-
-            // Enterprise CTA
-            _buildEnterpriseCTA(context),
-            const SizedBox(height: 32),
 
             // Features comparison
             _buildFeaturesComparison(context),
@@ -343,9 +364,11 @@ class _UpgradeScreenState extends ConsumerState<UpgradeScreen> {
       builder: (context, constraints) {
         final width = constraints.maxWidth;
         final int columns;
-        if (width > 1200) {
-          columns = 4;
-        } else if (width > 800) {
+        if (width > 1400) {
+          columns = 5;
+        } else if (width > 1000) {
+          columns = 3;
+        } else if (width > 600) {
           columns = 2;
         } else {
           columns = 1;
@@ -478,7 +501,9 @@ class _UpgradeScreenState extends ConsumerState<UpgradeScreen> {
                 Padding(
                   padding: const EdgeInsets.only(bottom: 4, left: 4),
                   child: Text(
-                    period,
+                    plan.isMetered
+                        ? '${plan.priceLabel ?? ''}$period'
+                        : period,
                     style: theme.textTheme.bodyMedium?.copyWith(
                       color: theme.colorScheme.onSurface.withAlpha(150),
                     ),
@@ -486,12 +511,31 @@ class _UpgradeScreenState extends ConsumerState<UpgradeScreen> {
                 ),
             ],
           ),
-          if (_isYearly && plan.monthlyPrice > 0)
+          if (plan.isMetered)
+            Padding(
+              padding: const EdgeInsets.only(top: 4),
+              child: Container(
+                padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 2),
+                decoration: BoxDecoration(
+                  color: Colors.purple.withAlpha(30),
+                  borderRadius: BorderRadius.circular(8),
+                ),
+                child: const Text(
+                  'Usage-based',
+                  style: TextStyle(
+                    color: Colors.purple,
+                    fontWeight: FontWeight.w600,
+                    fontSize: 11,
+                  ),
+                ),
+              ),
+            )
+          else if (_isYearly && plan.monthlyPrice > 0)
             Padding(
               padding: const EdgeInsets.only(top: 4),
               child: Text(
                 plan.yearlySavings,
-                style: TextStyle(
+                style: const TextStyle(
                   color: Colors.green,
                   fontWeight: FontWeight.w600,
                   fontSize: 12,
@@ -532,8 +576,17 @@ class _UpgradeScreenState extends ConsumerState<UpgradeScreen> {
                   )
                 : isUpgrade
                     ? ElevatedButton(
-                        onPressed: () => _handleUpgrade(plan),
-                        child: Text('Upgrade to ${plan.name}'),
+                        onPressed: _loadingPlanId != null ? null : () => _handleUpgrade(plan),
+                        child: _loadingPlanId == plan.id
+                            ? const SizedBox(
+                                height: 20,
+                                width: 20,
+                                child: CircularProgressIndicator(
+                                  strokeWidth: 2,
+                                  color: Colors.white,
+                                ),
+                              )
+                            : Text('Upgrade to ${plan.name}'),
                       )
                     : OutlinedButton(
                         onPressed: null,
@@ -545,89 +598,38 @@ class _UpgradeScreenState extends ConsumerState<UpgradeScreen> {
     );
   }
 
-  void _handleUpgrade(PricingPlan plan) {
-    // Navigate to checkout or show upgrade confirmation
-    // For now, show a snackbar
-    ScaffoldMessenger.of(context).showSnackBar(
-      SnackBar(
-        content: Text('Upgrading to ${plan.name}... (coming soon)'),
-        backgroundColor: Theme.of(context).colorScheme.primary,
-      ),
-    );
-  }
+  Future<void> _handleUpgrade(PricingPlan plan) async {
+    if (_loadingPlanId != null) return; // Prevent double-clicks
 
-  Widget _buildEnterpriseCTA(BuildContext context) {
-    final theme = Theme.of(context);
+    setState(() => _loadingPlanId = plan.id);
 
-    return Container(
-      padding: const EdgeInsets.all(24),
-      decoration: BoxDecoration(
-        gradient: LinearGradient(
-          colors: [
-            Colors.purple.withAlpha(20),
-            Colors.blue.withAlpha(20),
-          ],
-          begin: Alignment.topLeft,
-          end: Alignment.bottomRight,
-        ),
-        borderRadius: BorderRadius.circular(16),
-        border: Border.all(color: Colors.purple.withAlpha(50)),
-      ),
-      child: Row(
-        children: [
-          Container(
-            padding: const EdgeInsets.all(16),
-            decoration: BoxDecoration(
-              color: Colors.purple.withAlpha(30),
-              borderRadius: BorderRadius.circular(12),
-            ),
-            child: const Icon(
-              Icons.business,
-              color: Colors.purple,
-              size: 32,
-            ),
-          ),
-          const SizedBox(width: 20),
-          Expanded(
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Text(
-                  'Agency Plan',
-                  style: theme.textTheme.titleLarge?.copyWith(
-                    fontWeight: FontWeight.bold,
-                  ),
-                ),
-                const SizedBox(height: 4),
-                Text(
-                  'Unlimited domains and tenants with usage-based billing. Perfect for agencies and large organizations.',
-                  style: theme.textTheme.bodyMedium?.copyWith(
-                    color: theme.colorScheme.onSurface.withAlpha(180),
-                  ),
-                ),
-              ],
-            ),
-          ),
-          const SizedBox(width: 20),
-          ElevatedButton.icon(
-            onPressed: () => _launchContactSales(),
-            icon: const Icon(Icons.mail_outline),
-            label: const Text('Contact Sales'),
-            style: ElevatedButton.styleFrom(
-              backgroundColor: Colors.purple,
-              foregroundColor: Colors.white,
-              padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 12),
-            ),
-          ),
-        ],
-      ),
-    );
-  }
+    try {
+      final apiService = ref.read(apiServiceProvider);
+      final checkoutSession = await apiService.createCheckoutSession(
+        tier: plan.id,
+        yearly: _isYearly,
+      );
 
-  void _launchContactSales() async {
-    final uri = Uri.parse('mailto:sales@yaimbo.example.com?subject=Agency%20Plan%20Inquiry');
-    if (await canLaunchUrl(uri)) {
-      await launchUrl(uri);
+      // Launch Stripe checkout URL
+      final uri = Uri.parse(checkoutSession.url);
+      if (await canLaunchUrl(uri)) {
+        await launchUrl(uri, mode: LaunchMode.externalApplication);
+      } else {
+        throw Exception('Could not open checkout page');
+      }
+    } catch (e) {
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(
+            content: Text('Failed to start checkout: ${e.toString()}'),
+            backgroundColor: Theme.of(context).colorScheme.error,
+          ),
+        );
+      }
+    } finally {
+      if (mounted) {
+        setState(() => _loadingPlanId = null);
+      }
     }
   }
 
@@ -657,13 +659,14 @@ class _UpgradeScreenState extends ConsumerState<UpgradeScreen> {
               2: FlexColumnWidth(1),
               3: FlexColumnWidth(1),
               4: FlexColumnWidth(1),
+              5: FlexColumnWidth(1),
             },
             children: [
               _buildTableHeader(context),
-              _buildTableRow(context, 'Domains', ['1', '3', '10', '50']),
-              _buildTableRow(context, 'Tenants', ['1', '1', '2', '5']),
-              _buildTableRow(context, 'REST API', ['No', 'No', 'Yes', 'Yes']),
-              _buildTableRow(context, 'Support', ['Community', 'Email', 'Priority', 'Priority']),
+              _buildTableRow(context, 'Domains', ['1', '3', '10', '50', 'Unlimited']),
+              _buildTableRow(context, 'Tenants', ['1', '1', '2', '5', 'Unlimited']),
+              _buildTableRow(context, 'REST API', ['No', 'No', 'Yes', 'Yes', 'Yes']),
+              _buildTableRow(context, 'Support', ['Community', 'Email', 'Priority', 'Priority', 'Priority']),
             ],
           ),
         ),
@@ -687,6 +690,7 @@ class _UpgradeScreenState extends ConsumerState<UpgradeScreen> {
         _buildTableCell(context, 'Personal', isHeader: true),
         _buildTableCell(context, 'Professional', isHeader: true),
         _buildTableCell(context, 'Business', isHeader: true),
+        _buildTableCell(context, 'Agency', isHeader: true),
       ],
     );
   }
