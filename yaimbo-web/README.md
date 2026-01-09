@@ -72,6 +72,9 @@ yaimbo-web/
 │   │   ├── license_generation_service.dart # Ed25519 signing
 │   │   ├── stripe_service.dart   # Payment integration
 │   │   └── email_service.dart    # Notifications
+│   ├── middleware/               # Request middleware
+│   │   ├── cors_middleware.dart  # CORS for dev mode
+│   │   └── rate_limit_middleware.dart # IP-based rate limiting
 │   └── models/                   # Data entities
 │
 ├── web/                          # Flutter web assets
@@ -194,6 +197,26 @@ GoRouter configuration with automatic auth redirects:
 |--------|----------|-------------|
 | POST | `/api/webhooks/stripe` | Stripe payment events |
 | POST | `/api/phone-home` | Instance usage reports |
+
+## Rate Limiting
+
+Public endpoints are protected by IP-based rate limiting to prevent abuse while ensuring legitimate use is never blocked:
+
+| Tier | Limit | Applied To |
+|------|-------|------------|
+| Login | 50 req / 15 min | `/api/auth/login`, `/api/auth/instance-login` |
+| Register | 20 req / hour | `/api/auth/register`, `/api/auth/instance-register` |
+| General | 300 req / min | Other public endpoints (verify-email, check-verification, etc.) |
+
+Limits are intentionally very relaxed - they only trigger on obvious bot/attack traffic (hundreds of rapid requests), never on legitimate users even behind shared NAT.
+
+When rate limited, the API returns:
+```json
+HTTP 429 Too Many Requests
+Retry-After: 60
+
+{"error": "Too many requests. Please try again later.", "retry_after": 60}
+```
 
 ## Development Setup
 

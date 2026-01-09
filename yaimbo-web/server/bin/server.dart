@@ -30,6 +30,7 @@ import '../services/stripe_service.dart';
 import '../services/email_service.dart';
 import '../services/renewal_scheduler.dart';
 import '../middleware/cors_middleware.dart';
+import '../middleware/rate_limit_middleware.dart';
 
 Future<void> main(List<String> args) async {
   final parser = ArgParser()
@@ -272,10 +273,25 @@ Future<void> main(List<String> args) async {
     });
   }
 
+  // Rate limit configuration for public endpoints
+  // Very relaxed limits - only triggers on obvious bot/attack traffic
+  final rateLimitTiers = {
+    'api/auth/login': RateLimiter.loginLimit,           // 50/15min
+    'api/auth/instance-login': RateLimiter.loginLimit,  // 50/15min
+    'api/auth/register': RateLimiter.registerLimit,     // 20/hour
+    'api/auth/instance-register': RateLimiter.registerLimit, // 20/hour
+    'api/auth/instance-refresh': RateLimiter.generalLimit,   // 300/min
+    'api/auth/verify-email': RateLimiter.generalLimit,       // 300/min
+    'api/auth/check-verification': RateLimiter.generalLimit, // 300/min
+    'api/licenses/verify': RateLimiter.generalLimit,         // 300/min
+    'api/phone-home': RateLimiter.generalLimit,              // 300/min
+  };
+
   // Build pipeline
   Handler apiHandler;
   if (isDev) {
     apiHandler = const Pipeline()
+        .addMiddleware(rateLimitMiddleware(pathTiers: rateLimitTiers))
         .addMiddleware(corsMiddleware())
         .addMiddleware(authMiddleware(jwtSecret))
         .addMiddleware(logRequests())
@@ -283,11 +299,13 @@ Future<void> main(List<String> args) async {
   } else if (db != null) {
     // Add auth middleware in production with database
     apiHandler = const Pipeline()
+        .addMiddleware(rateLimitMiddleware(pathTiers: rateLimitTiers))
         .addMiddleware(authMiddleware(jwtSecret))
         .addMiddleware(logRequests())
         .addHandler(router.call);
   } else {
     apiHandler = const Pipeline()
+        .addMiddleware(rateLimitMiddleware(pathTiers: rateLimitTiers))
         .addMiddleware(logRequests())
         .addHandler(router.call);
   }
