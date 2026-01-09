@@ -3470,26 +3470,48 @@ Get current license status.
 ```json
 {
   "status": "active",
-  "license_id": "lic_abc123",
-  "customer": "Acme Inc",
-  "email": "admin@acme.com",
-  "type": "yearly",
+  "has_license": true,
+  "grace_days_remaining": 0,
   "max_domains": 100,
   "current_domains": 25,
-  "issued_at": 1704067200,
-  "expires_at": 1735689600,
-  "days_until_expiry": 365,
-  "grace_days_remaining": null
+  "max_tenants": 5,
+  "current_tenants": 2,
+  "tier": "business",
+  "api_access": true,
+  "per_tenant_billing": false,
+  "message": "License is active",
+  "license": {
+    "license_id": "lic_abc123",
+    "customer": "Acme Inc",
+    "email": "admin@acme.com",
+    "type": "yearly",
+    "issued_at": 1704067200,
+    "expires_at": 1735689600,
+    "validated_at": 1704153600
+  }
 }
 ```
 
+**Response Fields:**
+- `status` - License status (see values below)
+- `has_license` - Whether a license is installed
+- `grace_days_remaining` - Days left in grace period (0 if active or no grace)
+- `max_domains` - Domain limit from license
+- `current_domains` - Current domain count
+- `max_tenants` - Tenant limit from license (0 = unlimited for Agency)
+- `current_tenants` - Current tenant count (excluding default)
+- `tier` - License tier: `free`, `personal`, `professional`, `business`, `agency`
+- `api_access` - Whether REST API access is enabled (Professional+)
+- `per_tenant_billing` - Whether per-tenant billing is active (Agency only)
+- `message` - Human-readable status message
+- `license` - License details (only present if has_license is true)
+
 **Status Values:**
-- `trial` - 14-day trial period (5 domains max)
 - `active` - Valid license
 - `expired` - License expired, within 14-day grace period
 - `expiredNoGrace` - License expired, grace period ended
 - `exceeded` - Domain limit exceeded
-- `unlicensed` - No license installed
+- `unlicensed` - No license installed (free tier)
 - `released` - License released to portal
 
 ### PUT /api/admin/license

@@ -113,6 +113,11 @@ class LicenseState {
   final int graceDaysRemaining;
   final int maxDomains;
   final int currentDomains;
+  final int maxTenants;
+  final int currentTenants;
+  final String? tier; // 'free'|'personal'|'professional'|'business'|'agency'
+  final bool apiAccess;
+  final bool perTenantBilling; // true for Agency tier only
   final String? message;
   final LicenseDetails? license;
   final bool isLoading;
@@ -129,6 +134,11 @@ class LicenseState {
     this.graceDaysRemaining = 0,
     this.maxDomains = 0,
     this.currentDomains = 0,
+    this.maxTenants = 1,
+    this.currentTenants = 0,
+    this.tier,
+    this.apiAccess = false,
+    this.perTenantBilling = false,
     this.message,
     this.license,
     this.isLoading = false,
@@ -138,12 +148,27 @@ class LicenseState {
     this.phoneHomeLastReport,
   });
 
+  /// Check if current license tier has API access
+  bool get hasApiAccess =>
+      apiAccess || ['professional', 'business', 'agency'].contains(tier);
+
+  /// Check if Agency tier (per-tenant billing, unlimited tenants)
+  bool get isAgencyTier => tier == 'agency';
+
+  /// Check if Free tier
+  bool get isFreeTier => tier == 'free' || tier == null;
+
   LicenseState copyWith({
     LicenseStatusType? status,
     bool? hasLicense,
     int? graceDaysRemaining,
     int? maxDomains,
     int? currentDomains,
+    int? maxTenants,
+    int? currentTenants,
+    String? tier,
+    bool? apiAccess,
+    bool? perTenantBilling,
     String? message,
     LicenseDetails? license,
     bool? isLoading,
@@ -158,6 +183,11 @@ class LicenseState {
       graceDaysRemaining: graceDaysRemaining ?? this.graceDaysRemaining,
       maxDomains: maxDomains ?? this.maxDomains,
       currentDomains: currentDomains ?? this.currentDomains,
+      maxTenants: maxTenants ?? this.maxTenants,
+      currentTenants: currentTenants ?? this.currentTenants,
+      tier: tier ?? this.tier,
+      apiAccess: apiAccess ?? this.apiAccess,
+      perTenantBilling: perTenantBilling ?? this.perTenantBilling,
       message: message,
       license: license ?? this.license,
       isLoading: isLoading ?? this.isLoading,
@@ -194,6 +224,11 @@ class LicenseNotifier extends StateNotifier<LicenseState> {
         graceDaysRemaining: result['grace_days_remaining'] as int? ?? 0,
         maxDomains: result['max_domains'] as int? ?? 0,
         currentDomains: result['current_domains'] as int? ?? 0,
+        maxTenants: result['max_tenants'] as int? ?? 1,
+        currentTenants: result['current_tenants'] as int? ?? 0,
+        tier: result['tier'] as String?,
+        apiAccess: result['api_access'] as bool? ?? false,
+        perTenantBilling: result['per_tenant_billing'] as bool? ?? false,
         message: result['message'] as String?,
         license: licenseDetails,
         isLoading: false,

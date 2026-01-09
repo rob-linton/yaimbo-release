@@ -854,6 +854,33 @@ Type: STRING
 Value: Integer as string
 ```
 
+#### `fh:license:max_tenants` (String)
+
+Maximum number of tenants allowed by the license. Value of 0 means unlimited (Agency tier).
+
+```
+Type: STRING
+Value: Integer as string (0 = unlimited)
+```
+
+#### `fh:license:tier` (String)
+
+License pricing tier. Determines features and limits.
+
+```
+Type: STRING
+Value: free | personal | professional | business | agency
+```
+
+#### `fh:license:api_access` (String)
+
+Whether REST API access is enabled for this license. Professional+ tiers have API access.
+
+```
+Type: STRING
+Value: "true" | "false"
+```
+
 #### Email Notification Tracking
 
 To prevent duplicate emails, sent timestamps are stored:

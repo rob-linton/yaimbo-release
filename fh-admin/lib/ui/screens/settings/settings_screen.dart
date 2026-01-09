@@ -194,13 +194,17 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen>
                   ),
                   const SizedBox(height: 16),
 
-                  // Super-Admin API Keys Card
-                  const AdminApiKeysCard(),
-                  const SizedBox(height: 16),
+                  // Super-Admin API Keys Card (Professional+ only)
+                  if (licenseState.hasApiAccess) ...[
+                    const AdminApiKeysCard(),
+                    const SizedBox(height: 16),
+                  ],
 
-                  // Plans Management Card
-                  const PlansManagementCard(),
-                  const SizedBox(height: 16),
+                  // Plans Management Card (Agency only)
+                  if (licenseState.isAgencyTier) ...[
+                    const PlansManagementCard(),
+                    const SizedBox(height: 16),
+                  ],
 
                   // GeoIP Database Card
                   _GeoIpDatabaseCard(
@@ -617,6 +621,7 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen>
   Widget _buildTenantView(String tenantId, bool isDark) {
     final configState = ref.watch(configProvider(tenantId));
     final authState = ref.watch(authProvider);
+    final licenseState = ref.watch(licenseProvider);
     final hasWriteAccess = authState.hasWriteAccess;
     final isOperator = authState.isOperator;
 
@@ -708,10 +713,11 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen>
             child: SingleChildScrollView(
               child: Column(
                 children: [
-                  // API Keys Card
-                  if (hasWriteAccess)
+                  // API Keys Card (Professional+ only)
+                  if (hasWriteAccess && licenseState.hasApiAccess) ...[
                     ApiKeysCard(tenantId: tenantId, readOnly: !hasWriteAccess),
-                  if (hasWriteAccess) const SizedBox(height: 16),
+                    const SizedBox(height: 16),
+                  ],
 
                   // Plan Selection Card (admin only)
                   if (hasWriteAccess)
@@ -3897,66 +3903,7 @@ class _LicenseManagementCard extends ConsumerStatefulWidget {
 }
 
 class _LicenseManagementCardState extends ConsumerState<_LicenseManagementCard> {
-  final _licenseKeyController = TextEditingController();
-  final _licenseIdController = TextEditingController();
-  final _phoneHomeUrlController = TextEditingController();
-  final _portalPasswordController = TextEditingController();
-  final _portalEmailController = TextEditingController(); // Editable portal email
-  bool _isUploading = false;
-  bool _isActivating = false;
   bool _isRefreshing = false;
-  bool _isEditingPhoneHomeUrl = false;
-  bool _isLookingUp = false;
-  bool _isLoadingPortalEmail = true;
-  String? _portalToken; // JWT token from portal login
-  List<Map<String, dynamic>>? _foundLicenses;
-  String? _selectedLicenseId;
-
-  @override
-  void initState() {
-    super.initState();
-    _loadPortalEmail();
-  }
-
-  /// Load portal email - first check stored portal email, then fall back to admin profile
-  Future<void> _loadPortalEmail() async {
-    try {
-      // First try to get stored portal email
-      final storedEmail = await ref.read(apiClientProvider).getPortalEmail();
-      if (storedEmail != null && storedEmail.isNotEmpty) {
-        if (mounted) {
-          setState(() {
-            _portalEmailController.text = storedEmail;
-            _isLoadingPortalEmail = false;
-          });
-        }
-        return;
-      }
-
-      // Fall back to admin profile email
-      final profile = await ref.read(apiClientProvider).getAdminProfile();
-      if (mounted) {
-        setState(() {
-          _portalEmailController.text = (profile['email'] as String?) ?? '';
-          _isLoadingPortalEmail = false;
-        });
-      }
-    } catch (e) {
-      if (mounted) {
-        setState(() => _isLoadingPortalEmail = false);
-      }
-    }
-  }
-
-  @override
-  void dispose() {
-    _licenseKeyController.dispose();
-    _licenseIdController.dispose();
-    _phoneHomeUrlController.dispose();
-    _portalPasswordController.dispose();
-    _portalEmailController.dispose();
-    super.dispose();
-  }
 
   @override
   Widget build(BuildContext context) {
@@ -4026,25 +3973,31 @@ class _LicenseManagementCardState extends ConsumerState<_LicenseManagementCard> 
               _buildDomainUsageSection(state, isDark),
               const SizedBox(height: 24),
 
-              // Upload License Section
-              _buildUploadLicenseSection(isDark),
+              // Tenant Usage Section
+              _buildTenantUsageSection(state, isDark),
               const SizedBox(height: 24),
 
-              // Activate by Email Section
-              _buildActivateByEmailSection(isDark),
+              // API Access Indicator
+              _buildApiAccessSection(state, isDark),
+
+              // Tenant Billing (Agency only)
+              if (state.isAgencyTier) ...[
+                const SizedBox(height: 24),
+                _buildTenantBillingSection(isDark),
+              ],
               const SizedBox(height: 24),
 
-              // Activate by License ID Section
-              _buildActivateByIdSection(isDark),
-              const SizedBox(height: 24),
+              // License Last Checked
+              _buildLicenseCheckedSection(state, isDark),
 
               // Refresh License Button (only if has license in auto mode)
               if (state.hasLicense) ...[
-                _buildRefreshLicenseSection(isDark),
                 const SizedBox(height: 24),
+                _buildRefreshLicenseSection(isDark),
               ],
+              const SizedBox(height: 24),
 
-              // Phone-Home Section
+              // Phone-Home Section (simplified)
               _buildPhoneHomeSection(state, isDark),
 
               // Remove License (only if has license)
@@ -4318,218 +4271,92 @@ class _LicenseManagementCardState extends ConsumerState<_LicenseManagementCard> 
     );
   }
 
-  Widget _buildUploadLicenseSection(bool isDark) {
-    return Column(
-      crossAxisAlignment: CrossAxisAlignment.start,
-      children: [
-        Text(
-          'Upload License Key',
-          style: TextStyle(
-            fontWeight: FontWeight.w600,
-            color: isDark ? AppTheme.darkText : AppTheme.lightText,
-          ),
-        ),
-        const SizedBox(height: 8),
-        Text(
-          'Paste your license key to activate or update your license.',
-          style: TextStyle(
-            fontSize: 13,
-            color:
-                isDark ? AppTheme.darkTextSecondary : AppTheme.lightTextSecondary,
-          ),
-        ),
-        const SizedBox(height: 12),
-        Row(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            Expanded(
-              child: TextField(
-                controller: _licenseKeyController,
-                maxLines: 3,
-                decoration: const InputDecoration(
-                  labelText: 'License Key',
-                  hintText: 'Paste license key here...',
-                  alignLabelWithHint: true,
-                ),
-                style: const TextStyle(fontSize: 13, fontFamily: 'monospace'),
-              ),
-            ),
-            const SizedBox(width: 12),
-            ElevatedButton.icon(
-              onPressed: _isUploading ? null : _uploadLicense,
-              icon: _isUploading
-                  ? const SizedBox(
-                      width: 16,
-                      height: 16,
-                      child: CircularProgressIndicator(strokeWidth: 2),
-                    )
-                  : const Icon(Icons.upload, size: 18),
-              label: const Text('Upload'),
-              style: ElevatedButton.styleFrom(
-                padding:
-                    const EdgeInsets.symmetric(horizontal: 16, vertical: 16),
-              ),
-            ),
-          ],
-        ),
-      ],
-    );
-  }
+  Widget _buildTenantUsageSection(LicenseState state, bool isDark) {
+    final maxTenants = state.maxTenants;
+    final currentTenants = state.currentTenants;
+    final isUnlimited = maxTenants == 0; // Agency tier
+    final percentage = isUnlimited
+        ? 0.0
+        : maxTenants > 0
+            ? (currentTenants / maxTenants).clamp(0.0, 1.0)
+            : 0.0;
+    final isExceeded = !isUnlimited && currentTenants > maxTenants && maxTenants > 0;
 
-  Widget _buildActivateByIdSection(bool isDark) {
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
         Text(
-          'Activate by License ID',
+          'Tenant Usage',
           style: TextStyle(
             fontWeight: FontWeight.w600,
             color: isDark ? AppTheme.darkText : AppTheme.lightText,
-          ),
-        ),
-        const SizedBox(height: 8),
-        Text(
-          'Enter your license ID to automatically fetch and activate your license from the portal.',
-          style: TextStyle(
-            fontSize: 13,
-            color: isDark ? AppTheme.darkTextSecondary : AppTheme.lightTextSecondary,
           ),
         ),
         const SizedBox(height: 12),
         Row(
           children: [
             Expanded(
-              child: TextField(
-                controller: _licenseIdController,
-                decoration: const InputDecoration(
-                  labelText: 'License ID',
-                  hintText: 'Enter license ID (e.g., abc123-def456-...)',
-                  prefixIcon: Icon(Icons.vpn_key),
-                ),
-                style: const TextStyle(fontSize: 13, fontFamily: 'monospace'),
-              ),
-            ),
-            const SizedBox(width: 12),
-            ElevatedButton.icon(
-              onPressed: _isActivating ? null : _activateLicenseById,
-              icon: _isActivating
-                  ? const SizedBox(
-                      width: 16,
-                      height: 16,
-                      child: CircularProgressIndicator(strokeWidth: 2),
-                    )
-                  : const Icon(Icons.cloud_download, size: 18),
-              label: const Text('Activate'),
-              style: ElevatedButton.styleFrom(
-                padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 16),
-              ),
-            ),
-          ],
-        ),
-      ],
-    );
-  }
-
-  Widget _buildActivateByEmailSection(bool isDark) {
-    return Column(
-      crossAxisAlignment: CrossAxisAlignment.start,
-      children: [
-        Text(
-          'Activate by Email',
-          style: TextStyle(
-            fontWeight: FontWeight.w600,
-            color: isDark ? AppTheme.darkText : AppTheme.lightText,
-          ),
-        ),
-        const SizedBox(height: 8),
-        Text(
-          'Log in to the license portal with your credentials to find and activate licenses associated with your account.',
-          style: TextStyle(
-            fontSize: 13,
-            color: isDark ? AppTheme.darkTextSecondary : AppTheme.lightTextSecondary,
-          ),
-        ),
-        const SizedBox(height: 12),
-        // Email field (editable, pre-populated from stored value or admin profile)
-        if (_isLoadingPortalEmail)
-          const Center(
-            child: SizedBox(
-              height: 16,
-              width: 16,
-              child: CircularProgressIndicator(strokeWidth: 2),
-            ),
-          )
-        else
-          TextField(
-            controller: _portalEmailController,
-            decoration: const InputDecoration(
-              labelText: 'Email',
-              hintText: 'Email address',
-              prefixIcon: Icon(Icons.email_outlined),
-            ),
-            keyboardType: TextInputType.emailAddress,
-          ),
-        const SizedBox(height: 12),
-        // Password field and Find button
-        Row(
-          children: [
-            Expanded(
-              child: TextField(
-                controller: _portalPasswordController,
-                obscureText: true,
-                decoration: const InputDecoration(
-                  labelText: 'Password',
-                  hintText: 'Enter your portal password',
-                  prefixIcon: Icon(Icons.lock_outline),
-                ),
-                onSubmitted: (_) {
-                  if (_portalEmailController.text.isNotEmpty && _portalPasswordController.text.isNotEmpty) {
-                    _lookupLicenseByEmail();
-                  }
-                },
-              ),
-            ),
-            const SizedBox(width: 12),
-            ElevatedButton.icon(
-              onPressed: (_isLookingUp || _portalEmailController.text.isEmpty || _portalPasswordController.text.isEmpty)
-                  ? null
-                  : _lookupLicenseByEmail,
-              icon: _isLookingUp
-                  ? const SizedBox(
-                      width: 16,
-                      height: 16,
-                      child: CircularProgressIndicator(strokeWidth: 2),
-                    )
-                  : const Icon(Icons.search, size: 18),
-              label: const Text('Find'),
-              style: ElevatedButton.styleFrom(
-                padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 16),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  if (!isUnlimited)
+                    ClipRRect(
+                      borderRadius: BorderRadius.circular(4),
+                      child: LinearProgressIndicator(
+                        value: percentage,
+                        minHeight: 8,
+                        backgroundColor: isDark
+                            ? Colors.grey.withAlpha(50)
+                            : Colors.grey.withAlpha(30),
+                        valueColor: AlwaysStoppedAnimation<Color>(
+                          isExceeded
+                              ? AppTheme.error
+                              : percentage > 0.8
+                                  ? AppTheme.warning
+                                  : AppTheme.success,
+                        ),
+                      ),
+                    ),
+                  const SizedBox(height: 8),
+                  Text(
+                    isUnlimited
+                        ? '$currentTenants tenants (Unlimited)'
+                        : '$currentTenants / $maxTenants tenants used',
+                    style: TextStyle(
+                      fontSize: 13,
+                      color: isExceeded
+                          ? AppTheme.error
+                          : isDark
+                              ? AppTheme.darkTextSecondary
+                              : AppTheme.lightTextSecondary,
+                    ),
+                  ),
+                ],
               ),
             ),
           ],
         ),
-        // Show found licenses for selection
-        if (_foundLicenses != null && _foundLicenses!.isNotEmpty) ...[
-          const SizedBox(height: 16),
+        if (isExceeded) ...[
+          const SizedBox(height: 8),
           Container(
-            padding: const EdgeInsets.all(12),
+            padding: const EdgeInsets.all(8),
             decoration: BoxDecoration(
-              color: AppTheme.primary.withAlpha(10),
-              borderRadius: BorderRadius.circular(8),
-              border: Border.all(color: AppTheme.primary.withAlpha(30)),
+              color: AppTheme.error.withAlpha(25),
+              borderRadius: BorderRadius.circular(6),
             ),
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
+            child: Row(
               children: [
-                Text(
-                  'Found ${_foundLicenses!.length} license${_foundLicenses!.length > 1 ? 's' : ''}:',
-                  style: TextStyle(
-                    fontWeight: FontWeight.w600,
-                    color: isDark ? AppTheme.darkText : AppTheme.lightText,
+                const Icon(Icons.warning, color: AppTheme.error, size: 16),
+                const SizedBox(width: 8),
+                Expanded(
+                  child: Text(
+                    'Tenant limit exceeded. Upgrade your license to add more tenants.',
+                    style: TextStyle(
+                      fontSize: 12,
+                      color: AppTheme.error.withAlpha(200),
+                    ),
                   ),
                 ),
-                const SizedBox(height: 8),
-                ..._foundLicenses!.map((license) => _buildLicenseOption(license, isDark)),
               ],
             ),
           ),
@@ -4538,106 +4365,120 @@ class _LicenseManagementCardState extends ConsumerState<_LicenseManagementCard> 
     );
   }
 
-  Widget _buildLicenseOption(Map<String, dynamic> license, bool isDark) {
-    final id = license['id'] as String? ?? '';
-    final tier = license['tier'] as String? ?? 'unknown';
-    final type = license['type'] as String? ?? 'unknown';
-    final status = license['status'] as String? ?? 'unknown';
-    final maxDomains = license['max_domains'] as int? ?? 0;
-    final isBound = license['is_bound'] as bool? ?? false;
-    final expiresAt = license['expires_at'] as String?;
-    final isSelected = _selectedLicenseId == id;
+  Widget _buildApiAccessSection(LicenseState state, bool isDark) {
+    final hasAccess = state.hasApiAccess;
 
-    String expiryText = '';
-    if (expiresAt != null) {
-      try {
-        final expiry = DateTime.parse(expiresAt);
-        final daysLeft = expiry.difference(DateTime.now()).inDays;
-        if (daysLeft > 0) {
-          expiryText = '$daysLeft days left';
-        } else {
-          expiryText = 'Expired';
-        }
-      } catch (_) {}
-    }
-
-    return InkWell(
-      onTap: isBound ? null : () {
-        setState(() => _selectedLicenseId = id);
-        _activateSelectedLicense();
-      },
-      child: Container(
-        padding: const EdgeInsets.all(10),
-        margin: const EdgeInsets.only(bottom: 8),
-        decoration: BoxDecoration(
-          color: isSelected
-              ? AppTheme.primary.withAlpha(20)
-              : (isDark ? Colors.grey[800] : Colors.grey[100]),
-          borderRadius: BorderRadius.circular(6),
-          border: Border.all(
-            color: isSelected ? AppTheme.primary : Colors.transparent,
+    return Row(
+      children: [
+        Icon(
+          hasAccess ? Icons.check_circle : Icons.cancel,
+          color: hasAccess ? AppTheme.success : Colors.grey,
+          size: 20,
+        ),
+        const SizedBox(width: 8),
+        Text(
+          'API Access: ',
+          style: TextStyle(
+            fontWeight: FontWeight.w600,
+            color: isDark ? AppTheme.darkText : AppTheme.lightText,
           ),
         ),
-        child: Row(
-          children: [
-            Expanded(
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  Row(
-                    children: [
-                      Text(
-                        '${tier[0].toUpperCase()}${tier.substring(1)} - $type',
-                        style: TextStyle(
-                          fontWeight: FontWeight.w600,
-                          color: isDark ? AppTheme.darkText : AppTheme.lightText,
-                        ),
-                      ),
-                      const SizedBox(width: 8),
-                      Container(
-                        padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
-                        decoration: BoxDecoration(
-                          color: status == 'active'
-                              ? AppTheme.success.withAlpha(25)
-                              : AppTheme.warning.withAlpha(25),
-                          borderRadius: BorderRadius.circular(4),
-                        ),
-                        child: Text(
-                          status,
-                          style: TextStyle(
-                            fontSize: 11,
-                            color: status == 'active' ? AppTheme.success : AppTheme.warning,
-                          ),
-                        ),
-                      ),
-                    ],
-                  ),
-                  const SizedBox(height: 4),
-                  Text(
-                    '$maxDomains domains • $expiryText${isBound ? ' • Already bound' : ''}',
-                    style: TextStyle(
-                      fontSize: 12,
-                      color: isDark ? AppTheme.darkTextSecondary : AppTheme.lightTextSecondary,
-                    ),
-                  ),
-                ],
-              ),
-            ),
-            if (!isBound)
-              Icon(
-                Icons.arrow_forward_ios,
-                size: 14,
-                color: isDark ? AppTheme.darkTextSecondary : AppTheme.lightTextSecondary,
-              ),
-            if (isBound)
-              Icon(
-                Icons.lock,
-                size: 14,
-                color: AppTheme.warning,
-              ),
-          ],
+        Text(
+          hasAccess ? 'Enabled' : 'Dashboard Only',
+          style: TextStyle(
+            color: hasAccess
+                ? AppTheme.success
+                : (isDark ? AppTheme.darkTextSecondary : AppTheme.lightTextSecondary),
+          ),
         ),
+        if (!hasAccess) ...[
+          const SizedBox(width: 8),
+          Text(
+            '(Upgrade to Professional)',
+            style: TextStyle(
+              fontSize: 12,
+              fontStyle: FontStyle.italic,
+              color: isDark ? AppTheme.darkTextSecondary : AppTheme.lightTextSecondary,
+            ),
+          ),
+        ],
+      ],
+    );
+  }
+
+  Widget _buildTenantBillingSection(bool isDark) {
+    return Container(
+      padding: const EdgeInsets.all(12),
+      decoration: BoxDecoration(
+        color: AppTheme.info.withAlpha(15),
+        borderRadius: BorderRadius.circular(8),
+        border: Border.all(color: AppTheme.info.withAlpha(50)),
       ),
+      child: Row(
+        children: [
+          Icon(Icons.payments, color: AppTheme.info, size: 20),
+          const SizedBox(width: 12),
+          Expanded(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Row(
+                  children: [
+                    const Icon(Icons.check_circle, color: AppTheme.success, size: 16),
+                    const SizedBox(width: 6),
+                    Text(
+                      'Per-Tenant Billing: Enabled',
+                      style: TextStyle(
+                        fontWeight: FontWeight.w600,
+                        color: isDark ? AppTheme.darkText : AppTheme.lightText,
+                      ),
+                    ),
+                  ],
+                ),
+                const SizedBox(height: 4),
+                Text(
+                  'You are billed based on active tenant count',
+                  style: TextStyle(
+                    fontSize: 12,
+                    color: isDark ? AppTheme.darkTextSecondary : AppTheme.lightTextSecondary,
+                  ),
+                ),
+              ],
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+
+  Widget _buildLicenseCheckedSection(LicenseState state, bool isDark) {
+    final validatedAt = state.license?.validatedAt;
+    String checkedText = 'Never';
+    if (validatedAt != null) {
+      final date = DateTime.fromMillisecondsSinceEpoch(validatedAt * 1000);
+      checkedText = _formatDate(date);
+    }
+
+    return Row(
+      children: [
+        Icon(Icons.schedule, color: isDark ? AppTheme.darkTextSecondary : AppTheme.lightTextSecondary, size: 18),
+        const SizedBox(width: 8),
+        Text(
+          'License last checked: ',
+          style: TextStyle(
+            fontSize: 13,
+            color: isDark ? AppTheme.darkTextSecondary : AppTheme.lightTextSecondary,
+          ),
+        ),
+        Text(
+          checkedText,
+          style: TextStyle(
+            fontSize: 13,
+            fontWeight: FontWeight.w500,
+            color: isDark ? AppTheme.darkText : AppTheme.lightText,
+          ),
+        ),
+      ],
     );
   }
 
@@ -4694,151 +4535,48 @@ class _LicenseManagementCardState extends ConsumerState<_LicenseManagementCard> 
   }
 
   Widget _buildPhoneHomeSection(LicenseState state, bool isDark) {
-    return Column(
-      crossAxisAlignment: CrossAxisAlignment.start,
-      children: [
-        Row(
-          children: [
-            Expanded(
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  Text(
-                    'Usage Analytics',
-                    style: TextStyle(
-                      fontWeight: FontWeight.w600,
-                      color: isDark ? AppTheme.darkText : AppTheme.lightText,
-                    ),
-                  ),
-                  const SizedBox(height: 4),
-                  Text(
-                    'Help improve Yaimbo by sending anonymous usage statistics.',
-                    style: TextStyle(
-                      fontSize: 13,
-                      color: isDark
-                          ? AppTheme.darkTextSecondary
-                          : AppTheme.lightTextSecondary,
-                    ),
-                  ),
-                ],
-              ),
-            ),
-            Switch(
-              value: state.phoneHomeEnabled,
-              onChanged: (value) => _updatePhoneHome(value),
-            ),
-          ],
+    return Container(
+      padding: const EdgeInsets.all(12),
+      decoration: BoxDecoration(
+        color: isDark ? Colors.grey.withAlpha(15) : Colors.grey.withAlpha(10),
+        borderRadius: BorderRadius.circular(8),
+        border: Border.all(
+          color: isDark ? Colors.grey.withAlpha(30) : Colors.grey.withAlpha(20),
         ),
-        if (state.phoneHomeEnabled && state.phoneHomeLastReport != null) ...[
-          const SizedBox(height: 8),
-          Text(
-            'Last report: ${_formatTimestamp(state.phoneHomeLastReport!)}',
-            style: TextStyle(
-              fontSize: 12,
-              color: isDark
-                  ? AppTheme.darkTextSecondary
-                  : AppTheme.lightTextSecondary,
-            ),
+      ),
+      child: Row(
+        children: [
+          Icon(
+            Icons.analytics_outlined,
+            color: isDark ? AppTheme.darkTextSecondary : AppTheme.lightTextSecondary,
+            size: 20,
           ),
-        ],
-        // Phone-Home URL Editor
-        if (state.phoneHomeEnabled) ...[
-          const SizedBox(height: 16),
-          Text(
-            'Phone-Home URL',
-            style: TextStyle(
-              fontSize: 13,
-              fontWeight: FontWeight.w500,
-              color: isDark ? AppTheme.darkText : AppTheme.lightText,
-            ),
-          ),
-          const SizedBox(height: 8),
-          if (_isEditingPhoneHomeUrl)
-            Row(
+          const SizedBox(width: 12),
+          Expanded(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
               children: [
-                Expanded(
-                  child: TextField(
-                    controller: _phoneHomeUrlController,
-                    style: TextStyle(
-                      fontSize: 13,
-                      color: isDark ? AppTheme.darkText : AppTheme.lightText,
-                    ),
-                    decoration: InputDecoration(
-                      labelText: 'Phone-Home URL',
-                      hintText: 'https://portal.yaimbo.example.com/api/phone-home',
-                      hintStyle: TextStyle(
-                        color: isDark
-                            ? AppTheme.darkTextSecondary
-                            : AppTheme.lightTextSecondary,
-                      ),
-                      prefixIcon: const Icon(Icons.cloud_upload_outlined),
-                    ),
+                Text(
+                  'Usage Analytics',
+                  style: TextStyle(
+                    fontWeight: FontWeight.w600,
+                    fontSize: 13,
+                    color: isDark ? AppTheme.darkText : AppTheme.lightText,
                   ),
                 ),
-                const SizedBox(width: 8),
-                TextButton(
-                  onPressed: () {
-                    setState(() {
-                      _isEditingPhoneHomeUrl = false;
-                    });
-                  },
-                  child: const Text('Cancel'),
-                ),
-                const SizedBox(width: 4),
-                FilledButton(
-                  onPressed: () => _savePhoneHomeUrl(),
-                  child: const Text('Save'),
-                ),
-              ],
-            )
-          else
-            Row(
-              children: [
-                Expanded(
-                  child: Container(
-                    padding: const EdgeInsets.symmetric(
-                      horizontal: 12,
-                      vertical: 10,
-                    ),
-                    decoration: BoxDecoration(
-                      color: isDark
-                          ? Colors.white.withAlpha(5)
-                          : Colors.black.withAlpha(5),
-                      borderRadius: BorderRadius.circular(6),
-                      border: Border.all(
-                        color: isDark
-                            ? Colors.white.withAlpha(10)
-                            : Colors.black.withAlpha(10),
-                      ),
-                    ),
-                    child: Text(
-                      state.phoneHomeUrl ?? 'https://portal.yaimbo.example.com/api/phone-home',
-                      style: TextStyle(
-                        fontSize: 13,
-                        fontFamily: 'monospace',
-                        color: isDark
-                            ? AppTheme.darkTextSecondary
-                            : AppTheme.lightTextSecondary,
-                      ),
-                    ),
+                const SizedBox(height: 2),
+                Text(
+                  'Usage statistics are collected to help improve Yaimbo.',
+                  style: TextStyle(
+                    fontSize: 12,
+                    color: isDark ? AppTheme.darkTextSecondary : AppTheme.lightTextSecondary,
                   ),
-                ),
-                const SizedBox(width: 8),
-                TextButton.icon(
-                  onPressed: () {
-                    _phoneHomeUrlController.text = state.phoneHomeUrl ??
-                        'https://portal.yaimbo.example.com/api/phone-home';
-                    setState(() {
-                      _isEditingPhoneHomeUrl = true;
-                    });
-                  },
-                  icon: const Icon(Icons.edit, size: 16),
-                  label: const Text('Edit'),
                 ),
               ],
             ),
+          ),
         ],
-      ],
+      ),
     );
   }
 
@@ -4891,225 +4629,6 @@ class _LicenseManagementCardState extends ConsumerState<_LicenseManagementCard> 
     );
   }
 
-  Future<void> _uploadLicense() async {
-    final key = _licenseKeyController.text.trim();
-    if (key.isEmpty) {
-      ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(
-          content: Text('Please enter a license key'),
-          backgroundColor: AppTheme.warning,
-        ),
-      );
-      return;
-    }
-
-    setState(() => _isUploading = true);
-
-    try {
-      final success =
-          await ref.read(licenseProvider.notifier).uploadLicense(key);
-
-      if (mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(
-            content:
-                Text(success ? 'License uploaded successfully' : 'Failed to upload license'),
-            backgroundColor: success ? AppTheme.success : AppTheme.error,
-          ),
-        );
-
-        if (success) {
-          _licenseKeyController.clear();
-        }
-      }
-    } finally {
-      if (mounted) {
-        setState(() => _isUploading = false);
-      }
-    }
-  }
-
-  Future<void> _activateLicenseById() async {
-    final licenseId = _licenseIdController.text.trim();
-    if (licenseId.isEmpty) {
-      ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(
-          content: Text('Please enter a license ID'),
-          backgroundColor: AppTheme.warning,
-        ),
-      );
-      return;
-    }
-
-    // Check if we have a token from a previous "Activate by Email" login
-    if (_portalToken == null) {
-      ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(
-          content: Text('Please authenticate first using "Activate by Email" above'),
-          backgroundColor: AppTheme.warning,
-        ),
-      );
-      return;
-    }
-
-    setState(() => _isActivating = true);
-
-    try {
-      // Use the stored portal token for authentication
-      final success = await ref
-          .read(licenseProvider.notifier)
-          .activateLicenseById(licenseId, token: _portalToken);
-
-      if (mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(
-            content: Text(success
-                ? 'License activated successfully'
-                : 'Failed to activate license'),
-            backgroundColor: success ? AppTheme.success : AppTheme.error,
-          ),
-        );
-
-        if (success) {
-          _licenseIdController.clear();
-          _portalToken = null; // Clear token after successful activation
-          _portalPasswordController.clear();
-        }
-      }
-    } finally {
-      if (mounted) {
-        setState(() => _isActivating = false);
-      }
-    }
-  }
-
-  Future<void> _lookupLicenseByEmail() async {
-    final email = _portalEmailController.text;
-    final password = _portalPasswordController.text;
-
-    if (email.isEmpty) {
-      ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(
-          content: Text('Please enter your license portal email.'),
-          backgroundColor: AppTheme.warning,
-        ),
-      );
-      return;
-    }
-
-    if (password.isEmpty) {
-      ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(
-          content: Text('Please enter your license portal password.'),
-          backgroundColor: AppTheme.warning,
-        ),
-      );
-      return;
-    }
-
-    setState(() {
-      _isLookingUp = true;
-      _foundLicenses = null;
-      _selectedLicenseId = null;
-      _portalToken = null;
-    });
-
-    try {
-      final result = await ref.read(licenseProvider.notifier).lookupLicensesByEmail(email, password);
-      final licenses = result['licenses'] as List<Map<String, dynamic>>? ?? [];
-      _portalToken = result['token'] as String?;
-
-      if (mounted) {
-        if (licenses.isEmpty) {
-          ScaffoldMessenger.of(context).showSnackBar(
-            const SnackBar(
-              content: Text('No licenses found for this email'),
-              backgroundColor: AppTheme.warning,
-            ),
-          );
-        } else if (licenses.length == 1) {
-          // Auto-activate if exactly one license found
-          final license = licenses.first;
-          final isBound = license['is_bound'] as bool? ?? false;
-          if (isBound) {
-            ScaffoldMessenger.of(context).showSnackBar(
-              const SnackBar(
-                content: Text('License is already bound to another instance'),
-                backgroundColor: AppTheme.warning,
-              ),
-            );
-            setState(() => _foundLicenses = licenses);
-          } else {
-            final licenseId = license['id'] as String?;
-            if (licenseId != null) {
-              setState(() => _selectedLicenseId = licenseId);
-              await _activateSelectedLicense();
-            }
-          }
-        } else {
-          // Multiple licenses - show selection UI
-          setState(() => _foundLicenses = licenses);
-          ScaffoldMessenger.of(context).showSnackBar(
-            SnackBar(
-              content: Text('Found ${licenses.length} licenses. Please select one to activate.'),
-              backgroundColor: AppTheme.primary,
-            ),
-          );
-        }
-      }
-    } catch (e) {
-      if (mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(
-            content: Text('Error: $e'),
-            backgroundColor: AppTheme.error,
-          ),
-        );
-      }
-    } finally {
-      if (mounted) {
-        setState(() => _isLookingUp = false);
-      }
-    }
-  }
-
-  Future<void> _activateSelectedLicense() async {
-    if (_selectedLicenseId == null) return;
-
-    setState(() => _isActivating = true);
-
-    try {
-      // Pass the portal token from the lookup for authentication
-      final success = await ref
-          .read(licenseProvider.notifier)
-          .activateLicenseById(_selectedLicenseId!, token: _portalToken);
-
-      if (mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(
-            content: Text(success
-                ? 'License activated successfully'
-                : 'Failed to activate license'),
-            backgroundColor: success ? AppTheme.success : AppTheme.error,
-          ),
-        );
-
-        if (success) {
-          setState(() {
-            _foundLicenses = null;
-            _selectedLicenseId = null;
-            _portalToken = null; // Clear token after successful activation
-            _portalPasswordController.clear(); // Clear password field
-          });
-        }
-      }
-    } finally {
-      if (mounted) {
-        setState(() => _isActivating = false);
-      }
-    }
-  }
-
   Future<void> _refreshLicense() async {
     setState(() => _isRefreshing = true);
 
@@ -5131,25 +4650,6 @@ class _LicenseManagementCardState extends ConsumerState<_LicenseManagementCard> 
       if (mounted) {
         setState(() => _isRefreshing = false);
       }
-    }
-  }
-
-  Future<void> _updatePhoneHome(bool enabled) async {
-    await ref.read(licenseProvider.notifier).updatePhoneHome(enabled: enabled);
-  }
-
-  Future<void> _savePhoneHomeUrl() async {
-    final url = _phoneHomeUrlController.text.trim();
-    if (url.isEmpty) return;
-
-    final success = await ref.read(licenseProvider.notifier).updatePhoneHome(url: url);
-    if (success && mounted) {
-      setState(() {
-        _isEditingPhoneHomeUrl = false;
-      });
-      ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(content: Text('Phone-home URL updated')),
-      );
     }
   }
 
@@ -5181,10 +4681,5 @@ class _LicenseManagementCardState extends ConsumerState<_LicenseManagementCard> 
 
   String _formatDate(DateTime date) {
     return '${date.year}-${date.month.toString().padLeft(2, '0')}-${date.day.toString().padLeft(2, '0')}';
-  }
-
-  String _formatTimestamp(int timestamp) {
-    final date = DateTime.fromMillisecondsSinceEpoch(timestamp * 1000);
-    return '${_formatDate(date)} ${date.hour.toString().padLeft(2, '0')}:${date.minute.toString().padLeft(2, '0')}';
   }
 }

@@ -83,6 +83,18 @@ class LicenseInfo {
   });
 
   factory LicenseInfo.fromJson(Map<String, dynamic> json) {
+    // Handle expires_at as either int (unix timestamp) or string (ISO 8601)
+    int? expiresAt;
+    final expiresAtValue = json['expires_at'];
+    if (expiresAtValue is int) {
+      expiresAt = expiresAtValue;
+    } else if (expiresAtValue is String) {
+      final dt = DateTime.tryParse(expiresAtValue);
+      if (dt != null) {
+        expiresAt = dt.millisecondsSinceEpoch ~/ 1000;
+      }
+    }
+
     return LicenseInfo(
       id: json['id'] as String,
       tier: json['tier'] as String? ?? 'free',
@@ -90,7 +102,7 @@ class LicenseInfo {
       boundInstanceId: json['bound_instance_id'] as String?,
       maxDomains: json['max_domains'] as int?,
       maxTenants: json['max_tenants'] as int?,
-      expiresAt: json['expires_at'] as int?,
+      expiresAt: expiresAt,
     );
   }
 }

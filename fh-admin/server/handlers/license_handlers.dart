@@ -46,6 +46,15 @@ class LicenseHandlers {
       final totalDomains =
           int.tryParse(await redisService.get('fh:metrics:total:domains') ?? '0') ?? 0;
 
+      // Get tenant count (excluding default)
+      final allTenants = await redisService.smembers('fh:tenants');
+      final totalTenants = allTenants.where((t) => t != 'default').length;
+
+      // Get tier info from Redis
+      final tier = await redisService.get('fh:license:tier');
+      final maxTenants = await redisService.get('fh:license:max_tenants') ?? '1';
+      final apiAccessStr = await redisService.get('fh:license:api_access') ?? 'false';
+
       // Calculate grace days remaining from payload if expired
       int graceDays = 0;
       if (licenseKey != null && licenseKey.isNotEmpty) {
@@ -56,17 +65,29 @@ class LicenseHandlers {
         }
       }
 
+      // Determine effective tier and access (unlicensed = free tier)
+      final hasLicense = licenseKey != null && licenseKey.isNotEmpty;
+      final effectiveTier = hasLicense ? (tier ?? 'professional') : 'free';
+      final effectiveMaxTenants = hasLicense ? (int.tryParse(maxTenants) ?? 1) : 1;
+      final effectiveApiAccess = hasLicense && apiAccessStr == 'true';
+      final isAgencyTier = effectiveTier == 'agency';
+
       // Build response
       final response = <String, dynamic>{
         'status': status.name,
-        'has_license': licenseKey != null && licenseKey.isNotEmpty,
+        'has_license': hasLicense,
         'grace_days_remaining': graceDays,
         'max_domains': int.tryParse(maxDomains) ?? 0,
         'current_domains': totalDomains,
+        'max_tenants': effectiveMaxTenants,
+        'current_tenants': totalTenants,
+        'tier': effectiveTier,
+        'api_access': effectiveApiAccess,
+        'per_tenant_billing': isAgencyTier,
       };
 
       // Add license details if present
-      if (licenseKey != null && licenseKey.isNotEmpty) {
+      if (hasLicense) {
         response['license'] = {
           'license_id': licenseId,
           'customer': customer,

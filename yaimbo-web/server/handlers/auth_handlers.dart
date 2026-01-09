@@ -345,7 +345,7 @@ class AuthHandlers {
             'id': license.id,
             'tier': license.tier,
             'max_domains': license.maxDomains,
-            'status': license.status,
+            'status': license.status.name,
           },
         }),
         headers: {'content-type': 'application/json'},

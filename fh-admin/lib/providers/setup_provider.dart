@@ -160,8 +160,11 @@ class SetupNotifier extends StateNotifier<SetupStatus> {
   }
 
   /// Login with yaimbo-web account
-  Future<bool> yaimboLogin(String email, String password) async {
-    state = state.copyWith(isLoading: true, error: null);
+  /// Set [silent] to true to skip loading state updates (used for auto-login during polling)
+  Future<bool> yaimboLogin(String email, String password, {bool silent = false}) async {
+    if (!silent) {
+      state = state.copyWith(isLoading: true, error: null);
+    }
 
     try {
       final result = await apiClient.yaimboLogin(email, password);
@@ -193,10 +196,12 @@ class SetupNotifier extends StateNotifier<SetupStatus> {
       );
       return true;
     } catch (e) {
-      state = state.copyWith(
-        isLoading: false,
-        error: e.toString(),
-      );
+      if (!silent) {
+        state = state.copyWith(
+          isLoading: false,
+          error: e.toString(),
+        );
+      }
       return false;
     }
   }
@@ -238,8 +243,8 @@ class SetupNotifier extends StateNotifier<SetupStatus> {
       final verified = result['verified'] as bool? ?? false;
 
       if (verified && state.pendingPassword != null) {
-        // Auto-login with stored credentials
-        return await yaimboLogin(email, state.pendingPassword!);
+        // Auto-login with stored credentials (silent to avoid UI flashing during polling)
+        return await yaimboLogin(email, state.pendingPassword!, silent: true);
       }
 
       return verified;
