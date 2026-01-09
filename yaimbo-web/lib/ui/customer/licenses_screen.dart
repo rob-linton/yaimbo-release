@@ -188,7 +188,7 @@ class _LicensesScreenState extends ConsumerState<LicensesScreen> {
                     crossAxisAlignment: CrossAxisAlignment.start,
                     children: [
                       Text(
-                        '${license.type.toUpperCase()} License',
+                        '${license.tier.toUpperCase()} License',
                         style: theme.textTheme.titleMedium?.copyWith(
                           fontWeight: FontWeight.bold,
                         ),
@@ -353,8 +353,16 @@ class _LicensesScreenState extends ConsumerState<LicensesScreen> {
     } else if (diff < 30) {
       return 'Expires in $diff days';
     } else {
-      return '${date.month}/${date.day}/${date.year}';
+      return _formatDateWithMonthName(date);
     }
+  }
+
+  String _formatDateWithMonthName(DateTime date) {
+    const months = [
+      'Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun',
+      'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'
+    ];
+    return '${date.day} ${months[date.month - 1]} ${date.year}';
   }
 
   Future<void> _showLicenseKey(BuildContext context, License license) async {

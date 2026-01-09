@@ -172,6 +172,14 @@ class _UpgradeScreenState extends ConsumerState<UpgradeScreen> {
             _buildCurrentPlanHeader(context, primaryLicense, currentTier),
             const SizedBox(height: 32),
 
+            // Philosophy section
+            _buildPhilosophySection(context),
+            const SizedBox(height: 32),
+
+            // Agency info section
+            _buildAgencyInfoSection(context),
+            const SizedBox(height: 32),
+
             // Billing toggle
             _buildBillingToggle(context),
             const SizedBox(height: 32),
@@ -409,6 +417,202 @@ class _UpgradeScreenState extends ConsumerState<UpgradeScreen> {
 
         return Column(children: rows);
       },
+    );
+  }
+
+  Widget _buildAgencyInfoSection(BuildContext context) {
+    final theme = Theme.of(context);
+
+    return Container(
+      padding: const EdgeInsets.all(24),
+      decoration: BoxDecoration(
+        gradient: LinearGradient(
+          colors: [
+            Colors.purple.withAlpha(20),
+            Colors.purple.withAlpha(8),
+          ],
+          begin: Alignment.topLeft,
+          end: Alignment.bottomRight,
+        ),
+        borderRadius: BorderRadius.circular(16),
+        border: Border.all(color: Colors.purple.withAlpha(40)),
+      ),
+      child: Row(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Container(
+            padding: const EdgeInsets.all(12),
+            decoration: BoxDecoration(
+              color: Colors.purple.withAlpha(30),
+              borderRadius: BorderRadius.circular(12),
+            ),
+            child: const Icon(
+              Icons.rocket_launch,
+              color: Colors.purple,
+              size: 32,
+            ),
+          ),
+          const SizedBox(width: 20),
+          Expanded(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text(
+                  'Built for Agencies & Resellers',
+                  style: theme.textTheme.titleLarge?.copyWith(
+                    fontWeight: FontWeight.bold,
+                    color: Colors.purple.shade300,
+                  ),
+                ),
+                const SizedBox(height: 8),
+                Text(
+                  'The Agency tier is designed for agencies and MSPs who want to white-label Yaimbo and resell it to their clients with their own branding.',
+                  style: theme.textTheme.bodyMedium?.copyWith(
+                    color: theme.colorScheme.onSurface.withAlpha(200),
+                  ),
+                ),
+                const SizedBox(height: 16),
+                Wrap(
+                  spacing: 24,
+                  runSpacing: 12,
+                  children: [
+                    _buildAgencyBenefit(
+                      context,
+                      icon: Icons.attach_money,
+                      text: 'Usage-based: \$100/tenant/month',
+                    ),
+                    _buildAgencyBenefit(
+                      context,
+                      icon: Icons.trending_up,
+                      text: 'Scale up or down as needed',
+                    ),
+                    _buildAgencyBenefit(
+                      context,
+                      icon: Icons.storefront,
+                      text: 'White-label ready',
+                    ),
+                    _buildAgencyBenefit(
+                      context,
+                      icon: Icons.all_inclusive,
+                      text: 'Unlimited domains & tenants',
+                    ),
+                  ],
+                ),
+              ],
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+
+  Widget _buildAgencyBenefit(
+    BuildContext context, {
+    required IconData icon,
+    required String text,
+  }) {
+    return Row(
+      mainAxisSize: MainAxisSize.min,
+      children: [
+        Icon(icon, size: 18, color: Colors.purple),
+        const SizedBox(width: 6),
+        Text(
+          text,
+          style: Theme.of(context).textTheme.bodyMedium?.copyWith(
+                fontWeight: FontWeight.w500,
+              ),
+        ),
+      ],
+    );
+  }
+
+  Widget _buildPhilosophySection(BuildContext context) {
+    final theme = Theme.of(context);
+
+    return Container(
+      padding: const EdgeInsets.all(24),
+      decoration: BoxDecoration(
+        gradient: LinearGradient(
+          colors: [
+            Colors.deepPurple.shade400.withAlpha(25),
+            Colors.purple.shade400.withAlpha(10),
+          ],
+          begin: Alignment.topLeft,
+          end: Alignment.bottomRight,
+        ),
+        borderRadius: BorderRadius.circular(16),
+        border: Border.all(color: Colors.deepPurple.withAlpha(40)),
+      ),
+      child: Row(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Container(
+            padding: const EdgeInsets.all(12),
+            decoration: BoxDecoration(
+              color: Colors.deepPurple.withAlpha(30),
+              borderRadius: BorderRadius.circular(12),
+            ),
+            child: const Icon(
+              Icons.favorite,
+              color: Colors.deepPurple,
+              size: 32,
+            ),
+          ),
+          const SizedBox(width: 20),
+          Expanded(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text(
+                  'Why We Built Yaimbo',
+                  style: theme.textTheme.titleLarge?.copyWith(
+                    fontWeight: FontWeight.bold,
+                    color: Colors.deepPurple.shade300,
+                  ),
+                ),
+                const SizedBox(height: 16),
+                _buildPhilosophyItem(
+                  icon: Icons.shield_outlined,
+                  text: "We believe the web should be a safer place — and we're building the tools to make it happen.",
+                ),
+                const SizedBox(height: 12),
+                _buildPhilosophyItem(
+                  icon: Icons.all_inclusive,
+                  text: "Free forever for one domain. Whether you're a Fortune 500 or a solo developer shipping your first app — everyone deserves enterprise-grade protection.",
+                ),
+                const SizedBox(height: 12),
+                _buildPhilosophyItem(
+                  icon: Icons.lock_outline,
+                  text: "Security shouldn't be a premium feature. Every tier gets full WAF, DoS protection, and bot blocking — no compromises.",
+                ),
+              ],
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+
+  Widget _buildPhilosophyItem({
+    required IconData icon,
+    required String text,
+  }) {
+    final theme = Theme.of(context);
+    return Row(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        Icon(icon, size: 20, color: Colors.deepPurple),
+        const SizedBox(width: 12),
+        Expanded(
+          child: Text(
+            text,
+            style: theme.textTheme.bodyMedium?.copyWith(
+              color: theme.colorScheme.onSurface.withAlpha(200),
+              height: 1.4,
+            ),
+          ),
+        ),
+      ],
     );
   }
 
