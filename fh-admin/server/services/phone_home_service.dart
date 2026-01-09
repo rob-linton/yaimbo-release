@@ -122,6 +122,9 @@ class PhoneHomeService {
       licenseTier = payload?.tier;
     }
 
+    // Collect security metrics (bot/WAF/DoS)
+    final securityMetrics = await _collectSecurityMetrics(tenants);
+
     return {
       'instance_id': instanceId,
       'license_id': licenseId,
@@ -141,7 +144,121 @@ class PhoneHomeService {
         'dos_enabled': dosEnabled,
         'bot_protection_enabled': botProtectionEnabled,
       },
+      'security_metrics': securityMetrics,
       'reported_at': DateTime.now().millisecondsSinceEpoch ~/ 1000,
+    };
+  }
+
+  /// Collect security metrics (bot protection, WAF, DoS) across all tenants
+  Future<Map<String, dynamic>> _collectSecurityMetrics(Set<String> tenants) async {
+    var botTotalBlocked = 0;
+    var wafTotalBlocked = 0;
+    var wafTotalWarned = 0;
+    var dosTotalBlocked = 0;
+    var dosTotalThrottled = 0;
+
+    final botByCategory = <String, int>{};
+    final wafByCategory = <String, int>{};
+
+    // Aggregate attacker IPs across all tenants and attack types
+    // Map: IP -> {bot: count, waf: count, dos: count}
+    final attackerIps = <String, Map<String, int>>{};
+
+    for (final tenantId in tenants) {
+      // Bot protection metrics
+      final botBlocked = int.tryParse(
+          await redisService.get('fh:tenant:$tenantId:metrics:bot:total_blocked') ?? '0') ?? 0;
+      botTotalBlocked += botBlocked;
+
+      // Bot top IPs (ZSET with scores)
+      final botTopIps = await redisService.zrevrangeWithScores(
+          'fh:tenant:$tenantId:metrics:bot:top_ips', 0, 99);
+      for (final (ip, score) in botTopIps) {
+        attackerIps.putIfAbsent(ip, () => {'bot': 0, 'waf': 0, 'dos': 0});
+        attackerIps[ip]!['bot'] = (attackerIps[ip]!['bot'] ?? 0) + score.toInt();
+      }
+
+      // WAF/CRS metrics
+      final wafBlocked = int.tryParse(
+          await redisService.get('fh:tenant:$tenantId:metrics:crs:total_blocked') ?? '0') ?? 0;
+      final wafWarned = int.tryParse(
+          await redisService.get('fh:tenant:$tenantId:metrics:crs:total_warned') ?? '0') ?? 0;
+      wafTotalBlocked += wafBlocked;
+      wafTotalWarned += wafWarned;
+
+      // WAF top IPs
+      final wafTopIps = await redisService.zrevrangeWithScores(
+          'fh:tenant:$tenantId:metrics:crs:top_ips', 0, 99);
+      for (final (ip, score) in wafTopIps) {
+        attackerIps.putIfAbsent(ip, () => {'bot': 0, 'waf': 0, 'dos': 0});
+        attackerIps[ip]!['waf'] = (attackerIps[ip]!['waf'] ?? 0) + score.toInt();
+      }
+
+      // DoS metrics
+      final dosBlocked = int.tryParse(
+          await redisService.get('fh:tenant:$tenantId:metrics:dos:blocked_count') ?? '0') ?? 0;
+      final dosThrottled = int.tryParse(
+          await redisService.get('fh:tenant:$tenantId:metrics:dos:throttled_count') ?? '0') ?? 0;
+      dosTotalBlocked += dosBlocked;
+      dosTotalThrottled += dosThrottled;
+
+      // DoS top offenders
+      final dosTopIps = await redisService.zrevrangeWithScores(
+          'fh:tenant:$tenantId:metrics:dos:top_offenders', 0, 99);
+      for (final (ip, score) in dosTopIps) {
+        attackerIps.putIfAbsent(ip, () => {'bot': 0, 'waf': 0, 'dos': 0});
+        attackerIps[ip]!['dos'] = (attackerIps[ip]!['dos'] ?? 0) + score.toInt();
+      }
+
+      // Aggregate bot categories
+      final botCategories = await redisService.smembers('fh:tenant:$tenantId:bot_protection:categories');
+      for (final cat in botCategories) {
+        final count = int.tryParse(
+            await redisService.get('fh:tenant:$tenantId:metrics:bot:category:$cat') ?? '0') ?? 0;
+        botByCategory[cat] = (botByCategory[cat] ?? 0) + count;
+      }
+
+      // Aggregate WAF categories
+      final wafCategories = await redisService.smembers('fh:tenant:$tenantId:crs:categories');
+      for (final cat in wafCategories) {
+        final count = int.tryParse(
+            await redisService.get('fh:tenant:$tenantId:metrics:crs:category:$cat') ?? '0') ?? 0;
+        wafByCategory[cat] = (wafByCategory[cat] ?? 0) + count;
+      }
+    }
+
+    // Sort attacker IPs by total volume and take top 100
+    final sortedIps = attackerIps.entries.toList()
+      ..sort((a, b) {
+        final aTotal = (a.value['bot'] ?? 0) + (a.value['waf'] ?? 0) + (a.value['dos'] ?? 0);
+        final bTotal = (b.value['bot'] ?? 0) + (b.value['waf'] ?? 0) + (b.value['dos'] ?? 0);
+        return bTotal.compareTo(aTotal);
+      });
+
+    final topAttackerIps = sortedIps.take(100).map((e) => {
+      'ip': e.key,
+      'bot': e.value['bot'] ?? 0,
+      'waf': e.value['waf'] ?? 0,
+      'dos': e.value['dos'] ?? 0,
+    }).toList();
+
+    return {
+      'period_hours': 1,
+      'report_type': 'hourly',
+      'bot_protection': {
+        'total_blocked': botTotalBlocked,
+        'by_category': botByCategory,
+      },
+      'waf': {
+        'total_blocked': wafTotalBlocked,
+        'total_warned': wafTotalWarned,
+        'by_category': wafByCategory,
+      },
+      'dos': {
+        'total_blocked': dosTotalBlocked,
+        'total_throttled': dosTotalThrottled,
+      },
+      'attacker_ips': topAttackerIps,
     };
   }
 
@@ -265,8 +382,8 @@ class PhoneHomeService {
     final now = DateTime.now().millisecondsSinceEpoch ~/ 1000;
     final hoursSinceLastReport = (now - lastReport) / 3600;
 
-    // Report once per day
-    return hoursSinceLastReport >= 24;
+    // Report once per hour for real-time attack dashboard updates
+    return hoursSinceLastReport >= 1;
   }
 
   /// Dispose of HTTP client

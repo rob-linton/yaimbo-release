@@ -5,7 +5,9 @@ import 'package:shelf/shelf.dart';
 import '../services/database_service.dart';
 import '../services/license_generation_service.dart';
 import '../services/stripe_service.dart';
+import '../services/geoip_service.dart';
 import '../models/instance_report.dart';
+import '../models/attack_report.dart';
 import '../models/license.dart';
 
 /// Phone-home handlers for receiving usage data from Yaimbo instances
@@ -13,11 +15,13 @@ class PhoneHomeHandlers {
   final DatabaseService db;
   final LicenseGenerationService licenseService;
   final StripeService? stripe;
+  final GeoIpService? geoipService;
 
   PhoneHomeHandlers({
     required this.db,
     required this.licenseService,
     this.stripe,
+    this.geoipService,
   });
 
   /// POST /api/phone-home - Receive usage report from Yaimbo instance
@@ -122,10 +126,22 @@ class PhoneHomeHandlers {
         }
       }
 
+      // Process security metrics if present
+      String? attackReportId;
+      final securityMetrics = data['security_metrics'] as Map<String, dynamic>?;
+      if (securityMetrics != null) {
+        attackReportId = await _processSecurityMetrics(
+          licenseId: licenseId,
+          instanceId: instanceId,
+          securityMetrics: securityMetrics,
+        );
+      }
+
       return Response.ok(
         jsonEncode({
           'success': true,
           'report_id': report.id,
+          'attack_report_id': attackReportId,
           'received_at': report.reportedAt.toIso8601String(),
           'usage_reported': usageReported,
         }),
@@ -148,6 +164,114 @@ class PhoneHomeHandlers {
       }),
       headers: {'content-type': 'application/json'},
     );
+  }
+
+  /// Process security metrics and resolve IPs to cities using GeoIP
+  Future<String?> _processSecurityMetrics({
+    required String licenseId,
+    required String instanceId,
+    required Map<String, dynamic> securityMetrics,
+  }) async {
+    try {
+      // Extract totals
+      final botProtection = securityMetrics['bot_protection'] as Map<String, dynamic>? ?? {};
+      final waf = securityMetrics['waf'] as Map<String, dynamic>? ?? {};
+      final dos = securityMetrics['dos'] as Map<String, dynamic>? ?? {};
+
+      final botBlocked = botProtection['total_blocked'] as int? ?? 0;
+      final wafBlocked = waf['total_blocked'] as int? ?? 0;
+      final wafWarned = waf['total_warned'] as int? ?? 0;
+      final dosBlocked = dos['total_blocked'] as int? ?? 0;
+      final dosThrottled = dos['total_throttled'] as int? ?? 0;
+
+      // Extract category breakdowns
+      final botByCategory = (botProtection['by_category'] as Map<String, dynamic>?)
+          ?.map((k, v) => MapEntry(k, v as int));
+      final wafByCategory = (waf['by_category'] as Map<String, dynamic>?)
+          ?.map((k, v) => MapEntry(k, v as int));
+
+      // Process attacker IPs with GeoIP resolution
+      List<AttackOrigin>? attackOrigins;
+      final attackerIps = securityMetrics['attacker_ips'] as List<dynamic>?;
+
+      if (attackerIps != null && geoipService != null && geoipService!.isReady) {
+        // Aggregate by city (IPs from the same city get combined)
+        final cityAggregates = <String, Map<String, dynamic>>{};
+
+        for (final entry in attackerIps) {
+          final ipData = entry as Map<String, dynamic>;
+          final ip = ipData['ip'] as String?;
+          if (ip == null) continue;
+
+          // Look up city from IP
+          final geo = geoipService!.lookupCity(ip);
+          if (geo == null) continue;
+
+          // Create a unique key for this city
+          final key = '${geo.country}:${geo.city}';
+
+          if (!cityAggregates.containsKey(key)) {
+            cityAggregates[key] = {
+              'city': geo.city,
+              'country': geo.country,
+              'lat': geo.lat,
+              'lon': geo.lon,
+              'bot': 0,
+              'waf': 0,
+              'dos': 0,
+            };
+          }
+
+          // Aggregate counts
+          cityAggregates[key]!['bot'] =
+              (cityAggregates[key]!['bot'] as int) + (ipData['bot'] as int? ?? 0);
+          cityAggregates[key]!['waf'] =
+              (cityAggregates[key]!['waf'] as int) + (ipData['waf'] as int? ?? 0);
+          cityAggregates[key]!['dos'] =
+              (cityAggregates[key]!['dos'] as int) + (ipData['dos'] as int? ?? 0);
+        }
+
+        // Convert to AttackOrigin list
+        attackOrigins = cityAggregates.values.map((data) {
+          return AttackOrigin(
+            city: data['city'] as String,
+            country: data['country'] as String,
+            lat: data['lat'] as double,
+            lon: data['lon'] as double,
+            botCount: data['bot'] as int,
+            wafCount: data['waf'] as int,
+            dosCount: data['dos'] as int,
+          );
+        }).toList();
+
+        // Sort by total volume (descending)
+        attackOrigins.sort((a, b) => b.total.compareTo(a.total));
+      }
+
+      final periodHours = securityMetrics['period_hours'] as int? ?? 1;
+
+      // Store the attack report
+      final attackReport = await db.createAttackReport(
+        licenseId: licenseId,
+        instanceId: instanceId,
+        periodHours: periodHours,
+        botBlocked: botBlocked,
+        wafBlocked: wafBlocked,
+        wafWarned: wafWarned,
+        dosBlocked: dosBlocked,
+        dosThrottled: dosThrottled,
+        botByCategory: botByCategory,
+        wafByCategory: wafByCategory,
+        attackOrigins: attackOrigins,
+      );
+
+      return attackReport.id;
+    } catch (e) {
+      // Log error but don't fail the main report
+      // ignore: avoid_print
+      print('[PhoneHome] Failed to process security metrics: $e');
+      return null;
+    }
   }
 
   Response _errorResponse(int status, String message) {

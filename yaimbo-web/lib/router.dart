@@ -11,6 +11,7 @@ import 'ui/public/about_screen.dart';
 import 'ui/public/privacy_screen.dart';
 import 'ui/public/terms_screen.dart';
 import 'ui/public/contact_screen.dart';
+import 'ui/public/attack_map_screen.dart';
 import 'ui/public/docs/waf_docs_screen.dart';
 import 'ui/public/docs/dos_docs_screen.dart';
 import 'ui/public/docs/bot_docs_screen.dart';
@@ -34,6 +35,7 @@ import 'ui/dev/dev_licenses_screen.dart';
 import 'ui/dev/dev_customers_screen.dart';
 import 'ui/dev/dev_analytics_screen.dart';
 import 'ui/dev/dev_generate_screen.dart';
+import 'ui/dev/dev_attack_map_screen.dart';
 import 'providers/auth_provider.dart';
 
 /// Notifier that triggers GoRouter refresh when auth state changes.
@@ -147,6 +149,11 @@ final routerProvider = Provider<GoRouter>((ref) {
         path: '/contact',
         name: 'contact',
         builder: (context, state) => const ContactScreen(),
+      ),
+      GoRoute(
+        path: '/attacks',
+        name: 'attacks',
+        builder: (context, state) => const AttackMapScreen(),
       ),
       GoRoute(
         path: '/docs',
@@ -281,6 +288,11 @@ final routerProvider = Provider<GoRouter>((ref) {
             path: 'analytics',
             name: 'dev-analytics',
             builder: (context, state) => const DevAnalyticsScreen(),
+          ),
+          GoRoute(
+            path: 'attacks',
+            name: 'dev-attacks',
+            builder: (context, state) => const DevAttackMapScreen(),
           ),
           GoRoute(
             path: 'generate',

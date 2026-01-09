@@ -29,6 +29,7 @@ This document provides a comprehensive reference for all REST API endpoints in t
 - [GeoIP Database](#geoip-database)
 - [Raw Redis Access](#raw-redis-access)
 - [License Management](#license-management)
+- [Attack Dashboard](#attack-dashboard)
 - [Phone-Home Analytics](#phone-home-analytics)
 - [Audit Log](#audit-log)
 - [WebSocket](#websocket)
@@ -3733,6 +3734,264 @@ Remove the license (reverts to trial/unlicensed).
   "success": true,
   "removed": true,
   "new_status": "trial"
+}
+```
+
+---
+
+## Attack Dashboard
+
+Real-time attack visualization and analytics for the world map dashboard.
+
+### GET /api/public/attacks/map
+
+Get aggregated attack flows for the public marketing map (anonymized).
+
+**Auth:** No Auth
+
+**Query Parameters:**
+- `timeRange`: Time range filter: `1h`, `6h`, `24h` (default), `7d`, `30d`
+
+**Response:**
+```json
+{
+  "flows": [
+    {
+      "origin": {
+        "city": "Beijing",
+        "country": "CN",
+        "lat": 39.9,
+        "lon": 116.4
+      },
+      "destination": {
+        "region": "us-east-1",
+        "name": "US East (Virginia)",
+        "lat": 37.5,
+        "lon": -77.5
+      },
+      "volume": 400,
+      "bot": 200,
+      "waf": 150,
+      "dos": 50
+    }
+  ],
+  "origins": [
+    {
+      "city": "Beijing",
+      "country": "CN",
+      "lat": 39.9,
+      "lon": 116.4,
+      "total": 400
+    }
+  ],
+  "destinations": [
+    {
+      "region": "us-east-1",
+      "name": "US East (Virginia)",
+      "lat": 37.5,
+      "lon": -77.5,
+      "total": 600
+    }
+  ],
+  "period": {
+    "start": "2024-01-08T00:00:00Z",
+    "end": "2024-01-09T00:00:00Z"
+  },
+  "totals": {
+    "attacks": 5000,
+    "bot": 2500,
+    "waf": 1800,
+    "dos": 700
+  }
+}
+```
+
+### GET /api/public/attacks/stats
+
+Get high-level attack statistics for marketing display.
+
+**Auth:** No Auth
+
+**Response:**
+```json
+{
+  "blockedToday": 15234,
+  "blockedThisWeek": 89567,
+  "blockedThisMonth": 345678,
+  "topAttackTypes": {
+    "bot": 45,
+    "waf": 35,
+    "dos": 20
+  },
+  "topCountries": [
+    {"country": "CN", "count": 12500},
+    {"country": "RU", "count": 8900},
+    {"country": "US", "count": 5600}
+  ]
+}
+```
+
+### GET /api/dev/attacks/summary
+
+Get global attack totals with customer breakdown.
+
+**Auth:** Super-Admin
+
+**Query Parameters:**
+- `timeRange`: Time range filter: `1h`, `6h`, `24h` (default), `7d`, `30d`
+
+**Response:**
+```json
+{
+  "total_attacks": 50000,
+  "bot_blocked": 25000,
+  "waf_blocked": 18000,
+  "waf_warned": 5000,
+  "dos_blocked": 7000,
+  "dos_throttled": 3000,
+  "top_origins": [
+    {"city": "Beijing", "country": "CN", "count": 12500}
+  ],
+  "top_destinations": [
+    {"region": "us-east-1", "count": 30000}
+  ],
+  "by_license": [
+    {"license_id": "lic_abc123", "customer": "Acme Inc", "attacks": 15000}
+  ]
+}
+```
+
+### GET /api/dev/attacks/map
+
+Get detailed attack flows with customer attribution.
+
+**Auth:** Super-Admin
+
+**Query Parameters:**
+- `timeRange`: Time range filter: `1h`, `6h`, `24h` (default), `7d`, `30d`
+
+**Response:** Same structure as `/api/public/attacks/map`, plus additional fields:
+
+```json
+{
+  "flows": [...],
+  "origins": [...],
+  "destinations": [...],
+  "period": {...},
+  "totals": {...},
+  "by_customer": [
+    {
+      "license_id": "lic_abc123",
+      "customer": "Acme Inc",
+      "bot": 5000,
+      "waf": 3500,
+      "dos": 1500
+    }
+  ]
+}
+```
+
+### GET /api/dev/attacks/timeline
+
+Get hourly attack counts for time-series charts.
+
+**Auth:** Super-Admin
+
+**Query Parameters:**
+- `timeRange`: Time range filter: `1h`, `6h`, `24h` (default), `7d`, `30d`
+
+**Response:**
+```json
+{
+  "timeline": [
+    {
+      "hour": "2024-01-09T00:00:00Z",
+      "bot": 500,
+      "waf": 350,
+      "dos": 150,
+      "total": 1000
+    },
+    {
+      "hour": "2024-01-09T01:00:00Z",
+      "bot": 480,
+      "waf": 320,
+      "dos": 200,
+      "total": 1000
+    }
+  ]
+}
+```
+
+### GET /api/dev/attacks/flows
+
+Get origin→destination flows for arrow visualization.
+
+**Auth:** Super-Admin
+
+**Query Parameters:**
+- `timeRange`: Time range filter: `1h`, `6h`, `24h` (default), `7d`, `30d`
+- `limit`: Max flows to return (default: 50)
+
+**Response:**
+```json
+{
+  "flows": [
+    {
+      "origin": {
+        "city": "Beijing",
+        "country": "CN",
+        "lat": 39.9,
+        "lon": 116.4
+      },
+      "destination": {
+        "region": "us-east-1",
+        "name": "US East (Virginia)",
+        "lat": 37.5,
+        "lon": -77.5
+      },
+      "volume": 400,
+      "bot": 200,
+      "waf": 150,
+      "dos": 50
+    }
+  ]
+}
+```
+
+### GET /api/dev/attacks/license/:id
+
+Get per-license attack drill-down.
+
+**Auth:** Super-Admin
+
+**Query Parameters:**
+- `timeRange`: Time range filter: `1h`, `6h`, `24h` (default), `7d`, `30d`
+
+**Response:**
+```json
+{
+  "license_id": "lic_abc123",
+  "customer": "Acme Inc",
+  "total_attacks": 15000,
+  "bot_blocked": 7500,
+  "waf_blocked": 5000,
+  "waf_warned": 1000,
+  "dos_blocked": 2500,
+  "dos_throttled": 500,
+  "top_origins": [
+    {"city": "Beijing", "country": "CN", "count": 5000}
+  ],
+  "destination_region": "us-east-1",
+  "bot_by_category": {
+    "credential_probing": 3000,
+    "scraper": 2500,
+    "spam_bot": 2000
+  },
+  "waf_by_category": {
+    "sqli": 2000,
+    "xss": 1500,
+    "rce": 1000
+  }
 }
 ```
 

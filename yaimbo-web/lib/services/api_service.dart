@@ -478,6 +478,91 @@ class ApiService {
     throw ApiException.fromResponse(response);
   }
 
+  // ============== Attack Map API ==============
+
+  /// Get public attack map data (no auth required)
+  Future<AttackMapData> getPublicAttackMap({String timeRange = '24h'}) async {
+    final response = await _get('/api/public/attacks/map?range=$timeRange');
+
+    if (response.statusCode == 200) {
+      final data = jsonDecode(response.body) as Map<String, dynamic>;
+      return AttackMapData.fromJson(data);
+    }
+
+    throw ApiException.fromResponse(response);
+  }
+
+  /// Get public attack stats (no auth required)
+  Future<AttackStats> getPublicAttackStats() async {
+    final response = await _get('/api/public/attacks/stats');
+
+    if (response.statusCode == 200) {
+      final data = jsonDecode(response.body) as Map<String, dynamic>;
+      return AttackStats.fromJson(data);
+    }
+
+    throw ApiException.fromResponse(response);
+  }
+
+  /// Get developer attack summary
+  Future<Map<String, dynamic>> getDevAttackSummary({String timeRange = '24h'}) async {
+    final response = await _get('/api/dev/attacks/summary?range=$timeRange');
+
+    if (response.statusCode == 200) {
+      return jsonDecode(response.body) as Map<String, dynamic>;
+    }
+
+    throw ApiException.fromResponse(response);
+  }
+
+  /// Get developer attack map data with customer attribution
+  Future<AttackMapData> getDevAttackMap({String timeRange = '24h'}) async {
+    final response = await _get('/api/dev/attacks/map?range=$timeRange');
+
+    if (response.statusCode == 200) {
+      final data = jsonDecode(response.body) as Map<String, dynamic>;
+      return AttackMapData.fromJson(data);
+    }
+
+    throw ApiException.fromResponse(response);
+  }
+
+  /// Get developer attack timeline
+  Future<List<Map<String, dynamic>>> getDevAttackTimeline({String timeRange = '24h'}) async {
+    final response = await _get('/api/dev/attacks/timeline?range=$timeRange');
+
+    if (response.statusCode == 200) {
+      final data = jsonDecode(response.body) as Map<String, dynamic>;
+      final timeline = data['timeline'] as List<dynamic>? ?? [];
+      return timeline.map((e) => e as Map<String, dynamic>).toList();
+    }
+
+    throw ApiException.fromResponse(response);
+  }
+
+  /// Get developer attack flows for visualization
+  Future<AttackMapData> getDevAttackFlows({String timeRange = '24h'}) async {
+    final response = await _get('/api/dev/attacks/flows?range=$timeRange');
+
+    if (response.statusCode == 200) {
+      final data = jsonDecode(response.body) as Map<String, dynamic>;
+      return AttackMapData.fromJson(data);
+    }
+
+    throw ApiException.fromResponse(response);
+  }
+
+  /// Get attacks for a specific license
+  Future<Map<String, dynamic>> getDevLicenseAttacks(String licenseId, {String timeRange = '24h'}) async {
+    final response = await _get('/api/dev/attacks/license/$licenseId?range=$timeRange');
+
+    if (response.statusCode == 200) {
+      return jsonDecode(response.body) as Map<String, dynamic>;
+    }
+
+    throw ApiException.fromResponse(response);
+  }
+
   // ============== HTTP Helpers ==============
 
   Future<http.Response> _get(String path) async {
@@ -787,4 +872,169 @@ class CheckoutStatus {
   bool get isComplete => status == 'complete';
   bool get isPending => status == 'open' || status == 'pending';
   bool get isExpired => status == 'expired';
+}
+
+/// Attack flow from origin to destination
+class AttackFlow {
+  final AttackOrigin origin;
+  final AttackDestination destination;
+  final int volume;
+  final int bot;
+  final int waf;
+  final int dos;
+
+  AttackFlow({
+    required this.origin,
+    required this.destination,
+    required this.volume,
+    required this.bot,
+    required this.waf,
+    required this.dos,
+  });
+
+  factory AttackFlow.fromJson(Map<String, dynamic> json) {
+    return AttackFlow(
+      origin: AttackOrigin.fromJson(json['origin'] as Map<String, dynamic>),
+      destination: AttackDestination.fromJson(json['destination'] as Map<String, dynamic>),
+      volume: json['volume'] as int? ?? 0,
+      bot: json['bot'] as int? ?? 0,
+      waf: json['waf'] as int? ?? 0,
+      dos: json['dos'] as int? ?? 0,
+    );
+  }
+}
+
+/// Attack origin location (city-level)
+class AttackOrigin {
+  final String city;
+  final String country;
+  final double lat;
+  final double lon;
+  final int total;
+  final int? bot;
+  final int? waf;
+  final int? dos;
+
+  AttackOrigin({
+    required this.city,
+    required this.country,
+    required this.lat,
+    required this.lon,
+    this.total = 0,
+    this.bot,
+    this.waf,
+    this.dos,
+  });
+
+  factory AttackOrigin.fromJson(Map<String, dynamic> json) {
+    return AttackOrigin(
+      city: json['city'] as String? ?? 'Unknown',
+      country: json['country'] as String? ?? 'XX',
+      lat: (json['lat'] as num?)?.toDouble() ?? 0.0,
+      lon: (json['lon'] as num?)?.toDouble() ?? 0.0,
+      total: json['total'] as int? ?? 0,
+      bot: json['bot'] as int?,
+      waf: json['waf'] as int?,
+      dos: json['dos'] as int?,
+    );
+  }
+}
+
+/// Attack destination (cloud region)
+class AttackDestination {
+  final String region;
+  final String name;
+  final double lat;
+  final double lon;
+  final int total;
+
+  AttackDestination({
+    required this.region,
+    required this.name,
+    required this.lat,
+    required this.lon,
+    this.total = 0,
+  });
+
+  factory AttackDestination.fromJson(Map<String, dynamic> json) {
+    return AttackDestination(
+      region: json['region'] as String? ?? 'unknown',
+      name: json['name'] as String? ?? 'Unknown',
+      lat: (json['lat'] as num?)?.toDouble() ?? 0.0,
+      lon: (json['lon'] as num?)?.toDouble() ?? 0.0,
+      total: json['total'] as int? ?? 0,
+    );
+  }
+}
+
+/// Attack time period
+class AttackPeriod {
+  final DateTime start;
+  final DateTime end;
+
+  AttackPeriod({required this.start, required this.end});
+
+  factory AttackPeriod.fromJson(Map<String, dynamic> json) {
+    return AttackPeriod(
+      start: DateTime.tryParse(json['start'] as String? ?? '') ?? DateTime.now().subtract(const Duration(days: 1)),
+      end: DateTime.tryParse(json['end'] as String? ?? '') ?? DateTime.now(),
+    );
+  }
+}
+
+/// Attack totals
+class AttackTotals {
+  final int attacks;
+  final int bot;
+  final int waf;
+  final int dos;
+
+  AttackTotals({
+    this.attacks = 0,
+    this.bot = 0,
+    this.waf = 0,
+    this.dos = 0,
+  });
+
+  factory AttackTotals.fromJson(Map<String, dynamic> json) {
+    return AttackTotals(
+      attacks: json['attacks'] as int? ?? 0,
+      bot: json['bot'] as int? ?? 0,
+      waf: json['waf'] as int? ?? 0,
+      dos: json['dos'] as int? ?? 0,
+    );
+  }
+}
+
+/// Public attack stats
+class AttackStats {
+  final int totalAttacks;
+  final int attacksToday;
+  final int attacksThisWeek;
+  final int attacksThisMonth;
+  final int uniqueOrigins;
+  final Map<String, int> byCategory;
+
+  AttackStats({
+    this.totalAttacks = 0,
+    this.attacksToday = 0,
+    this.attacksThisWeek = 0,
+    this.attacksThisMonth = 0,
+    this.uniqueOrigins = 0,
+    this.byCategory = const {},
+  });
+
+  factory AttackStats.fromJson(Map<String, dynamic> json) {
+    final byCategoryJson = json['by_category'] as Map<String, dynamic>? ?? {};
+    final byCategory = byCategoryJson.map((k, v) => MapEntry(k, v as int? ?? 0));
+
+    return AttackStats(
+      totalAttacks: json['total_attacks'] as int? ?? 0,
+      attacksToday: json['attacks_today'] as int? ?? 0,
+      attacksThisWeek: json['attacks_this_week'] as int? ?? 0,
+      attacksThisMonth: json['attacks_this_month'] as int? ?? 0,
+      uniqueOrigins: json['unique_origins'] as int? ?? 0,
+      byCategory: byCategory,
+    );
+  }
 }

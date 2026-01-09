@@ -4,6 +4,7 @@ import 'package:uuid/uuid.dart';
 import '../models/customer.dart';
 import '../models/license.dart';
 import '../models/instance_report.dart';
+import '../models/attack_report.dart';
 
 /// Database service for PostgreSQL operations
 class DatabaseService {
@@ -141,10 +142,34 @@ class DatabaseService {
       )
     ''');
 
+    // Table for storing attack reports from phone-home (for attack dashboard)
+    await _connection.execute('''
+      CREATE TABLE IF NOT EXISTS attack_reports (
+        id UUID PRIMARY KEY,
+        license_id UUID REFERENCES licenses(id),
+        instance_id VARCHAR(255) NOT NULL,
+        reported_at TIMESTAMP NOT NULL DEFAULT NOW(),
+        period_hours INT DEFAULT 1,
+
+        bot_blocked INT DEFAULT 0,
+        waf_blocked INT DEFAULT 0,
+        waf_warned INT DEFAULT 0,
+        dos_blocked INT DEFAULT 0,
+        dos_throttled INT DEFAULT 0,
+
+        bot_by_category JSONB,
+        waf_by_category JSONB,
+        attack_origins JSONB
+      )
+    ''');
+
     await _connection.execute('CREATE INDEX IF NOT EXISTS idx_licenses_customer_id ON licenses(customer_id)');
     await _connection.execute('CREATE INDEX IF NOT EXISTS idx_licenses_bound_instance_id ON licenses(bound_instance_id)');
     await _connection.execute('CREATE INDEX IF NOT EXISTS idx_instance_reports_license_id ON instance_reports(license_id)');
     await _connection.execute('CREATE INDEX IF NOT EXISTS idx_instance_reports_reported_at ON instance_reports(reported_at)');
+    await _connection.execute('CREATE INDEX IF NOT EXISTS idx_attack_reports_license_id ON attack_reports(license_id)');
+    await _connection.execute('CREATE INDEX IF NOT EXISTS idx_attack_reports_reported_at ON attack_reports(reported_at)');
+    await _connection.execute('CREATE INDEX IF NOT EXISTS idx_attack_reports_origins ON attack_reports USING GIN(attack_origins)');
   }
 
   // ============== Customer Operations ==============
@@ -868,6 +893,217 @@ class DatabaseService {
       totalBytesOut: map['total_bytes_out'] as int,
       domains: domainsJson
           ?.map((d) => DomainMetrics.fromJson(d as Map<String, dynamic>))
+          .toList(),
+    );
+  }
+
+  // ============== Attack Report Operations ==============
+
+  /// Store attack report from phone-home
+  Future<AttackReport> createAttackReport({
+    String? licenseId,
+    required String instanceId,
+    required int periodHours,
+    required int botBlocked,
+    required int wafBlocked,
+    required int wafWarned,
+    required int dosBlocked,
+    required int dosThrottled,
+    Map<String, int>? botByCategory,
+    Map<String, int>? wafByCategory,
+    List<AttackOrigin>? attackOrigins,
+  }) async {
+    final id = _uuid.v4();
+    final now = DateTime.now();
+
+    await _connection.execute(
+      Sql.named('''
+        INSERT INTO attack_reports (id, license_id, instance_id, reported_at, period_hours,
+          bot_blocked, waf_blocked, waf_warned, dos_blocked, dos_throttled,
+          bot_by_category, waf_by_category, attack_origins)
+        VALUES (@id, @license_id, @instance_id, @reported_at, @period_hours,
+          @bot_blocked, @waf_blocked, @waf_warned, @dos_blocked, @dos_throttled,
+          @bot_by_category::jsonb, @waf_by_category::jsonb, @attack_origins::jsonb)
+      '''),
+      parameters: {
+        'id': id,
+        'license_id': licenseId,
+        'instance_id': instanceId,
+        'reported_at': now,
+        'period_hours': periodHours,
+        'bot_blocked': botBlocked,
+        'waf_blocked': wafBlocked,
+        'waf_warned': wafWarned,
+        'dos_blocked': dosBlocked,
+        'dos_throttled': dosThrottled,
+        'bot_by_category': botByCategory,
+        'waf_by_category': wafByCategory,
+        'attack_origins': attackOrigins?.map((o) => o.toJson()).toList(),
+      },
+    );
+
+    return AttackReport(
+      id: id,
+      licenseId: licenseId,
+      instanceId: instanceId,
+      reportedAt: now,
+      periodHours: periodHours,
+      botBlocked: botBlocked,
+      wafBlocked: wafBlocked,
+      wafWarned: wafWarned,
+      dosBlocked: dosBlocked,
+      dosThrottled: dosThrottled,
+      botByCategory: botByCategory,
+      wafByCategory: wafByCategory,
+      attackOrigins: attackOrigins,
+    );
+  }
+
+  /// Get attack reports for dashboard
+  Future<List<AttackReport>> getAttackReports({
+    String? licenseId,
+    DateTime? since,
+    int limit = 100,
+  }) async {
+    var query = 'SELECT * FROM attack_reports WHERE 1=1';
+    final params = <String, dynamic>{'limit': limit};
+
+    if (licenseId != null) {
+      query += ' AND license_id = @license_id';
+      params['license_id'] = licenseId;
+    }
+
+    if (since != null) {
+      query += ' AND reported_at >= @since';
+      params['since'] = since;
+    }
+
+    query += ' ORDER BY reported_at DESC LIMIT @limit';
+
+    final result = await _connection.execute(
+      Sql.named(query),
+      parameters: params,
+    );
+
+    return result.map(_attackReportFromRow).toList();
+  }
+
+  /// Get aggregated attack origins for map visualization
+  Future<List<Map<String, dynamic>>> getAggregatedAttackOrigins({
+    DateTime? since,
+    int limit = 500,
+  }) async {
+    final params = <String, dynamic>{'limit': limit};
+    var whereClause = '1=1';
+
+    if (since != null) {
+      whereClause = 'reported_at >= @since';
+      params['since'] = since;
+    }
+
+    // Aggregate attack origins from all reports in time range
+    final result = await _connection.execute(
+      Sql.named('''
+        SELECT
+          origin->>'city' as city,
+          origin->>'country' as country,
+          (origin->>'lat')::float as lat,
+          (origin->>'lon')::float as lon,
+          SUM((origin->>'bot')::int) as bot_total,
+          SUM((origin->>'waf')::int) as waf_total,
+          SUM((origin->>'dos')::int) as dos_total
+        FROM attack_reports,
+             jsonb_array_elements(attack_origins) as origin
+        WHERE $whereClause
+        GROUP BY origin->>'city', origin->>'country', origin->>'lat', origin->>'lon'
+        ORDER BY (SUM((origin->>'bot')::int) + SUM((origin->>'waf')::int) + SUM((origin->>'dos')::int)) DESC
+        LIMIT @limit
+      '''),
+      parameters: params,
+    );
+
+    return result.map((row) {
+      final map = row.toColumnMap();
+      return {
+        'city': map['city'] as String?,
+        'country': map['country'] as String?,
+        'lat': map['lat'] as double?,
+        'lon': map['lon'] as double?,
+        'bot': map['bot_total'] as int? ?? 0,
+        'waf': map['waf_total'] as int? ?? 0,
+        'dos': map['dos_total'] as int? ?? 0,
+      };
+    }).toList();
+  }
+
+  /// Get attack totals for dashboard stats
+  Future<Map<String, dynamic>> getAttackStats({DateTime? since}) async {
+    final params = <String, dynamic>{};
+    var whereClause = '1=1';
+
+    if (since != null) {
+      whereClause = 'reported_at >= @since';
+      params['since'] = since;
+    }
+
+    final result = await _connection.execute(
+      Sql.named('''
+        SELECT
+          COALESCE(SUM(bot_blocked), 0) as total_bot_blocked,
+          COALESCE(SUM(waf_blocked), 0) as total_waf_blocked,
+          COALESCE(SUM(waf_warned), 0) as total_waf_warned,
+          COALESCE(SUM(dos_blocked), 0) as total_dos_blocked,
+          COALESCE(SUM(dos_throttled), 0) as total_dos_throttled,
+          COUNT(*) as report_count
+        FROM attack_reports
+        WHERE $whereClause
+      '''),
+      parameters: params,
+    );
+
+    if (result.isEmpty) {
+      return {
+        'bot_blocked': 0,
+        'waf_blocked': 0,
+        'waf_warned': 0,
+        'dos_blocked': 0,
+        'dos_throttled': 0,
+        'report_count': 0,
+      };
+    }
+
+    final row = result.first.toColumnMap();
+    return {
+      'bot_blocked': row['total_bot_blocked'] ?? 0,
+      'waf_blocked': row['total_waf_blocked'] ?? 0,
+      'waf_warned': row['total_waf_warned'] ?? 0,
+      'dos_blocked': row['total_dos_blocked'] ?? 0,
+      'dos_throttled': row['total_dos_throttled'] ?? 0,
+      'report_count': row['report_count'] ?? 0,
+    };
+  }
+
+  AttackReport _attackReportFromRow(ResultRow row) {
+    final map = row.toColumnMap();
+    final botByCategoryJson = map['bot_by_category'] as Map<String, dynamic>?;
+    final wafByCategoryJson = map['waf_by_category'] as Map<String, dynamic>?;
+    final attackOriginsJson = map['attack_origins'] as List<dynamic>?;
+
+    return AttackReport(
+      id: map['id'] as String,
+      licenseId: map['license_id'] as String?,
+      instanceId: map['instance_id'] as String,
+      reportedAt: map['reported_at'] as DateTime,
+      periodHours: map['period_hours'] as int? ?? 1,
+      botBlocked: map['bot_blocked'] as int? ?? 0,
+      wafBlocked: map['waf_blocked'] as int? ?? 0,
+      wafWarned: map['waf_warned'] as int? ?? 0,
+      dosBlocked: map['dos_blocked'] as int? ?? 0,
+      dosThrottled: map['dos_throttled'] as int? ?? 0,
+      botByCategory: botByCategoryJson?.map((k, v) => MapEntry(k, v as int)),
+      wafByCategory: wafByCategoryJson?.map((k, v) => MapEntry(k, v as int)),
+      attackOrigins: attackOriginsJson
+          ?.map((o) => AttackOrigin.fromJson(o as Map<String, dynamic>))
           .toList(),
     );
   }

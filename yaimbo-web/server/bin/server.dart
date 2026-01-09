@@ -24,11 +24,14 @@ import '../handlers/developer_handlers.dart';
 import '../handlers/phonehome_handlers.dart';
 import '../handlers/checkout_handlers.dart';
 import '../handlers/instance_handlers.dart';
+import '../handlers/geoip_handlers.dart';
+import '../handlers/attack_handlers.dart';
 import '../services/license_generation_service.dart';
 import '../services/database_service.dart';
 import '../services/stripe_service.dart';
 import '../services/email_service.dart';
 import '../services/renewal_scheduler.dart';
+import '../services/geoip_service.dart';
 import '../middleware/cors_middleware.dart';
 import '../middleware/rate_limit_middleware.dart';
 
@@ -110,6 +113,27 @@ Future<void> main(List<String> args) async {
     devMode: isDev && smtpConfig == null, // Only console mode if no SMTP
     smtpConfig: smtpConfig,
   );
+
+  // GeoIP service for attack origin geolocation
+  final geoipService = GeoIpService();
+  // Configure from environment if available
+  final maxmindAccountId = Platform.environment['MAXMIND_ACCOUNT_ID'];
+  final maxmindLicenseKey = Platform.environment['MAXMIND_LICENSE_KEY'];
+  if (maxmindAccountId != null && maxmindLicenseKey != null) {
+    geoipService.configure(
+      accountId: maxmindAccountId,
+      licenseKey: maxmindLicenseKey,
+    );
+    print('MaxMind GeoIP configured from environment');
+    // Auto-download in background if not already loaded
+    geoipService.downloadAndLoad().then((_) {
+      print('GeoIP database loaded and ready');
+    }).catchError((e) {
+      print('WARNING: GeoIP database load failed: $e');
+    });
+  } else {
+    print('No MaxMind credentials set, GeoIP will need manual configuration');
+  }
 
   // Create router
   final router = Router();
@@ -225,11 +249,32 @@ Future<void> main(List<String> args) async {
     router.get('/api/dev/analytics', developerHandlers.getAnalytics);
     router.get('/api/dev/analytics/<licenseId>', developerHandlers.getLicenseAnalytics);
 
+    // GeoIP management endpoints (developer only)
+    final geoipHandlers = GeoIpHandlers(geoip: geoipService, db: db);
+    router.get('/api/geoip/settings', geoipHandlers.getSettings);
+    router.put('/api/geoip/settings', geoipHandlers.updateSettings);
+    router.get('/api/geoip/status', geoipHandlers.getStatus);
+    router.post('/api/geoip/download', geoipHandlers.downloadDatabase);
+    router.get('/api/geoip/lookup/<ip>', geoipHandlers.lookupIp);
+
+    // Attack dashboard endpoints
+    final attackHandlers = AttackHandlers(db: db);
+    // Public endpoints (no auth required)
+    router.get('/api/public/attacks/map', attackHandlers.publicMap);
+    router.get('/api/public/attacks/stats', attackHandlers.publicStats);
+    // Developer endpoints (authenticated)
+    router.get('/api/dev/attacks/summary', attackHandlers.devSummary);
+    router.get('/api/dev/attacks/map', attackHandlers.devMap);
+    router.get('/api/dev/attacks/timeline', attackHandlers.devTimeline);
+    router.get('/api/dev/attacks/flows', attackHandlers.devFlows);
+    router.get('/api/dev/attacks/license/<id>', attackHandlers.devLicenseAttacks);
+
     // Phone-home endpoints
     final phoneHomeHandlers = PhoneHomeHandlers(
       db: db,
       licenseService: licenseService,
       stripe: stripe,
+      geoipService: geoipService,
     );
     router.post('/api/phone-home', phoneHomeHandlers.receiveReport);
     router.get('/api/phone-home/status', phoneHomeHandlers.status);

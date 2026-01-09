@@ -25,6 +25,7 @@ const List<DevNavItem> devNavItems = [
   DevNavItem(path: '/dev/licenses', label: 'Licenses', icon: Icons.vpn_key),
   DevNavItem(path: '/dev/customers', label: 'Customers', icon: Icons.people),
   DevNavItem(path: '/dev/analytics', label: 'Analytics', icon: Icons.analytics),
+  DevNavItem(path: '/dev/attacks', label: 'Attack Map', icon: Icons.security),
   DevNavItem(path: '/dev/generate', label: 'Generate License', icon: Icons.add, isDividerBefore: true),
 ];
 
