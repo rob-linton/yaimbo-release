@@ -242,11 +242,15 @@ pub struct ProxyClient {
 
 impl ProxyClient {
     /// Create a new proxy client with HTTPS support and connection pooling
-    pub fn new(health_checker: Arc<HealthChecker>) -> Self {
+    ///
+    /// # Errors
+    /// Returns an error if native root certificates cannot be loaded.
+    /// This can happen on minimal container images without CA certificates installed.
+    pub fn new(health_checker: Arc<HealthChecker>) -> Result<Self, String> {
         // Build HTTPS connector with native root certificates
         let https = HttpsConnectorBuilder::new()
             .with_native_roots()
-            .expect("Failed to load native root certificates")
+            .map_err(|e| format!("Failed to load native root certificates: {}. Ensure CA certificates are installed (e.g., ca-certificates package).", e))?
             .https_or_http()
             .enable_http1()
             .build();
@@ -258,10 +262,10 @@ impl ProxyClient {
             .pool_max_idle_per_host(500)
             .build(https);
 
-        Self {
+        Ok(Self {
             client,
             health_checker,
-        }
+        })
     }
 
     /// Proxy a request using load balancing with retry

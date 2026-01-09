@@ -98,7 +98,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
     }
 
     // Create health checker
-    let health_checker = Arc::new(HealthChecker::new());
+    let health_checker = Arc::new(HealthChecker::new()?);
 
     // Create shared config for hot-reload
     let shared_config = new_shared_config(config.clone());
@@ -191,7 +191,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
     }
 
     // Create shared proxy client with connection pooling (ONCE for all requests)
-    let proxy_client = Arc::new(proxy::ProxyClient::new(health_checker.clone()));
+    let proxy_client = Arc::new(proxy::ProxyClient::new(health_checker.clone())?);
 
     // Parse addresses
     let health_addr: SocketAddr = config.server.listen_address.parse()?;
@@ -274,12 +274,18 @@ async fn main() -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
         let (stream, remote_addr) = listener.accept().await?;
         let io = TokioIo::new(stream);
 
+        // Arc cloning performance note:
+        // These Arc::clone() calls are just atomic reference count increments (~1-2 CPU cycles).
+        // The clones happen once per connection (not per request within a connection).
+        // Total overhead is ~20ns per connection, negligible compared to network I/O.
+        // Alternative (using references with lifetimes) would massively complicate async code.
         let config = shared_config.clone();
         let state = redis_state.clone();
         let routes = shared_routes.clone();
         let proxy_client = proxy_client.clone();
 
         tokio::spawn(async move {
+            // Inner clones are required by service_fn's FnMut bound for request handling
             let service = service_fn(move |req: Request<Incoming>| {
                 let config = config.clone();
                 let state = state.clone();

@@ -32,11 +32,15 @@ pub struct HealthChecker {
 
 impl HealthChecker {
     /// Create a new health checker with HTTPS support
-    pub fn new() -> Self {
+    ///
+    /// # Errors
+    /// Returns an error if native root certificates cannot be loaded.
+    /// This can happen on minimal container images without CA certificates installed.
+    pub fn new() -> Result<Self, String> {
         // Build HTTPS connector with native root certificates
         let https = HttpsConnectorBuilder::new()
             .with_native_roots()
-            .expect("Failed to load native root certificates")
+            .map_err(|e| format!("Failed to load native root certificates: {}. Ensure CA certificates are installed (e.g., ca-certificates package).", e))?
             .https_or_http()
             .enable_http1()
             .build();
@@ -47,7 +51,7 @@ impl HealthChecker {
             .pool_max_idle_per_host(5)
             .build(https);
 
-        Self { client }
+        Ok(Self { client })
     }
 
     /// Perform an immediate health check on a specific upstream
@@ -177,11 +181,8 @@ impl HealthChecker {
     }
 }
 
-impl Default for HealthChecker {
-    fn default() -> Self {
-        Self::new()
-    }
-}
+// Note: Default is not implemented because new() can fail (returns Result).
+// Use HealthChecker::new()? instead.
 
 /// Perform an immediate health check on a failed upstream and handle the result
 /// Returns HealthCheckResult with healthy status and whether the upstream transitioned to Dead

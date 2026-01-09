@@ -216,7 +216,9 @@ impl AcmeClient {
         let mut dn = DistinguishedName::new();
         dn.push(DnType::CommonName, domain);
         params.distinguished_name = dn;
-        params.subject_alt_names = vec![rcgen::SanType::DnsName(domain.try_into().unwrap())];
+        let san_domain = domain.try_into()
+            .map_err(|e| format!("Invalid domain name '{}': {:?}", domain, e))?;
+        params.subject_alt_names = vec![rcgen::SanType::DnsName(san_domain)];
 
         let csr = params
             .serialize_request(&key_pair)

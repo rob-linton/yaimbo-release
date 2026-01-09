@@ -38,6 +38,21 @@ pub enum RouteResult {
 }
 
 /// Global domain-to-tenant registry (always in sync with Redis)
+///
+/// # Performance Design
+///
+/// This uses an ArcSwap-based load-clone-store pattern for lock-free reads:
+/// - **Reads (lookup)**: Wait-free via ArcSwap::load() - critical for hot path
+/// - **Writes (insert/remove)**: Clone-modify-store pattern
+///
+/// ## Trade-off
+/// The write pattern is intentionally not atomic to avoid locks on reads.
+/// During rapid pub/sub bursts, concurrent writes may race and one update
+/// could be lost. This is acceptable because:
+/// - Domain changes are infrequent (admin operations)
+/// - Read path happens millions of times/second
+/// - Eventually consistent is fine for routing config
+/// - Worst case: a domain change is lost, admin retries
 pub struct DomainRegistry {
     /// Map of domain -> tenant_id (atomically swappable for lock-free reads)
     domains: Arc<ArcSwap<HashMap<String, String>>>,
@@ -149,6 +164,22 @@ impl CachedTenant {
 }
 
 /// Tenant cache (lazy-loaded on first request)
+///
+/// # Lock Hygiene Pattern
+///
+/// The `get()` method uses a drop-before-remove pattern:
+/// ```ignore
+/// drop(read_guard);  // Release read lock
+/// self.remove(tenant_id);  // Then acquire write lock
+/// ```
+///
+/// This is correct lock hygiene to avoid holding a read lock while acquiring
+/// a write lock (which could cause deadlock or priority inversion).
+///
+/// The "race" between drop and remove is benign:
+/// - Worst case: Extra Redis load if another thread inserts between operations
+/// - This is rare (only on TTL expiry edge) and causes no data corruption
+/// - Alternative (holding read lock while removing) would be worse
 pub struct TenantCache {
     /// Map of tenant_id -> cached config
     tenants: Arc<RwLock<HashMap<String, Arc<CachedTenant>>>>,

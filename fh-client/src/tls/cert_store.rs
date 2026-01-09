@@ -212,7 +212,8 @@ fn create_certified_key(
         return Err("No private keys found in PEM".to_string());
     }
 
-    let private_key = PrivateKeyDer::Pkcs8(keys.into_iter().next().unwrap());
+    // SAFETY: We just verified keys is not empty above
+    let private_key = PrivateKeyDer::Pkcs8(keys.into_iter().next().expect("non-empty check above"));
 
     // Create signing key
     let signing_key = rustls::crypto::ring::sign::any_supported_type(&private_key)
