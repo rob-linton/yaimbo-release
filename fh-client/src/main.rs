@@ -158,6 +158,9 @@ async fn main() -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
 
                 // Start health monitor for reconnection
                 shared_routes.clone().start_health_monitor(state.clone()).await;
+
+                // Start hourly cache cleanup task for expired tenants
+                shared_routes.clone().start_cache_cleanup_task();
             }
 
             Some(state)

@@ -109,6 +109,11 @@ pub struct LoadBalancerConfig {
     /// Requests larger than this will be rejected with 413 Payload Too Large
     #[serde(default = "default_max_body_size")]
     pub max_body_size: usize,
+    /// Tenant cache TTL in seconds (default: 86400 = 24 hours)
+    /// Cached tenants are reloaded from Redis after this duration.
+    /// Set to 0 to disable TTL (cache until pub/sub invalidation).
+    #[serde(default = "default_tenant_cache_ttl")]
+    pub tenant_cache_ttl_secs: u64,
 }
 
 impl Default for LoadBalancerConfig {
@@ -120,6 +125,7 @@ impl Default for LoadBalancerConfig {
             default_health_check_interval: 10,
             max_retries: 1,
             max_body_size: default_max_body_size(),
+            tenant_cache_ttl_secs: default_tenant_cache_ttl(),
         }
     }
 }
@@ -146,6 +152,10 @@ fn default_max_retries() -> u32 {
 
 fn default_max_body_size() -> usize {
     10 * 1024 * 1024 // 10MB
+}
+
+fn default_tenant_cache_ttl() -> u64 {
+    86400 // 24 hours
 }
 
 impl LoadBalancerConfig {
@@ -178,6 +188,10 @@ impl LoadBalancerConfig {
                 .get("max_body_size")
                 .and_then(|v| v.parse().ok())
                 .unwrap_or(self.max_body_size),
+            tenant_cache_ttl_secs: redis_config
+                .get("tenant_cache_ttl_secs")
+                .and_then(|v| v.parse().ok())
+                .unwrap_or(self.tenant_cache_ttl_secs),
         }
     }
 }

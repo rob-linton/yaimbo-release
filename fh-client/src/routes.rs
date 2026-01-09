@@ -9,7 +9,7 @@ use serde::Deserialize;
 use std::collections::HashMap;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
-use tracing::{error, info, warn};
+use tracing::{debug, error, info, warn};
 
 use crate::blockrules::BlockRuleSet;
 use crate::bot_protection::{BotCategory, BotCheckResult, BotProtectionConfig, WhitelistEntry};
@@ -114,8 +114,7 @@ pub struct CachedTenant {
     pub lb_config: LoadBalancerConfig,
     /// Whether this tenant is enabled
     pub enabled: bool,
-    /// When this tenant was loaded (reserved for cache expiry logic)
-    #[allow(dead_code)]
+    /// When this tenant was loaded (used for cache TTL expiry)
     pub loaded_at: Instant,
     /// Session-based blocked IP addresses (auto-expire with connection profile)
     pub blocklist: Arc<DashSet<String>>,
@@ -160,9 +159,24 @@ impl TenantCache {
         }
     }
 
-    /// Get a cached tenant (returns None if not cached)
-    pub fn get(&self, tenant_id: &str) -> Option<Arc<CachedTenant>> {
-        self.tenants.read().get(tenant_id).cloned()
+    /// Get a cached tenant if still valid (returns None if not cached OR expired)
+    pub fn get(&self, tenant_id: &str, ttl_secs: u64) -> Option<Arc<CachedTenant>> {
+        let guard = self.tenants.read();
+        if let Some(cached) = guard.get(tenant_id) {
+            // TTL of 0 means no expiration
+            if ttl_secs == 0 || cached.loaded_at.elapsed().as_secs() < ttl_secs {
+                return Some(cached.clone());
+            }
+            // Expired - remove and return None
+            let age = cached.loaded_at.elapsed().as_secs();
+            drop(guard);
+            debug!(
+                "Tenant {} cache expired after {}s (TTL: {}s), will reload",
+                tenant_id, age, ttl_secs
+            );
+            self.remove(tenant_id);
+        }
+        None
     }
 
     /// Store a tenant in the cache
@@ -184,6 +198,26 @@ impl TenantCache {
     #[allow(dead_code)]
     pub fn len(&self) -> usize {
         self.tenants.read().len()
+    }
+
+    /// Remove all entries older than TTL (for background cleanup)
+    /// Returns the number of entries evicted
+    pub fn cleanup_expired(&self, ttl_secs: u64) -> usize {
+        if ttl_secs == 0 {
+            return 0; // TTL disabled
+        }
+        let mut guard = self.tenants.write();
+        let before = guard.len();
+        guard.retain(|tenant_id, cached| {
+            let age = cached.loaded_at.elapsed().as_secs();
+            if age >= ttl_secs {
+                debug!("Evicting dormant tenant {} (age: {}s)", tenant_id, age);
+                false
+            } else {
+                true
+            }
+        });
+        before - guard.len()
     }
 }
 
@@ -537,8 +571,8 @@ impl DynamicRoutes {
 
     /// Get tenant config from cache, or lazy-load from Redis if not cached
     pub async fn get_tenant(&self, tenant_id: &str, state: &SharedState) -> Option<Arc<CachedTenant>> {
-        // Check cache first
-        if let Some(cached) = self.tenant_cache.get(tenant_id) {
+        // Check cache first (with TTL)
+        if let Some(cached) = self.tenant_cache.get(tenant_id, self.lb_config.tenant_cache_ttl_secs) {
             return Some(cached);
         }
 
@@ -924,7 +958,7 @@ impl DynamicRoutes {
         // Step 2: Get tenant config (lazy-load if needed)
         let tenant = match state {
             Some(state) => self.get_tenant(&tenant_id, state).await,
-            None => self.tenant_cache.get(&tenant_id),
+            None => self.tenant_cache.get(&tenant_id, 0),
         };
 
         let tenant = match tenant {
@@ -996,7 +1030,7 @@ impl DynamicRoutes {
     /// Whitelisted IPs bypass ALL blocking (session, permanent, bot protection)
     /// Returns true if whitelisted, false otherwise
     pub fn is_ip_whitelisted(&self, tenant_id: &str, ip: &str) -> bool {
-        if let Some(tenant) = self.tenant_cache.get(tenant_id) {
+        if let Some(tenant) = self.tenant_cache.get(tenant_id, 0) {
             return tenant.global_whitelist.is_whitelisted(ip);
         }
         false
@@ -1007,7 +1041,7 @@ impl DynamicRoutes {
     /// Returns Some(reason) if blocked, None if allowed
     pub fn is_ip_blocked(&self, tenant_id: &str, ip: &str) -> Option<String> {
         // Check memory cache (O(1) DashSet lookup)
-        if let Some(tenant) = self.tenant_cache.get(tenant_id) {
+        if let Some(tenant) = self.tenant_cache.get(tenant_id, 0) {
             // Check session blocklist first (most likely to have recent blocks)
             if tenant.blocklist.contains(ip) {
                 return Some("Session block".to_string());
@@ -1027,7 +1061,7 @@ impl DynamicRoutes {
     /// Check if User-Agent is blocked for a tenant
     /// Returns Some(reason) if blocked, None if allowed
     pub fn is_ua_blocked(&self, tenant_id: &str, user_agent: &str) -> Option<String> {
-        if let Some(tenant) = self.tenant_cache.get(tenant_id) {
+        if let Some(tenant) = self.tenant_cache.get(tenant_id, 0) {
             let rules = tenant.block_rules.read();
             return rules.check_user_agent(user_agent);
         }
@@ -1037,7 +1071,7 @@ impl DynamicRoutes {
     /// Check if request headers match any header block rules
     /// Returns Some(reason) if blocked, None if allowed
     pub fn are_headers_blocked(&self, tenant_id: &str, headers: &[(String, String)]) -> Option<String> {
-        if let Some(tenant) = self.tenant_cache.get(tenant_id) {
+        if let Some(tenant) = self.tenant_cache.get(tenant_id, 0) {
             let rules = tenant.block_rules.read();
             return rules.check_headers(headers);
         }
@@ -1086,7 +1120,7 @@ impl DynamicRoutes {
         country_code: Option<&str>,
         asn: Option<&str>,
     ) -> Option<String> {
-        if let Some(tenant) = self.tenant_cache.get(tenant_id) {
+        if let Some(tenant) = self.tenant_cache.get(tenant_id, 0) {
             let rules = tenant.block_rules.read();
             let (country_reason, asn_reason) = rules.check_geo(country_code, asn);
             // Return first match (country takes precedence)
@@ -1098,7 +1132,7 @@ impl DynamicRoutes {
     /// Check if a tenant has any geo-based block rules
     /// This is used to decide whether to perform a GeoIP lookup
     pub fn has_geo_rules(&self, tenant_id: &str) -> bool {
-        if let Some(tenant) = self.tenant_cache.get(tenant_id) {
+        if let Some(tenant) = self.tenant_cache.get(tenant_id, 0) {
             let rules = tenant.block_rules.read();
             return rules.has_geo_rules();
         }
@@ -1116,7 +1150,7 @@ impl DynamicRoutes {
         headers: &[(String, String)],
         client_ip: &str,
     ) -> Option<(String, String)> {
-        if let Some(tenant) = self.tenant_cache.get(tenant_id) {
+        if let Some(tenant) = self.tenant_cache.get(tenant_id, 0) {
             if let Some(ref bot_config) = tenant.bot_protection {
                 match bot_config.check_request(method, path, user_agent, headers, client_ip) {
                     BotCheckResult::Blocked { category, reason } => {
@@ -1133,7 +1167,7 @@ impl DynamicRoutes {
 
     /// Check if a tenant has bot protection enabled
     pub fn has_bot_protection(&self, tenant_id: &str) -> bool {
-        if let Some(tenant) = self.tenant_cache.get(tenant_id) {
+        if let Some(tenant) = self.tenant_cache.get(tenant_id, 0) {
             return tenant.bot_protection.is_some();
         }
         false
@@ -1141,7 +1175,7 @@ impl DynamicRoutes {
 
     /// Get WAF config for a tenant (if enabled)
     pub fn get_waf_config(&self, tenant_id: &str) -> Option<Arc<CompiledWafConfig>> {
-        if let Some(tenant) = self.tenant_cache.get(tenant_id) {
+        if let Some(tenant) = self.tenant_cache.get(tenant_id, 0) {
             return tenant.waf_config.clone();
         }
         None
@@ -1149,7 +1183,7 @@ impl DynamicRoutes {
 
     /// Check if a tenant has WAF enabled
     pub fn has_waf(&self, tenant_id: &str) -> bool {
-        if let Some(tenant) = self.tenant_cache.get(tenant_id) {
+        if let Some(tenant) = self.tenant_cache.get(tenant_id, 0) {
             return tenant.waf_config.is_some();
         }
         false
@@ -1159,7 +1193,7 @@ impl DynamicRoutes {
     ///
     /// Returns (enabled, ttl_secs) tuple. Default is (false, 300).
     pub fn get_ws_sticky_config(&self, tenant_id: &str) -> (bool, u64) {
-        if let Some(tenant) = self.tenant_cache.get(tenant_id) {
+        if let Some(tenant) = self.tenant_cache.get(tenant_id, 0) {
             return (tenant.ws_sticky_enabled, tenant.ws_sticky_ttl_secs);
         }
         (false, 300)
@@ -1169,7 +1203,7 @@ impl DynamicRoutes {
     ///
     /// Returns (enabled, ttl_secs) tuple. Default is (false, 300).
     pub fn get_http_sticky_config(&self, tenant_id: &str) -> (bool, u64) {
-        if let Some(tenant) = self.tenant_cache.get(tenant_id) {
+        if let Some(tenant) = self.tenant_cache.get(tenant_id, 0) {
             return (tenant.http_sticky_enabled, tenant.http_sticky_ttl_secs);
         }
         (false, 300)
@@ -1201,7 +1235,7 @@ impl DynamicRoutes {
 
     /// Add an IP to the in-memory blocklist for a tenant
     pub fn add_to_blocklist(&self, tenant_id: &str, ip: &str) {
-        if let Some(tenant) = self.tenant_cache.get(tenant_id) {
+        if let Some(tenant) = self.tenant_cache.get(tenant_id, 0) {
             tenant.blocklist.insert(ip.to_string());
             info!("Added {} to blocklist for tenant {}", ip, tenant_id);
         }
@@ -1209,7 +1243,7 @@ impl DynamicRoutes {
 
     /// Remove an IP from the in-memory blocklist for a tenant
     pub fn remove_from_blocklist(&self, tenant_id: &str, ip: &str) {
-        if let Some(tenant) = self.tenant_cache.get(tenant_id) {
+        if let Some(tenant) = self.tenant_cache.get(tenant_id, 0) {
             tenant.blocklist.remove(ip);
             info!("Removed {} from blocklist for tenant {}", ip, tenant_id);
         }
@@ -1218,7 +1252,7 @@ impl DynamicRoutes {
     /// Add a block rule for a tenant (permanent blocks with advanced matching)
     /// The reason field determines the rule type: "[CIDR]", "[User-Agent]", "[Header]", etc.
     pub fn add_to_permanent_blocks(&self, tenant_id: &str, pattern: &str, reason: Option<&str>) {
-        if let Some(tenant) = self.tenant_cache.get(tenant_id) {
+        if let Some(tenant) = self.tenant_cache.get(tenant_id, 0) {
             let reason_str = reason.unwrap_or("Blocked");
 
             // Add to permanent blocks set for IP-based rules
@@ -1240,7 +1274,7 @@ impl DynamicRoutes {
     /// Remove a block rule from a tenant
     /// For advanced rules (CIDR, UA patterns, headers), this requires cache invalidation
     pub fn remove_from_permanent_blocks(&self, tenant_id: &str, pattern: &str, reason: Option<&str>) {
-        if let Some(tenant) = self.tenant_cache.get(tenant_id) {
+        if let Some(tenant) = self.tenant_cache.get(tenant_id, 0) {
             let reason_str = reason.unwrap_or("");
 
             // Remove from permanent blocks set
@@ -1622,6 +1656,23 @@ impl DynamicRoutes {
                             backoff = std::cmp::min(backoff * 2, max_backoff);
                         }
                     }
+                }
+            }
+        });
+    }
+
+    /// Start hourly cleanup task for expired tenant cache entries
+    pub fn start_cache_cleanup_task(self: Arc<Self>) {
+        tokio::spawn(async move {
+            let mut interval = tokio::time::interval(Duration::from_secs(3600)); // 1 hour
+            interval.tick().await; // Skip immediate first tick
+
+            loop {
+                interval.tick().await;
+                let ttl = self.lb_config.tenant_cache_ttl_secs;
+                let evicted = self.tenant_cache.cleanup_expired(ttl);
+                if evicted > 0 {
+                    info!("Cache cleanup: evicted {} dormant tenants", evicted);
                 }
             }
         });

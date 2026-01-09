@@ -77,6 +77,17 @@ class ConfigState {
       defaultValue: '10485760',
       unit: 'bytes',
     ),
+    'tenant_cache_ttl_secs': ConfigField(
+      key: 'tenant_cache_ttl_secs',
+      label: 'Tenant Cache TTL',
+      description:
+          'How long tenant configurations are cached in memory before reloading from Redis. '
+          'Tenants are lazy-loaded on first request and cached for this duration. '
+          'Set to 0 to disable TTL (cache until pub/sub invalidation). '
+          'Lower values mean faster config propagation but more Redis reads.',
+      defaultValue: '86400',
+      unit: 'seconds',
+    ),
     'ws_sticky_enabled': ConfigField(
       key: 'ws_sticky_enabled',
       label: 'Enable Sticky Sessions',
