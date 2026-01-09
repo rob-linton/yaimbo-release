@@ -69,6 +69,28 @@ class MetricsHandlers {
     return false;
   }
 
+  /// Calculate sort value based on sort parameter
+  int _getSortValue({
+    required String sortBy,
+    required double requestScore,
+    required int botBlockCount,
+    required int? lastSeen,
+  }) {
+    switch (sortBy) {
+      case 'recent':
+        // Use last_seen timestamp (most recent first)
+        // If no lastSeen, use 0 to sort these to the bottom
+        return lastSeen ?? 0;
+      case 'errors':
+        return requestScore.toInt();
+      case 'botBlocks':
+        return botBlockCount;
+      case 'requests':
+      default:
+        return requestScore.toInt();
+    }
+  }
+
   /// GET `/api/tenants/{id}/metrics/summary` - Get metrics summary
   Future<Response> getSummary(Request request, String id) async {
     final accessCheck = checkTenantAccess(request, id);
@@ -326,14 +348,16 @@ class MetricsHandlers {
   ///
   /// Query params:
   /// - limit: Number of IPs to return (default 50, max 200)
-  /// - sort: Sort by 'requests', 'errors', or 'botBlocks' (default: requests)
+  /// - offset: Number of IPs to skip for pagination (default 0)
+  /// - sort: Sort by 'requests', 'errors', 'botBlocks', or 'recent' (default: recent)
   Future<Response> getConnections(Request request, String id) async {
     final accessCheck = checkTenantAccess(request, id);
     if (accessCheck != null) return accessCheck;
 
     final params = request.url.queryParameters;
     final limit = (int.tryParse(params['limit'] ?? '50') ?? 50).clamp(1, 200);
-    final sortBy = params['sort'] ?? 'requests';
+    final offset = (int.tryParse(params['offset'] ?? '0') ?? 0).clamp(0, 10000);
+    final sortBy = params['sort'] ?? 'recent';
 
     // Get top IPs from sorted set (by requests or errors)
     final zsetKey = sortBy == 'errors'
@@ -472,9 +496,13 @@ class MetricsHandlers {
           profile = jsonDecode(profileJson) as Map<String, dynamic>;
           // Add the IP and scores to the profile
           profile['ip'] = ip;
-          profile['_sort_value'] = sortBy == 'errors'
-              ? requestScore.toInt()
-              : (sortBy == 'botBlocks' ? botBlockCount : requestScore.toInt());
+          // Set sort value based on sortBy parameter
+          profile['_sort_value'] = _getSortValue(
+            sortBy: sortBy,
+            requestScore: requestScore,
+            botBlockCount: botBlockCount,
+            lastSeen: profile['last_seen'] as int?,
+          );
         } catch (_) {
           // If profile JSON is invalid, create minimal entry
           profile = {
@@ -482,7 +510,12 @@ class MetricsHandlers {
             'requests': requestScore.toInt(),
             'errors_4xx': 0,
             'errors_5xx': 0,
-            '_sort_value': sortBy == 'botBlocks' ? botBlockCount : requestScore.toInt(),
+            '_sort_value': _getSortValue(
+              sortBy: sortBy,
+              requestScore: requestScore,
+              botBlockCount: botBlockCount,
+              lastSeen: null,
+            ),
           };
         }
       } else {
@@ -493,7 +526,12 @@ class MetricsHandlers {
           'requests': requestScore.toInt(),
           'errors_4xx': 0,
           'errors_5xx': 0,
-          '_sort_value': sortBy == 'botBlocks' ? botBlockCount : requestScore.toInt(),
+          '_sort_value': _getSortValue(
+            sortBy: sortBy,
+            requestScore: requestScore,
+            botBlockCount: botBlockCount,
+            lastSeen: null,
+          ),
         };
       }
 
@@ -593,20 +631,30 @@ class MetricsHandlers {
       return botBlocks < 10 && crsBlocks < 5 && dosBlocks < 5;
     }).toList();
 
-    // Take high security activity IPs first, then fill remaining slots with others
-    final limitedConnections = <Map<String, dynamic>>[];
-    limitedConnections.addAll(highSecurityActivity.take(limit));
-    final remaining = limit - limitedConnections.length;
-    if (remaining > 0) {
-      limitedConnections.addAll(others.take(remaining));
+    // Take high security activity IPs first, then fill with others
+    final mergedConnections = <Map<String, dynamic>>[];
+    mergedConnections.addAll(highSecurityActivity);
+    // Add others that aren't already in high security list
+    for (final conn in others) {
+      if (!mergedConnections.any((c) => c['ip'] == conn['ip'])) {
+        mergedConnections.add(conn);
+      }
     }
+
+    // Apply pagination: offset and limit
+    final totalFiltered = mergedConnections.length;
+    final paginatedConnections = mergedConnections.skip(offset).take(limit).toList();
+    final hasMore = offset + paginatedConnections.length < totalFiltered;
 
     return Response.ok(
       jsonEncode({
-        'connections': limitedConnections,
+        'connections': paginatedConnections,
         'total_tracked': totalTracked,
+        'total_filtered': totalFiltered,
         'sort_by': sortBy,
         'limit': limit,
+        'offset': offset,
+        'has_more': hasMore,
         'auto_block_mode': autoBlockMode,
         'auto_block_threshold': autoBlockThreshold,
         'crs_auto_block_mode': crsAutoBlockMode,

@@ -1175,8 +1175,11 @@ class ConnectionProfile {
 class ConnectionsState {
   final List<ConnectionProfile> connections;
   final int totalTracked;
+  final int totalFiltered;  // Total after filtering (for pagination)
   final String sortBy;
   final bool isLoading;
+  final bool isLoadingMore;  // Loading more for infinite scroll
+  final bool hasMore;  // Whether more data is available
   final String? error;
   // Bot protection auto-block configuration
   final String autoBlockMode;  // 'off', 'warn', or 'block'
@@ -1191,8 +1194,11 @@ class ConnectionsState {
   const ConnectionsState({
     this.connections = const [],
     this.totalTracked = 0,
-    this.sortBy = 'requests',
+    this.totalFiltered = 0,
+    this.sortBy = 'recent',
     this.isLoading = false,
+    this.isLoadingMore = false,
+    this.hasMore = false,
     this.error,
     this.autoBlockMode = 'off',
     this.autoBlockThreshold = 25,
@@ -1235,8 +1241,11 @@ class ConnectionsState {
   ConnectionsState copyWith({
     List<ConnectionProfile>? connections,
     int? totalTracked,
+    int? totalFiltered,
     String? sortBy,
     bool? isLoading,
+    bool? isLoadingMore,
+    bool? hasMore,
     String? error,
     String? autoBlockMode,
     int? autoBlockThreshold,
@@ -1248,8 +1257,11 @@ class ConnectionsState {
     return ConnectionsState(
       connections: connections ?? this.connections,
       totalTracked: totalTracked ?? this.totalTracked,
+      totalFiltered: totalFiltered ?? this.totalFiltered,
       sortBy: sortBy ?? this.sortBy,
       isLoading: isLoading ?? this.isLoading,
+      isLoadingMore: isLoadingMore ?? this.isLoadingMore,
+      hasMore: hasMore ?? this.hasMore,
       error: error,
       autoBlockMode: autoBlockMode ?? this.autoBlockMode,
       autoBlockThreshold: autoBlockThreshold ?? this.autoBlockThreshold,
@@ -1264,26 +1276,60 @@ class ConnectionsState {
 class ConnectionsNotifier extends StateNotifier<ConnectionsState> {
   final ApiClient apiClient;
   final String tenantId;
+  Timer? _refreshTimer;
+  bool _isRefreshing = false;
 
   ConnectionsNotifier(this.apiClient, this.tenantId) : super(const ConnectionsState());
 
-  Future<void> loadConnections({int limit = 100, String? sortBy}) async {
+  /// Load connections with support for silent refresh and pagination
+  ///
+  /// - [limit]: Number of connections to fetch
+  /// - [sortBy]: Sort order ('recent', 'requests', 'errors', 'botBlocks')
+  /// - [silent]: If true, don't show loading indicator (for auto-refresh)
+  /// - [append]: If true, append to existing list (for infinite scroll)
+  Future<void> loadConnections({
+    int limit = 50,
+    String? sortBy,
+    bool silent = false,
+    bool append = false,
+  }) async {
     final sort = sortBy ?? state.sortBy;
-    state = state.copyWith(isLoading: true, error: null, sortBy: sort);
+    final offset = append ? state.connections.length : 0;
+
+    // Update state based on load type
+    if (!silent) {
+      if (append) {
+        state = state.copyWith(isLoadingMore: true, error: null);
+      } else {
+        state = state.copyWith(isLoading: true, error: null, sortBy: sort);
+      }
+    }
 
     try {
-      final result = await apiClient.getConnections(tenantId, limit: limit, sortBy: sort);
+      final result = await apiClient.getConnections(
+        tenantId,
+        limit: limit,
+        offset: offset,
+        sortBy: sort,
+      );
 
-      final connections = <ConnectionProfile>[];
+      final newConnections = <ConnectionProfile>[];
       if (result['connections'] != null) {
         for (final item in result['connections'] as List) {
-          connections.add(ConnectionProfile.fromJson(item as Map<String, dynamic>));
+          newConnections.add(ConnectionProfile.fromJson(item as Map<String, dynamic>));
         }
       }
+
+      // Merge or replace connections
+      final connections = append
+          ? [...state.connections, ...newConnections]
+          : newConnections;
 
       state = state.copyWith(
         connections: connections,
         totalTracked: result['total_tracked'] as int? ?? 0,
+        totalFiltered: result['total_filtered'] as int? ?? 0,
+        hasMore: result['has_more'] as bool? ?? false,
         autoBlockMode: result['auto_block_mode'] as String? ?? 'off',
         autoBlockThreshold: result['auto_block_threshold'] as int? ?? 25,
         crsAutoBlockMode: result['crs_auto_block_mode'] as String? ?? 'off',
@@ -1291,9 +1337,51 @@ class ConnectionsNotifier extends StateNotifier<ConnectionsState> {
         dosAutoBlockMode: result['dos_auto_block_mode'] as String? ?? 'off',
         dosAutoBlockThreshold: result['dos_auto_block_threshold'] as int? ?? 5,
         isLoading: false,
+        isLoadingMore: false,
       );
     } catch (e) {
-      state = state.copyWith(isLoading: false, error: e.toString());
+      state = state.copyWith(
+        isLoading: false,
+        isLoadingMore: false,
+        error: e.toString(),
+      );
+    }
+  }
+
+  /// Load more connections for infinite scroll
+  Future<void> loadMore() async {
+    // Skip if already loading or no more data
+    if (state.isLoadingMore || !state.hasMore || _isRefreshing) return;
+    await loadConnections(append: true);
+  }
+
+  /// Start auto-refresh polling
+  void startAutoRefresh({Duration interval = const Duration(seconds: 3)}) {
+    stopAutoRefresh();
+    _refreshTimer = Timer.periodic(interval, (_) => _silentRefresh());
+  }
+
+  /// Stop auto-refresh polling
+  void stopAutoRefresh() {
+    _refreshTimer?.cancel();
+    _refreshTimer = null;
+  }
+
+  /// Silent refresh - fetch current data without UI flash
+  Future<void> _silentRefresh() async {
+    // Skip if already loading more (user scrolling) or another refresh in progress
+    if (state.isLoadingMore || _isRefreshing) return;
+
+    _isRefreshing = true;
+    try {
+      // Refresh the same count we already have to preserve scroll position
+      final currentCount = state.connections.length;
+      await loadConnections(
+        limit: currentCount > 0 ? currentCount : 50,
+        silent: true,
+      );
+    } finally {
+      _isRefreshing = false;
     }
   }
 
@@ -1301,6 +1389,12 @@ class ConnectionsNotifier extends StateNotifier<ConnectionsState> {
     if (sortBy != state.sortBy) {
       loadConnections(sortBy: sortBy);
     }
+  }
+
+  @override
+  void dispose() {
+    stopAutoRefresh();
+    super.dispose();
   }
 
   /// Block an IP with optional reason

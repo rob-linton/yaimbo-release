@@ -23,8 +23,11 @@ class _ConnectionsScreenState extends ConsumerState<ConnectionsScreen> {
   int? _expandedIndex;
 
   // Sorting state (client-side)
-  String _sortColumn = 'requests'; // Default sort column
+  String _sortColumn = 'recent'; // Default sort column
   bool _sortAscending = false; // Default descending (highest first)
+
+  // Scroll controller for infinite scroll
+  final ScrollController _scrollController = ScrollController();
 
   // Filter state
   bool _filterAutoBlocked = false;
@@ -38,6 +41,9 @@ class _ConnectionsScreenState extends ConsumerState<ConnectionsScreen> {
   @override
   void initState() {
     super.initState();
+    // Add scroll listener for infinite scroll
+    _scrollController.addListener(_onScroll);
+
     WidgetsBinding.instance.addPostFrameCallback((_) {
       final authState = ref.read(authProvider);
       if (authState.isSuperAdmin) {
@@ -45,8 +51,41 @@ class _ConnectionsScreenState extends ConsumerState<ConnectionsScreen> {
       } else if (authState.tenantId != null) {
         setState(() => _selectedTenantId = authState.tenantId);
         _loadConnections();
+        _startAutoRefresh();
       }
     });
+  }
+
+  @override
+  void dispose() {
+    _stopAutoRefresh();
+    _scrollController.removeListener(_onScroll);
+    _scrollController.dispose();
+    super.dispose();
+  }
+
+  void _onScroll() {
+    if (_scrollController.position.pixels >=
+        _scrollController.position.maxScrollExtent - 200) {
+      // Near bottom - load more
+      if (_selectedTenantId != null) {
+        ref.read(connectionsProvider(_selectedTenantId!).notifier).loadMore();
+      }
+    }
+  }
+
+  void _startAutoRefresh() {
+    if (_selectedTenantId != null) {
+      ref
+          .read(connectionsProvider(_selectedTenantId!).notifier)
+          .startAutoRefresh(interval: const Duration(seconds: 3));
+    }
+  }
+
+  void _stopAutoRefresh() {
+    if (_selectedTenantId != null) {
+      ref.read(connectionsProvider(_selectedTenantId!).notifier).stopAutoRefresh();
+    }
   }
 
   void _loadConnections() {
@@ -246,15 +285,19 @@ class _ConnectionsScreenState extends ConsumerState<ConnectionsScreen> {
                         );
                       }).toList(),
                       onChanged: (value) {
+                        // Stop old tenant's auto-refresh
+                        _stopAutoRefresh();
+
                         setState(() {
                           _selectedTenantId = value;
                           _expandedIndex = null;
                           // Reset sort to default when tenant changes
-                          _sortColumn = 'requests';
+                          _sortColumn = 'recent';
                           _sortAscending = false;
                         });
                         if (value != null) {
                           _loadConnections();
+                          _startAutoRefresh();
                         }
                       },
                     ),
@@ -271,12 +314,17 @@ class _ConnectionsScreenState extends ConsumerState<ConnectionsScreen> {
     return SegmentedButton<String>(
       segments: const [
         ButtonSegment(
+          value: 'recent',
+          label: Text('Recent'),
+          icon: Icon(Icons.schedule, size: 16),
+        ),
+        ButtonSegment(
           value: 'requests',
-          label: Text('By Requests'),
+          label: Text('Requests'),
         ),
         ButtonSegment(
           value: 'errors',
-          label: Text('By Errors'),
+          label: Text('Errors'),
         ),
       ],
       selected: {state.sortBy},
@@ -568,12 +616,22 @@ class _ConnectionsScreenState extends ConsumerState<ConnectionsScreen> {
     // Apply client-side sorting
     final sortedConnections = _getSortedConnections(state);
 
+    // Calculate itemCount: header + connections + optional loading indicator
+    final hasLoadingIndicator = state.hasMore || state.isLoadingMore;
+    final itemCount = sortedConnections.length + 1 + (hasLoadingIndicator ? 1 : 0);
+
     return ListView.builder(
-      itemCount: sortedConnections.length + 1, // +1 for header
+      controller: _scrollController,
+      itemCount: itemCount,
       itemBuilder: (context, index) {
         // Header row
         if (index == 0) {
           return _buildTableHeader(isDark);
+        }
+
+        // Loading indicator at the bottom
+        if (index == sortedConnections.length + 1) {
+          return _buildLoadingMore(state.isLoadingMore, isDark);
         }
 
         final connIndex = index - 1;
@@ -589,7 +647,9 @@ class _ConnectionsScreenState extends ConsumerState<ConnectionsScreen> {
             ? permanentBlocks.firstWhere((b) => b.ip == conn.ip)
             : null;
 
+        // Use ValueKey for stable widget identity during silent refresh
         return Column(
+          key: ValueKey(conn.ip),
           children: [
             _buildTableRow(
                 conn, connIndex, isExpanded, isDark, isPermanentlyBlocked, botBlockCount),
@@ -599,6 +659,29 @@ class _ConnectionsScreenState extends ConsumerState<ConnectionsScreen> {
           ],
         );
       },
+    );
+  }
+
+  Widget _buildLoadingMore(bool isLoading, bool isDark) {
+    return Container(
+      padding: const EdgeInsets.symmetric(vertical: 16),
+      alignment: Alignment.center,
+      child: isLoading
+          ? SizedBox(
+              width: 24,
+              height: 24,
+              child: CircularProgressIndicator(
+                strokeWidth: 2,
+                color: isDark ? AppTheme.darkTextSecondary : AppTheme.lightTextSecondary,
+              ),
+            )
+          : Text(
+              'Scroll for more',
+              style: TextStyle(
+                fontSize: 12,
+                color: isDark ? AppTheme.darkTextSecondary : AppTheme.lightTextSecondary,
+              ),
+            ),
     );
   }
 

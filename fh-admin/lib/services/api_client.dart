@@ -434,8 +434,12 @@ class ApiClient {
     return get('/api/tenants/$tenantId/metrics/errors');
   }
 
-  Future<Map<String, dynamic>> getConnections(String tenantId, {int limit = 50, String sortBy = 'requests'}) async {
-    return get('/api/tenants/$tenantId/metrics/connections', queryParams: {'limit': limit.toString(), 'sort': sortBy});
+  Future<Map<String, dynamic>> getConnections(String tenantId, {int limit = 50, int offset = 0, String sortBy = 'recent'}) async {
+    return get('/api/tenants/$tenantId/metrics/connections', queryParams: {
+      'limit': limit.toString(),
+      'offset': offset.toString(),
+      'sort': sortBy,
+    });
   }
 
   Future<Map<String, dynamic>> getBotMetricsSummary(String tenantId) async {

@@ -1929,22 +1929,47 @@ Get recent errors.
 
 ### GET /api/tenants/:id/metrics/connections
 
-Get connection metrics per instance.
+Get per-IP connection profiles with pagination support.
 
 **Auth:** Tenant
+
+**Query Parameters:**
+- `limit` - Number of IPs to return (default: 50, max: 200)
+- `offset` - Number of IPs to skip for pagination (default: 0)
+- `sort` - Sort order: `recent`, `requests`, `errors`, `botBlocks` (default: `recent`)
 
 **Response:**
 ```json
 {
-  "instances": [
+  "connections": [
     {
-      "uuid": "abc-123",
-      "connections": 50,
-      "websockets": 10
+      "ip": "192.168.1.100",
+      "requests": 1500,
+      "errors_4xx": 5,
+      "errors_5xx": 2,
+      "user_agent": "Mozilla/5.0...",
+      "first_seen": 1704067200,
+      "last_seen": 1704153600,
+      "bot_block_count": 0,
+      "crs_block_count": 0,
+      "dos_block_count": 0,
+      "is_blocked": false,
+      "auto_blocked": false,
+      "is_whitelisted": false
     }
   ],
-  "total_connections": 150,
-  "total_websockets": 25
+  "total_tracked": 1234,
+  "total_filtered": 500,
+  "sort_by": "recent",
+  "limit": 50,
+  "offset": 0,
+  "has_more": true,
+  "auto_block_mode": "block",
+  "auto_block_threshold": 25,
+  "crs_auto_block_mode": "off",
+  "crs_auto_block_threshold": 5,
+  "dos_auto_block_mode": "off",
+  "dos_auto_block_threshold": 5
 }
 ```
 
