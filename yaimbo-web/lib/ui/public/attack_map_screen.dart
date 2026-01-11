@@ -7,6 +7,7 @@ import 'package:go_router/go_router.dart';
 import '../../providers/attack_provider.dart';
 import '../../services/api_service.dart';
 import '../widgets/attack_map/attack_map_widget.dart';
+import '../widgets/attack_map/map_config.dart';
 import '../widgets/public_layout.dart';
 
 /// Public attack map screen for marketing/demo purposes
@@ -123,28 +124,28 @@ class _AttackMapScreenState extends ConsumerState<AttackMapScreen> {
                   'Attacks Blocked Today',
                   _formatNumber(stats.attacksToday),
                   Icons.shield,
-                  Colors.green,
+                  MapColors.city,
                 ),
                 _buildHeaderStat(
                   context,
                   'This Week',
                   _formatNumber(stats.attacksThisWeek),
                   Icons.trending_up,
-                  Colors.blue,
+                  MapColors.wafCrs,
                 ),
                 _buildHeaderStat(
                   context,
                   'This Month',
                   _formatNumber(stats.attacksThisMonth),
                   Icons.calendar_month,
-                  Colors.purple,
+                  MapColors.dosProtection,
                 ),
                 _buildHeaderStat(
                   context,
                   'Attack Origins',
                   _formatNumber(stats.uniqueOrigins),
                   Icons.public,
-                  Colors.orange,
+                  MapColors.botProtection,
                 ),
               ],
             ),
@@ -372,8 +373,8 @@ class _AttackMapScreenState extends ConsumerState<AttackMapScreen> {
         crossAxisAlignment: CrossAxisAlignment.start,
         mainAxisSize: MainAxisSize.min,
         children: [
-          _buildLegendItem(Colors.red, 'Attack Origins'),
-          _buildLegendItem(theme.colorScheme.primary, 'Protected Regions'),
+          _buildLegendItem(MapColors.attackOrigin, 'Attack Origins'),
+          _buildLegendItem(MapColors.destination, 'Protected Regions'),
           const SizedBox(height: 4),
           Text(
             'Lines show attack flows',
@@ -434,7 +435,7 @@ class _AttackMapScreenState extends ConsumerState<AttackMapScreen> {
             'Bot Protection',
             totals.bot,
             totals.attacks,
-            Colors.orange,
+            MapColors.botProtection,
             Icons.smart_toy,
           ),
           const SizedBox(height: 12),
@@ -443,7 +444,7 @@ class _AttackMapScreenState extends ConsumerState<AttackMapScreen> {
             'WAF/CRS Rules',
             totals.waf,
             totals.attacks,
-            Colors.blue,
+            MapColors.wafCrs,
             Icons.shield,
           ),
           const SizedBox(height: 12),
@@ -452,7 +453,7 @@ class _AttackMapScreenState extends ConsumerState<AttackMapScreen> {
             'DoS Protection',
             totals.dos,
             totals.attacks,
-            Colors.purple,
+            MapColors.dosProtection,
             Icons.block,
           ),
         ],
@@ -557,12 +558,12 @@ class _AttackMapScreenState extends ConsumerState<AttackMapScreen> {
                   dense: true,
                   leading: CircleAvatar(
                     radius: 14,
-                    backgroundColor: Colors.red.withAlpha(30),
+                    backgroundColor: MapColors.attackOrigin.withAlpha(30),
                     child: Text(
                       '${index + 1}',
                       style: theme.textTheme.labelSmall?.copyWith(
                         fontWeight: FontWeight.bold,
-                        color: Colors.red,
+                        color: MapColors.attackOrigin,
                       ),
                     ),
                   ),
@@ -582,7 +583,7 @@ class _AttackMapScreenState extends ConsumerState<AttackMapScreen> {
                     _formatNumber(origin.total),
                     style: theme.textTheme.bodyMedium?.copyWith(
                       fontWeight: FontWeight.bold,
-                      color: Colors.red,
+                      color: MapColors.attackOrigin,
                     ),
                   ),
                 );

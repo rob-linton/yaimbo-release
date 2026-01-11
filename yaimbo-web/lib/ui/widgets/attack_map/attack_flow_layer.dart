@@ -6,6 +6,7 @@ import 'package:flutter_map/flutter_map.dart';
 import 'package:latlong2/latlong.dart';
 
 import '../../../services/api_service.dart';
+import 'map_config.dart';
 
 /// Custom layer for drawing Bezier curve attack flows
 class AttackFlowLayer extends StatelessWidget {
@@ -68,13 +69,13 @@ class _AttackFlowPainter extends CustomPainter {
       final originLatLng = LatLng(flow.origin.lat, flow.origin.lon);
       final destLatLng = LatLng(flow.destination.lat, flow.destination.lon);
 
-      final originPoint = camera.latLngToScreenPoint(originLatLng);
-      final destPoint = camera.latLngToScreenPoint(destLatLng);
+      final originOffset = camera.latLngToScreenOffset(originLatLng);
+      final destOffset = camera.latLngToScreenOffset(destLatLng);
 
-      final originX = originPoint.x;
-      final originY = originPoint.y;
-      final destX = destPoint.x;
-      final destY = destPoint.y;
+      final originX = originOffset.dx;
+      final originY = originOffset.dy;
+      final destX = destOffset.dx;
+      final destY = destOffset.dy;
 
       // Calculate control point for Bezier curve (arc upward)
       final midX = (originX + destX) / 2;
@@ -116,20 +117,20 @@ class _AttackFlowPainter extends CustomPainter {
     // If filtering by type, use that type's color
     if (selectedAttackType != null) {
       return switch (selectedAttackType) {
-        'bot' => Colors.orange,
-        'waf' => Colors.blue,
-        'dos' => Colors.purple,
-        _ => Colors.red,
+        'bot' => MapColors.botProtection,
+        'waf' => MapColors.wafCrs,
+        'dos' => MapColors.dosProtection,
+        _ => MapColors.attackOrigin,
       };
     }
 
     // Otherwise, use dominant type's color
     if (flow.bot >= flow.waf && flow.bot >= flow.dos) {
-      return Colors.orange; // Bot protection
+      return MapColors.botProtection;
     } else if (flow.waf >= flow.dos) {
-      return Colors.blue; // WAF/CRS
+      return MapColors.wafCrs;
     } else {
-      return Colors.purple; // DoS protection
+      return MapColors.dosProtection;
     }
   }
 

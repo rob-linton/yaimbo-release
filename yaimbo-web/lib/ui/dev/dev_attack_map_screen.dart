@@ -6,6 +6,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import '../../providers/attack_provider.dart';
 import '../../services/api_service.dart';
 import '../widgets/attack_map/attack_map_widget.dart';
+import '../widgets/attack_map/map_config.dart';
 import 'dev_layout.dart';
 
 /// Developer attack map screen showing real-time attack visualization
@@ -177,7 +178,7 @@ class _DevAttackMapScreenState extends ConsumerState<DevAttackMapScreen> {
             'Total Attacks',
             _formatNumber(totals.attacks),
             Icons.warning_amber,
-            Colors.red,
+            MapColors.attackOrigin,
           ),
           const SizedBox(width: 24),
           _buildStatItem(
@@ -185,7 +186,7 @@ class _DevAttackMapScreenState extends ConsumerState<DevAttackMapScreen> {
             'Bot Protection',
             _formatNumber(totals.bot),
             Icons.smart_toy,
-            Colors.orange,
+            MapColors.botProtection,
           ),
           const SizedBox(width: 24),
           _buildStatItem(
@@ -193,7 +194,7 @@ class _DevAttackMapScreenState extends ConsumerState<DevAttackMapScreen> {
             'WAF/CRS',
             _formatNumber(totals.waf),
             Icons.shield,
-            Colors.blue,
+            MapColors.wafCrs,
           ),
           const SizedBox(width: 24),
           _buildStatItem(
@@ -201,7 +202,7 @@ class _DevAttackMapScreenState extends ConsumerState<DevAttackMapScreen> {
             'DoS Protection',
             _formatNumber(totals.dos),
             Icons.block,
-            Colors.purple,
+            MapColors.dosProtection,
           ),
           const Spacer(),
           if (stats != null) ...[
@@ -333,9 +334,9 @@ class _DevAttackMapScreenState extends ConsumerState<DevAttackMapScreen> {
             ),
           ),
           const SizedBox(height: 8),
-          _buildLegendItem(Colors.orange, 'Bot Protection'),
-          _buildLegendItem(Colors.blue, 'WAF/CRS'),
-          _buildLegendItem(Colors.purple, 'DoS Protection'),
+          _buildLegendItem(MapColors.botProtection, 'Bot Protection'),
+          _buildLegendItem(MapColors.wafCrs, 'WAF/CRS'),
+          _buildLegendItem(MapColors.dosProtection, 'DoS Protection'),
           const SizedBox(height: 12),
           Text(
             'Circle size = attack volume',
@@ -450,18 +451,18 @@ class _DevAttackMapScreenState extends ConsumerState<DevAttackMapScreen> {
             _formatNumber(origin.total),
             style: theme.textTheme.bodyMedium?.copyWith(
               fontWeight: FontWeight.bold,
-              color: Colors.red,
+              color: MapColors.attackOrigin,
             ),
           ),
           Row(
             mainAxisSize: MainAxisSize.min,
             children: [
               if ((origin.bot ?? 0) > 0)
-                _buildMiniStat(Icons.smart_toy, Colors.orange, origin.bot!),
+                _buildMiniStat(Icons.smart_toy, MapColors.botProtection, origin.bot!),
               if ((origin.waf ?? 0) > 0)
-                _buildMiniStat(Icons.shield, Colors.blue, origin.waf!),
+                _buildMiniStat(Icons.shield, MapColors.wafCrs, origin.waf!),
               if ((origin.dos ?? 0) > 0)
-                _buildMiniStat(Icons.block, Colors.purple, origin.dos!),
+                _buildMiniStat(Icons.block, MapColors.dosProtection, origin.dos!),
             ],
           ),
         ],

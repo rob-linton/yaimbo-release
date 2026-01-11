@@ -1,6 +1,10 @@
+import 'package:fl_chart/fl_chart.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+
 import '../../providers/developer_provider.dart';
+import '../widgets/charts/analytics_bar_chart.dart';
+import '../widgets/charts/analytics_line_chart.dart';
 import 'dev_layout.dart';
 
 /// Developer analytics screen with usage charts and data
@@ -13,6 +17,7 @@ class DevAnalyticsScreen extends ConsumerStatefulWidget {
 
 class _DevAnalyticsScreenState extends ConsumerState<DevAnalyticsScreen> {
   String _selectedPeriod = '7d';
+  bool _showDailyTable = false;
 
   @override
   void initState() {
@@ -88,6 +93,13 @@ class _DevAnalyticsScreenState extends ConsumerState<DevAnalyticsScreen> {
     final usage = analytics['usage'] as Map<String, dynamic>? ?? {};
     final timeSeries = analytics['time_series'] as List<dynamic>? ?? [];
 
+    // Extract data for charts
+    final labels = _getDateLabels(timeSeries);
+    final requestsData = _toSpots(timeSeries, 'requests');
+    final bytesInData = _toSpots(timeSeries, 'bytes_in');
+    final bytesOutData = _toSpots(timeSeries, 'bytes_out');
+    final instancesData = _toDoubleList(timeSeries, 'instances');
+
     return SingleChildScrollView(
       padding: const EdgeInsets.all(16),
       child: Column(
@@ -121,66 +133,194 @@ class _DevAnalyticsScreenState extends ConsumerState<DevAnalyticsScreen> {
               _buildMetricCard('Data Transfer', _formatBytes(_parseInt(usage['total_bytes_in']) + _parseInt(usage['total_bytes_out'])), Colors.indigo),
             ],
           ),
+          const SizedBox(height: 32),
+
+          // Requests Over Time Chart (Full Width)
+          Text('Requests Over Time', style: Theme.of(context).textTheme.titleLarge),
+          const SizedBox(height: 12),
+          Card(
+            child: Padding(
+              padding: const EdgeInsets.all(16),
+              child: SizedBox(
+                height: 250,
+                child: AnalyticsLineChart(
+                  data: requestsData,
+                  labels: labels,
+                  lineColor: Colors.cyan,
+                  tooltipSuffix: 'requests',
+                  showArea: true,
+                ),
+              ),
+            ),
+          ),
           const SizedBox(height: 24),
 
-          // Time series data
-          if (timeSeries.isNotEmpty) ...[
-            Text('Daily Activity', style: Theme.of(context).textTheme.titleLarge),
-            const SizedBox(height: 12),
-            Card(
-              child: Padding(
-                padding: const EdgeInsets.all(16),
-                child: Column(
-                  children: [
-                    // Header
-                    Row(
-                      children: [
-                        Expanded(flex: 2, child: Text('Date', style: TextStyle(fontWeight: FontWeight.bold, color: Colors.grey[600]))),
-                        Expanded(child: Text('Requests', style: TextStyle(fontWeight: FontWeight.bold, color: Colors.grey[600]), textAlign: TextAlign.right)),
-                        Expanded(child: Text('Data In', style: TextStyle(fontWeight: FontWeight.bold, color: Colors.grey[600]), textAlign: TextAlign.right)),
-                        Expanded(child: Text('Data Out', style: TextStyle(fontWeight: FontWeight.bold, color: Colors.grey[600]), textAlign: TextAlign.right)),
-                        Expanded(child: Text('Instances', style: TextStyle(fontWeight: FontWeight.bold, color: Colors.grey[600]), textAlign: TextAlign.right)),
-                      ],
-                    ),
-                    const Divider(),
-                    // Data rows
-                    ...timeSeries.take(14).map((day) {
-                      final data = day as Map<String, dynamic>;
-                      return Padding(
-                        padding: const EdgeInsets.symmetric(vertical: 8),
-                        child: Row(
-                          children: [
-                            Expanded(flex: 2, child: Text(data['date'] as String? ?? '')),
-                            Expanded(child: Text(_formatNumber(_parseInt(data['requests'])), textAlign: TextAlign.right)),
-                            Expanded(child: Text(_formatBytes(_parseInt(data['bytes_in'])), textAlign: TextAlign.right)),
-                            Expanded(child: Text(_formatBytes(_parseInt(data['bytes_out'])), textAlign: TextAlign.right)),
-                            Expanded(child: Text('${data['instances'] ?? 0}', textAlign: TextAlign.right)),
-                          ],
-                        ),
-                      );
-                    }),
-                  ],
-                ),
-              ),
-            ),
-          ],
+          // Side-by-side charts
+          LayoutBuilder(
+            builder: (context, constraints) {
+              final isWide = constraints.maxWidth > 800;
 
-          // Simple bar chart visualization
+              if (isWide) {
+                return Row(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    // Bandwidth Chart
+                    Expanded(
+                      child: _buildBandwidthChart(
+                        context,
+                        bytesInData,
+                        bytesOutData,
+                        labels,
+                      ),
+                    ),
+                    const SizedBox(width: 16),
+                    // Instances Chart
+                    Expanded(
+                      child: _buildInstancesChart(context, instancesData, labels),
+                    ),
+                  ],
+                );
+              } else {
+                return Column(
+                  children: [
+                    _buildBandwidthChart(
+                      context,
+                      bytesInData,
+                      bytesOutData,
+                      labels,
+                    ),
+                    const SizedBox(height: 24),
+                    _buildInstancesChart(context, instancesData, labels),
+                  ],
+                );
+              }
+            },
+          ),
+          const SizedBox(height: 24),
+
+          // Collapsible Daily Activity Table
           if (timeSeries.isNotEmpty) ...[
-            const SizedBox(height: 24),
-            Text('Request Trend', style: Theme.of(context).textTheme.titleLarge),
-            const SizedBox(height: 12),
-            Card(
-              child: Padding(
-                padding: const EdgeInsets.all(16),
-                child: SizedBox(
-                  height: 200,
-                  child: _buildSimpleBarChart(timeSeries),
-                ),
+            InkWell(
+              onTap: () => setState(() => _showDailyTable = !_showDailyTable),
+              child: Row(
+                children: [
+                  Icon(
+                    _showDailyTable ? Icons.expand_less : Icons.expand_more,
+                    color: Theme.of(context).colorScheme.primary,
+                  ),
+                  const SizedBox(width: 8),
+                  Text(
+                    'Daily Activity Details',
+                    style: Theme.of(context).textTheme.titleLarge,
+                  ),
+                ],
               ),
             ),
+            if (_showDailyTable) ...[
+              const SizedBox(height: 12),
+              _buildDailyActivityTable(timeSeries),
+            ],
           ],
         ],
+      ),
+    );
+  }
+
+  Widget _buildBandwidthChart(
+    BuildContext context,
+    List<FlSpot> bytesInData,
+    List<FlSpot> bytesOutData,
+    List<String> labels,
+  ) {
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        Text('Bandwidth', style: Theme.of(context).textTheme.titleLarge),
+        const SizedBox(height: 12),
+        Card(
+          child: Padding(
+            padding: const EdgeInsets.all(16),
+            child: SizedBox(
+              height: 220,
+              child: AnalyticsStackedAreaChart(
+                data1: bytesInData,
+                data2: bytesOutData,
+                labels: labels,
+                color1: Colors.teal,
+                color2: Colors.indigo,
+                legend1: 'Data In',
+                legend2: 'Data Out',
+              ),
+            ),
+          ),
+        ),
+      ],
+    );
+  }
+
+  Widget _buildInstancesChart(
+    BuildContext context,
+    List<double> instancesData,
+    List<String> labels,
+  ) {
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        Text('Active Instances', style: Theme.of(context).textTheme.titleLarge),
+        const SizedBox(height: 12),
+        Card(
+          child: Padding(
+            padding: const EdgeInsets.all(16),
+            child: SizedBox(
+              height: 220,
+              child: AnalyticsBarChart(
+                values: instancesData,
+                labels: labels,
+                barColor: Colors.orange,
+                tooltipSuffix: 'instances',
+              ),
+            ),
+          ),
+        ),
+      ],
+    );
+  }
+
+  Widget _buildDailyActivityTable(List<dynamic> timeSeries) {
+    return Card(
+      child: Padding(
+        padding: const EdgeInsets.all(16),
+        child: Column(
+          children: [
+            // Header
+            Row(
+              children: [
+                Expanded(flex: 2, child: Text('Date', style: TextStyle(fontWeight: FontWeight.bold, color: Colors.grey[600]))),
+                Expanded(child: Text('Requests', style: TextStyle(fontWeight: FontWeight.bold, color: Colors.grey[600]), textAlign: TextAlign.right)),
+                Expanded(child: Text('Data In', style: TextStyle(fontWeight: FontWeight.bold, color: Colors.grey[600]), textAlign: TextAlign.right)),
+                Expanded(child: Text('Data Out', style: TextStyle(fontWeight: FontWeight.bold, color: Colors.grey[600]), textAlign: TextAlign.right)),
+                Expanded(child: Text('Instances', style: TextStyle(fontWeight: FontWeight.bold, color: Colors.grey[600]), textAlign: TextAlign.right)),
+              ],
+            ),
+            const Divider(),
+            // Data rows
+            ...timeSeries.map((day) {
+              final data = day as Map<String, dynamic>;
+              return Padding(
+                padding: const EdgeInsets.symmetric(vertical: 8),
+                child: Row(
+                  children: [
+                    Expanded(flex: 2, child: Text(data['date'] as String? ?? '')),
+                    Expanded(child: Text(_formatNumber(_parseInt(data['requests'])), textAlign: TextAlign.right)),
+                    Expanded(child: Text(_formatBytes(_parseInt(data['bytes_in'])), textAlign: TextAlign.right)),
+                    Expanded(child: Text(_formatBytes(_parseInt(data['bytes_out'])), textAlign: TextAlign.right)),
+                    Expanded(child: Text('${data['instances'] ?? 0}', textAlign: TextAlign.right)),
+                  ],
+                ),
+              );
+            }),
+          ],
+        ),
       ),
     );
   }
@@ -212,48 +352,26 @@ class _DevAnalyticsScreenState extends ConsumerState<DevAnalyticsScreen> {
     );
   }
 
-  Widget _buildSimpleBarChart(List<dynamic> timeSeries) {
-    if (timeSeries.isEmpty) return const SizedBox();
+  // Data transformation helpers
+  List<FlSpot> _toSpots(List<dynamic> timeSeries, String field) {
+    return timeSeries.asMap().entries.map((e) {
+      final value = _parseInt((e.value as Map)[field]);
+      return FlSpot(e.key.toDouble(), value.toDouble());
+    }).toList();
+  }
 
-    final data = timeSeries.take(14).toList();
-    final maxRequests = data.map((d) => _parseInt((d as Map)['requests'])).reduce((a, b) => a > b ? a : b);
+  List<double> _toDoubleList(List<dynamic> timeSeries, String field) {
+    return timeSeries.map((d) {
+      return _parseInt((d as Map)[field]).toDouble();
+    }).toList();
+  }
 
-    return Row(
-      crossAxisAlignment: CrossAxisAlignment.end,
-      children: data.map((day) {
-        final dayData = day as Map<String, dynamic>;
-        final requests = _parseInt(dayData['requests']);
-        final height = maxRequests > 0 ? (requests / maxRequests * 160) : 0.0;
-        final date = dayData['date'] as String? ?? '';
-
-        return Expanded(
-          child: Padding(
-            padding: const EdgeInsets.symmetric(horizontal: 2),
-            child: Column(
-              mainAxisAlignment: MainAxisAlignment.end,
-              children: [
-                Tooltip(
-                  message: '$date\n${_formatNumber(requests)} requests',
-                  child: Container(
-                    height: height,
-                    decoration: BoxDecoration(
-                      color: Colors.blue,
-                      borderRadius: const BorderRadius.vertical(top: Radius.circular(4)),
-                    ),
-                  ),
-                ),
-                const SizedBox(height: 4),
-                Text(
-                  date.length > 5 ? date.substring(5) : date,
-                  style: const TextStyle(fontSize: 9),
-                  overflow: TextOverflow.ellipsis,
-                ),
-              ],
-            ),
-          ),
-        );
-      }).toList(),
-    );
+  List<String> _getDateLabels(List<dynamic> timeSeries) {
+    return timeSeries.map((d) {
+      final date = (d as Map)['date'] as String? ?? '';
+      // Return MM-DD format
+      return date.length > 5 ? date.substring(5) : date;
+    }).toList();
   }
 
   String _formatNumber(int number) {

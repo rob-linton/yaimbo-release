@@ -5,6 +5,7 @@ import 'package:flutter_map/flutter_map.dart';
 import 'package:latlong2/latlong.dart';
 
 import '../../../services/api_service.dart';
+import 'map_config.dart';
 
 /// Builds markers for attack origins (red circles with glow)
 List<Marker> buildOriginMarkers(List<AttackOrigin> origins, int maxTotal) {
@@ -33,7 +34,6 @@ List<Marker> buildOriginMarkers(List<AttackOrigin> origins, int maxTotal) {
 List<Marker> buildDestinationMarkers(
   List<AttackDestination> destinations,
   int maxTotal,
-  ThemeData theme,
 ) {
   if (destinations.isEmpty || maxTotal == 0) return [];
 
@@ -51,7 +51,6 @@ List<Marker> buildDestinationMarkers(
         name: dest.name,
         region: dest.region,
         total: dest.total,
-        primaryColor: theme.colorScheme.primary,
       ),
     );
   }).toList();
@@ -81,10 +80,10 @@ class _OriginMarker extends StatelessWidget {
           height: size,
           decoration: BoxDecoration(
             shape: BoxShape.circle,
-            color: Colors.red.withAlpha(180),
+            color: MapColors.attackOrigin.withAlpha(180),
             boxShadow: [
               BoxShadow(
-                color: Colors.red.withAlpha(100),
+                color: MapColors.attackOrigin.withAlpha(100),
                 blurRadius: 8,
                 spreadRadius: 2,
               ),
@@ -102,18 +101,17 @@ class _DestinationMarker extends StatelessWidget {
   final String name;
   final String region;
   final int total;
-  final Color primaryColor;
 
   const _DestinationMarker({
     required this.size,
     required this.name,
     required this.region,
     required this.total,
-    required this.primaryColor,
   });
 
   @override
   Widget build(BuildContext context) {
+    const color = MapColors.destination;
     return Tooltip(
       message: '$name ($region)\n$total attacks blocked',
       child: Column(
@@ -124,11 +122,11 @@ class _DestinationMarker extends StatelessWidget {
             height: size,
             decoration: BoxDecoration(
               shape: BoxShape.circle,
-              color: primaryColor.withAlpha(180),
-              border: Border.all(color: primaryColor, width: 2),
+              color: color.withAlpha(180),
+              border: Border.all(color: color, width: 2),
               boxShadow: [
                 BoxShadow(
-                  color: primaryColor.withAlpha(80),
+                  color: color.withAlpha(80),
                   blurRadius: 8,
                   spreadRadius: 2,
                 ),
@@ -139,7 +137,7 @@ class _DestinationMarker extends StatelessWidget {
           Container(
             padding: const EdgeInsets.symmetric(horizontal: 4, vertical: 1),
             decoration: BoxDecoration(
-              color: Colors.black.withAlpha(150),
+              color: MapColors.darkBg.withAlpha(200),
               borderRadius: BorderRadius.circular(4),
             ),
             child: Text(

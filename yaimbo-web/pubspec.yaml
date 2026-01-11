@@ -42,8 +42,11 @@ dependencies:
   google_fonts: ^6.2.0
 
   # Maps
-  flutter_map: ^7.0.2
+  flutter_map: ^8.2.0
   latlong2: ^0.9.1
+
+  # Charts
+  fl_chart: ^0.69.2
 
 dev_dependencies:
   flutter_test:

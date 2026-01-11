@@ -19,8 +19,6 @@ class AttackMapWidget extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final theme = Theme.of(context);
-
     // Calculate max values for scaling
     final maxOriginTotal = mapData?.origins.fold<int>(
           0,
@@ -44,27 +42,37 @@ class AttackMapWidget extends StatelessWidget {
         initialZoom: AttackMapConfig.defaultZoom,
         minZoom: AttackMapConfig.minZoom,
         maxZoom: AttackMapConfig.maxZoom,
+        // Constrain camera center to prevent panning to duplicated areas
+        cameraConstraint: AttackMapConfig.cameraConstraint,
         interactionOptions: const InteractionOptions(
           flags: InteractiveFlag.all & ~InteractiveFlag.rotate,
         ),
-        backgroundColor: theme.colorScheme.surface,
+        backgroundColor: MapColors.darkBg,
       ),
       children: [
-        // Base tile layer (CartoDB Dark Matter)
+        // Base tile layer (CartoDB Dark Matter with purple tint)
         TileLayer(
           urlTemplate: AttackMapConfig.tileUrl,
           subdomains: AttackMapConfig.subdomains,
           userAgentPackageName: 'com.yaimbo.web',
-          // Add tile opacity for better attack visibility
+          // Apply purple tint to match Yaimbo theme
           tileBuilder: (context, tileWidget, tile) {
             return ColorFiltered(
-              colorFilter: ColorFilter.mode(
-                Colors.black.withAlpha(30),
-                BlendMode.darken,
-              ),
+              // Color matrix to add purple tint while keeping contrast
+              colorFilter: const ColorFilter.matrix(<double>[
+                0.9, 0.0, 0.1, 0.0, 0.0, // Red
+                0.0, 0.85, 0.1, 0.0, 0.0, // Green (reduced)
+                0.1, 0.0, 1.0, 0.0, 8.0, // Blue (boosted)
+                0.0, 0.0, 0.0, 1.0, 0.0, // Alpha
+              ]),
               child: tileWidget,
             );
           },
+        ),
+
+        // Major cities layer (green dots)
+        MarkerLayer(
+          markers: _buildCityMarkers(),
         ),
 
         // Attack flow arcs (Bezier curves)
@@ -87,7 +95,6 @@ class AttackMapWidget extends StatelessWidget {
             markers: buildDestinationMarkers(
               mapData!.destinations,
               maxDestTotal,
-              theme,
             ),
           ),
 
@@ -107,5 +114,33 @@ class AttackMapWidget extends StatelessWidget {
         ),
       ],
     );
+  }
+
+  /// Build markers for major world cities (green dots)
+  List<Marker> _buildCityMarkers() {
+    return AttackMapConfig.majorCities.map((city) {
+      return Marker(
+        point: city.latLng,
+        width: 8,
+        height: 8,
+        child: Container(
+          decoration: BoxDecoration(
+            color: MapColors.city.withAlpha(180),
+            shape: BoxShape.circle,
+            border: Border.all(
+              color: MapColors.city.withAlpha(220),
+              width: 1,
+            ),
+            boxShadow: [
+              BoxShadow(
+                color: MapColors.city.withAlpha(100),
+                blurRadius: 4,
+                spreadRadius: 1,
+              ),
+            ],
+          ),
+        ),
+      );
+    }).toList();
   }
 }

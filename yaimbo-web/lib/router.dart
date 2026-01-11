@@ -11,7 +11,8 @@ import 'ui/public/about_screen.dart';
 import 'ui/public/privacy_screen.dart';
 import 'ui/public/terms_screen.dart';
 import 'ui/public/contact_screen.dart';
-import 'ui/public/attack_map_screen.dart';
+// TODO: Re-enable when attack map is ready for production
+// import 'ui/public/attack_map_screen.dart';
 import 'ui/public/docs/waf_docs_screen.dart';
 import 'ui/public/docs/dos_docs_screen.dart';
 import 'ui/public/docs/bot_docs_screen.dart';
@@ -150,11 +151,12 @@ final routerProvider = Provider<GoRouter>((ref) {
         name: 'contact',
         builder: (context, state) => const ContactScreen(),
       ),
-      GoRoute(
-        path: '/attacks',
-        name: 'attacks',
-        builder: (context, state) => const AttackMapScreen(),
-      ),
+      // TODO: Re-enable when attack map is ready for production
+      // GoRoute(
+      //   path: '/attacks',
+      //   name: 'attacks',
+      //   builder: (context, state) => const AttackMapScreen(),
+      // ),
       GoRoute(
         path: '/docs',
         name: 'docs',
