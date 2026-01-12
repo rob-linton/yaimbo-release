@@ -41,8 +41,8 @@ url = "http://127.0.0.1:8888"
 host = "*"
 path_prefix = "/"
 upstreams = [
-    { url = "http://127.0.0.1:8001", weight = 1 },
-    { url = "http://127.0.0.1:8002", weight = 1 },
+    { url = "http://127.0.0.1:8081", weight = 1 },
+    { url = "http://127.0.0.1:8082", weight = 1 },
 ]
 priority = 0
 health_check_path = "/health"

@@ -94,13 +94,13 @@ jobs:
           }
 
           echo "Testing backend-1..."
-          docker exec yaimbo-test curl -sf http://127.0.0.1:8001/health || {
+          docker exec yaimbo-test curl -sf http://127.0.0.1:8081/health || {
             echo "Backend-1 check failed"
             exit 1
           }
 
           echo "Testing backend-2..."
-          docker exec yaimbo-test curl -sf http://127.0.0.1:8002/health || {
+          docker exec yaimbo-test curl -sf http://127.0.0.1:8082/health || {
             echo "Backend-2 check failed"
             exit 1
           }

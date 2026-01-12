@@ -4,4 +4,4 @@ exec 2>&1
 # Wait for Redis
 sleep 2
 
-exec /app/backend-go -port 8002 -name backend-2
+exec /app/backend-go -port 8082 -name backend-2

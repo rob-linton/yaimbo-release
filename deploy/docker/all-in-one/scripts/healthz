@@ -26,13 +26,13 @@ if curl -sf http://127.0.0.1:8080/health >/dev/null 2>&1 || \
     CLIENT_OK=true
 fi
 
-# Check backend-1 (port 8001)
-if curl -sf http://127.0.0.1:8001/health >/dev/null 2>&1; then
+# Check backend-1 (port 8081)
+if curl -sf http://127.0.0.1:8081/health >/dev/null 2>&1; then
     BACKEND1_OK=true
 fi
 
-# Check backend-2 (port 8002)
-if curl -sf http://127.0.0.1:8002/health >/dev/null 2>&1; then
+# Check backend-2 (port 8082)
+if curl -sf http://127.0.0.1:8082/health >/dev/null 2>&1; then
     BACKEND2_OK=true
 fi
 

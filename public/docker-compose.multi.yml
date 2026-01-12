@@ -57,12 +57,12 @@ services:
   backend-1:
     image: yaimbo/backend:latest
     container_name: yaimbo-backend-1
-    command: ["-port", "8001", "-name", "backend-1"]
+    command: ["-port", "8081", "-name", "backend-1"]
     networks:
       - yaimbo
     restart: unless-stopped
     healthcheck:
-      test: ["CMD", "curl", "-sf", "http://localhost:8001/health"]
+      test: ["CMD", "curl", "-sf", "http://localhost:8081/health"]
       interval: 30s
       timeout: 5s
       retries: 3
@@ -70,12 +70,12 @@ services:
   backend-2:
     image: yaimbo/backend:latest
     container_name: yaimbo-backend-2
-    command: ["-port", "8002", "-name", "backend-2"]
+    command: ["-port", "8082", "-name", "backend-2"]
     networks:
       - yaimbo
     restart: unless-stopped
     healthcheck:
-      test: ["CMD", "curl", "-sf", "http://localhost:8002/health"]
+      test: ["CMD", "curl", "-sf", "http://localhost:8082/health"]
       interval: 30s
       timeout: 5s
       retries: 3

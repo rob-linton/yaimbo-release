@@ -124,7 +124,7 @@ LABEL org.opencontainers.image.title="Yaimbo All-in-One" \
 # 80/443: fh-client (HTTP/HTTPS proxy)
 # 8080: fh-client health endpoint (internal)
 # 8888: fh-admin server (internal, proxied via /_admin/)
-# 8001/8002: test backends (internal)
+# 8081/8082: test backends (internal)
 # 6379: Redis (internal)
 EXPOSE 80 443
 

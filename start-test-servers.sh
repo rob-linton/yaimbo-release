@@ -5,8 +5,8 @@
 # Usage: ./start-test-servers.sh
 #
 # This script starts:
-#   - backend-1 (Go test server on port 8001)
-#   - backend-2 (Go test server on port 8002)
+#   - backend-1 (Go test server on port 8081)
+#   - backend-2 (Go test server on port 8082)
 #   - fh-client (Rust proxy on port 8080)
 #
 # Press Ctrl+C to stop all processes.
@@ -39,7 +39,7 @@ cleanup() {
     fi
 
     # Also kill any lingering processes by name
-    pkill -f "backend-go.*--port 800[12]" 2>/dev/null || true
+    pkill -f "backend-go.*--port 808[12]" 2>/dev/null || true
     pkill -f "fh-client" 2>/dev/null || true
 
     echo -e "${GREEN}Test environment stopped.${NC}"
@@ -89,7 +89,7 @@ echo ""
 
 # Kill any existing test servers
 echo -e "${YELLOW}Killing any existing test servers...${NC}"
-pkill -f "backend-go.*--port 800[12]" 2>/dev/null || true
+pkill -f "backend-go.*--port 808[12]" 2>/dev/null || true
 pkill -f "fh-client" 2>/dev/null || true
 sleep 1
 echo -e "  ${GREEN}Done${NC}"
@@ -98,15 +98,27 @@ echo ""
 # Initialize PID file
 > "$PID_FILE"
 
-# Setup Redis test data
-echo -e "${YELLOW}Setting up Redis test data...${NC}"
-cd "$SCRIPT_DIR/fh-admin/scripts"
-if [[ -x "./init-test-tenant.sh" ]]; then
-    ./init-test-tenant.sh
-    echo -e "  ${GREEN}Test data loaded${NC}"
+# Check if fh-admin has already initialized the system
+echo -e "${YELLOW}Checking Redis initialization...${NC}"
+INITIALIZED=$(redis-cli GET fh:initialized 2>/dev/null)
+if [[ "$INITIALIZED" == "true" ]]; then
+    echo -e "  ${GREEN}Already initialized via fh-admin${NC}"
+    # Ensure default route points to test backends (8081/8082)
+    redis-cli HSET fh:tenant:default:routes default \
+        '{"host":"*","path_prefix":"/","upstreams":[{"url":"http://localhost:8081","weight":1},{"url":"http://localhost:8082","weight":1}],"health_check_path":"/ping","health_check_interval":10,"priority":0}' > /dev/null
+    redis-cli PUBLISH fh:routes:updates '{"action":"reload_all"}' > /dev/null
+    echo -e "  ${GREEN}Default route updated for test backends${NC}"
 else
-    echo -e "${RED}Error: init-test-tenant.sh not found or not executable${NC}"
-    exit 1
+    # Not initialized - run init script
+    echo -e "  ${YELLOW}Not initialized, setting up test data...${NC}"
+    cd "$SCRIPT_DIR/fh-admin/scripts"
+    if [[ -x "./init-test-tenant.sh" ]]; then
+        ./init-test-tenant.sh
+        echo -e "  ${GREEN}Test data loaded${NC}"
+    else
+        echo -e "${RED}Error: init-test-tenant.sh not found or not executable${NC}"
+        exit 1
+    fi
 fi
 echo ""
 
@@ -118,15 +130,15 @@ echo -e "  ${GREEN}Build complete${NC}"
 echo ""
 
 # Start backend-1
-echo -e "${YELLOW}Starting backend-1 on port 8001...${NC}"
-"$SCRIPT_DIR/loadtest/backend-go/backend-go" --port 8001 --name backend-1 &
+echo -e "${YELLOW}Starting backend-1 on port 8081...${NC}"
+"$SCRIPT_DIR/loadtest/backend-go/backend-go" --port 8081 --name backend-1 &
 BACKEND1_PID=$!
 echo "$BACKEND1_PID" >> "$PID_FILE"
 echo -e "  ${GREEN}backend-1 started (PID: $BACKEND1_PID)${NC}"
 
 # Start backend-2
-echo -e "${YELLOW}Starting backend-2 on port 8002...${NC}"
-"$SCRIPT_DIR/loadtest/backend-go/backend-go" --port 8002 --name backend-2 &
+echo -e "${YELLOW}Starting backend-2 on port 8082...${NC}"
+"$SCRIPT_DIR/loadtest/backend-go/backend-go" --port 8082 --name backend-2 &
 BACKEND2_PID=$!
 echo "$BACKEND2_PID" >> "$PID_FILE"
 echo -e "  ${GREEN}backend-2 started (PID: $BACKEND2_PID)${NC}"
@@ -158,8 +170,8 @@ echo -e "${BLUE}======================================${NC}"
 echo -e "${GREEN}Test environment is running!${NC}"
 echo -e "${BLUE}======================================${NC}"
 echo ""
-echo -e "  ${GREEN}backend-1${NC}  http://localhost:8001"
-echo -e "  ${GREEN}backend-2${NC}  http://localhost:8002"
+echo -e "  ${GREEN}backend-1${NC}  http://localhost:8081"
+echo -e "  ${GREEN}backend-2${NC}  http://localhost:8082"
 echo -e "  ${GREEN}fh-client${NC}  http://localhost:8080"
 echo ""
 echo -e "Test domains:"

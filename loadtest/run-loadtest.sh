@@ -199,12 +199,12 @@ echo ""
 # Start Go backends
 echo -e "${YELLOW}Starting Go backends...${NC}"
 
-"$SCRIPT_DIR/backend-go/backend-go" --port 8001 --name backend-1 &
+"$SCRIPT_DIR/backend-go/backend-go" --port 8081 --name backend-1 &
 BACKEND1_PID=$!
 echo "$BACKEND1_PID" >> "$PID_FILE"
 echo -e "  ${GREEN}backend-1 started (PID: $BACKEND1_PID)${NC}"
 
-"$SCRIPT_DIR/backend-go/backend-go" --port 8002 --name backend-2 &
+"$SCRIPT_DIR/backend-go/backend-go" --port 8082 --name backend-2 &
 BACKEND2_PID=$!
 echo "$BACKEND2_PID" >> "$PID_FILE"
 echo -e "  ${GREEN}backend-2 started (PID: $BACKEND2_PID)${NC}"

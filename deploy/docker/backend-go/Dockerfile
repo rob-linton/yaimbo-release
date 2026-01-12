@@ -46,10 +46,10 @@ LABEL org.opencontainers.image.title="Yaimbo Backend" \
       org.opencontainers.image.source="https://github.com/rob-linton/yaimbo-release" \
       org.opencontainers.image.vendor="Yaimbo"
 
-EXPOSE 8001
+EXPOSE 8081
 
 # Health check
 HEALTHCHECK --interval=10s --timeout=3s --start-period=5s --retries=3 \
-    CMD curl -sf http://localhost:8001/health || exit 1
+    CMD curl -sf http://localhost:8081/health || exit 1
 
 ENTRYPOINT ["/app/backend-go"]

@@ -23,7 +23,7 @@ var serverName string
 var serverPort int
 
 func main() {
-	port := flag.Int("port", 8001, "Port to listen on")
+	port := flag.Int("port", 8081, "Port to listen on")
 	name := flag.String("name", "backend-1", "Server name for identification")
 	flag.Parse()
 

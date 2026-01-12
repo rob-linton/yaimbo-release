@@ -25,8 +25,8 @@ This document describes how to test the FrontHouse system locally.
 # Terminal 1: Setup Redis and start test backends
 cd fh-test-backend
 ./setup-redis.sh
-dart run bin/server.dart --port 8001 --name backend-1 &
-dart run bin/server.dart --port 8002 --name backend-2 &
+dart run bin/server.dart --port 8081 --name backend-1 &
+dart run bin/server.dart --port 8082 --name backend-2 &
 
 # Terminal 2: Start the proxy
 cd fh-client
@@ -50,7 +50,7 @@ The `start-test-servers.sh` script automates the complete test environment setup
 2. **Verifies Redis** - Ensures Redis is running and accessible
 3. **Sets up test data** - Runs `setup-redis.sh` to populate Redis with test tenants, domains, and routes
 4. **Installs Dart deps** - Runs `dart pub get` if `.dart_tool` doesn't exist
-5. **Starts backends** - Launches two Dart test servers on ports 8001 and 8002
+5. **Starts backends** - Launches two Go test servers on ports 8081 and 8082
 6. **Builds fh-client** - Compiles the Rust proxy in release mode
 7. **Starts proxy** - Launches fh-client on port 8080 with `RUST_LOG=info`
 8. **Manages PIDs** - Tracks all processes in `.test-pids` for clean shutdown
@@ -193,8 +193,8 @@ The workspace includes pre-configured launch profiles in `.vscode/launch.json`:
 
 ### Individual Components
 
-- **Test Backend 1 (port 8001)** - Dart test server
-- **Test Backend 2 (port 8002)** - Dart test server
+- **Test Backend 1 (port 8081)** - Go test server
+- **Test Backend 2 (port 8082)** - Go test server
 - **fh-client (proxy) - LLDB** - Rust proxy with debugger
 - **fh-admin (dashboard)** - Admin dashboard server
 
@@ -297,7 +297,7 @@ Verify unhealthy backends are removed from rotation.
 
 ```bash
 # Stop one backend
-pkill -f "port 8002"
+pkill -f "port 8082"
 
 # Wait for health check (default 10s interval)
 sleep 15
@@ -377,7 +377,7 @@ The Dart test backends provide these endpoints:
 ```bash
 # Health check
 curl -H "Host: api.test.local" http://localhost:8080/health
-{"status":"ok","server":"backend-1","port":8001,"timestamp":"..."}
+{"status":"ok","server":"backend-1","port":8081,"timestamp":"..."}
 
 # Ping
 curl -H "Host: test.local" http://localhost:8080/ping
@@ -448,7 +448,7 @@ Ensure Redis is running: `redis-cli ping` should return `PONG`.
 ```
 502 Bad Gateway
 ```
-1. Check backend is running: `curl http://localhost:8001/health`
+1. Check backend is running: `curl http://localhost:8081/health`
 2. Check route upstream URL matches backend port
 3. Check health check status in proxy logs
 

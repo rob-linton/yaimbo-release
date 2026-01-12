@@ -68,7 +68,7 @@ docker exec yaimbo /app/healthz
 # Check individual services
 docker exec yaimbo redis-cli ping
 docker exec yaimbo curl -s http://127.0.0.1:8888/api/status
-docker exec yaimbo curl -s http://127.0.0.1:8001/health
+docker exec yaimbo curl -s http://127.0.0.1:8081/health
 ```
 
 ### Common Causes
@@ -187,7 +187,7 @@ docker exec yaimbo redis-cli -a $REDIS_PASSWORD --latency
 **Network Issues**
 ```bash
 # Check backend connectivity
-docker exec yaimbo curl -w "@-" -o /dev/null -s http://backend:8001/health <<'EOF'
+docker exec yaimbo curl -w "@-" -o /dev/null -s http://backend:8081/health <<'EOF'
 time_connect: %{time_connect}
 time_total: %{time_total}
 EOF
