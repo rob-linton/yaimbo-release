@@ -10,8 +10,8 @@
 _YAIMBO_CHECKS_LOADED=1
 
 # Source common utilities
-SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
-source "$SCRIPT_DIR/common.sh"
+_CHECKS_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+source "$_CHECKS_DIR/common.sh"
 
 # ============================================================================
 # Tool Version Detection

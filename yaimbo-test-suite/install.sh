@@ -3,6 +3,7 @@
 # install.sh - Dependency installer for Yaimbo Test Suite
 #
 # Usage:
+#   ./install.sh             # Install missing dependencies (default)
 #   ./install.sh --check     # Check which dependencies are installed
 #   ./install.sh --install   # Install missing dependencies
 #   ./install.sh --help      # Show help
@@ -20,7 +21,7 @@ source "$SCRIPT_DIR/lib/common.sh"
 # Configuration
 # ============================================================================
 
-MODE="check"  # check, install
+MODE="install"  # check, install (default: install)
 
 # ============================================================================
 # Argument Parsing
@@ -40,6 +41,7 @@ while [[ $# -gt 0 ]]; do
             echo "Yaimbo Test Suite - Dependency Installer"
             echo ""
             echo "Usage:"
+            echo "  $0             Install missing dependencies (default)"
             echo "  $0 --check     Check which dependencies are installed"
             echo "  $0 --install   Install missing dependencies"
             echo ""

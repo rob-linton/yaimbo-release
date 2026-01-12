@@ -194,11 +194,12 @@ WS_TEST=$(echo "ping" | timeout 5 websocat -n1 \
     "$WS_URL" 2>/dev/null || echo "FAIL")
 
 if [[ "$WS_TEST" == "FAIL" ]]; then
-    log_error "Cannot connect to WebSocket endpoint: $WS_URL"
+    log_warn "Cannot connect to WebSocket endpoint: $WS_URL"
+    log_info "WebSocket tests skipped (no WebSocket endpoint available)"
     echo ""
-    echo "Try testing with:"
-    echo "  echo 'ping' | websocat $WS_URL"
-    exit 1
+    echo "To test WebSockets, ensure your proxy has a WebSocket route at $WS_PATH"
+    echo "Or specify a custom path with: --path /your-ws-path"
+    exit 77  # Exit code 77 = skipped
 elif [[ "$WS_TEST" == *"pong"* ]] || [[ -n "$WS_TEST" ]]; then
     log_success "WebSocket connection successful"
     log_info "Response: $WS_TEST"

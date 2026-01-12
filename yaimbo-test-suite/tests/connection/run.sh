@@ -243,10 +243,13 @@ run_scaling_test() {
         # Parse results
         case "$LOAD_TEST_TOOL" in
             oha)
-                actual_rps=$(grep "Requests/sec:" "$TEMP_FILE" 2>/dev/null | awk '{print $2}' | cut -d'.' -f1)
-                p50=$(grep "50.00%" "$TEMP_FILE" 2>/dev/null | awk '{print $2}')
-                p99=$(grep "99.00%" "$TEMP_FILE" 2>/dev/null | awk '{print $2}')
-                success=$(grep "Success rate:" "$TEMP_FILE" 2>/dev/null | awk '{print $2}')
+                # oha output format: "  Requests/sec:\t499.9960"
+                actual_rps=$(grep "Requests/sec:" "$TEMP_FILE" 2>/dev/null | awk -F'[\t ]+' '{print $NF}' | cut -d'.' -f1)
+                # oha output format: "  50.00% in 0.2436 ms"
+                p50=$(grep "50.00%" "$TEMP_FILE" 2>/dev/null | awk '{print $3 " " $4}')
+                p99=$(grep "99.00%" "$TEMP_FILE" 2>/dev/null | awk '{print $3 " " $4}')
+                # oha output format: "  Success rate:\t100.00%"
+                success=$(grep "Success rate:" "$TEMP_FILE" 2>/dev/null | awk -F'[\t ]+' '{print $NF}')
                 ;;
             wrk2|wrk)
                 actual_rps=$(grep "Requests/sec:" "$TEMP_FILE" 2>/dev/null | awk '{print $2}' | cut -d'.' -f1)

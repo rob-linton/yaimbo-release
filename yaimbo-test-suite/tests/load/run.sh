@@ -284,11 +284,15 @@ parse_oha_results() {
     local file="$1"
     local actual_rps p50 p99 success_rate total
 
-    actual_rps=$(grep "Requests/sec:" "$file" 2>/dev/null | awk '{print $2}' | cut -d'.' -f1)
-    p50=$(grep "50.00%" "$file" 2>/dev/null | awk '{print $2}')
-    p99=$(grep "99.00%" "$file" 2>/dev/null | awk '{print $2}')
-    success_rate=$(grep "Success rate:" "$file" 2>/dev/null | awk '{print $2}')
-    total=$(grep "Total:" "$file" 2>/dev/null | awk '{print $2}')
+    # oha output format: "  Requests/sec:\t499.9960"
+    actual_rps=$(grep "Requests/sec:" "$file" 2>/dev/null | awk -F'[\t ]+' '{print $NF}' | cut -d'.' -f1)
+    # oha output format: "  50.00% in 0.2436 ms"
+    p50=$(grep "50.00%" "$file" 2>/dev/null | awk '{print $3 " " $4}')
+    p99=$(grep "99.00%" "$file" 2>/dev/null | awk '{print $3 " " $4}')
+    # oha output format: "  Success rate:\t100.00%"
+    success_rate=$(grep "Success rate:" "$file" 2>/dev/null | awk -F'[\t ]+' '{print $NF}')
+    # Count status code responses for total
+    total=$(grep -E "^\s*\[" "$file" 2>/dev/null | awk '{sum += $2} END {print sum}')
 
     cat > "$JSON_FILE" << EOF
 {

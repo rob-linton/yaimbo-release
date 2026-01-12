@@ -1,0 +1,13 @@
+# Test results
+results/
+
+# Downloaded CRS rules (cloned from GitHub during tests)
+tests/crs/coreruleset/
+
+# OS files
+.DS_Store
+
+# Editor files
+*.swp
+*.swo
+*~

@@ -5,12 +5,12 @@
 # Main entry point for running the complete test suite against a Yaimbo installation.
 #
 # Usage:
-#   ./run-tests.sh --endpoint https://proxy.example.com [options]
+#   ./run-tests.sh --endpoint <url> [options]
 #
 # Examples:
-#   ./run-tests.sh --endpoint https://proxy.example.com
+#   ./run-tests.sh --endpoint http://localhost:8080
+#   ./run-tests.sh --endpoint http://localhost:8080 --quick
 #   ./run-tests.sh --endpoint https://proxy.example.com --tests load,crs
-#   ./run-tests.sh --endpoint https://proxy.example.com --quick
 
 set -e
 
@@ -18,6 +18,22 @@ SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 source "$SCRIPT_DIR/lib/common.sh"
 source "$SCRIPT_DIR/lib/checks.sh"
 source "$SCRIPT_DIR/lib/reporter.sh"
+
+# Find bash 4+ for running sub-scripts (macOS ships with bash 3.x)
+find_bash4() {
+    local bash_path
+    for bash_path in /usr/local/bin/bash /opt/homebrew/bin/bash /bin/bash; do
+        if [[ -x "$bash_path" ]]; then
+            local version=$("$bash_path" -c 'echo ${BASH_VERSION%%.*}' 2>/dev/null)
+            if [[ "$version" -ge 4 ]]; then
+                echo "$bash_path"
+                return 0
+            fi
+        fi
+    done
+    echo "bash"  # Fallback to PATH
+}
+BASH4=$(find_bash4)
 
 # ============================================================================
 # Configuration
@@ -84,9 +100,9 @@ while [[ $# -gt 0 ]]; do
             echo "Usage: $0 --endpoint <url> [options]"
             echo ""
             echo "Required:"
-            echo "  --endpoint, -e <url>    Yaimbo HTTPS endpoint to test"
+            echo "  --endpoint, -e <url>    Yaimbo endpoint to test"
             echo ""
-            echo "Optional:"
+            echo "Options:"
             echo "  --host <host>           Host header override"
             echo "  --output, -o <dir>      Output directory (default: ./results)"
             echo "  --tests, -t <tests>     Comma-separated test suites (default: all)"
@@ -105,9 +121,9 @@ while [[ $# -gt 0 ]]; do
             echo "  connection - Connection scaling tests"
             echo ""
             echo "Examples:"
-            echo "  $0 --endpoint https://proxy.example.com"
+            echo "  $0 --endpoint http://localhost:8080"
+            echo "  $0 --endpoint http://localhost:8080 --quick"
             echo "  $0 --endpoint https://proxy.example.com --tests load,crs"
-            echo "  $0 --endpoint https://proxy.example.com --quick"
             echo ""
             exit 0
             ;;
@@ -123,12 +139,13 @@ done
 # Validation
 # ============================================================================
 
+# Endpoint is required
 if [[ -z "$ENDPOINT" ]]; then
     log_error "Endpoint is required"
     echo ""
     echo "Usage: $0 --endpoint <url>"
     echo "       $0 --help"
-    exit 1
+    exit 2
 fi
 
 # Set defaults
@@ -303,7 +320,7 @@ for test in "${TEST_ARRAY[@]}"; do
                 LOAD_OPTS="$LOAD_OPTS --rps 500"
             fi
 
-            if "$SCRIPT_DIR/tests/load/run.sh" $LOAD_OPTS; then
+            if "$BASH4" "$SCRIPT_DIR/tests/load/run.sh" $LOAD_OPTS; then
                 add_test_result "load" "PASS" "$OUTPUT_DIR/load/load_single_"*.json 2>/dev/null || true
             else
                 add_test_result "load" "FAIL" ""
@@ -322,7 +339,7 @@ for test in "${TEST_ARRAY[@]}"; do
                 log_info "Quick mode: testing SQLi category only"
             fi
 
-            if "$SCRIPT_DIR/tests/crs/run.sh" $CRS_OPTS; then
+            if "$BASH4" "$SCRIPT_DIR/tests/crs/run.sh" $CRS_OPTS; then
                 SUMMARY_FILE=$(ls -t "$OUTPUT_DIR/crs/crs_summary_"*.json 2>/dev/null | head -1)
                 add_test_result "crs" "PASS" "$SUMMARY_FILE"
             else
@@ -343,9 +360,17 @@ for test in "${TEST_ARRAY[@]}"; do
                 WS_OPTS="$WS_OPTS --max-connections 500"
             fi
 
-            if "$SCRIPT_DIR/tests/websocket/run.sh" $WS_OPTS; then
+            set +e
+            "$BASH4" "$SCRIPT_DIR/tests/websocket/run.sh" $WS_OPTS
+            WS_EXIT=$?
+            set -e
+
+            if [[ $WS_EXIT -eq 0 ]]; then
                 SUMMARY_FILE=$(ls -t "$OUTPUT_DIR/websocket/websocket_summary_"*.json 2>/dev/null | head -1)
                 add_test_result "websocket" "PASS" "$SUMMARY_FILE"
+            elif [[ $WS_EXIT -eq 77 ]]; then
+                add_test_result "websocket" "SKIP" ""
+                log_info "WebSocket tests skipped"
             else
                 SUMMARY_FILE=$(ls -t "$OUTPUT_DIR/websocket/websocket_summary_"*.json 2>/dev/null | head -1)
                 add_test_result "websocket" "FAIL" "$SUMMARY_FILE"
@@ -362,7 +387,7 @@ for test in "${TEST_ARRAY[@]}"; do
                 BOT_OPTS="$BOT_OPTS --simulated-ips 10 --duration 15"
             fi
 
-            if "$SCRIPT_DIR/tests/bot/run.sh" $BOT_OPTS; then
+            if "$BASH4" "$SCRIPT_DIR/tests/bot/run.sh" $BOT_OPTS; then
                 SUMMARY_FILE=$(ls -t "$OUTPUT_DIR/bot/bot_summary_"*.json 2>/dev/null | head -1)
                 add_test_result "bot" "PASS" "$SUMMARY_FILE"
             else
@@ -381,7 +406,7 @@ for test in "${TEST_ARRAY[@]}"; do
                 CONN_OPTS="$CONN_OPTS --max-connections 500 --mode scaling"
             fi
 
-            if "$SCRIPT_DIR/tests/connection/run.sh" $CONN_OPTS; then
+            if "$BASH4" "$SCRIPT_DIR/tests/connection/run.sh" $CONN_OPTS; then
                 SUMMARY_FILE=$(ls -t "$OUTPUT_DIR/connection/connection_summary_"*.json 2>/dev/null | head -1)
                 add_test_result "connection" "PASS" "$SUMMARY_FILE"
             else

@@ -10,8 +10,8 @@
 _YAIMBO_API_LOADED=1
 
 # Source common utilities
-SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
-source "$SCRIPT_DIR/common.sh"
+_API_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+source "$_API_DIR/common.sh"
 
 # ============================================================================
 # API Configuration
