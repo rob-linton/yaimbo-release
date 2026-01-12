@@ -85,6 +85,9 @@ if [[ -z "$OUTPUT_DIR" ]]; then
 fi
 mkdir -p "$OUTPUT_DIR"
 
+# Browser-like User-Agent to avoid bot protection
+USER_AGENT="Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36 YaimboLoadTest/1.0"
+
 # ============================================================================
 # Run Ramp Test
 # ============================================================================
@@ -126,11 +129,13 @@ for rps in "${LEVELS[@]}"; do
         oha)
             oha -c "$conns" -z "${DURATION_PER_LEVEL}s" -q "$rps" \
                 -H "Host: $HOST" \
+                -H "User-Agent: $USER_AGENT" \
                 "$ENDPOINT/ping" --no-tui > "$TEMP_FILE" 2>&1
             ;;
         wrk2)
             wrk2 -t8 -c"$conns" -d"${DURATION_PER_LEVEL}s" -R"$rps" --latency \
                 -H "Host: $HOST" \
+                -H "User-Agent: $USER_AGENT" \
                 "$ENDPOINT/ping" > "$TEMP_FILE" 2>&1
             ;;
         wrk)
@@ -138,6 +143,7 @@ for rps in "${LEVELS[@]}"; do
             [[ $adjusted_conns -gt 400 ]] && adjusted_conns=400
             wrk -t8 -c"$adjusted_conns" -d"${DURATION_PER_LEVEL}s" --latency \
                 -H "Host: $HOST" \
+                -H "User-Agent: $USER_AGENT" \
                 "$ENDPOINT/ping" > "$TEMP_FILE" 2>&1
             ;;
     esac

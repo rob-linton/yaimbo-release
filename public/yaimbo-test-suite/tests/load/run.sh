@@ -11,6 +11,7 @@
 #   single  - Constant RPS for specified duration (default)
 #   ramp    - Progressive ramp from 1K to 15K RPS
 #   stress  - High-load stress test (20K RPS)
+#   maxrps  - Binary search to find maximum sustainable RPS
 
 set -e
 
@@ -83,7 +84,7 @@ while [[ $# -gt 0 ]]; do
             echo "Options:"
             echo "  --endpoint, -e <url>    Target endpoint (required)"
             echo "  --output, -o <dir>      Output directory"
-            echo "  --mode, -m <mode>       Test mode: single, ramp, stress (default: single)"
+            echo "  --mode, -m <mode>       Test mode: single, ramp, stress, maxrps (default: single)"
             echo "  --rps, -r <n>           Target RPS for single mode (default: 1000)"
             echo "  --duration, -d <sec>    Duration in seconds (default: 60)"
             echo "  --connections, -c <n>   Concurrent connections (default: auto)"
@@ -180,6 +181,9 @@ echo ""
 RESULTS_FILE="$OUTPUT_DIR/load_${MODE}_$(date +%Y%m%d_%H%M%S).txt"
 JSON_FILE="${RESULTS_FILE%.txt}.json"
 
+# Browser-like User-Agent to avoid bot protection
+USER_AGENT="Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36 YaimboLoadTest/1.0"
+
 run_oha() {
     local rps="$1"
     local dur="$2"
@@ -191,6 +195,7 @@ run_oha() {
 
     oha -c "$conns" -z "${dur}s" -q "$rps" \
         -H "Host: $HOST" \
+        -H "User-Agent: $USER_AGENT" \
         $insecure_flag \
         "$ENDPOINT$PATH_" --no-tui | tee "$output_file"
 }
@@ -203,6 +208,7 @@ run_wrk2() {
 
     wrk2 -t8 -c"$conns" -d"${dur}s" -R"$rps" --latency \
         -H "Host: $HOST" \
+        -H "User-Agent: $USER_AGENT" \
         "$ENDPOINT$PATH_" | tee "$output_file"
 }
 
@@ -219,6 +225,7 @@ run_wrk() {
 
     wrk -t8 -c"$adjusted_conns" -d"${dur}s" --latency \
         -H "Host: $HOST" \
+        -H "User-Agent: $USER_AGENT" \
         "$ENDPOINT$PATH_" | tee "$output_file"
 }
 
@@ -276,6 +283,25 @@ case "$MODE" in
                 run_wrk 20000 "$DURATION" 600 "$RESULTS_FILE"
                 ;;
         esac
+        ;;
+
+    maxrps)
+        print_section "Maximum RPS Discovery"
+        log_info "Finding maximum sustainable RPS using binary search..."
+        echo ""
+
+        # Build options for maxrps script
+        MAXRPS_OPTS="--endpoint $ENDPOINT --host $HOST --path $PATH_"
+        [[ "$SKIP_TLS_VERIFY" == true ]] && MAXRPS_OPTS="$MAXRPS_OPTS --skip-tls-verify"
+        MAXRPS_OPTS="$MAXRPS_OPTS --output $OUTPUT_DIR"
+
+        if [[ -x "$SCRIPT_DIR/maxrps.sh" ]]; then
+            "$SCRIPT_DIR/maxrps.sh" $MAXRPS_OPTS
+            exit $?
+        else
+            log_error "maxrps.sh script not found"
+            exit 1
+        fi
         ;;
 
     *)

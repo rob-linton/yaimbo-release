@@ -244,15 +244,21 @@ printf "%-40s %-8s %-10s\n" "----------" "------" "------"
 
 bot_blocked=0
 bot_allowed=0
+test_ip_counter=1
 
 for ua in "${BOT_USER_AGENTS[@]}"; do
     # Truncate UA for display
     display_ua="${ua:0:38}"
     [[ ${#ua} -gt 38 ]] && display_ua="${display_ua}.."
 
+    # Use X-Forwarded-For with unique test IPs to avoid rate limiting
+    test_ip="203.0.113.$((test_ip_counter % 256))"
+    test_ip_counter=$((test_ip_counter + 1))
+
     status=$(curl $CURL_OPTS -o /dev/null -w "%{http_code}" \
         -H "Host: $HOST" \
         -H "User-Agent: $ua" \
+        -H "X-Forwarded-For: $test_ip" \
         "$ENDPOINT/ping" 2>/dev/null || echo "000")
 
     # 403 = blocked (good), 200 = allowed (may be expected for some bots)
@@ -294,11 +300,16 @@ printf "%-60s %-8s %-10s\n" "----------" "------" "------"
 
 browser_allowed=0
 browser_blocked=0
+browser_ip_counter=100
 
 for ua in "${BROWSER_USER_AGENTS[@]}"; do
     # Truncate UA for display
     display_ua="${ua:0:58}"
     [[ ${#ua} -gt 58 ]] && display_ua="${display_ua}.."
+
+    # Use X-Forwarded-For with unique test IPs to avoid rate limiting
+    test_ip="203.0.113.$((browser_ip_counter % 256))"
+    browser_ip_counter=$((browser_ip_counter + 1))
 
     status=$(curl $CURL_OPTS -o /dev/null -w "%{http_code}" \
         -H "Host: $HOST" \
@@ -306,6 +317,7 @@ for ua in "${BROWSER_USER_AGENTS[@]}"; do
         -H "Accept: text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8" \
         -H "Accept-Language: en-US,en;q=0.9" \
         -H "Accept-Encoding: gzip, deflate, br" \
+        -H "X-Forwarded-For: $test_ip" \
         "$ENDPOINT/ping" 2>/dev/null || echo "000")
 
     if [[ "$status" == "200" ]]; then
@@ -353,10 +365,13 @@ printf "%-40s %-8s %-10s\n" "---------" "------" "------"
 
 header_tests=0
 header_detected=0
+header_ip_counter=150
 
 # Test: No User-Agent
+test_ip="203.0.113.$((header_ip_counter++ % 256))"
 status=$(curl $CURL_OPTS -o /dev/null -w "%{http_code}" \
     -H "Host: $HOST" \
+    -H "X-Forwarded-For: $test_ip" \
     -A "" \
     "$ENDPOINT/ping" 2>/dev/null || echo "000")
 [[ "$status" == "403" ]] && header_detected=$((header_detected + 1))
@@ -364,8 +379,10 @@ printf "%-40s %-8s %-10s\n" "No User-Agent" "$status" "$([[ $status == 403 ]] &&
 header_tests=$((header_tests + 1))
 
 # Test: No Accept header
+test_ip="203.0.113.$((header_ip_counter++ % 256))"
 status=$(curl $CURL_OPTS -o /dev/null -w "%{http_code}" \
     -H "Host: $HOST" \
+    -H "X-Forwarded-For: $test_ip" \
     -H "Accept:" \
     "$ENDPOINT/ping" 2>/dev/null || echo "000")
 [[ "$status" == "403" ]] && header_detected=$((header_detected + 1))
@@ -373,28 +390,33 @@ printf "%-40s %-8s %-10s\n" "No Accept header" "$status" "$([[ $status == 403 ]]
 header_tests=$((header_tests + 1))
 
 # Test: Missing common browser headers
+test_ip="203.0.113.$((header_ip_counter++ % 256))"
 status=$(curl $CURL_OPTS -o /dev/null -w "%{http_code}" \
     -H "Host: $HOST" \
+    -H "X-Forwarded-For: $test_ip" \
     -H "User-Agent: Mozilla/5.0 (Windows NT 10.0; Win64; x64) Chrome/120.0" \
     "$ENDPOINT/ping" 2>/dev/null || echo "000")
 [[ "$status" == "403" ]] && header_detected=$((header_detected + 1))
 printf "%-40s %-8s %-10s\n" "Browser UA, no Accept-Language" "$status" "$([[ $status == 403 ]] && echo BLOCKED || echo ALLOWED)"
 header_tests=$((header_tests + 1))
 
-# Test: Suspicious header combination
+# Test: Suspicious header combination (double X-Forwarded-For)
+test_ip="203.0.113.$((header_ip_counter++ % 256))"
 status=$(curl $CURL_OPTS -o /dev/null -w "%{http_code}" \
     -H "Host: $HOST" \
     -H "User-Agent: Mozilla/5.0 Chrome/120.0" \
     -H "Accept: */*" \
-    -H "X-Forwarded-For: 127.0.0.1" \
+    -H "X-Forwarded-For: $test_ip, 127.0.0.1" \
     "$ENDPOINT/ping" 2>/dev/null || echo "000")
 [[ "$status" == "403" ]] && header_detected=$((header_detected + 1))
-printf "%-40s %-8s %-10s\n" "Spoofed X-Forwarded-For" "$status" "$([[ $status == 403 ]] && echo BLOCKED || echo ALLOWED)"
+printf "%-40s %-8s %-10s\n" "Spoofed X-Forwarded-For chain" "$status" "$([[ $status == 403 ]] && echo BLOCKED || echo ALLOWED)"
 header_tests=$((header_tests + 1))
 
 # Test: Via header (proxy indicator)
+test_ip="203.0.113.$((header_ip_counter++ % 256))"
 status=$(curl $CURL_OPTS -o /dev/null -w "%{http_code}" \
     -H "Host: $HOST" \
+    -H "X-Forwarded-For: $test_ip" \
     -H "User-Agent: Mozilla/5.0 Chrome/120.0" \
     -H "Via: 1.1 proxy.attacker.com" \
     "$ENDPOINT/ping" 2>/dev/null || echo "000")
@@ -429,6 +451,7 @@ printf "%-30s %-8s %-10s\n" "----" "------" "------"
 
 path_tests=0
 path_blocked=0
+path_ip_counter=200
 
 # Suspicious paths that bots often probe
 SUSPICIOUS_PATHS=(
@@ -445,8 +468,12 @@ SUSPICIOUS_PATHS=(
 )
 
 for path in "${SUSPICIOUS_PATHS[@]}"; do
+    # Use X-Forwarded-For with unique test IPs to avoid rate limiting
+    test_ip="203.0.113.$((path_ip_counter++ % 256))"
+
     status=$(curl $CURL_OPTS -o /dev/null -w "%{http_code}" \
         -H "Host: $HOST" \
+        -H "X-Forwarded-For: $test_ip" \
         -H "User-Agent: Mozilla/5.0 Chrome/120.0" \
         "$ENDPOINT$path" 2>/dev/null || echo "000")
 
