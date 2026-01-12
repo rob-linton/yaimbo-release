@@ -106,6 +106,67 @@ class LicenseDetails {
   }
 }
 
+/// Result of license activation lookup
+enum LicenseActivationResultType {
+  activated,      // Single license was auto-activated
+  multipleLicenses, // Multiple licenses to choose from
+  noLicenses,     // No unbound licenses available
+  error,          // Error occurred
+}
+
+class LicenseActivationResult {
+  final LicenseActivationResultType type;
+  final Map<String, dynamic>? activatedLicense;
+  final List<Map<String, dynamic>>? licenses;
+  final String? token; // JWT token for subsequent activation
+  final String? message;
+
+  const LicenseActivationResult._({
+    required this.type,
+    this.activatedLicense,
+    this.licenses,
+    this.token,
+    this.message,
+  });
+
+  factory LicenseActivationResult.activated(Map<String, dynamic> license) {
+    return LicenseActivationResult._(
+      type: LicenseActivationResultType.activated,
+      activatedLicense: license,
+    );
+  }
+
+  factory LicenseActivationResult.multipleLicenses(
+    List<Map<String, dynamic>> licenses,
+    String? token,
+  ) {
+    return LicenseActivationResult._(
+      type: LicenseActivationResultType.multipleLicenses,
+      licenses: licenses,
+      token: token,
+    );
+  }
+
+  factory LicenseActivationResult.noLicenses(String message) {
+    return LicenseActivationResult._(
+      type: LicenseActivationResultType.noLicenses,
+      message: message,
+    );
+  }
+
+  factory LicenseActivationResult.error(String message) {
+    return LicenseActivationResult._(
+      type: LicenseActivationResultType.error,
+      message: message,
+    );
+  }
+
+  bool get isActivated => type == LicenseActivationResultType.activated;
+  bool get hasMultipleLicenses => type == LicenseActivationResultType.multipleLicenses;
+  bool get hasNoLicenses => type == LicenseActivationResultType.noLicenses;
+  bool get isError => type == LicenseActivationResultType.error;
+}
+
 /// Main license state
 class LicenseState {
   final LicenseStatusType status;
@@ -310,6 +371,71 @@ class LicenseNotifier extends StateNotifier<LicenseState> {
       };
     }
     throw Exception(result['error'] ?? 'Failed to lookup licenses');
+  }
+
+  /// Lookup and activate a license using stored portal credentials
+  /// Returns:
+  /// - 'activated': true if single unbound license was auto-activated
+  /// - 'licenses': list of unbound licenses for picker (if multiple)
+  /// - 'error': error message (if no licenses or auth failed)
+  Future<LicenseActivationResult> lookupAndActivate() async {
+    state = state.copyWith(isLoading: true, error: null);
+
+    try {
+      // Lookup licenses using stored credentials
+      final result = await apiClient.lookupLinkedLicenses();
+
+      if (result['success'] != true) {
+        final message = result['message'] as String? ?? 'Failed to lookup licenses';
+        state = state.copyWith(isLoading: false, error: message);
+        return LicenseActivationResult.error(message);
+      }
+
+      final token = result['token'] as String?;
+      final allLicenses = (result['licenses'] as List<dynamic>?)
+              ?.map((l) => l as Map<String, dynamic>)
+              .toList() ??
+          [];
+
+      // Filter to unbound licenses only (is_bound == false or not set)
+      final unboundLicenses = allLicenses.where((license) {
+        final isBound = license['is_bound'] as bool? ?? false;
+        return !isBound;
+      }).toList();
+
+      if (unboundLicenses.isEmpty) {
+        state = state.copyWith(isLoading: false);
+        return LicenseActivationResult.noLicenses(
+          'No available licenses. All your licenses are already activated on other instances, or you need to purchase one at yaimbo.example.com',
+        );
+      }
+
+      if (unboundLicenses.length == 1) {
+        // Auto-activate the single unbound license
+        final license = unboundLicenses.first;
+        final licenseId = license['id'] as String?;
+
+        if (licenseId == null) {
+          state = state.copyWith(isLoading: false, error: 'Invalid license data');
+          return LicenseActivationResult.error('Invalid license data');
+        }
+
+        final success = await activateLicenseById(licenseId, token: token);
+        if (success) {
+          return LicenseActivationResult.activated(license);
+        } else {
+          return LicenseActivationResult.error(state.error ?? 'Activation failed');
+        }
+      }
+
+      // Multiple unbound licenses - return for picker
+      state = state.copyWith(isLoading: false);
+      return LicenseActivationResult.multipleLicenses(unboundLicenses, token);
+
+    } catch (e) {
+      state = state.copyWith(isLoading: false, error: e.toString());
+      return LicenseActivationResult.error(e.toString());
+    }
   }
 
   /// Load phone-home settings from /api/admin/phone-home

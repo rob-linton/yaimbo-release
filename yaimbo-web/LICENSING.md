@@ -143,32 +143,37 @@ v1 licenses (without tier fields) are automatically treated as `professional` ti
 | `monthly` | 30 days | Monthly subscription |
 | `yearly` | 365 days | Annual subscription |
 
-## Activation Methods
+## License Activation
 
-### Method 1: Automatic Download (Primary)
+After purchasing a license, activate it in your Yaimbo instance:
+
+1. Open your Yaimbo admin dashboard
+2. Navigate to **Settings → License**
+3. Click **"Activate License"**
+4. Your license will be automatically detected (linked to your portal account)
+5. If you have multiple licenses, select the one to activate
+
+**Note:** Your Yaimbo instance is linked to your portal account during setup.
+When you click "Activate License", it automatically finds licenses for your account
+and filters out any licenses already bound to other instances.
+
+### Automatic Flow
 
 ```
 Customer purchases on portal
 → License generated with unique license_id
-→ Customer enters license_id in fh-admin Settings
-→ fh-admin fetches license from portal: GET /api/licenses/{id}/download
+→ Customer opens fh-admin Settings → License
+→ Clicks "Activate License"
+→ fh-admin looks up licenses via linked account credentials
+→ Unbound licenses are shown (auto-activates if only one)
 → License validated and stored in Redis
 → Daily refresh checks for renewals/updates
 ```
 
-### Method 2: Manual Upload (Fallback)
+### Troubleshooting
 
-```
-Customer purchases on portal
-→ License key emailed to customer
-→ Customer copies license key into fh-admin Settings
-→ License validated locally and stored
-```
-
-**Use cases for manual:**
-- Air-gapped installations (no outbound internet)
-- Firewall restrictions
-- Customer preference
+The "View License Key" option in the portal is for support purposes only.
+Manual key entry is available via the REST API (`PUT /api/admin/license`) but has no UI.
 
 ## Instance Binding
 

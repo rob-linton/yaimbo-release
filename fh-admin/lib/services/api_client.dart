@@ -973,6 +973,11 @@ class ApiClient {
     return post('/api/admin/license/lookup', {'email': email, 'password': password});
   }
 
+  /// Lookup licenses using stored portal credentials (linked account)
+  Future<Map<String, dynamic>> lookupLinkedLicenses() async {
+    return post('/api/admin/license/lookup-linked');
+  }
+
   /// Get the stored portal email for UI pre-population
   Future<String?> getPortalEmail() async {
     final response = await get('/api/admin/license/portal-email');

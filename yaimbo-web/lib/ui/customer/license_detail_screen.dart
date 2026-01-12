@@ -449,7 +449,7 @@ class _LicenseDetailScreenState extends ConsumerState<LicenseDetailScreen> {
           ),
           const SizedBox(height: 16),
           Text(
-            'Your license key is used to activate Yaimbo on your server. Keep it secure.',
+            'Your license activates automatically when you click "Activate License" in your Yaimbo admin dashboard. The key below is for troubleshooting purposes only.',
             style: theme.textTheme.bodyMedium?.copyWith(
               color: theme.colorScheme.onSurface.withAlpha(180),
             ),
@@ -578,7 +578,7 @@ class _LicenseDetailScreenState extends ConsumerState<LicenseDetailScreen> {
                   const SizedBox(width: 12),
                   Expanded(
                     child: Text(
-                      'This license is not bound to any instance. Use the license key to activate it on your Yaimbo server.',
+                      'This license is ready for activation. Open your Yaimbo admin dashboard and click "Activate License" in Settings.',
                       style: theme.textTheme.bodyMedium?.copyWith(
                         color: theme.colorScheme.onSurface.withAlpha(180),
                       ),
@@ -693,7 +693,7 @@ class _LicenseDetailScreenState extends ConsumerState<LicenseDetailScreen> {
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
               Text(
-                'Copy this key and paste it into your Yaimbo admin dashboard:',
+                'This key is for support/troubleshooting purposes. Normal activation uses your linked account credentials automatically.',
                 style: theme.textTheme.bodyMedium,
               ),
               const SizedBox(height: 16),

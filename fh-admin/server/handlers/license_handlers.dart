@@ -547,6 +547,53 @@ class LicenseHandlers {
     }
   }
 
+  /// POST `/api/admin/license/lookup-linked` - Lookup licenses using stored portal credentials
+  /// Uses the stored email and JWT token from account linking
+  Future<Response> lookupLinked(Request request) async {
+    final accessCheck = checkSuperAdmin(request);
+    if (accessCheck != null) return accessCheck;
+
+    if (licenseFetchService == null) {
+      return Response(
+        501,
+        body: jsonEncode({'error': 'License fetch service not configured'}),
+        headers: {'content-type': 'application/json'},
+      );
+    }
+
+    try {
+      // Lookup using stored credentials
+      final result = await licenseFetchService!.lookupWithStoredCredentials();
+
+      if (result.success) {
+        return Response.ok(
+          jsonEncode({
+            'success': true,
+            'count': result.count,
+            'licenses': result.licenses,
+            'token': result.token,
+          }),
+          headers: {'content-type': 'application/json'},
+        );
+      }
+
+      return Response(
+        result.statusCode ?? 400,
+        body: jsonEncode({
+          'error': 'lookup_failed',
+          'message': result.error ?? 'Failed to lookup licenses',
+        }),
+        headers: {'content-type': 'application/json'},
+      );
+    } catch (e) {
+      return Response(
+        400,
+        body: jsonEncode({'error': 'Failed to lookup licenses: $e'}),
+        headers: {'content-type': 'application/json'},
+      );
+    }
+  }
+
   /// POST `/api/admin/license/refresh` - Force refresh license from portal
   Future<Response> refreshLicense(Request request) async {
     final accessCheck = checkSuperAdmin(request);

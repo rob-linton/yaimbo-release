@@ -405,6 +405,83 @@ class LicenseFetchService {
     return null;
   }
 
+  /// Lookup licenses using stored portal credentials (email + JWT token)
+  /// POST /api/licenses/lookup (with Authorization header)
+  /// Returns list of licenses for the linked account
+  Future<LicenseLookupResult> lookupWithStoredCredentials() async {
+    try {
+      final portalUrl = await getPortalUrl();
+
+      // Get stored credentials
+      final email = await getAccountEmail();
+      final token = await getPortalToken();
+
+      if (email == null || email.isEmpty) {
+        return LicenseLookupResult.error(
+          'No portal account linked. Please link your account in Settings.',
+          statusCode: 401,
+        );
+      }
+
+      if (token == null || token.isEmpty) {
+        return LicenseLookupResult.error(
+          'Portal session expired. Please re-authenticate.',
+          statusCode: 401,
+        );
+      }
+
+      // Call lookup API with stored JWT token
+      final uri = Uri.parse('$portalUrl/api/licenses/lookup');
+      final request = await _httpClient.postUrl(uri);
+
+      request.headers.set('Content-Type', 'application/json');
+      request.headers.set('Authorization', 'Bearer $token');
+      request.write(jsonEncode({'email': email}));
+
+      final response = await request.close().timeout(requestTimeout);
+      final body = await response.transform(utf8.decoder).join();
+
+      if (response.statusCode == 200) {
+        final data = jsonDecode(body) as Map<String, dynamic>;
+        final count = data['count'] as int? ?? 0;
+        final licenses = (data['licenses'] as List<dynamic>?)
+            ?.map((l) => l as Map<String, dynamic>)
+            .toList() ?? [];
+
+        return LicenseLookupResult.success(
+          count: count,
+          licenses: licenses,
+          token: token,
+        );
+      }
+
+      if (response.statusCode == 401) {
+        return LicenseLookupResult.error(
+          'Portal session expired. Please re-authenticate.',
+          statusCode: 401,
+        );
+      }
+
+      if (response.statusCode == 404) {
+        return LicenseLookupResult.error('No licenses found', statusCode: 404);
+      }
+
+      // Other error
+      try {
+        final data = jsonDecode(body) as Map<String, dynamic>;
+        final error = data['error'] as String? ?? 'Unknown error';
+        return LicenseLookupResult.error(error, statusCode: response.statusCode);
+      } catch (_) {
+        return LicenseLookupResult.error(
+          'HTTP ${response.statusCode}',
+          statusCode: response.statusCode,
+        );
+      }
+    } catch (e) {
+      return LicenseLookupResult.error('Network error: $e');
+    }
+  }
+
   /// Lookup licenses by customer email and password
   /// First logs in to portal to get JWT token, then calls lookup API
   /// POST /api/licenses/lookup (with Authorization header)

@@ -650,11 +650,13 @@ If you didn't request this password reset, you can safely ignore this email.
     <div style="background: white; padding: 20px; border-radius: 8px; margin: 20px 0;">
       <h3 style="margin: 0 0 15px 0; font-size: 16px;">How to Activate</h3>
       <ol style="margin: 0; padding-left: 20px;">
-        <li style="margin: 10px 0;">Log in to your Yaimbo portal dashboard</li>
-        <li style="margin: 10px 0;">Copy your license key from the dashboard</li>
-        <li style="margin: 10px 0;">Open your Yaimbo admin instance</li>
-        <li style="margin: 10px 0;">Go to Settings → License and paste your key</li>
+        <li style="margin: 10px 0;">Open your Yaimbo admin dashboard</li>
+        <li style="margin: 10px 0;">Go to Settings → License</li>
+        <li style="margin: 10px 0;">Click "Activate License"</li>
       </ol>
+      <p style="margin: 15px 0 0 0; color: #666; font-size: 13px;">
+        Your license will be automatically detected since your instance is linked to your portal account.
+      </p>
     </div>
 
     <div style="font-size: 12px; color: #666; word-break: break-all; margin-top: 20px; padding: 15px; background: #eee; border-radius: 4px;">
@@ -700,10 +702,11 @@ View your license in the dashboard:
 $dashboardUrl
 
 How to Activate:
-1. Log in to your Yaimbo portal dashboard
-2. Copy your license key from the dashboard
-3. Open your Yaimbo admin instance
-4. Go to Settings → License and paste your key
+1. Open your Yaimbo admin dashboard
+2. Go to Settings → License
+3. Click "Activate License"
+
+Your license will be automatically detected since your instance is linked to your portal account.
 
 If you have any questions, please contact our support team.
 

@@ -4000,6 +4000,12 @@ class _LicenseManagementCardState extends ConsumerState<_LicenseManagementCard> 
               // Phone-Home Section (simplified)
               _buildPhoneHomeSection(state, isDark),
 
+              // Activate License (only if no license or free tier)
+              if (!state.hasLicense || state.status == LicenseStatusType.unlicensed) ...[
+                const SizedBox(height: 24),
+                _buildActivateLicenseSection(isDark),
+              ],
+
               // Remove License (only if has license)
               if (state.hasLicense) ...[
                 const SizedBox(height: 24),
@@ -4580,6 +4586,62 @@ class _LicenseManagementCardState extends ConsumerState<_LicenseManagementCard> 
     );
   }
 
+  Widget _buildActivateLicenseSection(bool isDark) {
+    return Container(
+      padding: const EdgeInsets.all(16),
+      decoration: BoxDecoration(
+        color: AppTheme.success.withAlpha(10),
+        borderRadius: BorderRadius.circular(8),
+        border: Border.all(color: AppTheme.success.withAlpha(30)),
+      ),
+      child: Row(
+        children: [
+          Expanded(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text(
+                  'Activate License',
+                  style: TextStyle(
+                    fontWeight: FontWeight.w600,
+                    color: isDark ? AppTheme.darkText : AppTheme.lightText,
+                  ),
+                ),
+                const SizedBox(height: 4),
+                Text(
+                  'Activate a license from your linked portal account to unlock more features.',
+                  style: TextStyle(
+                    fontSize: 13,
+                    color: isDark
+                        ? AppTheme.darkTextSecondary
+                        : AppTheme.lightTextSecondary,
+                  ),
+                ),
+              ],
+            ),
+          ),
+          const SizedBox(width: 16),
+          ElevatedButton.icon(
+            onPressed: _isRefreshing ? null : _activateLicense,
+            icon: _isRefreshing
+                ? const SizedBox(
+                    width: 16,
+                    height: 16,
+                    child: CircularProgressIndicator(strokeWidth: 2),
+                  )
+                : const Icon(Icons.key, size: 18),
+            label: const Text('Activate'),
+            style: ElevatedButton.styleFrom(
+              backgroundColor: AppTheme.success,
+              foregroundColor: Colors.white,
+              padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 14),
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+
   Widget _buildRemoveLicenseSection(bool isDark) {
     return Container(
       padding: const EdgeInsets.all(16),
@@ -4653,6 +4715,86 @@ class _LicenseManagementCardState extends ConsumerState<_LicenseManagementCard> 
     }
   }
 
+  Future<void> _activateLicense() async {
+    setState(() => _isRefreshing = true);
+
+    try {
+      final result = await ref.read(licenseProvider.notifier).lookupAndActivate();
+
+      if (!mounted) return;
+
+      if (result.isActivated) {
+        // Single license was auto-activated
+        final tier = result.activatedLicense?['tier'] as String? ?? 'License';
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(
+            content: Text('$tier license activated successfully!'),
+            backgroundColor: AppTheme.success,
+          ),
+        );
+      } else if (result.hasMultipleLicenses) {
+        // Multiple licenses - show picker dialog
+        final selectedLicense = await _showLicensePickerDialog(
+          result.licenses!,
+          result.token,
+        );
+
+        if (selectedLicense != null && mounted) {
+          ScaffoldMessenger.of(context).showSnackBar(
+            SnackBar(
+              content: Text('${selectedLicense['tier'] ?? 'License'} license activated!'),
+              backgroundColor: AppTheme.success,
+            ),
+          );
+        }
+      } else if (result.hasNoLicenses) {
+        // No available licenses
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(
+            content: Text(result.message ?? 'No available licenses found'),
+            backgroundColor: AppTheme.warning,
+            duration: const Duration(seconds: 5),
+          ),
+        );
+      } else if (result.isError) {
+        // Error occurred
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(
+            content: Text(result.message ?? 'Failed to activate license'),
+            backgroundColor: AppTheme.error,
+          ),
+        );
+      }
+    } finally {
+      if (mounted) {
+        setState(() => _isRefreshing = false);
+      }
+    }
+  }
+
+  Future<Map<String, dynamic>?> _showLicensePickerDialog(
+    List<Map<String, dynamic>> licenses,
+    String? token,
+  ) async {
+    return showDialog<Map<String, dynamic>>(
+      context: context,
+      builder: (context) => _LicensePickerDialog(
+        licenses: licenses,
+        token: token,
+        onSelect: (license) async {
+          final licenseId = license['id'] as String?;
+          if (licenseId == null) return false;
+
+          final success = await ref.read(licenseProvider.notifier).activateLicenseById(
+            licenseId,
+            token: token,
+          );
+          return success;
+        },
+      ),
+    );
+  }
+
   Future<void> _confirmRemoveLicense() async {
     final confirmed = await showDialog<bool>(
       context: context,
@@ -4681,5 +4823,258 @@ class _LicenseManagementCardState extends ConsumerState<_LicenseManagementCard> 
 
   String _formatDate(DateTime date) {
     return '${date.year}-${date.month.toString().padLeft(2, '0')}-${date.day.toString().padLeft(2, '0')}';
+  }
+}
+
+// ============================================================
+// License Picker Dialog
+// ============================================================
+
+class _LicensePickerDialog extends StatefulWidget {
+  final List<Map<String, dynamic>> licenses;
+  final String? token;
+  final Future<bool> Function(Map<String, dynamic>) onSelect;
+
+  const _LicensePickerDialog({
+    required this.licenses,
+    required this.token,
+    required this.onSelect,
+  });
+
+  @override
+  State<_LicensePickerDialog> createState() => _LicensePickerDialogState();
+}
+
+class _LicensePickerDialogState extends State<_LicensePickerDialog> {
+  bool _isActivating = false;
+  int? _selectedIndex;
+
+  @override
+  Widget build(BuildContext context) {
+    final isDark = Theme.of(context).brightness == Brightness.dark;
+
+    return AlertDialog(
+      title: Row(
+        children: [
+          Icon(Icons.key, color: AppTheme.primary, size: 24),
+          const SizedBox(width: 12),
+          const Text('Select a License'),
+        ],
+      ),
+      content: SizedBox(
+        width: 450,
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Text(
+              'You have ${widget.licenses.length} licenses available. Select one to activate:',
+              style: TextStyle(
+                color: isDark ? AppTheme.darkTextSecondary : AppTheme.lightTextSecondary,
+              ),
+            ),
+            const SizedBox(height: 16),
+            ConstrainedBox(
+              constraints: const BoxConstraints(maxHeight: 300),
+              child: ListView.separated(
+                shrinkWrap: true,
+                itemCount: widget.licenses.length,
+                separatorBuilder: (_, __) => const SizedBox(height: 8),
+                itemBuilder: (context, index) {
+                  final license = widget.licenses[index];
+                  final isSelected = _selectedIndex == index;
+
+                  return _buildLicenseCard(license, index, isSelected, isDark);
+                },
+              ),
+            ),
+          ],
+        ),
+      ),
+      actions: [
+        TextButton(
+          onPressed: _isActivating ? null : () => Navigator.of(context).pop(),
+          child: const Text('Cancel'),
+        ),
+        ElevatedButton(
+          onPressed: _selectedIndex != null && !_isActivating
+              ? () => _activateSelected()
+              : null,
+          child: _isActivating
+              ? const SizedBox(
+                  width: 16,
+                  height: 16,
+                  child: CircularProgressIndicator(strokeWidth: 2),
+                )
+              : const Text('Activate'),
+        ),
+      ],
+    );
+  }
+
+  Widget _buildLicenseCard(
+    Map<String, dynamic> license,
+    int index,
+    bool isSelected,
+    bool isDark,
+  ) {
+    final tier = license['tier'] as String? ?? 'Unknown';
+    final tierCapitalized = tier.isEmpty ? 'Unknown' : tier[0].toUpperCase() + tier.substring(1);
+    final expiresAt = license['expires_at'] as int?;
+    final expiresDate = expiresAt != null
+        ? DateTime.fromMillisecondsSinceEpoch(expiresAt * 1000)
+        : null;
+    final maxDomains = license['max_domains'] as int? ?? 0;
+    final maxTenants = license['max_tenants'] as int? ?? 1;
+
+    return InkWell(
+      onTap: _isActivating ? null : () => setState(() => _selectedIndex = index),
+      borderRadius: BorderRadius.circular(8),
+      child: Container(
+        padding: const EdgeInsets.all(12),
+        decoration: BoxDecoration(
+          color: isSelected
+              ? AppTheme.primary.withAlpha(20)
+              : (isDark ? Colors.grey.withAlpha(20) : Colors.grey.withAlpha(10)),
+          borderRadius: BorderRadius.circular(8),
+          border: Border.all(
+            color: isSelected
+                ? AppTheme.primary
+                : (isDark ? Colors.grey.withAlpha(50) : Colors.grey.withAlpha(30)),
+            width: isSelected ? 2 : 1,
+          ),
+        ),
+        child: Row(
+          children: [
+            // Radio indicator
+            Container(
+              width: 20,
+              height: 20,
+              decoration: BoxDecoration(
+                shape: BoxShape.circle,
+                border: Border.all(
+                  color: isSelected ? AppTheme.primary : Colors.grey,
+                  width: 2,
+                ),
+              ),
+              child: isSelected
+                  ? Center(
+                      child: Container(
+                        width: 10,
+                        height: 10,
+                        decoration: const BoxDecoration(
+                          shape: BoxShape.circle,
+                          color: AppTheme.primary,
+                        ),
+                      ),
+                    )
+                  : null,
+            ),
+            const SizedBox(width: 12),
+            // License details
+            Expanded(
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Row(
+                    children: [
+                      Text(
+                        tierCapitalized,
+                        style: TextStyle(
+                          fontWeight: FontWeight.bold,
+                          fontSize: 15,
+                          color: isDark ? AppTheme.darkText : AppTheme.lightText,
+                        ),
+                      ),
+                      const SizedBox(width: 8),
+                      Container(
+                        padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 2),
+                        decoration: BoxDecoration(
+                          color: AppTheme.primary.withAlpha(20),
+                          borderRadius: BorderRadius.circular(12),
+                        ),
+                        child: Text(
+                          '$maxDomains domains',
+                          style: const TextStyle(
+                            fontSize: 11,
+                            color: AppTheme.primary,
+                            fontWeight: FontWeight.w500,
+                          ),
+                        ),
+                      ),
+                      const SizedBox(width: 4),
+                      Container(
+                        padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 2),
+                        decoration: BoxDecoration(
+                          color: AppTheme.info.withAlpha(20),
+                          borderRadius: BorderRadius.circular(12),
+                        ),
+                        child: Text(
+                          '$maxTenants tenants',
+                          style: const TextStyle(
+                            fontSize: 11,
+                            color: AppTheme.info,
+                            fontWeight: FontWeight.w500,
+                          ),
+                        ),
+                      ),
+                    ],
+                  ),
+                  if (expiresDate != null) ...[
+                    const SizedBox(height: 4),
+                    Text(
+                      'Expires: ${_formatDate(expiresDate)}',
+                      style: TextStyle(
+                        fontSize: 12,
+                        color: isDark ? AppTheme.darkTextSecondary : AppTheme.lightTextSecondary,
+                      ),
+                    ),
+                  ],
+                ],
+              ),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+
+  String _formatDate(DateTime date) {
+    return '${date.year}-${date.month.toString().padLeft(2, '0')}-${date.day.toString().padLeft(2, '0')}';
+  }
+
+  Future<void> _activateSelected() async {
+    if (_selectedIndex == null) return;
+
+    setState(() => _isActivating = true);
+
+    try {
+      final license = widget.licenses[_selectedIndex!];
+      final success = await widget.onSelect(license);
+
+      if (mounted) {
+        if (success) {
+          Navigator.of(context).pop(license);
+        } else {
+          ScaffoldMessenger.of(context).showSnackBar(
+            const SnackBar(
+              content: Text('Failed to activate license'),
+              backgroundColor: AppTheme.error,
+            ),
+          );
+          setState(() => _isActivating = false);
+        }
+      }
+    } catch (e) {
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(
+            content: Text('Error: $e'),
+            backgroundColor: AppTheme.error,
+          ),
+        );
+        setState(() => _isActivating = false);
+      }
+    }
   }
 }

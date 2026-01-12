@@ -3665,6 +3665,53 @@ Lookup licenses by customer email and password. Authenticates with the license p
 }
 ```
 
+### POST /api/admin/license/lookup-linked
+
+Lookup licenses using stored portal credentials (from account linking during setup). Used by the "Activate License" button in Settings. Does not require email/password - uses the JWT token stored during setup wizard account linking.
+
+**Auth:** Super-Admin
+
+**Request Body:** None (uses stored credentials)
+
+**Response:**
+```json
+{
+  "success": true,
+  "count": 2,
+  "licenses": [
+    {
+      "id": "lic_abc123",
+      "tier": "professional",
+      "type": "yearly",
+      "status": "active",
+      "max_domains": 10,
+      "max_tenants": 2,
+      "expires_at": "2025-12-31T23:59:59Z",
+      "is_expired": false,
+      "bound_instance_id": null,
+      "is_bound": false
+    }
+  ],
+  "token": "jwt_token_for_activation"
+}
+```
+
+**Error (401):**
+```json
+{
+  "error": "lookup_failed",
+  "message": "No portal account linked. Please link your account in Settings."
+}
+```
+
+**Error (401):**
+```json
+{
+  "error": "lookup_failed",
+  "message": "Portal session expired. Please re-authenticate."
+}
+```
+
 ### POST /api/admin/license/refresh
 
 Force refresh the license from the portal.

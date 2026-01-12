@@ -348,6 +348,7 @@ Future<void> startServer(ServerConfig config) async {
   protectedRouter.get('/api/admin/license/public-key', licenseHandlers.getPublicKeyEndpoint);
   protectedRouter.post('/api/admin/license/activate', licenseHandlers.activateLicense);
   protectedRouter.post('/api/admin/license/lookup', licenseHandlers.lookupByEmail);
+  protectedRouter.post('/api/admin/license/lookup-linked', licenseHandlers.lookupLinked);
   protectedRouter.post('/api/admin/license/refresh', licenseHandlers.refreshLicense);
   protectedRouter.post('/api/admin/license/release', licenseHandlers.releaseLicenseFromInstance);
   protectedRouter.get('/api/admin/license/portal-email', licenseHandlers.getPortalEmail);
