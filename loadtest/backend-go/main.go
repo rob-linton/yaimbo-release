@@ -140,8 +140,6 @@ func handleWebSocket(w http.ResponseWriter, r *http.Request) {
 	}
 	defer conn.Close()
 
-	log.Printf("[WebSocket] Client connected to /ws")
-
 	for {
 		messageType, message, err := conn.ReadMessage()
 		if err != nil {
@@ -151,8 +149,6 @@ func handleWebSocket(w http.ResponseWriter, r *http.Request) {
 			break
 		}
 
-		log.Printf("[WebSocket] Received: %s", message)
-
 		// Echo back with server info
 		response := fmt.Sprintf("echo from %s: %s", serverName, message)
 		if err := conn.WriteMessage(messageType, []byte(response)); err != nil {
@@ -160,8 +156,6 @@ func handleWebSocket(w http.ResponseWriter, r *http.Request) {
 			break
 		}
 	}
-
-	log.Printf("[WebSocket] Client disconnected from /ws")
 }
 
 // handleWebSocketHold keeps connection alive for testing gauges
@@ -172,8 +166,6 @@ func handleWebSocketHold(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	defer conn.Close()
-
-	log.Printf("[WebSocket] Hold connection opened")
 
 	for {
 		messageType, message, err := conn.ReadMessage()
@@ -193,6 +185,4 @@ func handleWebSocketHold(w http.ResponseWriter, r *http.Request) {
 			}
 		}
 	}
-
-	log.Printf("[WebSocket] Hold connection closed")
 }
