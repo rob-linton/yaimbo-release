@@ -1603,11 +1603,17 @@ impl DynamicRoutes {
 
                     // DoS protection config updates
                     "dos_config_updated" => {
-                        // Tenant-specific DoS config changed - invalidate that tenant's DoS config
                         if let Some(tenant_id) = &msg.tenant_id {
+                            // Tenant-specific DoS config changed - invalidate that tenant's DoS config
                             self.dos_engine.invalidate_config(tenant_id);
                             self.invalidate_tenant(tenant_id);
                             info!("DoS config updated for tenant {}, config invalidated", tenant_id);
+                        } else {
+                            // Global DoS defaults changed - reload from Redis
+                            info!("Reloading global DoS defaults");
+                            if let Err(e) = self.load_global_dos_defaults(&state).await {
+                                error!("Failed to reload global DoS defaults: {}", e);
+                            }
                         }
                     }
                     "dos_ip_blocked" => {

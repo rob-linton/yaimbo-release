@@ -33,6 +33,7 @@ CONNECTIONS=""
 HOST=""
 PATH_="/ping"
 SKIP_TLS_VERIFY=false
+HIGH_RPS=""
 
 # ============================================================================
 # Argument Parsing
@@ -76,6 +77,10 @@ while [[ $# -gt 0 ]]; do
             SKIP_TLS_VERIFY=true
             shift
             ;;
+        --high)
+            HIGH_RPS="$2"
+            shift 2
+            ;;
         --help|-h)
             echo "Yaimbo Load Testing"
             echo ""
@@ -91,6 +96,7 @@ while [[ $# -gt 0 ]]; do
             echo "  --host <host>           Host header override"
             echo "  --path <path>           Request path (default: /ping)"
             echo "  --skip-tls-verify, -k   Skip TLS certificate verification"
+            echo "  --high <n>              Upper bound RPS for maxrps mode (default: 100000)"
             echo ""
             exit 0
             ;;
@@ -293,6 +299,8 @@ case "$MODE" in
         # Build options for maxrps script
         MAXRPS_OPTS="--endpoint $ENDPOINT --host $HOST --path $PATH_"
         [[ "$SKIP_TLS_VERIFY" == true ]] && MAXRPS_OPTS="$MAXRPS_OPTS --skip-tls-verify"
+        [[ -n "$HIGH_RPS" ]] && MAXRPS_OPTS="$MAXRPS_OPTS --high $HIGH_RPS"
+        [[ -n "$DURATION" ]] && MAXRPS_OPTS="$MAXRPS_OPTS --duration $DURATION"
         MAXRPS_OPTS="$MAXRPS_OPTS --output $OUTPUT_DIR"
 
         if [[ -x "$SCRIPT_DIR/maxrps.sh" ]]; then

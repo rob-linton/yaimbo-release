@@ -314,14 +314,17 @@ for test in "${TEST_ARRAY[@]}"; do
         load)
             print_header "Load Testing"
 
-            LOAD_OPTS="--endpoint $ENDPOINT $COMMON_OPTS --output $OUTPUT_DIR/load --duration $DURATION"
+            LOAD_OPTS="--endpoint $ENDPOINT $COMMON_OPTS --output $OUTPUT_DIR/load"
 
             if [[ "$QUICK_MODE" == true ]]; then
-                LOAD_OPTS="$LOAD_OPTS --rps 500"
+                # Quick mode: run maxrps discovery with shorter iterations (5s per test)
+                LOAD_OPTS="$LOAD_OPTS --mode maxrps --high 100000 --duration 5"
+            else
+                LOAD_OPTS="$LOAD_OPTS --duration $DURATION"
             fi
 
             if "$BASH4" "$SCRIPT_DIR/tests/load/run.sh" $LOAD_OPTS; then
-                add_test_result "load" "PASS" "$OUTPUT_DIR/load/load_single_"*.json 2>/dev/null || true
+                add_test_result "load" "PASS" "$OUTPUT_DIR/load/maxrps_"*.json 2>/dev/null || add_test_result "load" "PASS" "$OUTPUT_DIR/load/load_single_"*.json 2>/dev/null || true
             else
                 add_test_result "load" "FAIL" ""
                 OVERALL_EXIT=1
