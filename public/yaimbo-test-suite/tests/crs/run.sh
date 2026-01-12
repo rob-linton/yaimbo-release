@@ -323,12 +323,13 @@ echo ""
 print_section "Parsing Results"
 
 if [[ -f "$JSON_FILE" ]] && command -v jq &>/dev/null; then
-    # Try to parse JSON results
-    if jq -e '.stats' "$JSON_FILE" &>/dev/null; then
-        PASSED=$(jq -r '.stats.passed // 0' "$JSON_FILE")
-        FAILED=$(jq -r '.stats.failed // 0' "$JSON_FILE")
-        SKIPPED=$(jq -r '.stats.skipped // 0' "$JSON_FILE")
-        TOTAL=$((PASSED + FAILED + SKIPPED))
+    # Try to parse JSON results (go-ftw output format)
+    # go-ftw outputs: {"run": N, "success": [...], "failed": [...], "skipped": [...]}
+    if jq -e '.run' "$JSON_FILE" &>/dev/null; then
+        TOTAL=$(jq -r '.run // 0' "$JSON_FILE")
+        PASSED=$(jq -r '.success | length // 0' "$JSON_FILE")
+        FAILED=$(jq -r '.failed | length // 0' "$JSON_FILE")
+        SKIPPED=$(jq -r '.skipped | length // 0' "$JSON_FILE")
 
         if [[ $TOTAL -gt 0 ]]; then
             PASS_RATE=$(echo "scale=2; $PASSED * 100 / $TOTAL" | bc)

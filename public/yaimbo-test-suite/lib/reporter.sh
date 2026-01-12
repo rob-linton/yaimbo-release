@@ -159,12 +159,21 @@ EOF
         if [[ -f "$json_file" ]] && command -v jq &>/dev/null; then
             case "$test_name" in
                 load)
-                    local rps=$(jq -r '.actual_rps // "N/A"' "$json_file" 2>/dev/null)
-                    local p50=$(jq -r '.latency.p50 // "N/A"' "$json_file" 2>/dev/null)
-                    local p99=$(jq -r '.latency.p99 // "N/A"' "$json_file" 2>/dev/null)
-                    echo "  Actual RPS:    $rps" >> "$output_file"
-                    echo "  p50 Latency:   $p50" >> "$output_file"
-                    echo "  p99 Latency:   $p99" >> "$output_file"
+                    # Handle both maxrps and single mode JSON formats
+                    local test_type=$(jq -r '.test_type // ""' "$json_file" 2>/dev/null)
+                    if [[ "$test_type" == "maxrps" ]]; then
+                        local rps=$(jq -r '.summary.max_sustainable_rps // "N/A"' "$json_file" 2>/dev/null)
+                        local p99_ms=$(jq -r '.summary.verification.p99_ms // "N/A"' "$json_file" 2>/dev/null)
+                        echo "  Max RPS:       $rps" >> "$output_file"
+                        echo "  p99 Latency:   ${p99_ms}ms" >> "$output_file"
+                    else
+                        local rps=$(jq -r '.actual_rps // "N/A"' "$json_file" 2>/dev/null)
+                        local p50=$(jq -r '.latency.p50 // "N/A"' "$json_file" 2>/dev/null)
+                        local p99=$(jq -r '.latency.p99 // "N/A"' "$json_file" 2>/dev/null)
+                        echo "  Actual RPS:    $rps" >> "$output_file"
+                        echo "  p50 Latency:   $p50" >> "$output_file"
+                        echo "  p99 Latency:   $p99" >> "$output_file"
+                    fi
                     ;;
                 crs)
                     local total=$(jq -r '.results.total // 0' "$json_file" 2>/dev/null)
@@ -188,7 +197,14 @@ EOF
                     echo "  Bot UAs Blocked: $blocked / $total" >> "$output_file"
                     ;;
                 connection)
-                    echo "  See detailed results in JSON file" >> "$output_file"
+                    local max_conn=$(jq -r '.scaling.max_connections // "N/A"' "$json_file" 2>/dev/null)
+                    local max_rps=$(jq -r '.scaling.max_rps // "N/A"' "$json_file" 2>/dev/null)
+                    local p50=$(jq -r '.scaling.best_p50 // "N/A"' "$json_file" 2>/dev/null)
+                    local p99=$(jq -r '.scaling.best_p99 // "N/A"' "$json_file" 2>/dev/null)
+                    echo "  Max Connections: $max_conn" >> "$output_file"
+                    echo "  Max RPS:         $max_rps" >> "$output_file"
+                    echo "  Best p50:        $p50" >> "$output_file"
+                    echo "  Best p99:        $p99" >> "$output_file"
                     ;;
             esac
         fi
@@ -399,14 +415,25 @@ EOF
         if [[ -f "$json_file" ]] && command -v jq &>/dev/null; then
             case "$test_name" in
                 load)
-                    local rps=$(jq -r '.actual_rps // "N/A"' "$json_file" 2>/dev/null)
-                    local p50=$(jq -r '.latency.p50 // "N/A"' "$json_file" 2>/dev/null)
-                    local p99=$(jq -r '.latency.p99 // "N/A"' "$json_file" 2>/dev/null)
-                    cat >> "$output_file" << EOF
+                    # Handle both maxrps and single mode JSON formats
+                    local test_type=$(jq -r '.test_type // ""' "$json_file" 2>/dev/null)
+                    if [[ "$test_type" == "maxrps" ]]; then
+                        local rps=$(jq -r '.summary.max_sustainable_rps // "N/A"' "$json_file" 2>/dev/null)
+                        local p99_ms=$(jq -r '.summary.verification.p99_ms // "N/A"' "$json_file" 2>/dev/null)
+                        cat >> "$output_file" << EOF
+                        <div class="metric"><div class="metric-value">$rps</div><div class="metric-label">Max RPS</div></div>
+                        <div class="metric"><div class="metric-value">${p99_ms}ms</div><div class="metric-label">p99 Latency</div></div>
+EOF
+                    else
+                        local rps=$(jq -r '.actual_rps // "N/A"' "$json_file" 2>/dev/null)
+                        local p50=$(jq -r '.latency.p50 // "N/A"' "$json_file" 2>/dev/null)
+                        local p99=$(jq -r '.latency.p99 // "N/A"' "$json_file" 2>/dev/null)
+                        cat >> "$output_file" << EOF
                         <div class="metric"><div class="metric-value">$rps</div><div class="metric-label">Requests/sec</div></div>
                         <div class="metric"><div class="metric-value">$p50</div><div class="metric-label">p50 Latency</div></div>
                         <div class="metric"><div class="metric-value">$p99</div><div class="metric-label">p99 Latency</div></div>
 EOF
+                    fi
                     ;;
                 crs)
                     local total=$(jq -r '.results.total // 0' "$json_file" 2>/dev/null)
@@ -433,6 +460,18 @@ EOF
                     cat >> "$output_file" << EOF
                         <div class="metric"><div class="metric-value">$score</div><div class="metric-label">Detection Score</div></div>
                         <div class="metric"><div class="metric-value">$blocked/$total</div><div class="metric-label">Bot UAs Blocked</div></div>
+EOF
+                    ;;
+                connection)
+                    local max_conn=$(jq -r '.scaling.max_connections // "N/A"' "$json_file" 2>/dev/null)
+                    local max_rps=$(jq -r '.scaling.max_rps // "N/A"' "$json_file" 2>/dev/null)
+                    local p50=$(jq -r '.scaling.best_p50 // "N/A"' "$json_file" 2>/dev/null)
+                    local p99=$(jq -r '.scaling.best_p99 // "N/A"' "$json_file" 2>/dev/null)
+                    cat >> "$output_file" << EOF
+                        <div class="metric"><div class="metric-value">$max_conn</div><div class="metric-label">Max Connections</div></div>
+                        <div class="metric"><div class="metric-value">$max_rps</div><div class="metric-label">Max RPS</div></div>
+                        <div class="metric"><div class="metric-value">$p50</div><div class="metric-label">Best p50</div></div>
+                        <div class="metric"><div class="metric-value">$p99</div><div class="metric-label">Best p99</div></div>
 EOF
                     ;;
             esac

@@ -428,6 +428,24 @@ print_section "Connection Tests Complete"
 # Generate summary
 SUMMARY_FILE="$OUTPUT_DIR/connection_summary_$TIMESTAMP.json"
 
+# Extract scaling metrics if scaling test was run
+SCALING_JSON="$RESULTS_DIR/scaling.json"
+if [[ -f "$SCALING_JSON" ]] && command -v jq &>/dev/null; then
+    # Get last level (max connections tested)
+    MAX_CONN_TESTED=$(jq -r '.levels[-1].connections // 0' "$SCALING_JSON" 2>/dev/null)
+    # Get max RPS achieved across all levels
+    MAX_RPS_ACHIEVED=$(jq -r '[.levels[].actual_rps] | max // 0' "$SCALING_JSON" 2>/dev/null)
+    # Get best (lowest) p50 latency
+    BEST_P50=$(jq -r '.levels | map(select(.p50 != "N/A")) | sort_by(.p50 | gsub(" ms"; "") | tonumber) | .[0].p50 // "N/A"' "$SCALING_JSON" 2>/dev/null)
+    # Get best (lowest) p99 latency
+    BEST_P99=$(jq -r '.levels | map(select(.p99 != "N/A")) | sort_by(.p99 | gsub(" ms"; "") | tonumber) | .[0].p99 // "N/A"' "$SCALING_JSON" 2>/dev/null)
+else
+    MAX_CONN_TESTED=0
+    MAX_RPS_ACHIEVED=0
+    BEST_P50="N/A"
+    BEST_P99="N/A"
+fi
+
 cat > "$SUMMARY_FILE" << EOF
 {
   "test_type": "connection",
@@ -438,7 +456,13 @@ cat > "$SUMMARY_FILE" << EOF
   "max_connections": $MAX_CONNECTIONS,
   "duration_per_level": $DURATION,
   "mode": "$MODE",
-  "results_dir": "$RESULTS_DIR"
+  "results_dir": "$RESULTS_DIR",
+  "scaling": {
+    "max_connections": ${MAX_CONN_TESTED:-0},
+    "max_rps": ${MAX_RPS_ACHIEVED:-0},
+    "best_p50": "${BEST_P50:-N/A}",
+    "best_p99": "${BEST_P99:-N/A}"
+  }
 }
 EOF
 
