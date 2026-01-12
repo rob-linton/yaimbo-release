@@ -382,6 +382,8 @@ class InitializationService {
         'got/*',
         '*scrapy*',
         '*Scrapy*',
+        'PostmanRuntime/*',
+        'PHP/*',
       ]),
     });
 
