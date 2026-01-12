@@ -200,13 +200,12 @@ testoverride:
       User-Agent: "go-ftw/yaimbo-test-suite"
 EOF
 
-# Add TLS skip if needed
+# Add TLS skip if needed (root-level key per go-ftw schema)
 if [[ "$SKIP_TLS_VERIFY" == true ]]; then
     cat >> "$FTW_CONFIG" << EOF
 
 # Skip TLS verification for self-signed certs
-ssl:
-  skip_verify: true
+skip_tls_verification: true
 EOF
 fi
 
@@ -268,6 +267,11 @@ TEXT_FILE="$OUTPUT_DIR/crs_results_$TIMESTAMP.txt"
 
 # Build go-ftw command
 FTW_CMD="go-ftw run --config $FTW_CONFIG"
+
+# Add TLS skip flag if needed (go-ftw v1.3+ unified flag)
+if [[ "$SKIP_TLS_VERIFY" == true ]]; then
+    FTW_CMD="$FTW_CMD --skip-tls-verification"
+fi
 
 # Add test directory or specific category
 if [[ -n "$CATEGORY" ]]; then
