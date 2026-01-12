@@ -29,9 +29,10 @@ cd yaimbo-test-suite
 
 ### Required
 
-- **bash** 4.0+
+- **bash** 4.0+ (macOS users: install via `brew install bash`)
 - **curl**
 - **jq** (for report generation)
+- **git** (for CRS test suite)
 
 ### Test-Specific
 
@@ -121,6 +122,7 @@ sudo apt-get install -y jq
 | `--report, -r <format>` | Report format: text, json, html, all |
 | `--quick, -q` | Run quick tests (reduced duration) |
 | `--skip-tls-verify, -k` | Skip TLS certificate verification |
+| `--password, -p <pass>` | Admin password (for metrics/status) |
 
 ## Test Suites
 

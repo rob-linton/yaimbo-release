@@ -1,4 +1,4 @@
-#!/bin/bash
+#!/usr/bin/env bash
 #
 # yaimbo-api.sh - Yaimbo Admin API helpers for Test Suite
 #

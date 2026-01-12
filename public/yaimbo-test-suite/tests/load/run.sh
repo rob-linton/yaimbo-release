@@ -1,4 +1,4 @@
-#!/bin/bash
+#!/usr/bin/env bash
 #
 # tests/load/run.sh - Load Testing for Yaimbo
 #

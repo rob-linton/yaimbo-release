@@ -1,4 +1,4 @@
-#!/bin/bash
+#!/usr/bin/env bash
 #
 # tests/crs/run.sh - OWASP CRS Test Runner
 #
@@ -341,8 +341,9 @@ if [[ -f "$JSON_FILE" ]] && command -v jq &>/dev/null; then
     else
         # Fallback: count lines with pass/fail indicators
         log_warn "Could not parse JSON results, using text output"
-        PASSED=$(grep -c "PASS" "$TEXT_FILE" 2>/dev/null || echo "0")
-        FAILED=$(grep -c "FAIL" "$TEXT_FILE" 2>/dev/null || echo "0")
+        # Note: grep -c returns exit code 1 when count is 0, so we capture output and default separately
+        PASSED=$(grep -c "PASS" "$TEXT_FILE" 2>/dev/null) || PASSED=0
+        FAILED=$(grep -c "FAIL" "$TEXT_FILE" 2>/dev/null) || FAILED=0
         print_metric "Passed (approx)" "$PASSED"
         print_metric "Failed (approx)" "$FAILED"
     fi

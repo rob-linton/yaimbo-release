@@ -1,4 +1,4 @@
-#!/bin/bash
+#!/usr/bin/env bash
 #
 # tests/connection/run.sh - Connection Scaling Tests
 #

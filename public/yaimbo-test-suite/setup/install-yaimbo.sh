@@ -1,4 +1,4 @@
-#!/bin/bash
+#!/usr/bin/env bash
 #
 # install-yaimbo.sh - Install Yaimbo via Docker
 #

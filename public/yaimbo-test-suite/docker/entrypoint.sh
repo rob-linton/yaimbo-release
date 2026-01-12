@@ -1,4 +1,4 @@
-#!/bin/bash
+#!/usr/bin/env bash
 #
 # docker/entrypoint.sh - Container entrypoint for Yaimbo Test Suite
 #

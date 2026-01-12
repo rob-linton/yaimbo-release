@@ -1,4 +1,4 @@
-#!/bin/bash
+#!/usr/bin/env bash
 #
 # tests/websocket/run.sh - WebSocket Connection Tests
 #

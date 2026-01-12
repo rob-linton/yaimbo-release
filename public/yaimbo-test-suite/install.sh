@@ -1,4 +1,4 @@
-#!/bin/bash
+#!/usr/bin/env bash
 #
 # install.sh - Dependency installer for Yaimbo Test Suite
 #
@@ -76,6 +76,15 @@ print_header "Yaimbo Test Suite - Dependency Installer"
 
 log_info "Platform: $PLATFORM"
 echo ""
+
+# ============================================================================
+# PATH Augmentation
+# ============================================================================
+
+# Add common installation directories to PATH for tools like go-ftw, cargo, etc.
+[[ -d "$HOME/go/bin" ]] && export PATH="$HOME/go/bin:$PATH"
+[[ -d "$HOME/.cargo/bin" ]] && export PATH="$HOME/.cargo/bin:$PATH"
+[[ -d "/usr/local/go/bin" ]] && export PATH="/usr/local/go/bin:$PATH"
 
 # ============================================================================
 # Dependency Status

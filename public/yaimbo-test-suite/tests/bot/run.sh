@@ -1,4 +1,4 @@
-#!/bin/bash
+#!/usr/bin/env bash
 #
 # tests/bot/run.sh - Bot Detection Test Runner
 #

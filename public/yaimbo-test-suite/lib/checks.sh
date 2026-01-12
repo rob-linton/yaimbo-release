@@ -1,4 +1,4 @@
-#!/bin/bash
+#!/usr/bin/env bash
 #
 # checks.sh - Dependency verification for Yaimbo Test Suite
 #

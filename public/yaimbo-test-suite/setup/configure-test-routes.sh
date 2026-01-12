@@ -1,4 +1,4 @@
-#!/bin/bash
+#!/usr/bin/env bash
 #
 # configure-test-routes.sh - Configure Yaimbo for Testing
 #

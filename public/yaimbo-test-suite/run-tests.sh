@@ -1,4 +1,4 @@
-#!/bin/bash
+#!/usr/bin/env bash
 #
 # run-tests.sh - Yaimbo Test Suite Orchestrator
 #

@@ -1,4 +1,4 @@
-#!/bin/bash
+#!/usr/bin/env bash
 #
 # init-yaimbo.sh - Initialize Yaimbo (First-Time Setup)
 #

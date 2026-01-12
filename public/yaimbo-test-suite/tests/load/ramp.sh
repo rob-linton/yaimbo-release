@@ -1,4 +1,4 @@
-#!/bin/bash
+#!/usr/bin/env bash
 #
 # tests/load/ramp.sh - Progressive Load Ramp Test
 #
