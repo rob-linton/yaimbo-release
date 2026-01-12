@@ -222,14 +222,14 @@ install_homebrew_deps() {
         brew install "${packages[@]}"
     fi
 
-    # go-ftw needs Go
+    # go-ftw needs Go (install from main branch for TLS skip verification support)
     if [[ "${DEP_STATUS[go-ftw]}" == "missing" ]]; then
         if ! command -v go &>/dev/null; then
             log_info "Installing Go..."
             brew install go
         fi
-        log_info "Installing go-ftw..."
-        go install github.com/coreruleset/go-ftw@latest
+        log_info "Installing go-ftw (from main branch for TLS skip support)..."
+        go install github.com/coreruleset/go-ftw@main
     fi
 
     return 0
@@ -285,9 +285,10 @@ install_go_deps() {
         return 1
     fi
 
+    # Install from main branch for TLS skip verification support (--skip-tls-verification flag)
     if [[ "${DEP_STATUS[go-ftw]}" == "missing" ]]; then
-        log_info "Installing go-ftw..."
-        go install github.com/coreruleset/go-ftw@latest
+        log_info "Installing go-ftw (from main branch for TLS skip support)..."
+        go install github.com/coreruleset/go-ftw@main
     fi
 
     return 0
