@@ -1,0 +1,38 @@
+# go-ftw configuration template for Yaimbo CRS testing
+#
+# This file is used as a template by run.sh. Copy and customize if needed.
+# go-ftw documentation: https://github.com/coreruleset/go-ftw
+#
+# Cloud mode is used because Yaimbo doesn't produce ModSecurity-format logs.
+# Tests are validated using HTTP status codes (403 = blocked, 200 = allowed).
+
+# Cloud mode: validate via HTTP status codes
+mode: cloud
+
+# Test configuration overrides
+testoverride:
+  input:
+    # Target endpoint - REPLACE with your Yaimbo proxy
+    dest_addr: "127.0.0.1"
+    port: 443
+    protocol: "https"
+
+    # Headers sent with all test requests
+    headers:
+      # Host header MUST match a domain configured in Yaimbo
+      Host: "your-domain.example.com"
+      User-Agent: "go-ftw/yaimbo-test-suite"
+
+# Optional: Skip TLS verification for self-signed certificates
+# ssl:
+#   skip_verify: true
+
+# Optional: Custom timeout settings
+# timeout:
+#   connect: 5s
+#   read: 10s
+#   write: 5s
+
+# Optional: Rate limiting to avoid overwhelming the proxy
+# ratelimit:
+#   requests_per_second: 100
