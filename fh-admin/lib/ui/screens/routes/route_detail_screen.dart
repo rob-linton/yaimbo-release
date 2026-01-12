@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
@@ -7,6 +9,7 @@ import '../../../providers/route_provider.dart';
 import '../../theme/app_theme.dart';
 import '../../widgets/confirmation_dialog.dart';
 import '../../widgets/status_badge.dart';
+import '../../widgets/upstream_health_badge.dart';
 
 class RouteDetailScreen extends ConsumerStatefulWidget {
   final String tenantId;
@@ -23,12 +26,36 @@ class RouteDetailScreen extends ConsumerStatefulWidget {
 }
 
 class _RouteDetailScreenState extends ConsumerState<RouteDetailScreen> {
+  Timer? _healthRefreshTimer;
+
   @override
   void initState() {
     super.initState();
     WidgetsBinding.instance.addPostFrameCallback((_) {
       ref.read(routeListProvider(widget.tenantId).notifier).loadRoutes();
+      _startHealthRefresh();
     });
+  }
+
+  @override
+  void dispose() {
+    _healthRefreshTimer?.cancel();
+    super.dispose();
+  }
+
+  void _startHealthRefresh() {
+    // Load health immediately
+    ref.read(routeHealthProvider(widget.tenantId).notifier).loadHealth();
+
+    // Set up auto-refresh every 10 seconds
+    _healthRefreshTimer = Timer.periodic(
+      const Duration(seconds: 10),
+      (_) {
+        if (mounted) {
+          ref.read(routeHealthProvider(widget.tenantId).notifier).loadHealth();
+        }
+      },
+    );
   }
 
   TenantRoute? _findRoute(RouteListState state) {
@@ -150,16 +177,19 @@ class _RouteDetailScreenState extends ConsumerState<RouteDetailScreen> {
   }
 
   Widget _buildRouteDetails(TenantRoute route, bool isDark) {
+    final healthState = ref.watch(routeHealthProvider(widget.tenantId));
+    final routeHealth = healthState.healthByRoute[route.id];
+
     return SingleChildScrollView(
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
           // Route info card
-          _buildInfoCard(route, isDark),
+          _buildInfoCard(route, isDark, routeHealth),
           const SizedBox(height: 16),
 
           // Upstreams card
-          _buildUpstreamsCard(route, isDark),
+          _buildUpstreamsCard(route, isDark, routeHealth),
           const SizedBox(height: 16),
 
           // Health check card
@@ -172,7 +202,7 @@ class _RouteDetailScreenState extends ConsumerState<RouteDetailScreen> {
     );
   }
 
-  Widget _buildInfoCard(TenantRoute route, bool isDark) {
+  Widget _buildInfoCard(TenantRoute route, bool isDark, RouteHealthData? routeHealth) {
     return Card(
       child: Padding(
         padding: const EdgeInsets.all(20),
@@ -218,6 +248,11 @@ class _RouteDetailScreenState extends ConsumerState<RouteDetailScreen> {
                     ],
                   ),
                 ),
+                const SizedBox(width: 12),
+                RouteHealthBadge(
+                  status: parseRouteHealthStatus(routeHealth?.overallStatus),
+                ),
+                const SizedBox(width: 12),
                 StatusBadge(
                   status: route.enabled ? 'active' : 'disabled',
                   enabled: route.enabled,
@@ -263,7 +298,15 @@ class _RouteDetailScreenState extends ConsumerState<RouteDetailScreen> {
     );
   }
 
-  Widget _buildUpstreamsCard(TenantRoute route, bool isDark) {
+  Widget _buildUpstreamsCard(TenantRoute route, bool isDark, RouteHealthData? routeHealth) {
+    // Build a map of upstream URL -> health data for quick lookup
+    final upstreamHealthMap = <String, UpstreamHealthData>{};
+    if (routeHealth != null) {
+      for (final h in routeHealth.upstreams) {
+        upstreamHealthMap[h.url] = h;
+      }
+    }
+
     return Card(
       child: Padding(
         padding: const EdgeInsets.all(20),
@@ -310,16 +353,21 @@ class _RouteDetailScreenState extends ConsumerState<RouteDetailScreen> {
                 ),
               )
             else
-              ...route.upstreams.map((upstream) => _buildUpstreamRow(upstream, isDark)),
+              ...route.upstreams.map((upstream) => _buildUpstreamRow(
+                upstream,
+                isDark,
+                upstreamHealthMap[upstream.url],
+              )),
           ],
         ),
       ),
     );
   }
 
-  Widget _buildUpstreamRow(Upstream upstream, bool isDark) {
+  Widget _buildUpstreamRow(Upstream upstream, bool isDark, UpstreamHealthData? healthData) {
     final totalWeight = 100; // Simplified, could calculate from all upstreams
     final percentage = (upstream.weight / totalWeight * 100).clamp(0, 100);
+    final healthStatus = parseUpstreamHealthStatus(healthData?.status);
 
     return Container(
       margin: const EdgeInsets.only(bottom: 12),
@@ -340,12 +388,22 @@ class _RouteDetailScreenState extends ConsumerState<RouteDetailScreen> {
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
-                Text(
-                  upstream.url,
-                  style: const TextStyle(
-                    fontFamily: 'monospace',
-                    fontWeight: FontWeight.w500,
-                  ),
+                Row(
+                  children: [
+                    Expanded(
+                      child: Text(
+                        upstream.url,
+                        style: const TextStyle(
+                          fontFamily: 'monospace',
+                          fontWeight: FontWeight.w500,
+                        ),
+                      ),
+                    ),
+                    UpstreamHealthBadge(
+                      status: healthStatus,
+                      consecutiveFailures: healthData?.consecutiveFailures,
+                    ),
+                  ],
                 ),
                 const SizedBox(height: 4),
                 Row(

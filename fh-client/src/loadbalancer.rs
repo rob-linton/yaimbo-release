@@ -1,4 +1,5 @@
 use parking_lot::RwLock;
+use serde::Serialize;
 use std::sync::atomic::{AtomicU32, AtomicU64, Ordering};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
@@ -6,7 +7,8 @@ use std::time::{Duration, Instant};
 use crate::config::{LoadBalancerConfig, UpstreamConfig};
 
 /// Health status of an upstream server
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "lowercase")]
 pub enum HealthStatus {
     /// Server is healthy and accepting requests
     Healthy,
@@ -152,6 +154,21 @@ impl Upstream {
     #[allow(dead_code)]
     pub fn websocket_count(&self) -> u32 {
         self.active_websockets.load(Ordering::SeqCst)
+    }
+
+    /// Get consecutive failure count (for health status reporting)
+    pub fn consecutive_failures(&self) -> u32 {
+        self.consecutive_failures.load(Ordering::SeqCst)
+    }
+
+    /// Get time since last failure (in seconds), or None if never failed
+    pub fn seconds_since_last_failure(&self) -> Option<u64> {
+        self.last_failure.read().map(|t| t.elapsed().as_secs())
+    }
+
+    /// Get time since last health check (in seconds), or None if never checked
+    pub fn seconds_since_last_check(&self) -> Option<u64> {
+        self.last_health_check.read().map(|t| t.elapsed().as_secs())
     }
 }
 

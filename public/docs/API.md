@@ -1211,6 +1211,74 @@ Reorder routes by priority.
 }
 ```
 
+### GET /api/tenants/:id/routes/health
+
+Get health status for all routes in a tenant.
+
+**Auth:** Tenant
+
+**Response:**
+```json
+{
+  "health": [
+    {
+      "route_id": "default",
+      "overall_status": "healthy",
+      "upstreams": [
+        {
+          "url": "http://localhost:8001",
+          "status": "healthy",
+          "consecutive_failures": 0,
+          "last_check_secs_ago": 5
+        }
+      ],
+      "synced_at": 1736700000
+    }
+  ]
+}
+```
+
+**Overall Status Values:**
+- `healthy` - All upstreams healthy
+- `degraded` - Some upstreams unhealthy
+- `down` - All upstreams dead
+- `unknown` - No health data available (fh-client not running or route not loaded)
+
+### GET /api/tenants/:id/routes/:rid/health
+
+Get health status for a specific route.
+
+**Auth:** Tenant
+
+**Response:**
+```json
+{
+  "route_id": "default",
+  "overall_status": "degraded",
+  "upstreams": [
+    {
+      "url": "http://localhost:8001",
+      "status": "healthy",
+      "consecutive_failures": 0,
+      "last_check_secs_ago": 5
+    },
+    {
+      "url": "http://localhost:8002",
+      "status": "suspected",
+      "consecutive_failures": 2,
+      "last_check_secs_ago": 5,
+      "last_failure_secs_ago": 10
+    }
+  ],
+  "synced_at": 1736700000
+}
+```
+
+**Upstream Status Values:**
+- `healthy` - Upstream is responding normally
+- `suspected` - Upstream has failed recently, being monitored
+- `dead` - Upstream has multiple failures, in cooldown
+
 ---
 
 ## Configuration

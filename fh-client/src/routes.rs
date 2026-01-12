@@ -8,7 +8,7 @@ use fred::prelude::*;
 use fred::types::Scanner;
 use futures_util::StreamExt;
 use parking_lot::RwLock;
-use serde::Deserialize;
+use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
@@ -19,7 +19,7 @@ use crate::bot_protection::{BotCategory, BotCheckResult, BotProtectionConfig, Wh
 use crate::config::{Config, LoadBalancerConfig, UpstreamConfig};
 use crate::dos_protection::{DosConfig, DosDecision, DosProtectionEngine};
 use crate::license::LicenseStatusHolder;
-use crate::loadbalancer::LoadBalancer;
+use crate::loadbalancer::{HealthStatus, LoadBalancer};
 use crate::state::SharedState;
 use crate::waf::{self, CompiledWafConfig, WafResultCache};
 use crate::whitelist::GlobalWhitelist;
@@ -232,6 +232,16 @@ impl TenantCache {
     #[allow(dead_code)]
     pub fn len(&self) -> usize {
         self.tenants.read().len()
+    }
+
+    /// Get all cached tenants (for health sync iteration)
+    /// Returns a snapshot of (tenant_id, tenant) pairs
+    pub fn get_all(&self) -> Vec<(String, Arc<CachedTenant>)> {
+        self.tenants
+            .read()
+            .iter()
+            .map(|(k, v)| (k.clone(), v.clone()))
+            .collect()
     }
 
     /// Remove all entries older than TTL (for background cleanup)
@@ -1711,6 +1721,125 @@ impl DynamicRoutes {
             }
         });
     }
+
+    /// Start background task to sync upstream health status to Redis
+    ///
+    /// Runs every 10 seconds, writing health status for all cached tenants' routes.
+    /// Data expires after 30 seconds (TTL) so stale data auto-cleans if fh-client stops.
+    pub fn start_health_sync_task(self: Arc<Self>, state: SharedState) {
+        tokio::spawn(async move {
+            let mut interval = tokio::time::interval(Duration::from_secs(10));
+            interval.tick().await; // Skip immediate first tick
+
+            info!("Health sync task started (10s interval)");
+
+            loop {
+                interval.tick().await;
+
+                if !state.is_connected() {
+                    debug!("Health sync: Redis not connected, skipping");
+                    continue;
+                }
+
+                // Get all cached tenants
+                let tenants = self.tenant_cache.get_all();
+
+                for (tenant_id, tenant) in tenants {
+                    // Skip disabled tenants
+                    if !tenant.enabled {
+                        continue;
+                    }
+
+                    // Sync health for each route
+                    for route in &tenant.routes {
+                        if let Err(e) = self.sync_route_health(&state, &tenant_id, route).await {
+                            warn!(
+                                "Failed to sync health for route {} in tenant {}: {}",
+                                route.id, tenant_id, e
+                            );
+                        }
+                    }
+                }
+            }
+        });
+    }
+
+    /// Sync health status for a single route to Redis
+    async fn sync_route_health(
+        &self,
+        state: &SharedState,
+        tenant_id: &str,
+        route: &Route,
+    ) -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
+        let now = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map(|d| d.as_secs())
+            .unwrap_or(0);
+
+        // Build upstream health data
+        let upstreams: Vec<UpstreamHealthInfo> = route
+            .load_balancer
+            .upstreams()
+            .iter()
+            .map(|u| UpstreamHealthInfo {
+                url: u.url.clone(),
+                status: u.status(),
+                consecutive_failures: u.consecutive_failures(),
+                last_check_secs_ago: u.seconds_since_last_check(),
+                last_failure_secs_ago: u.seconds_since_last_failure(),
+            })
+            .collect();
+
+        // Calculate overall status
+        let all_healthy = upstreams.iter().all(|u| u.status == HealthStatus::Healthy);
+        let all_dead = upstreams.iter().all(|u| u.status == HealthStatus::Dead);
+        let overall_status = if all_healthy {
+            "healthy"
+        } else if all_dead {
+            "down"
+        } else {
+            "degraded"
+        };
+
+        let health_data = RouteHealthInfo {
+            route_id: route.id.clone(),
+            overall_status: overall_status.to_string(),
+            upstreams,
+            synced_at: now,
+        };
+
+        // Write to Redis with 30s TTL
+        let key = format!("fh:tenant:{}:routes:{}:health", tenant_id, route.id);
+        let json = serde_json::to_string(&health_data)?;
+
+        state
+            .client()
+            .set::<(), _, _>(&key, &json, Some(Expiration::EX(30)), None, false)
+            .await?;
+
+        Ok(())
+    }
+}
+
+/// Health information for a single upstream
+#[derive(Debug, Serialize)]
+struct UpstreamHealthInfo {
+    url: String,
+    status: HealthStatus,
+    consecutive_failures: u32,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    last_check_secs_ago: Option<u64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    last_failure_secs_ago: Option<u64>,
+}
+
+/// Health information for a route
+#[derive(Debug, Serialize)]
+struct RouteHealthInfo {
+    route_id: String,
+    overall_status: String,
+    upstreams: Vec<UpstreamHealthInfo>,
+    synced_at: u64,
 }
 
 /// Shared dynamic routes

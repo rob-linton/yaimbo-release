@@ -310,3 +310,135 @@ final routeEditorProvider =
     StateNotifierProvider<RouteEditorNotifier, RouteEditorState>((ref) {
   return RouteEditorNotifier();
 });
+
+// Route health state (for a specific tenant)
+class RouteHealthState {
+  final String tenantId;
+  /// Map of route_id -> health data
+  final Map<String, RouteHealthData> healthByRoute;
+  final bool isLoading;
+  final String? error;
+  final DateTime? lastUpdated;
+
+  const RouteHealthState({
+    required this.tenantId,
+    this.healthByRoute = const {},
+    this.isLoading = false,
+    this.error,
+    this.lastUpdated,
+  });
+
+  RouteHealthState copyWith({
+    String? tenantId,
+    Map<String, RouteHealthData>? healthByRoute,
+    bool? isLoading,
+    String? error,
+    DateTime? lastUpdated,
+  }) {
+    return RouteHealthState(
+      tenantId: tenantId ?? this.tenantId,
+      healthByRoute: healthByRoute ?? this.healthByRoute,
+      isLoading: isLoading ?? this.isLoading,
+      error: error,
+      lastUpdated: lastUpdated ?? this.lastUpdated,
+    );
+  }
+}
+
+/// Health data for a single route
+class RouteHealthData {
+  final String routeId;
+  final String overallStatus;
+  final List<UpstreamHealthData> upstreams;
+  final int syncedAt;
+
+  const RouteHealthData({
+    required this.routeId,
+    required this.overallStatus,
+    this.upstreams = const [],
+    this.syncedAt = 0,
+  });
+
+  factory RouteHealthData.fromJson(Map<String, dynamic> json) {
+    return RouteHealthData(
+      routeId: json['route_id'] as String? ?? '',
+      overallStatus: json['overall_status'] as String? ?? 'unknown',
+      upstreams: (json['upstreams'] as List<dynamic>?)
+              ?.map((u) => UpstreamHealthData.fromJson(u as Map<String, dynamic>))
+              .toList() ??
+          [],
+      syncedAt: json['synced_at'] as int? ?? 0,
+    );
+  }
+}
+
+/// Health data for a single upstream
+class UpstreamHealthData {
+  final String url;
+  final String status;
+  final int consecutiveFailures;
+  final int? lastCheckSecsAgo;
+  final int? lastFailureSecsAgo;
+
+  const UpstreamHealthData({
+    required this.url,
+    required this.status,
+    this.consecutiveFailures = 0,
+    this.lastCheckSecsAgo,
+    this.lastFailureSecsAgo,
+  });
+
+  factory UpstreamHealthData.fromJson(Map<String, dynamic> json) {
+    return UpstreamHealthData(
+      url: json['url'] as String? ?? '',
+      status: json['status'] as String? ?? 'unknown',
+      consecutiveFailures: json['consecutive_failures'] as int? ?? 0,
+      lastCheckSecsAgo: json['last_check_secs_ago'] as int?,
+      lastFailureSecsAgo: json['last_failure_secs_ago'] as int?,
+    );
+  }
+}
+
+/// Notifier for route health data with auto-refresh
+class RouteHealthNotifier extends StateNotifier<RouteHealthState> {
+  final ApiClient apiClient;
+
+  RouteHealthNotifier(this.apiClient, String tenantId)
+      : super(RouteHealthState(tenantId: tenantId));
+
+  /// Load health data for all routes
+  Future<void> loadHealth() async {
+    state = state.copyWith(isLoading: true, error: null);
+
+    try {
+      final result = await apiClient.getRoutesHealth(state.tenantId);
+      final healthList = result['health'] as List<dynamic>? ?? [];
+
+      final healthByRoute = <String, RouteHealthData>{};
+      for (final h in healthList) {
+        final data = RouteHealthData.fromJson(h as Map<String, dynamic>);
+        healthByRoute[data.routeId] = data;
+      }
+
+      state = state.copyWith(
+        healthByRoute: healthByRoute,
+        isLoading: false,
+        lastUpdated: DateTime.now(),
+      );
+    } catch (e) {
+      state = state.copyWith(isLoading: false, error: e.toString());
+    }
+  }
+
+  /// Get health for a specific route (returns null if not loaded)
+  RouteHealthData? getRouteHealth(String routeId) {
+    return state.healthByRoute[routeId];
+  }
+}
+
+/// Provider for route health data (auto-refreshing)
+final routeHealthProvider = StateNotifierProvider.family<RouteHealthNotifier,
+    RouteHealthState, String>((ref, tenantId) {
+  final apiClient = ref.watch(apiClientProvider);
+  return RouteHealthNotifier(apiClient, tenantId);
+});

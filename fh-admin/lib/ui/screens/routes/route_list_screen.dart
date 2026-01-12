@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
@@ -9,6 +11,7 @@ import '../../../providers/tenant_provider.dart';
 import '../../theme/app_theme.dart';
 import '../../widgets/confirmation_dialog.dart';
 import '../../widgets/status_badge.dart';
+import '../../widgets/upstream_health_badge.dart';
 
 class RouteListScreen extends ConsumerStatefulWidget {
   const RouteListScreen({super.key});
@@ -20,6 +23,7 @@ class RouteListScreen extends ConsumerStatefulWidget {
 class _RouteListScreenState extends ConsumerState<RouteListScreen> {
   String? _selectedTenantId;
   bool _isReordering = false;
+  Timer? _healthRefreshTimer;
 
   @override
   void initState() {
@@ -33,8 +37,33 @@ class _RouteListScreenState extends ConsumerState<RouteListScreen> {
         // Load routes for current tenant
         setState(() => _selectedTenantId = authState.tenantId);
         ref.read(routeListProvider(_selectedTenantId!).notifier).loadRoutes();
+        _startHealthRefresh(_selectedTenantId!);
       }
     });
+  }
+
+  @override
+  void dispose() {
+    _healthRefreshTimer?.cancel();
+    super.dispose();
+  }
+
+  void _startHealthRefresh(String tenantId) {
+    // Cancel any existing timer
+    _healthRefreshTimer?.cancel();
+
+    // Load health immediately
+    ref.read(routeHealthProvider(tenantId).notifier).loadHealth();
+
+    // Set up auto-refresh every 10 seconds
+    _healthRefreshTimer = Timer.periodic(
+      const Duration(seconds: 10),
+      (_) {
+        if (mounted && _selectedTenantId != null) {
+          ref.read(routeHealthProvider(_selectedTenantId!).notifier).loadHealth();
+        }
+      },
+    );
   }
 
   @override
@@ -137,6 +166,7 @@ class _RouteListScreenState extends ConsumerState<RouteListScreen> {
                         if (value != null) {
                           setState(() => _selectedTenantId = value);
                           ref.read(routeListProvider(value).notifier).loadRoutes();
+                          _startHealthRefresh(value);
                         }
                       },
                     ),
@@ -182,6 +212,7 @@ class _RouteListScreenState extends ConsumerState<RouteListScreen> {
 
   Widget _buildRouteList(String tenantId, bool isDark, bool hasWriteAccess) {
     final routeState = ref.watch(routeListProvider(tenantId));
+    final healthState = ref.watch(routeHealthProvider(tenantId));
 
     if (routeState.isLoading && routeState.routes.isEmpty) {
       return const Center(child: CircularProgressIndicator());
@@ -213,6 +244,19 @@ class _RouteListScreenState extends ConsumerState<RouteListScreen> {
       return _buildEmptyState(isDark, hasWriteAccess);
     }
 
+    // Sort routes: unhealthy first (down > degraded > unknown > healthy)
+    final sortedRoutes = List<TenantRoute>.from(routeState.routes);
+    sortedRoutes.sort((a, b) {
+      final healthA = healthState.healthByRoute[a.id];
+      final healthB = healthState.healthByRoute[b.id];
+      final statusA = parseRouteHealthStatus(healthA?.overallStatus);
+      final statusB = parseRouteHealthStatus(healthB?.overallStatus);
+      final priorityDiff = routeHealthSortPriority(statusA) - routeHealthSortPriority(statusB);
+      if (priorityDiff != 0) return priorityDiff;
+      // Within same health status, maintain original priority order
+      return b.priority.compareTo(a.priority);
+    });
+
     return Card(
       child: Column(
         children: [
@@ -241,6 +285,9 @@ class _RouteListScreenState extends ConsumerState<RouteListScreen> {
                   child: Text('Upstreams', style: TextStyle(fontWeight: FontWeight.bold)),
                 ),
                 const Expanded(
+                  child: Text('Health', style: TextStyle(fontWeight: FontWeight.bold)),
+                ),
+                const Expanded(
                   child: Text('Priority', style: TextStyle(fontWeight: FontWeight.bold)),
                 ),
                 const Expanded(
@@ -262,10 +309,11 @@ class _RouteListScreenState extends ConsumerState<RouteListScreen> {
           Expanded(
             child: ReorderableListView.builder(
               buildDefaultDragHandles: false,
-              itemCount: routeState.routes.length,
-              onReorder: (oldIndex, newIndex) => _handleReorder(tenantId, routeState.routes, oldIndex, newIndex),
+              itemCount: sortedRoutes.length,
+              onReorder: (oldIndex, newIndex) => _handleReorder(tenantId, sortedRoutes, oldIndex, newIndex),
               itemBuilder: (context, index) {
-                final route = routeState.routes[index];
+                final route = sortedRoutes[index];
+                final healthData = healthState.healthByRoute[route.id];
                 return _RouteRow(
                   key: ValueKey(route.id),
                   route: route,
@@ -273,6 +321,7 @@ class _RouteListScreenState extends ConsumerState<RouteListScreen> {
                   isDark: isDark,
                   index: index,
                   readOnly: !hasWriteAccess,
+                  healthData: healthData,
                   onTap: () => context.go('/routes/$tenantId/${route.id}'),
                   onEdit: () => _showRouteEditor(route),
                   onDelete: () => _confirmDelete(tenantId, route),
@@ -406,6 +455,7 @@ class _RouteRow extends StatelessWidget {
   final bool isDark;
   final int index;
   final bool readOnly;
+  final RouteHealthData? healthData;
   final VoidCallback onTap;
   final VoidCallback onEdit;
   final VoidCallback onDelete;
@@ -418,6 +468,7 @@ class _RouteRow extends StatelessWidget {
     required this.isDark,
     required this.index,
     this.readOnly = false,
+    this.healthData,
     required this.onTap,
     required this.onEdit,
     required this.onDelete,
@@ -527,6 +578,13 @@ class _RouteRow extends StatelessWidget {
                   ),
                 ),
               ],
+            ),
+          ),
+
+          // Health
+          Expanded(
+            child: RouteHealthBadge(
+              status: parseRouteHealthStatus(healthData?.overallStatus),
             ),
           ),
 

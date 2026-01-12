@@ -318,10 +318,12 @@ Future<void> startServer(ServerConfig config) async {
   // Route routes
   protectedRouter.get('/api/tenants/<id>/routes', routeHandlers.list);
   protectedRouter.post('/api/tenants/<id>/routes', routeHandlers.create);
+  protectedRouter.get('/api/tenants/<id>/routes/health', routeHandlers.getAllRoutesHealth);
+  protectedRouter.post('/api/tenants/<id>/routes/reorder', routeHandlers.reorder);
   protectedRouter.get('/api/tenants/<id>/routes/<rid>', routeHandlers.get);
+  protectedRouter.get('/api/tenants/<id>/routes/<rid>/health', routeHandlers.getRouteHealth);
   protectedRouter.put('/api/tenants/<id>/routes/<rid>', routeHandlers.update);
   protectedRouter.delete('/api/tenants/<id>/routes/<rid>', routeHandlers.delete);
-  protectedRouter.post('/api/tenants/<id>/routes/reorder', routeHandlers.reorder);
 
   // Global defaults routes (super-admin only)
   protectedRouter.get('/api/config/defaults', configHandlers.getGlobalConfigDefaults);

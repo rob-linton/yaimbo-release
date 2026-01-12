@@ -321,6 +321,14 @@ class ApiClient {
     return post('/api/tenants/$tenantId/routes/reorder', {'order': order});
   }
 
+  Future<Map<String, dynamic>> getRoutesHealth(String tenantId) async {
+    return get('/api/tenants/$tenantId/routes/health');
+  }
+
+  Future<Map<String, dynamic>> getRouteHealth(String tenantId, String routeId) async {
+    return get('/api/tenants/$tenantId/routes/$routeId/health');
+  }
+
   // Global Config Defaults (Super-Admin)
   Future<Map<String, dynamic>> getGlobalConfigDefaults() async {
     return get('/api/config/defaults');

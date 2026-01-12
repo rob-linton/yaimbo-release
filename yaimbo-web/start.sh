@@ -22,7 +22,7 @@ if [ -f ".env" ]; then
 fi
 
 # Default values (after loading .env so they can be overridden by CLI)
-PORT="${PORT:-8080}"
+PORT="${PORT:-8090}"
 HOST="${HOST:-0.0.0.0}"
 DEV_MODE="${DEV_MODE:-true}"
 DATABASE_URL="${DATABASE_URL:-}"

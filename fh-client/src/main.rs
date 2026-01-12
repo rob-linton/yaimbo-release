@@ -162,6 +162,9 @@ async fn main() -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
                 // Start hourly cache cleanup task for expired tenants
                 shared_routes.clone().start_cache_cleanup_task();
 
+                // Start health sync task (writes upstream health to Redis every 10s)
+                shared_routes.clone().start_health_sync_task(state.clone());
+
                 // Start DoS protection maintenance task (runs every 1s)
                 dos_protection::start_maintenance_task(shared_routes.dos_engine().clone());
             }

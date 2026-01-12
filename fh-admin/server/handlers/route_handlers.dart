@@ -275,4 +275,87 @@ class RouteHandlers {
       return Response(400, body: jsonEncode({'error': 'Invalid request: $e'}));
     }
   }
+
+  /// GET `/api/tenants/{id}/routes/{rid}/health` - Get health status for a route
+  Future<Response> getRouteHealth(Request request, String id, String rid) async {
+    final accessCheck = checkTenantAccess(request, id);
+    if (accessCheck != null) return accessCheck;
+
+    // Check route exists
+    final exists = await redisService.hexists('fh:tenant:$id:routes', rid);
+    if (!exists) {
+      return Response(404, body: jsonEncode({'error': 'Route not found'}));
+    }
+
+    // Get health data from Redis (written by fh-client every 10s)
+    final healthKey = 'fh:tenant:$id:routes:$rid:health';
+    final healthJson = await redisService.get(healthKey);
+
+    if (healthJson == null) {
+      // No health data yet - proxy hasn't synced or route never had traffic
+      return Response.ok(
+        jsonEncode({
+          'route_id': rid,
+          'overall_status': 'unknown',
+          'upstreams': <dynamic>[],
+          'message': 'No health data available. Health status is synced by fh-client every 10 seconds.',
+        }),
+        headers: {'content-type': 'application/json'},
+      );
+    }
+
+    try {
+      final healthData = jsonDecode(healthJson) as Map<String, dynamic>;
+      return Response.ok(
+        jsonEncode(healthData),
+        headers: {'content-type': 'application/json'},
+      );
+    } catch (e) {
+      return Response(500, body: jsonEncode({'error': 'Failed to parse health data: $e'}));
+    }
+  }
+
+  /// GET `/api/tenants/{id}/routes/health` - Get health status for all routes
+  Future<Response> getAllRoutesHealth(Request request, String id) async {
+    final accessCheck = checkTenantAccess(request, id);
+    if (accessCheck != null) return accessCheck;
+
+    // Get all routes
+    final routesHash = await redisService.hgetall('fh:tenant:$id:routes');
+
+    final healthResults = <Map<String, dynamic>>[];
+
+    for (final entry in routesHash.entries) {
+      final rid = entry.key;
+      final healthKey = 'fh:tenant:$id:routes:$rid:health';
+      final healthJson = await redisService.get(healthKey);
+
+      if (healthJson != null) {
+        try {
+          final healthData = jsonDecode(healthJson) as Map<String, dynamic>;
+          healthResults.add(healthData);
+        } catch (e) {
+          // Skip malformed health data
+          healthResults.add({
+            'route_id': rid,
+            'overall_status': 'unknown',
+            'upstreams': <dynamic>[],
+            'error': 'Failed to parse health data',
+          });
+        }
+      } else {
+        // No health data for this route
+        healthResults.add({
+          'route_id': rid,
+          'overall_status': 'unknown',
+          'upstreams': <dynamic>[],
+        });
+      }
+    }
+
+    return Response.ok(
+      jsonEncode({'health': healthResults}),
+      headers: {'content-type': 'application/json'},
+    );
+  }
 }

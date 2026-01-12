@@ -2901,6 +2901,9 @@ fh:
     │
     │ # Routes
     ├── routes                                 # HASH: Route definitions
+    ├── routes:{route_id}:health               # STRING (JSON): Upstream health status
+    │                                          # Written by fh-client every 10s with 30s TTL
+    │                                          # {route_id, overall_status, upstreams: [{url, status, consecutive_failures, ...}], synced_at}
     │
     │ # API Keys
     ├── apikeys                                # SET: API key IDs
