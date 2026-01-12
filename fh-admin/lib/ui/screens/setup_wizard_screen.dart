@@ -4,6 +4,7 @@ import 'dart:html' as html;
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_svg/flutter_svg.dart';
+import 'package:intl/intl.dart';
 
 import '../../providers/auth_provider.dart';
 import '../../providers/setup_provider.dart';
@@ -110,8 +111,9 @@ class _SetupWizardScreenState extends ConsumerState<SetupWizardScreen> {
         // Check if auto-login succeeded (accountLinked will be true)
         final setupStatus = ref.read(setupProvider);
         if (setupStatus.accountLinked) {
-          // Auto-login succeeded, advance to TLS step
-          setState(() => _currentStep = 1);
+          // Auto-login succeeded, try to activate license before advancing
+          await _tryActivateLicense();
+          if (mounted) setState(() => _currentStep = 1);
         }
         // If accountLinked is false, verification succeeded but login failed
         // The provider will have set an error, user can retry manually
@@ -132,7 +134,9 @@ class _SetupWizardScreenState extends ConsumerState<SetupWizardScreen> {
       );
 
       if (success && mounted) {
-        setState(() => _currentStep = 1);
+        // Try to activate license before moving to next step
+        await _tryActivateLicense();
+        if (mounted) setState(() => _currentStep = 1);
       } else {
         // Check if verification is required (login failed due to unverified email)
         final setupStatus = ref.read(setupProvider);
@@ -1459,6 +1463,152 @@ class _SetupWizardScreenState extends ConsumerState<SetupWizardScreen> {
                 ),
               ],
             ),
+          ),
+        ),
+      ),
+    );
+  }
+
+  /// Try to activate a license after successful portal login
+  Future<void> _tryActivateLicense() async {
+    final setupNotifier = ref.read(setupProvider.notifier);
+    final result = await setupNotifier.activateLicenseIfAvailable();
+
+    if (!mounted) return;
+
+    if (result.hasMultipleLicenses && result.licenses != null) {
+      // Show picker dialog for multiple licenses
+      final selected = await showDialog<Map<String, dynamic>>(
+        context: context,
+        barrierDismissible: false,
+        builder: (context) => _SetupLicensePickerDialog(
+          licenses: result.licenses!,
+          token: result.token,
+        ),
+      );
+
+      if (selected != null && mounted) {
+        await setupNotifier.activateSelectedLicense(selected, token: result.token);
+      }
+    } else if (result.isActivated) {
+      // Single license was auto-activated - show brief notification
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(
+            content: Text('License activated: ${_formatTier(result.activatedLicense?['tier'] as String?)} plan'),
+            backgroundColor: AppTheme.success,
+          ),
+        );
+      }
+    }
+    // For noLicenses or error, silently continue - user can activate later in Settings
+  }
+}
+
+/// Dialog for selecting a license when multiple are available
+class _SetupLicensePickerDialog extends StatelessWidget {
+  final List<Map<String, dynamic>> licenses;
+  final String? token;
+
+  const _SetupLicensePickerDialog({
+    required this.licenses,
+    this.token,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    final isDark = Theme.of(context).brightness == Brightness.dark;
+
+    return AlertDialog(
+      title: const Text('Select a License'),
+      content: SizedBox(
+        width: 400,
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Text(
+              'You have multiple licenses available. Select one to activate on this instance:',
+              style: TextStyle(
+                color: isDark ? AppTheme.darkTextSecondary : AppTheme.lightTextSecondary,
+              ),
+            ),
+            const SizedBox(height: 16),
+            ...licenses.map((license) => _buildLicenseOption(context, license, isDark)),
+          ],
+        ),
+      ),
+      actions: [
+        TextButton(
+          onPressed: () => Navigator.of(context).pop(null),
+          child: const Text('Skip for Now'),
+        ),
+      ],
+    );
+  }
+
+  Widget _buildLicenseOption(BuildContext context, Map<String, dynamic> license, bool isDark) {
+    final tier = license['tier'] as String? ?? 'unknown';
+    final tierCapitalized = tier.isEmpty ? 'Unknown' : tier[0].toUpperCase() + tier.substring(1);
+    final expiresAt = license['expires_at'] as int?;
+    final maxDomains = license['max_domains'] as int? ?? 0;
+    final maxTenants = license['max_tenants'] as int? ?? 1;
+
+    String expiryText = 'No expiration';
+    if (expiresAt != null) {
+      final expiryDate = DateTime.fromMillisecondsSinceEpoch(expiresAt * 1000);
+      expiryText = 'Expires: ${DateFormat('MMM d, yyyy').format(expiryDate)}';
+    }
+
+    return Card(
+      margin: const EdgeInsets.only(bottom: 8),
+      child: InkWell(
+        onTap: () => Navigator.of(context).pop(license),
+        borderRadius: BorderRadius.circular(8),
+        child: Padding(
+          padding: const EdgeInsets.all(12),
+          child: Row(
+            children: [
+              Container(
+                padding: const EdgeInsets.all(8),
+                decoration: BoxDecoration(
+                  color: AppTheme.primary.withAlpha(25),
+                  borderRadius: BorderRadius.circular(8),
+                ),
+                child: Icon(
+                  Icons.card_membership,
+                  color: AppTheme.primary,
+                  size: 24,
+                ),
+              ),
+              const SizedBox(width: 12),
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text(
+                      '$tierCapitalized Plan',
+                      style: const TextStyle(
+                        fontWeight: FontWeight.w600,
+                        fontSize: 15,
+                      ),
+                    ),
+                    const SizedBox(height: 4),
+                    Text(
+                      '$maxTenants tenant${maxTenants == 1 ? '' : 's'} • $maxDomains domain${maxDomains == 1 ? '' : 's'} • $expiryText',
+                      style: TextStyle(
+                        fontSize: 12,
+                        color: isDark ? AppTheme.darkTextSecondary : AppTheme.lightTextSecondary,
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+              Icon(
+                Icons.chevron_right,
+                color: isDark ? AppTheme.darkTextSecondary : AppTheme.lightTextSecondary,
+              ),
+            ],
           ),
         ),
       ),

@@ -2,6 +2,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../services/api_client.dart';
 import 'auth_provider.dart';
+import 'license_provider.dart';
 
 /// Setup status state
 class SetupStatus {
@@ -292,6 +293,99 @@ class SetupNotifier extends StateNotifier<SetupStatus> {
       pendingVerificationEmail: null,
       clearPendingPassword: true,
     );
+  }
+
+  /// Try to activate a license after portal login
+  /// Called automatically after successful yaimboLogin()
+  /// Returns:
+  /// - activated: single unbound license was auto-activated
+  /// - multipleLicenses: multiple unbound licenses for picker
+  /// - noLicenses: no unbound licenses (continue with free tier)
+  /// - error: something went wrong
+  Future<LicenseActivationResult> activateLicenseIfAvailable() async {
+    try {
+      // Lookup licenses using stored portal credentials
+      final result = await apiClient.lookupLinkedLicenses();
+
+      if (result['success'] != true) {
+        final message = result['message'] as String? ?? 'Failed to lookup licenses';
+        // Not an error state - just means no licenses available
+        return LicenseActivationResult.noLicenses(message);
+      }
+
+      final token = result['token'] as String?;
+      final allLicenses = (result['licenses'] as List<dynamic>?)
+              ?.map((l) => l as Map<String, dynamic>)
+              .toList() ??
+          [];
+
+      // Filter to unbound licenses only (is_bound == false or not set)
+      final unboundLicenses = allLicenses.where((license) {
+        final isBound = license['is_bound'] as bool? ?? false;
+        return !isBound;
+      }).toList();
+
+      if (unboundLicenses.isEmpty) {
+        // No unbound licenses - continue with free tier
+        return LicenseActivationResult.noLicenses(
+          'No available licenses. You can purchase one at yaimbo.example.com and activate it later in Settings.',
+        );
+      }
+
+      if (unboundLicenses.length == 1) {
+        // Auto-activate the single unbound license
+        final license = unboundLicenses.first;
+        final licenseId = license['id'] as String?;
+
+        if (licenseId == null) {
+          return LicenseActivationResult.error('Invalid license data');
+        }
+
+        try {
+          await apiClient.activateLicense(licenseId, token: token);
+
+          // Update state with activated license info
+          state = state.copyWith(
+            licenseStatus: 'active',
+            licenseTier: license['tier'] as String?,
+          );
+
+          return LicenseActivationResult.activated(license);
+        } catch (e) {
+          return LicenseActivationResult.error('Activation failed: $e');
+        }
+      }
+
+      // Multiple unbound licenses - return for picker
+      return LicenseActivationResult.multipleLicenses(unboundLicenses, token);
+    } catch (e) {
+      // Network/API error - not critical, user can activate later
+      return LicenseActivationResult.error(e.toString());
+    }
+  }
+
+  /// Activate a specific license selected from picker
+  Future<bool> activateSelectedLicense(
+    Map<String, dynamic> license, {
+    String? token,
+  }) async {
+    final licenseId = license['id'] as String?;
+    if (licenseId == null) return false;
+
+    try {
+      await apiClient.activateLicense(licenseId, token: token);
+
+      // Update state with activated license info
+      state = state.copyWith(
+        licenseStatus: 'active',
+        licenseTier: license['tier'] as String?,
+      );
+
+      return true;
+    } catch (e) {
+      state = state.copyWith(error: 'Activation failed: $e');
+      return false;
+    }
   }
 }
 
