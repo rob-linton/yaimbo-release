@@ -68,7 +68,7 @@ BROWSER_USER_AGENTS=(
 
 # Test paths
 TEST_PATHS=(
-    "/health"
+    "/ping"
     "/info"
     "/ping"
     "/api/users?page=1"
@@ -253,7 +253,7 @@ for ua in "${BOT_USER_AGENTS[@]}"; do
     status=$(curl $CURL_OPTS -o /dev/null -w "%{http_code}" \
         -H "Host: $HOST" \
         -H "User-Agent: $ua" \
-        "$ENDPOINT/health" 2>/dev/null || echo "000")
+        "$ENDPOINT/ping" 2>/dev/null || echo "000")
 
     # 403 = blocked (good), 200 = allowed (may be expected for some bots)
     if [[ "$status" == "403" ]]; then
@@ -306,7 +306,7 @@ for ua in "${BROWSER_USER_AGENTS[@]}"; do
         -H "Accept: text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8" \
         -H "Accept-Language: en-US,en;q=0.9" \
         -H "Accept-Encoding: gzip, deflate, br" \
-        "$ENDPOINT/health" 2>/dev/null || echo "000")
+        "$ENDPOINT/ping" 2>/dev/null || echo "000")
 
     if [[ "$status" == "200" ]]; then
         result="ALLOWED"
@@ -358,7 +358,7 @@ header_detected=0
 status=$(curl $CURL_OPTS -o /dev/null -w "%{http_code}" \
     -H "Host: $HOST" \
     -A "" \
-    "$ENDPOINT/health" 2>/dev/null || echo "000")
+    "$ENDPOINT/ping" 2>/dev/null || echo "000")
 [[ "$status" == "403" ]] && header_detected=$((header_detected + 1))
 printf "%-40s %-8s %-10s\n" "No User-Agent" "$status" "$([[ $status == 403 ]] && echo BLOCKED || echo ALLOWED)"
 header_tests=$((header_tests + 1))
@@ -367,7 +367,7 @@ header_tests=$((header_tests + 1))
 status=$(curl $CURL_OPTS -o /dev/null -w "%{http_code}" \
     -H "Host: $HOST" \
     -H "Accept:" \
-    "$ENDPOINT/health" 2>/dev/null || echo "000")
+    "$ENDPOINT/ping" 2>/dev/null || echo "000")
 [[ "$status" == "403" ]] && header_detected=$((header_detected + 1))
 printf "%-40s %-8s %-10s\n" "No Accept header" "$status" "$([[ $status == 403 ]] && echo BLOCKED || echo ALLOWED)"
 header_tests=$((header_tests + 1))
@@ -376,7 +376,7 @@ header_tests=$((header_tests + 1))
 status=$(curl $CURL_OPTS -o /dev/null -w "%{http_code}" \
     -H "Host: $HOST" \
     -H "User-Agent: Mozilla/5.0 (Windows NT 10.0; Win64; x64) Chrome/120.0" \
-    "$ENDPOINT/health" 2>/dev/null || echo "000")
+    "$ENDPOINT/ping" 2>/dev/null || echo "000")
 [[ "$status" == "403" ]] && header_detected=$((header_detected + 1))
 printf "%-40s %-8s %-10s\n" "Browser UA, no Accept-Language" "$status" "$([[ $status == 403 ]] && echo BLOCKED || echo ALLOWED)"
 header_tests=$((header_tests + 1))
@@ -387,7 +387,7 @@ status=$(curl $CURL_OPTS -o /dev/null -w "%{http_code}" \
     -H "User-Agent: Mozilla/5.0 Chrome/120.0" \
     -H "Accept: */*" \
     -H "X-Forwarded-For: 127.0.0.1" \
-    "$ENDPOINT/health" 2>/dev/null || echo "000")
+    "$ENDPOINT/ping" 2>/dev/null || echo "000")
 [[ "$status" == "403" ]] && header_detected=$((header_detected + 1))
 printf "%-40s %-8s %-10s\n" "Spoofed X-Forwarded-For" "$status" "$([[ $status == 403 ]] && echo BLOCKED || echo ALLOWED)"
 header_tests=$((header_tests + 1))
@@ -397,7 +397,7 @@ status=$(curl $CURL_OPTS -o /dev/null -w "%{http_code}" \
     -H "Host: $HOST" \
     -H "User-Agent: Mozilla/5.0 Chrome/120.0" \
     -H "Via: 1.1 proxy.attacker.com" \
-    "$ENDPOINT/health" 2>/dev/null || echo "000")
+    "$ENDPOINT/ping" 2>/dev/null || echo "000")
 [[ "$status" == "403" ]] && header_detected=$((header_detected + 1))
 printf "%-40s %-8s %-10s\n" "Via header (proxy)" "$status" "$([[ $status == 403 ]] && echo BLOCKED || echo ALLOWED)"
 header_tests=$((header_tests + 1))

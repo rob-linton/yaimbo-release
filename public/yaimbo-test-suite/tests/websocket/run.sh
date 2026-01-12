@@ -182,14 +182,19 @@ echo ""
 print_section "Verifying WebSocket Connectivity"
 
 # Build websocat options
+# Use a browser-like User-Agent to avoid bot protection blocking
 WEBSOCAT_OPTS=""
 if [[ "$SKIP_TLS_VERIFY" == true ]]; then
     WEBSOCAT_OPTS="$WEBSOCAT_OPTS --insecure"
 fi
 
+# User-Agent header (separate to avoid quoting issues)
+UA_HEADER="User-Agent: Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 WebSocket-Test"
+
 # Test WebSocket connection
 WS_TEST=$(echo "ping" | timeout 5 websocat -n1 \
     -H "Host: $HOST" \
+    -H "$UA_HEADER" \
     $WEBSOCAT_OPTS \
     "$WS_URL" 2>/dev/null || echo "FAIL")
 
@@ -274,6 +279,7 @@ for target in "${FILTERED_LEVELS[@]}"; do
                 done
             ) | timeout $((DURATION + 15)) websocat -n \
                 -H "Host: $HOST" \
+                -H "$UA_HEADER" \
                 $WEBSOCAT_OPTS \
                 "$WS_URL" 2>/dev/null &
             WS_PIDS+=($!)
@@ -371,6 +377,7 @@ for i in $(seq 1 $CONCURRENCY); do
         done
     ) | timeout 30 websocat -n \
         -H "Host: $HOST" \
+        -H "$UA_HEADER" \
         $WEBSOCAT_OPTS \
         "$WS_URL" 2>/dev/null &
 done

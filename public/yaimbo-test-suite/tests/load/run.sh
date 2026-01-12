@@ -30,7 +30,8 @@ TARGET_RPS=1000
 DURATION=60
 CONNECTIONS=""
 HOST=""
-PATH_="/health"
+PATH_="/ping"
+SKIP_TLS_VERIFY=false
 
 # ============================================================================
 # Argument Parsing
@@ -70,6 +71,10 @@ while [[ $# -gt 0 ]]; do
             PATH_="$2"
             shift 2
             ;;
+        --skip-tls-verify|-k)
+            SKIP_TLS_VERIFY=true
+            shift
+            ;;
         --help|-h)
             echo "Yaimbo Load Testing"
             echo ""
@@ -83,7 +88,8 @@ while [[ $# -gt 0 ]]; do
             echo "  --duration, -d <sec>    Duration in seconds (default: 60)"
             echo "  --connections, -c <n>   Concurrent connections (default: auto)"
             echo "  --host <host>           Host header override"
-            echo "  --path <path>           Request path (default: /health)"
+            echo "  --path <path>           Request path (default: /ping)"
+            echo "  --skip-tls-verify, -k   Skip TLS certificate verification"
             echo ""
             exit 0
             ;;
@@ -179,9 +185,13 @@ run_oha() {
     local dur="$2"
     local conns="$3"
     local output_file="$4"
+    local insecure_flag=""
+
+    [[ "$SKIP_TLS_VERIFY" == true ]] && insecure_flag="--insecure"
 
     oha -c "$conns" -z "${dur}s" -q "$rps" \
         -H "Host: $HOST" \
+        $insecure_flag \
         "$ENDPOINT$PATH_" --no-tui | tee "$output_file"
 }
 

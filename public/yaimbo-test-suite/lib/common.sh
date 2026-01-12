@@ -23,6 +23,38 @@ _YAIMBO_COMMON_LOADED=1
 [[ -d "/usr/local/go/bin" ]] && export PATH="/usr/local/go/bin:$PATH"
 
 # ============================================================================
+# Timeout Command (macOS compatibility)
+# ============================================================================
+
+# macOS doesn't have 'timeout' by default. Use gtimeout if available, otherwise
+# fall back to a perl-based implementation.
+if ! command -v timeout &>/dev/null; then
+    if command -v gtimeout &>/dev/null; then
+        timeout() { gtimeout "$@"; }
+    else
+        # Perl-based timeout for macOS
+        timeout() {
+            local duration="$1"
+            shift
+            perl -e '
+                use strict;
+                use warnings;
+                my $timeout = shift @ARGV;
+                my $pid = fork();
+                if ($pid == 0) {
+                    exec @ARGV or die "exec failed: $!";
+                }
+                local $SIG{ALRM} = sub { kill 9, $pid; exit 124; };
+                alarm($timeout);
+                waitpid($pid, 0);
+                alarm(0);
+                exit($? >> 8);
+            ' "$duration" "$@"
+        }
+    fi
+fi
+
+# ============================================================================
 # Color Definitions
 # ============================================================================
 

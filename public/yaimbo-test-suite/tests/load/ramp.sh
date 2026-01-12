@@ -126,19 +126,19 @@ for rps in "${LEVELS[@]}"; do
         oha)
             oha -c "$conns" -z "${DURATION_PER_LEVEL}s" -q "$rps" \
                 -H "Host: $HOST" \
-                "$ENDPOINT/health" --no-tui > "$TEMP_FILE" 2>&1
+                "$ENDPOINT/ping" --no-tui > "$TEMP_FILE" 2>&1
             ;;
         wrk2)
             wrk2 -t8 -c"$conns" -d"${DURATION_PER_LEVEL}s" -R"$rps" --latency \
                 -H "Host: $HOST" \
-                "$ENDPOINT/health" > "$TEMP_FILE" 2>&1
+                "$ENDPOINT/ping" > "$TEMP_FILE" 2>&1
             ;;
         wrk)
             adjusted_conns=$((rps / 50))
             [[ $adjusted_conns -gt 400 ]] && adjusted_conns=400
             wrk -t8 -c"$adjusted_conns" -d"${DURATION_PER_LEVEL}s" --latency \
                 -H "Host: $HOST" \
-                "$ENDPOINT/health" > "$TEMP_FILE" 2>&1
+                "$ENDPOINT/ping" > "$TEMP_FILE" 2>&1
             ;;
     esac
 

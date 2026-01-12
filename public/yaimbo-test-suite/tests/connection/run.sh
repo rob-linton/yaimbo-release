@@ -226,17 +226,17 @@ run_scaling_test() {
                 oha -c "$conns" -z "${DURATION}s" -q "$rps" \
                     -H "Host: $HOST" \
                     $([[ "$SKIP_TLS_VERIFY" == true ]] && echo "--insecure") \
-                    "$ENDPOINT/health" --no-tui > "$TEMP_FILE" 2>&1
+                    "$ENDPOINT/ping" --no-tui > "$TEMP_FILE" 2>&1
                 ;;
             wrk2)
                 wrk2 -t8 -c"$conns" -d"${DURATION}s" -R"$rps" --latency \
                     -H "Host: $HOST" \
-                    "$ENDPOINT/health" > "$TEMP_FILE" 2>&1
+                    "$ENDPOINT/ping" > "$TEMP_FILE" 2>&1
                 ;;
             wrk)
                 wrk -t8 -c"$conns" -d"${DURATION}s" --latency \
                     -H "Host: $HOST" \
-                    "$ENDPOINT/health" > "$TEMP_FILE" 2>&1
+                    "$ENDPOINT/ping" > "$TEMP_FILE" 2>&1
                 ;;
         esac
 
@@ -323,19 +323,19 @@ run_churn_test() {
                 --disable-keepalive \
                 -H "Host: $HOST" \
                 $([[ "$SKIP_TLS_VERIFY" == true ]] && echo "--insecure") \
-                "$ENDPOINT/health" --no-tui > "$TEMP_FILE" 2>&1
+                "$ENDPOINT/ping" --no-tui > "$TEMP_FILE" 2>&1
             ;;
         wrk2)
             wrk2 -t8 -c"$CONCURRENT" -d"${CHURN_DURATION}s" -R"$RPS" --latency \
                 -H "Connection: close" \
                 -H "Host: $HOST" \
-                "$ENDPOINT/health" > "$TEMP_FILE" 2>&1
+                "$ENDPOINT/ping" > "$TEMP_FILE" 2>&1
             ;;
         wrk)
             wrk -t8 -c"$CONCURRENT" -d"${CHURN_DURATION}s" --latency \
                 -H "Connection: close" \
                 -H "Host: $HOST" \
-                "$ENDPOINT/health" > "$TEMP_FILE" 2>&1
+                "$ENDPOINT/ping" > "$TEMP_FILE" 2>&1
             ;;
     esac
 
