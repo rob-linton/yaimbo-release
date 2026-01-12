@@ -815,6 +815,12 @@ async fn handle_request(
     // First check whitelist - whitelisted IPs bypass ALL blocking
     // Then check: IP (exact + CIDR), User-Agent patterns, Header rules, GeoIP, and bot protection
     if let Some(tenant_id) = shared_routes.lookup_tenant(&host) {
+        // CRITICAL: Ensure tenant is loaded BEFORE blocking checks
+        // This prevents first-request bypass where blocking checks fail because tenant isn't cached yet
+        if let Some(ref rs) = state {
+            let _ = shared_routes.get_tenant(&tenant_id, rs).await;
+        }
+
         // Check global whitelist FIRST - whitelisted IPs skip ALL blocking
         let is_whitelisted = shared_routes.is_ip_whitelisted(&tenant_id, &client_ip);
 

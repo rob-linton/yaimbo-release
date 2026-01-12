@@ -309,6 +309,10 @@ class InitializationService {
         '/credentials.json',
         '/.htpasswd',
         '/.htaccess',
+        '/backup.sql',
+        '/database.sql',
+        '/dump.sql',
+        '/db.sql',
       ]),
     });
 
