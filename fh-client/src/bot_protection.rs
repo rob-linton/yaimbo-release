@@ -124,6 +124,12 @@ pub enum HeaderCondition {
     Contains(String, String),
     /// Header must match regex
     Regex(String, Regex),
+    /// Browser UA (Mozilla/*) without Accept-Language header
+    /// Pattern: @browser-missing-accept-language
+    BrowserMissingAcceptLanguage,
+    /// X-Forwarded-For contains suspicious IPs (localhost, private ranges)
+    /// Pattern: @xff-spoofed
+    XffSpoofed,
 }
 
 impl HeaderCondition {
@@ -134,8 +140,22 @@ impl HeaderCondition {
     /// - "Header-Name: value" - header must equal value
     /// - "Header-Name: *substring*" - header must contain substring
     /// - "Header-Name: /regex/" - header must match regex
+    /// - "@browser-missing-accept-language" - browser UA without Accept-Language
+    /// - "@xff-spoofed" - X-Forwarded-For contains suspicious IPs
     pub fn parse(pattern: &str) -> Option<Self> {
         let pattern = pattern.trim();
+
+        // Special patterns starting with @
+        if pattern.starts_with('@') {
+            return match pattern {
+                "@browser-missing-accept-language" => Some(HeaderCondition::BrowserMissingAcceptLanguage),
+                "@xff-spoofed" => Some(HeaderCondition::XffSpoofed),
+                _ => {
+                    warn!("Unknown special header pattern: {}", pattern);
+                    None
+                }
+            };
+        }
 
         // Missing header: "!Header-Name"
         if pattern.starts_with('!') {
@@ -212,7 +232,61 @@ impl HeaderCondition {
                     .find(|(h, _)| h.eq_ignore_ascii_case(name))
                     .map_or(false, |(_, v)| regex.is_match(v))
             }
+            HeaderCondition::BrowserMissingAcceptLanguage => {
+                // Check if User-Agent looks like a browser (starts with Mozilla/)
+                // but Accept-Language header is missing
+                let ua = headers
+                    .iter()
+                    .find(|(h, _)| h.eq_ignore_ascii_case("user-agent"))
+                    .map(|(_, v)| v.as_str())
+                    .unwrap_or("");
+                let is_browser = ua.starts_with("Mozilla/");
+                let has_accept_lang = headers
+                    .iter()
+                    .any(|(h, _)| h.eq_ignore_ascii_case("accept-language"));
+                is_browser && !has_accept_lang
+            }
+            HeaderCondition::XffSpoofed => {
+                // Check if X-Forwarded-For contains suspicious IPs
+                // (localhost, private ranges, etc.)
+                headers
+                    .iter()
+                    .find(|(h, _)| h.eq_ignore_ascii_case("x-forwarded-for"))
+                    .map(|(_, v)| {
+                        v.contains("127.0.0.1")
+                            || v.contains("localhost")
+                            || v.contains("::1")
+                            || v.contains("0.0.0.0")
+                            || Self::contains_private_ip(v)
+                    })
+                    .unwrap_or(false)
+            }
         }
+    }
+
+    /// Check if a string contains a private IP address (10.x, 192.168.x, 172.16-31.x)
+    fn contains_private_ip(value: &str) -> bool {
+        // Check for 10.x.x.x
+        if value.contains("10.") {
+            // Verify it's actually a 10.x address, not just "10." in text
+            for part in value.split(',') {
+                let trimmed = part.trim();
+                if trimmed.starts_with("10.") {
+                    return true;
+                }
+            }
+        }
+        // Check for 192.168.x.x
+        if value.contains("192.168.") {
+            return true;
+        }
+        // Check for 172.16-31.x.x
+        for i in 16..=31 {
+            if value.contains(&format!("172.{}.", i)) {
+                return true;
+            }
+        }
+        false
     }
 }
 
@@ -792,5 +866,102 @@ mod tests {
             Some(WhitelistEntry::UserAgent("MyBot/*".to_string()))
         );
         assert_eq!(WhitelistEntry::parse("invalid"), None);
+    }
+
+    #[test]
+    fn test_header_condition_browser_missing_accept_language() {
+        let condition = HeaderCondition::parse("@browser-missing-accept-language").unwrap();
+
+        // Browser UA without Accept-Language should match
+        let headers_browser_no_lang: Vec<(String, String)> = vec![
+            ("User-Agent".to_string(), "Mozilla/5.0 (Windows NT 10.0; Win64; x64)".to_string()),
+            ("Accept".to_string(), "text/html".to_string()),
+        ];
+        assert!(condition.matches(&headers_browser_no_lang));
+
+        // Browser UA with Accept-Language should NOT match
+        let headers_browser_with_lang: Vec<(String, String)> = vec![
+            ("User-Agent".to_string(), "Mozilla/5.0 (Windows NT 10.0; Win64; x64)".to_string()),
+            ("Accept-Language".to_string(), "en-US,en;q=0.9".to_string()),
+        ];
+        assert!(!condition.matches(&headers_browser_with_lang));
+
+        // Non-browser UA without Accept-Language should NOT match
+        let headers_curl: Vec<(String, String)> = vec![
+            ("User-Agent".to_string(), "curl/7.0".to_string()),
+        ];
+        assert!(!condition.matches(&headers_curl));
+
+        // No User-Agent at all should NOT match
+        let headers_no_ua: Vec<(String, String)> = vec![
+            ("Accept".to_string(), "text/html".to_string()),
+        ];
+        assert!(!condition.matches(&headers_no_ua));
+    }
+
+    #[test]
+    fn test_header_condition_xff_spoofed() {
+        let condition = HeaderCondition::parse("@xff-spoofed").unwrap();
+
+        // XFF with localhost should match
+        let headers_localhost: Vec<(String, String)> = vec![
+            ("X-Forwarded-For".to_string(), "127.0.0.1".to_string()),
+        ];
+        assert!(condition.matches(&headers_localhost));
+
+        // XFF with private IP (10.x) should match
+        let headers_private_10: Vec<(String, String)> = vec![
+            ("X-Forwarded-For".to_string(), "203.0.113.7, 10.0.0.1".to_string()),
+        ];
+        assert!(condition.matches(&headers_private_10));
+
+        // XFF with private IP (192.168.x) should match
+        let headers_private_192: Vec<(String, String)> = vec![
+            ("X-Forwarded-For".to_string(), "192.168.1.100, 203.0.113.7".to_string()),
+        ];
+        assert!(condition.matches(&headers_private_192));
+
+        // XFF with private IP (172.16.x) should match
+        let headers_private_172: Vec<(String, String)> = vec![
+            ("X-Forwarded-For".to_string(), "172.16.0.1".to_string()),
+        ];
+        assert!(condition.matches(&headers_private_172));
+
+        // XFF with IPv6 localhost should match
+        let headers_ipv6_localhost: Vec<(String, String)> = vec![
+            ("X-Forwarded-For".to_string(), "::1, 2001:db8::1".to_string()),
+        ];
+        assert!(condition.matches(&headers_ipv6_localhost));
+
+        // XFF with public IP only should NOT match
+        let headers_public: Vec<(String, String)> = vec![
+            ("X-Forwarded-For".to_string(), "203.0.113.7, 198.51.100.1".to_string()),
+        ];
+        assert!(!condition.matches(&headers_public));
+
+        // No XFF header should NOT match
+        let headers_no_xff: Vec<(String, String)> = vec![
+            ("User-Agent".to_string(), "Mozilla/5.0".to_string()),
+        ];
+        assert!(!condition.matches(&headers_no_xff));
+    }
+
+    #[test]
+    fn test_header_condition_via_present() {
+        // Via header detection uses the existing "Present" variant
+        let condition = HeaderCondition::parse("Via").unwrap();
+
+        // Request with Via header should match
+        let headers_with_via: Vec<(String, String)> = vec![
+            ("Via".to_string(), "1.1 proxy.example.com".to_string()),
+            ("User-Agent".to_string(), "Mozilla/5.0".to_string()),
+        ];
+        assert!(condition.matches(&headers_with_via));
+
+        // Request without Via header should NOT match
+        let headers_without_via: Vec<(String, String)> = vec![
+            ("User-Agent".to_string(), "Mozilla/5.0".to_string()),
+        ];
+        assert!(!condition.matches(&headers_without_via));
     }
 }

@@ -108,8 +108,6 @@ EOF
   }
 }
 EOF
-
-    log_info "JSON report: $output_file"
 }
 
 # ============================================================================
@@ -227,8 +225,6 @@ EOF
 OVERALL RESULT: $overall
 ================================================================================
 EOF
-
-    log_info "Text report: $output_file"
 }
 
 # ============================================================================
@@ -1276,8 +1272,6 @@ EOF
 </body>
 </html>
 EOF
-
-    log_info "HTML report: $output_file"
 }
 
 # ============================================================================
@@ -1302,31 +1296,55 @@ count_status() {
 # Main Report Generation
 # ============================================================================
 
-# Generate all report formats
+# Generate all report formats with error handling
 # Usage: generate_reports <format> (json|text|html|all)
 generate_reports() {
     local format="${1:-all}"
+    local errors=0
 
     print_section "Generating Reports"
 
+    # Helper function to generate a report with error handling
+    _generate_with_check() {
+        local report_type="$1"
+        local output_file="$2"
+        local generator_func="$3"
+
+        if $generator_func "$output_file" 2>/dev/null; then
+            if [[ -f "$output_file" ]] && [[ -s "$output_file" ]]; then
+                log_info "${report_type} report: $output_file"
+                return 0
+            else
+                log_error "${report_type} report: file not created or empty"
+                return 1
+            fi
+        else
+            log_error "${report_type} report: generation failed"
+            return 1
+        fi
+    }
+
     case "$format" in
         json)
-            generate_json_report "$REPORT_DIR/report.json"
+            _generate_with_check "JSON" "$REPORT_DIR/report.json" generate_json_report || ((errors++))
             ;;
         text)
-            generate_text_report "$REPORT_DIR/summary.txt"
+            _generate_with_check "Text" "$REPORT_DIR/summary.txt" generate_text_report || ((errors++))
             ;;
         html)
-            generate_html_report "$REPORT_DIR/report.html"
+            _generate_with_check "HTML" "$REPORT_DIR/report.html" generate_html_report || ((errors++))
             ;;
         all)
-            generate_json_report "$REPORT_DIR/report.json"
-            generate_text_report "$REPORT_DIR/summary.txt"
-            generate_html_report "$REPORT_DIR/report.html"
+            _generate_with_check "JSON" "$REPORT_DIR/report.json" generate_json_report || ((errors++))
+            _generate_with_check "Text" "$REPORT_DIR/summary.txt" generate_text_report || ((errors++))
+            _generate_with_check "HTML" "$REPORT_DIR/report.html" generate_html_report || ((errors++))
             ;;
     esac
 
     echo ""
+    if [[ $errors -gt 0 ]]; then
+        log_warn "$errors report(s) failed to generate"
+    fi
     echo "Reports saved to: $REPORT_DIR"
 }
 

@@ -582,6 +582,19 @@ class InitializationService {
       'header_rules': jsonEncode(['!Host', '!Accept']),
       'methods': jsonEncode(['PROPFIND', 'OPTIONS', 'TRACE', 'CONNECT', 'DEBUG']),
     });
+
+    // header_anomalies
+    await redisService.hmset('fh:bot_signatures:header_anomalies', {
+      'name': 'Header Anomalies',
+      'description':
+          'Detects suspicious header patterns: proxy indicators (Via header), spoofed X-Forwarded-For chains with private/localhost IPs, and fake browser fingerprints (browser UA without Accept-Language)',
+      'performance': 'low',
+      'header_rules': jsonEncode([
+        'Via', // Via header present = proxy indicator
+        '@browser-missing-accept-language', // Browser UA without Accept-Language
+        '@xff-spoofed', // XFF contains localhost/private IPs
+      ]),
+    });
   }
 
   // ============================================

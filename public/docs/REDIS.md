@@ -1642,6 +1642,7 @@ Fields:
 | `iot_device_probing` | Network/IoT Device Probing | Low | Blocks /sdk, /hnap1, router exploits |
 | `shell_backdoor` | Shell/Backdoor Detection | Medium | Blocks /shell.php, /cmd, webshells |
 | `protocol_anomalies` | Protocol Anomalies | High | Blocks missing Host/Accept headers |
+| `header_anomalies` | Header Anomalies | Low | Blocks Via header (proxy), spoofed XFF, fake browser fingerprints |
 
 **Pattern Types:**
 
@@ -1655,6 +1656,8 @@ Fields:
 | Header present | `"Cookie"` | Header must be present |
 | Header equals | `"X-Bot: true"` | Header equals value |
 | Header contains | `"User-Agent: *bot*"` | Header contains substring |
+| Special: Browser fingerprint | `"@browser-missing-accept-language"` | Browser UA without Accept-Language |
+| Special: Spoofed XFF | `"@xff-spoofed"` | XFF contains localhost/private IPs |
 
 **Operations:**
 ```bash

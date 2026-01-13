@@ -320,7 +320,8 @@ for test in "${TEST_ARRAY[@]}"; do
                 # Quick mode: run maxrps discovery with shorter iterations (5s per test)
                 LOAD_OPTS="$LOAD_OPTS --mode maxrps --high 100000 --duration 5"
             else
-                LOAD_OPTS="$LOAD_OPTS --duration $DURATION"
+                # Full mode: maxrps discovery with longer iterations for accuracy
+                LOAD_OPTS="$LOAD_OPTS --mode maxrps --high 100000 --duration 10"
             fi
 
             if "$BASH4" "$SCRIPT_DIR/tests/load/run.sh" $LOAD_OPTS; then
@@ -404,10 +405,13 @@ for test in "${TEST_ARRAY[@]}"; do
         connection)
             print_header "Connection Scaling Testing"
 
-            CONN_OPTS="--endpoint $ENDPOINT $COMMON_OPTS --output $OUTPUT_DIR/connection --duration $DURATION"
+            CONN_OPTS="--endpoint $ENDPOINT $COMMON_OPTS --output $OUTPUT_DIR/connection"
 
             if [[ "$QUICK_MODE" == true ]]; then
-                CONN_OPTS="$CONN_OPTS --max-connections 500 --mode scaling"
+                CONN_OPTS="$CONN_OPTS --max-connections 500 --mode scaling --duration 15"
+            else
+                # Full mode: higher connection limits, longer duration per level
+                CONN_OPTS="$CONN_OPTS --max-connections 10000 --duration 30"
             fi
 
             if "$BASH4" "$SCRIPT_DIR/tests/connection/run.sh" $CONN_OPTS; then
