@@ -49,6 +49,9 @@ class AutoUpgradeService {
   }
 
   /// Check a single tenant's usage against their quota limits
+  /// - At 80%: Record warning (audit + Redis key)
+  /// - At 100%: Auto-upgrade
+  /// - Below 70%: Clear warning
   Future<void> _checkTenantUsage(String tenantId) async {
     try {
       // Get tenant's current quota
@@ -65,18 +68,40 @@ class AutoUpgradeService {
       // Check RPS
       if (maxRps > 0) {
         final currentRps = await _computeCurrentRps(tenantId);
-        if (currentRps > maxRps) {
+
+        // Store peak RPS for UI display
+        await _updatePeakRps(tenantId, currentRps);
+
+        if (currentRps >= maxRps) {
+          // 100%+ - auto-upgrade
           breached = true;
           reason = 'RPS exceeded ($currentRps > $maxRps limit)';
+        } else if (currentRps >= maxRps * 0.8) {
+          // 80-99% - record warning
+          await _recordWarning(tenantId, 'rps', currentRps, maxRps);
+        } else if (currentRps < maxRps * 0.7) {
+          // Below 70% - clear warning
+          await _clearWarning(tenantId, 'rps');
         }
       }
 
       // Check bandwidth (monthly)
       if (maxBandwidth > 0 && !breached) {
-        final monthlyBandwidthGb = await _computeMonthlyBandwidth(tenantId);
-        if (monthlyBandwidthGb > maxBandwidth) {
+        final monthlyBandwidthBytes = await _computeMonthlyBandwidthBytes(tenantId);
+        final maxBandwidthBytes = maxBandwidth; // Already in bytes from preset
+
+        if (monthlyBandwidthBytes >= maxBandwidthBytes) {
+          // 100%+ - auto-upgrade
           breached = true;
-          reason = 'Bandwidth exceeded (${monthlyBandwidthGb.toStringAsFixed(2)} GB > $maxBandwidth GB limit)';
+          final gbUsed = monthlyBandwidthBytes / (1024 * 1024 * 1024);
+          final gbMax = maxBandwidthBytes / (1024 * 1024 * 1024);
+          reason = 'Bandwidth exceeded (${gbUsed.toStringAsFixed(2)} GB > ${gbMax.toStringAsFixed(2)} GB limit)';
+        } else if (monthlyBandwidthBytes >= maxBandwidthBytes * 0.8) {
+          // 80-99% - record warning
+          await _recordWarning(tenantId, 'bandwidth', monthlyBandwidthBytes, maxBandwidthBytes);
+        } else if (monthlyBandwidthBytes < maxBandwidthBytes * 0.7) {
+          // Below 70% - clear warning
+          await _clearWarning(tenantId, 'bandwidth');
         }
       }
 
@@ -85,6 +110,55 @@ class AutoUpgradeService {
       }
     } catch (e) {
       print('[AutoUpgradeService] Error checking tenant $tenantId: $e');
+    }
+  }
+
+  /// Record a warning when usage reaches 80% threshold
+  Future<void> _recordWarning(String tenantId, String type, num current, num max) async {
+    final warningKey = '${type}_warning_at';
+    final existing = await redisService.hget('fh:tenant:$tenantId:quota_warning', warningKey);
+
+    // Only record if not already warned (avoid duplicate audit entries)
+    if (existing == null) {
+      final now = DateTime.now().millisecondsSinceEpoch ~/ 1000;
+      await redisService.hset('fh:tenant:$tenantId:quota_warning', warningKey, now.toString());
+      await redisService.hset('fh:tenant:$tenantId:quota_warning', '${type}_current', current.toString());
+      await redisService.hset('fh:tenant:$tenantId:quota_warning', '${type}_max', max.toString());
+
+      final percentage = ((current / max) * 100).round();
+      print('[AutoUpgradeService] Warning: Tenant $tenantId at $percentage% $type usage');
+
+      // Audit log
+      await _auditLog(tenantId, 'quota_warning', {
+        'type': type,
+        'current': current,
+        'max': max,
+        'percentage': percentage,
+        'triggered_by': 'system',
+      });
+    }
+  }
+
+  /// Clear warning when usage drops below 70%
+  Future<void> _clearWarning(String tenantId, String type) async {
+    final warningKey = '${type}_warning_at';
+    final existing = await redisService.hget('fh:tenant:$tenantId:quota_warning', warningKey);
+
+    if (existing != null) {
+      await redisService.hdel('fh:tenant:$tenantId:quota_warning', warningKey);
+      await redisService.hdel('fh:tenant:$tenantId:quota_warning', '${type}_current');
+      await redisService.hdel('fh:tenant:$tenantId:quota_warning', '${type}_max');
+      print('[AutoUpgradeService] Cleared $type warning for tenant $tenantId');
+    }
+  }
+
+  /// Update peak RPS metric for UI display
+  Future<void> _updatePeakRps(String tenantId, int currentRps) async {
+    final existingStr = await redisService.get('fh:tenant:$tenantId:metrics:peak_rps');
+    final existing = int.tryParse(existingStr ?? '0') ?? 0;
+
+    if (currentRps > existing) {
+      await redisService.set('fh:tenant:$tenantId:metrics:peak_rps', currentRps.toString());
     }
   }
 
@@ -112,11 +186,11 @@ class AutoUpgradeService {
     return (requestDelta / elapsedSeconds).round();
   }
 
-  /// Compute monthly bandwidth usage in GB
+  /// Compute monthly bandwidth usage in bytes
   ///
   /// Uses billing cycle baselines to calculate per-month usage from cumulative
   /// counters. Automatically resets baselines at the start of each month.
-  Future<double> _computeMonthlyBandwidth(String tenantId) async {
+  Future<int> _computeMonthlyBandwidthBytes(String tenantId) async {
     final now = DateTime.now();
     final cycleStartStr =
         await redisService.get('fh:tenant:$tenantId:billing_cycle_start');
@@ -156,7 +230,7 @@ class AutoUpgradeService {
           'fh:tenant:$tenantId:billing_cycle_bytes_in', bytesIn.toString());
       await redisService.set(
           'fh:tenant:$tenantId:billing_cycle_bytes_out', bytesOut.toString());
-      return 0.0; // New cycle, no usage yet
+      return 0; // New cycle, no usage yet
     }
 
     // Calculate usage since cycle start
@@ -172,10 +246,10 @@ class AutoUpgradeService {
     // Handle edge case where counters may have been reset (negative result)
     if (monthlyBytes < 0) {
       // Counters were reset, use current values as the month's usage
-      return (bytesIn + bytesOut) / (1024 * 1024 * 1024);
+      return bytesIn + bytesOut;
     }
 
-    return monthlyBytes / (1024 * 1024 * 1024);
+    return monthlyBytes;
   }
 
   /// Auto-upgrade tenant to the next plan tier

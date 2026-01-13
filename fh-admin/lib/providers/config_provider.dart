@@ -198,18 +198,61 @@ final configProvider = StateNotifierProvider.family<ConfigNotifier, ConfigState,
   },
 );
 
+/// Warning for approaching quota limit (80%+)
+class QuotaWarning {
+  final String type; // 'rps' or 'bandwidth'
+  final int warningAt; // Unix timestamp
+  final int current;
+  final int max;
+
+  const QuotaWarning({
+    required this.type,
+    required this.warningAt,
+    required this.current,
+    required this.max,
+  });
+
+  factory QuotaWarning.fromJson(Map<String, dynamic> json) {
+    return QuotaWarning(
+      type: json['type'] as String,
+      warningAt: json['warning_at'] as int? ?? 0,
+      current: json['current'] as int? ?? 0,
+      max: json['max'] as int? ?? 0,
+    );
+  }
+
+  int get percentage => max > 0 ? ((current / max) * 100).round() : 0;
+
+  String get displayType {
+    switch (type) {
+      case 'rps':
+        return 'RPS';
+      case 'bandwidth':
+        return 'Bandwidth';
+      default:
+        return type;
+    }
+  }
+}
+
 // Quota state
 class QuotaState {
   final Map<String, String> quota;
   final bool isLoading;
   final String? error;
   final bool isDirty;
+  final String preset; // '1', '2', '3', '4', or 'custom'
+  final String? presetName; // Display name if preset is 1-4
+  final List<QuotaWarning> warnings; // Active warnings (80%+ usage)
 
   const QuotaState({
     this.quota = const {},
     this.isLoading = false,
     this.error,
     this.isDirty = false,
+    this.preset = 'custom',
+    this.presetName,
+    this.warnings = const [],
   });
 
   QuotaState copyWith({
@@ -217,13 +260,34 @@ class QuotaState {
     bool? isLoading,
     String? error,
     bool? isDirty,
+    String? preset,
+    String? presetName,
+    bool clearPresetName = false,
+    List<QuotaWarning>? warnings,
   }) {
     return QuotaState(
       quota: quota ?? this.quota,
       isLoading: isLoading ?? this.isLoading,
       error: error,
       isDirty: isDirty ?? this.isDirty,
+      preset: preset ?? this.preset,
+      presetName: clearPresetName ? null : (presetName ?? this.presetName),
+      warnings: warnings ?? this.warnings,
     );
+  }
+
+  /// Get display name for current preset
+  String get presetDisplayName {
+    if (preset == 'custom') return 'Custom';
+    return presetName ?? 'Level $preset';
+  }
+
+  /// Check if there are any active warnings
+  bool get hasWarnings => warnings.isNotEmpty;
+
+  /// Get warning for a specific type
+  QuotaWarning? getWarning(String type) {
+    return warnings.where((w) => w.type == type).firstOrNull;
   }
 
   // Quota field definitions
@@ -298,7 +362,24 @@ class QuotaNotifier extends StateNotifier<QuotaState> {
         });
       }
 
-      state = state.copyWith(quota: quota, isLoading: false, isDirty: false);
+      final preset = result['preset'] as String? ?? 'custom';
+      final presetName = result['preset_name'] as String?;
+
+      // Parse warnings
+      final warningsData = result['warnings'] as List<dynamic>? ?? [];
+      final warnings = warningsData
+          .map((w) => QuotaWarning.fromJson(w as Map<String, dynamic>))
+          .toList();
+
+      state = state.copyWith(
+        quota: quota,
+        isLoading: false,
+        isDirty: false,
+        preset: preset,
+        presetName: presetName,
+        clearPresetName: presetName == null,
+        warnings: warnings,
+      );
     } catch (e) {
       state = state.copyWith(isLoading: false, error: e.toString());
     }
@@ -311,14 +392,41 @@ class QuotaNotifier extends StateNotifier<QuotaState> {
     } else {
       newQuota[key] = value;
     }
-    state = state.copyWith(quota: newQuota, isDirty: true);
+    // When editing values manually, switch to custom preset
+    state = state.copyWith(
+      quota: newQuota,
+      isDirty: true,
+      preset: 'custom',
+      clearPresetName: true,
+    );
+  }
+
+  /// Apply a preset (1, 2, 3, or 4)
+  /// This sets values locally and marks dirty for save
+  void applyPreset(QuotaPreset preset) {
+    final newQuota = Map<String, String>.from(state.quota);
+    newQuota['max_domains'] = preset.maxDomains.toString();
+    newQuota['max_rps'] = preset.maxRps.toString();
+    newQuota['max_bandwidth'] = preset.maxBandwidth.toString();
+
+    state = state.copyWith(
+      quota: newQuota,
+      isDirty: true,
+      preset: preset.level,
+      presetName: preset.name,
+    );
   }
 
   Future<bool> saveQuota() async {
     state = state.copyWith(isLoading: true, error: null);
 
     try {
-      await apiClient.updateQuota(tenantId, state.quota);
+      // If using a preset (not custom), send the preset level to backend
+      if (state.preset != 'custom' && ['1', '2', '3', '4'].contains(state.preset)) {
+        await apiClient.updateQuota(tenantId, {'preset': state.preset});
+      } else {
+        await apiClient.updateQuota(tenantId, state.quota);
+      }
       state = state.copyWith(isLoading: false, isDirty: false);
       return true;
     } catch (e) {
@@ -1156,5 +1264,176 @@ final geoIpProvider = StateNotifierProvider<GeoIpNotifier, GeoIpState>(
   (ref) {
     final apiClient = ref.watch(apiClientProvider);
     return GeoIpNotifier(apiClient);
+  },
+);
+
+// ============================================================
+// QUOTA PRESETS (Super-Admin Only, Global Settings)
+// ============================================================
+
+/// Single quota preset (one of levels 1-4)
+class QuotaPreset {
+  final String level;
+  final String name;
+  final int maxDomains;
+  final int maxRps;
+  final int maxBandwidth; // bytes
+
+  const QuotaPreset({
+    required this.level,
+    required this.name,
+    required this.maxDomains,
+    required this.maxRps,
+    required this.maxBandwidth,
+  });
+
+  factory QuotaPreset.fromJson(String level, Map<String, dynamic> json) {
+    return QuotaPreset(
+      level: level,
+      name: json['name'] as String? ?? 'Level $level',
+      maxDomains: json['max_domains'] as int? ?? 0,
+      maxRps: json['max_rps'] as int? ?? 0,
+      maxBandwidth: json['max_bandwidth'] as int? ?? 0,
+    );
+  }
+
+  Map<String, dynamic> toJson() => {
+    'name': name,
+    'max_domains': maxDomains,
+    'max_rps': maxRps,
+    'max_bandwidth': maxBandwidth,
+  };
+
+  /// Get bandwidth in GB for display
+  double get maxBandwidthGb => maxBandwidth / (1024 * 1024 * 1024);
+
+  QuotaPreset copyWith({
+    String? level,
+    String? name,
+    int? maxDomains,
+    int? maxRps,
+    int? maxBandwidth,
+  }) {
+    return QuotaPreset(
+      level: level ?? this.level,
+      name: name ?? this.name,
+      maxDomains: maxDomains ?? this.maxDomains,
+      maxRps: maxRps ?? this.maxRps,
+      maxBandwidth: maxBandwidth ?? this.maxBandwidth,
+    );
+  }
+}
+
+/// State for quota presets management
+class QuotaPresetsState {
+  final Map<String, QuotaPreset> presets; // keyed by level "1", "2", "3", "4"
+  final bool isLoading;
+  final String? error;
+  final bool isDirty;
+
+  const QuotaPresetsState({
+    this.presets = const {},
+    this.isLoading = false,
+    this.error,
+    this.isDirty = false,
+  });
+
+  QuotaPresetsState copyWith({
+    Map<String, QuotaPreset>? presets,
+    bool? isLoading,
+    String? error,
+    bool? isDirty,
+  }) {
+    return QuotaPresetsState(
+      presets: presets ?? this.presets,
+      isLoading: isLoading ?? this.isLoading,
+      error: error,
+      isDirty: isDirty ?? this.isDirty,
+    );
+  }
+
+  /// Get presets as a sorted list (1, 2, 3, 4)
+  List<QuotaPreset> get sortedPresets {
+    final levels = ['1', '2', '3', '4'];
+    return levels
+        .where((l) => presets.containsKey(l))
+        .map((l) => presets[l]!)
+        .toList();
+  }
+}
+
+/// Notifier for quota presets (super-admin only)
+class QuotaPresetsNotifier extends StateNotifier<QuotaPresetsState> {
+  final ApiClient apiClient;
+
+  QuotaPresetsNotifier(this.apiClient) : super(const QuotaPresetsState());
+
+  /// Load all quota presets from backend
+  Future<void> loadPresets() async {
+    state = state.copyWith(isLoading: true, error: null);
+
+    try {
+      final result = await apiClient.getQuotaPresets();
+      final presetsMap = result['presets'] as Map<String, dynamic>? ?? {};
+
+      final presets = <String, QuotaPreset>{};
+      for (final entry in presetsMap.entries) {
+        final level = entry.key;
+        final data = entry.value as Map<String, dynamic>;
+        presets[level] = QuotaPreset.fromJson(level, data);
+      }
+
+      state = state.copyWith(presets: presets, isLoading: false, isDirty: false);
+    } catch (e) {
+      state = state.copyWith(isLoading: false, error: e.toString());
+    }
+  }
+
+  /// Update a preset's values
+  void updatePreset(String level, {String? name, int? maxDomains, int? maxRps, int? maxBandwidth}) {
+    final current = state.presets[level];
+    if (current == null) return;
+
+    final updated = current.copyWith(
+      name: name,
+      maxDomains: maxDomains,
+      maxRps: maxRps,
+      maxBandwidth: maxBandwidth,
+    );
+
+    final newPresets = Map<String, QuotaPreset>.from(state.presets);
+    newPresets[level] = updated;
+    state = state.copyWith(presets: newPresets, isDirty: true);
+  }
+
+  /// Save all presets to backend
+  Future<bool> savePresets() async {
+    state = state.copyWith(isLoading: true, error: null);
+
+    try {
+      final presetsJson = <String, dynamic>{};
+      for (final entry in state.presets.entries) {
+        presetsJson[entry.key] = entry.value.toJson();
+      }
+
+      await apiClient.updateQuotaPresets(presetsJson);
+      state = state.copyWith(isLoading: false, isDirty: false);
+      return true;
+    } catch (e) {
+      state = state.copyWith(isLoading: false, error: e.toString());
+      return false;
+    }
+  }
+
+  void reset() {
+    state = const QuotaPresetsState();
+  }
+}
+
+final quotaPresetsProvider =
+    StateNotifierProvider<QuotaPresetsNotifier, QuotaPresetsState>(
+  (ref) {
+    final apiClient = ref.watch(apiClientProvider);
+    return QuotaPresetsNotifier(apiClient);
   },
 );

@@ -211,6 +211,12 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen>
                     const SizedBox(height: 16),
                   ],
 
+                  // Quota Presets Card (Professional+ only)
+                  if (licenseState.hasTenantLicensing) ...[
+                    _QuotaPresetsCard(isDark: isDark),
+                    const SizedBox(height: 16),
+                  ],
+
                   // GeoIP Database Card
                   _GeoIpDatabaseCard(
                     geoIpState: geoIpState,
@@ -581,6 +587,15 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen>
   }
 
   Widget _buildAdminQuotaCard(String tenantId, QuotaState quotaState, bool isDark) {
+    final presetsState = ref.watch(quotaPresetsProvider);
+
+    // Load presets if not loaded
+    if (!presetsState.isLoading && presetsState.presets.isEmpty && presetsState.error == null) {
+      Future.microtask(() {
+        ref.read(quotaPresetsProvider.notifier).loadPresets();
+      });
+    }
+
     return Card(
       child: Padding(
         padding: const EdgeInsets.all(20),
@@ -616,9 +631,36 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen>
                     style: TextStyle(fontSize: 10, color: Colors.orange),
                   ),
                 ),
+                // Warning badge if any quotas approaching limit
+                if (quotaState.hasWarnings) ...[
+                  const SizedBox(width: 8),
+                  Container(
+                    padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 2),
+                    decoration: BoxDecoration(
+                      color: Colors.amber.withAlpha(50),
+                      borderRadius: BorderRadius.circular(4),
+                    ),
+                    child: Row(
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        const Icon(Icons.warning_amber_rounded, size: 14, color: Colors.amber),
+                        const SizedBox(width: 4),
+                        Text(
+                          '${quotaState.warnings.length} Warning${quotaState.warnings.length > 1 ? 's' : ''}',
+                          style: const TextStyle(fontSize: 10, color: Colors.amber),
+                        ),
+                      ],
+                    ),
+                  ),
+                ],
               ],
             ),
             const SizedBox(height: 16),
+            // Warning banner if approaching limits
+            if (quotaState.hasWarnings) ...[
+              _buildQuotaWarningBanner(quotaState, isDark),
+              const SizedBox(height: 16),
+            ],
             if (quotaState.error != null)
               Padding(
                 padding: const EdgeInsets.only(bottom: 16),
@@ -639,18 +681,223 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen>
               ),
             if (quotaState.isLoading && quotaState.quota.isEmpty)
               const Center(child: CircularProgressIndicator())
-            else
-              ...QuotaState.quotaFields.values.map((field) {
-                final currentValue = quotaState.quota[field.key] ?? '';
-                return _QuotaFieldEditor(
-                  tenantId: tenantId,
-                  field: field,
-                  value: currentValue,
-                  isDark: isDark,
-                );
-              }),
+            else ...[
+              // Preset dropdown
+              _buildPresetDropdown(tenantId, quotaState, presetsState, isDark),
+              const SizedBox(height: 16),
+              const Divider(),
+              const SizedBox(height: 16),
+              // Quota fields (only show tenant-configurable ones)
+              _buildQuotaField(tenantId, 'max_domains', 'Max Domains',
+                  'Maximum number of custom domains', quotaState, isDark),
+              _buildQuotaField(tenantId, 'max_rps', 'Max RPS',
+                  'Maximum requests per second', quotaState, isDark, unit: 'req/s'),
+              _buildQuotaField(tenantId, 'max_bandwidth', 'Max Bandwidth',
+                  'Maximum bandwidth per month (in bytes)', quotaState, isDark,
+                  isBytes: true),
+            ],
           ],
         ),
+      ),
+    );
+  }
+
+  Widget _buildPresetDropdown(
+    String tenantId,
+    QuotaState quotaState,
+    QuotaPresetsState presetsState,
+    bool isDark,
+  ) {
+    // Build dropdown items from presets
+    final items = <DropdownMenuItem<String>>[];
+
+    // Add preset options (1-4)
+    for (final level in ['1', '2', '3', '4']) {
+      final preset = presetsState.presets[level];
+      if (preset != null) {
+        items.add(DropdownMenuItem(
+          value: level,
+          child: Text(preset.name),
+        ));
+      }
+    }
+
+    // Add Custom option
+    items.add(const DropdownMenuItem(
+      value: 'custom',
+      child: Text('Custom'),
+    ));
+
+    return Row(
+      children: [
+        Expanded(
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              const Text(
+                'Quota Preset',
+                style: TextStyle(fontWeight: FontWeight.w500),
+              ),
+              const SizedBox(height: 4),
+              Text(
+                'Select a preset to apply predefined limits, or choose Custom for manual configuration',
+                style: TextStyle(
+                  fontSize: 12,
+                  color: isDark ? AppTheme.darkTextSecondary : AppTheme.lightTextSecondary,
+                ),
+              ),
+            ],
+          ),
+        ),
+        const SizedBox(width: 16),
+        SizedBox(
+          width: 200,
+          child: DropdownButtonFormField<String>(
+            initialValue: quotaState.preset,
+            decoration: const InputDecoration(
+              labelText: 'Preset',
+              contentPadding: EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+            ),
+            items: items,
+            onChanged: (value) {
+              if (value == null || value == 'custom') return;
+              final preset = presetsState.presets[value];
+              if (preset != null) {
+                ref.read(quotaProvider(tenantId).notifier).applyPreset(preset);
+              }
+            },
+          ),
+        ),
+      ],
+    );
+  }
+
+  Widget _buildQuotaField(
+    String tenantId,
+    String key,
+    String label,
+    String description,
+    QuotaState quotaState,
+    bool isDark, {
+    String? unit,
+    bool isBytes = false,
+  }) {
+    final currentValue = quotaState.quota[key] ?? '';
+
+    // For bandwidth, convert bytes to GB for display
+    String displayValue = currentValue;
+    if (isBytes && currentValue.isNotEmpty) {
+      final bytes = int.tryParse(currentValue) ?? 0;
+      final gb = bytes / (1024 * 1024 * 1024);
+      displayValue = gb.toStringAsFixed(gb == gb.truncate() ? 0 : 1);
+    }
+
+    return Padding(
+      padding: const EdgeInsets.only(bottom: 16),
+      child: Row(
+        children: [
+          Expanded(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text(label, style: const TextStyle(fontWeight: FontWeight.w500)),
+                const SizedBox(height: 2),
+                Text(
+                  description,
+                  style: TextStyle(
+                    fontSize: 12,
+                    color: isDark ? AppTheme.darkTextSecondary : AppTheme.lightTextSecondary,
+                  ),
+                ),
+              ],
+            ),
+          ),
+          const SizedBox(width: 16),
+          SizedBox(
+            width: 150,
+            child: TextFormField(
+              initialValue: displayValue,
+              decoration: InputDecoration(
+                labelText: isBytes ? 'GB' : (unit ?? 'Value'),
+                hintText: '0 = unlimited',
+              ),
+              keyboardType: TextInputType.number,
+              onChanged: (value) {
+                String storeValue = value;
+                if (isBytes) {
+                  // Convert GB to bytes
+                  final gb = double.tryParse(value) ?? 0;
+                  storeValue = (gb * 1024 * 1024 * 1024).round().toString();
+                }
+                ref.read(quotaProvider(tenantId).notifier).setValue(key, storeValue);
+              },
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+
+  Widget _buildQuotaWarningBanner(QuotaState quotaState, bool isDark) {
+    return Container(
+      padding: const EdgeInsets.all(12),
+      decoration: BoxDecoration(
+        color: Colors.amber.withAlpha(25),
+        borderRadius: BorderRadius.circular(8),
+        border: Border.all(color: Colors.amber.withAlpha(100)),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Row(
+            children: [
+              const Icon(Icons.warning_amber_rounded, color: Colors.amber, size: 20),
+              const SizedBox(width: 8),
+              Text(
+                'Approaching Quota Limits',
+                style: TextStyle(
+                  fontWeight: FontWeight.bold,
+                  color: isDark ? Colors.amber.shade200 : Colors.amber.shade800,
+                ),
+              ),
+            ],
+          ),
+          const SizedBox(height: 8),
+          ...quotaState.warnings.map((warning) {
+            final displayValue = warning.type == 'bandwidth'
+                ? '${(warning.current / (1024 * 1024 * 1024)).toStringAsFixed(2)} GB / ${(warning.max / (1024 * 1024 * 1024)).toStringAsFixed(2)} GB'
+                : '${warning.current} / ${warning.max}';
+            return Padding(
+              padding: const EdgeInsets.only(bottom: 4),
+              child: Row(
+                children: [
+                  Text(
+                    '${warning.displayType}: ',
+                    style: TextStyle(
+                      fontWeight: FontWeight.w500,
+                      color: isDark ? AppTheme.darkTextSecondary : AppTheme.lightTextSecondary,
+                    ),
+                  ),
+                  Text(
+                    '$displayValue (${warning.percentage}%)',
+                    style: TextStyle(
+                      color: isDark ? AppTheme.darkTextSecondary : AppTheme.lightTextSecondary,
+                    ),
+                  ),
+                ],
+              ),
+            );
+          }),
+          const SizedBox(height: 4),
+          Text(
+            'Auto-upgrade will occur if limits are exceeded.',
+            style: TextStyle(
+              fontSize: 12,
+              fontStyle: FontStyle.italic,
+              color: isDark ? AppTheme.darkTextSecondary : AppTheme.lightTextSecondary,
+            ),
+          ),
+        ],
       ),
     );
   }
@@ -1121,42 +1368,6 @@ class _GlobalConfigFieldEditor extends ConsumerWidget {
         ),
         onChanged: (newValue) {
           ref.read(globalConfigDefaultsProvider.notifier).setValue(field.key, newValue);
-        },
-        keyboardType: TextInputType.number,
-        textAlign: TextAlign.end,
-      ),
-    );
-  }
-}
-
-class _QuotaFieldEditor extends ConsumerWidget {
-  final String tenantId;
-  final QuotaField field;
-  final String value;
-  final bool isDark;
-
-  const _QuotaFieldEditor({
-    required this.tenantId,
-    required this.field,
-    required this.value,
-    required this.isDark,
-  });
-
-  @override
-  Widget build(BuildContext context, WidgetRef ref) {
-    return Padding(
-      padding: const EdgeInsets.only(bottom: 16),
-      child: TextFormField(
-        initialValue: value,
-        decoration: InputDecoration(
-          labelText: field.label,
-          helperText: field.description,
-          helperMaxLines: 2,
-          hintText: field.defaultValue,
-          suffixText: field.unit,
-        ),
-        onChanged: (newValue) {
-          ref.read(quotaProvider(tenantId).notifier).setValue(field.key, newValue);
         },
         keyboardType: TextInputType.number,
         textAlign: TextAlign.end,
@@ -5159,5 +5370,388 @@ class _LicensePickerDialogState extends State<_LicensePickerDialog> {
         setState(() => _isActivating = false);
       }
     }
+  }
+}
+
+// ============================================================
+// Quota Presets Card (Global Settings, Professional+ only)
+// ============================================================
+
+class _QuotaPresetsCard extends ConsumerStatefulWidget {
+  final bool isDark;
+
+  const _QuotaPresetsCard({required this.isDark});
+
+  @override
+  ConsumerState<_QuotaPresetsCard> createState() => _QuotaPresetsCardState();
+}
+
+class _QuotaPresetsCardState extends ConsumerState<_QuotaPresetsCard> {
+  // Controllers for each preset level (1-4)
+  final Map<String, _PresetControllers> _controllers = {};
+  bool _hasLoadedOnce = false;
+
+  @override
+  void initState() {
+    super.initState();
+    // Initialize controllers for levels 1-4
+    for (final level in ['1', '2', '3', '4']) {
+      _controllers[level] = _PresetControllers();
+    }
+    // Load presets on first build
+    Future.microtask(() {
+      ref.read(quotaPresetsProvider.notifier).loadPresets();
+    });
+  }
+
+  @override
+  void dispose() {
+    for (final c in _controllers.values) {
+      c.dispose();
+    }
+    super.dispose();
+  }
+
+  void _updateControllersFromState(QuotaPresetsState state) {
+    for (final preset in state.presets.values) {
+      final c = _controllers[preset.level];
+      if (c != null) {
+        c.nameController.text = preset.name;
+        c.domainsController.text = preset.maxDomains.toString();
+        c.rpsController.text = preset.maxRps.toString();
+        c.bandwidthController.text = preset.maxBandwidthGb.toStringAsFixed(0);
+      }
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final state = ref.watch(quotaPresetsProvider);
+    final isDark = widget.isDark;
+
+    // Update controllers when data loads
+    if (!_hasLoadedOnce && state.presets.isNotEmpty) {
+      _hasLoadedOnce = true;
+      _updateControllersFromState(state);
+    }
+
+    return Card(
+      child: Padding(
+        padding: const EdgeInsets.all(20),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            // Header
+            Row(
+              children: [
+                Container(
+                  padding: const EdgeInsets.all(8),
+                  decoration: BoxDecoration(
+                    color: AppTheme.primary.withAlpha(25),
+                    borderRadius: BorderRadius.circular(8),
+                  ),
+                  child: const Icon(Icons.tune, color: AppTheme.primary, size: 20),
+                ),
+                const SizedBox(width: 12),
+                Expanded(
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Text(
+                        'Quota Presets',
+                        style: Theme.of(context).textTheme.titleMedium?.copyWith(
+                              fontWeight: FontWeight.bold,
+                            ),
+                      ),
+                      Text(
+                        'Define quota levels for tenant licensing (domains, RPS, bandwidth)',
+                        style: TextStyle(
+                          fontSize: 12,
+                          color: isDark ? AppTheme.darkTextSecondary : AppTheme.lightTextSecondary,
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+                if (state.isDirty)
+                  Container(
+                    padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
+                    decoration: BoxDecoration(
+                      color: Colors.orange.withAlpha(25),
+                      borderRadius: BorderRadius.circular(4),
+                    ),
+                    child: const Text(
+                      'Unsaved',
+                      style: TextStyle(fontSize: 11, color: Colors.orange),
+                    ),
+                  ),
+              ],
+            ),
+            const Divider(height: 32),
+
+            // Error display
+            if (state.error != null)
+              Padding(
+                padding: const EdgeInsets.only(bottom: 16),
+                child: Container(
+                  padding: const EdgeInsets.all(12),
+                  decoration: BoxDecoration(
+                    color: AppTheme.error.withAlpha(25),
+                    borderRadius: BorderRadius.circular(8),
+                  ),
+                  child: Row(
+                    children: [
+                      const Icon(Icons.error_outline, color: AppTheme.error, size: 20),
+                      const SizedBox(width: 8),
+                      Expanded(child: Text(state.error!)),
+                    ],
+                  ),
+                ),
+              ),
+
+            // Loading state
+            if (state.isLoading && state.presets.isEmpty)
+              const Center(child: CircularProgressIndicator())
+            else ...[
+              // Header row
+              Padding(
+                padding: const EdgeInsets.only(bottom: 8),
+                child: Row(
+                  children: [
+                    const SizedBox(width: 60), // Level column
+                    Expanded(
+                      flex: 2,
+                      child: Text(
+                        'Name',
+                        style: TextStyle(
+                          fontWeight: FontWeight.w600,
+                          fontSize: 12,
+                          color: isDark ? AppTheme.darkTextSecondary : AppTheme.lightTextSecondary,
+                        ),
+                      ),
+                    ),
+                    const SizedBox(width: 8),
+                    Expanded(
+                      child: Text(
+                        'Domains',
+                        style: TextStyle(
+                          fontWeight: FontWeight.w600,
+                          fontSize: 12,
+                          color: isDark ? AppTheme.darkTextSecondary : AppTheme.lightTextSecondary,
+                        ),
+                      ),
+                    ),
+                    const SizedBox(width: 8),
+                    Expanded(
+                      child: Text(
+                        'RPS',
+                        style: TextStyle(
+                          fontWeight: FontWeight.w600,
+                          fontSize: 12,
+                          color: isDark ? AppTheme.darkTextSecondary : AppTheme.lightTextSecondary,
+                        ),
+                      ),
+                    ),
+                    const SizedBox(width: 8),
+                    Expanded(
+                      child: Text(
+                        'Bandwidth (GB)',
+                        style: TextStyle(
+                          fontWeight: FontWeight.w600,
+                          fontSize: 12,
+                          color: isDark ? AppTheme.darkTextSecondary : AppTheme.lightTextSecondary,
+                        ),
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+
+              // Preset rows
+              for (final level in ['1', '2', '3', '4'])
+                _buildPresetRow(context, level, state, isDark),
+
+              const SizedBox(height: 8),
+              Text(
+                '0 = unlimited (no limit enforced)',
+                style: TextStyle(
+                  fontSize: 12,
+                  fontStyle: FontStyle.italic,
+                  color: isDark ? AppTheme.darkTextSecondary : AppTheme.lightTextSecondary,
+                ),
+              ),
+
+              const SizedBox(height: 16),
+
+              // Save button
+              Row(
+                mainAxisAlignment: MainAxisAlignment.end,
+                children: [
+                  FilledButton.icon(
+                    onPressed: state.isLoading || !state.isDirty
+                        ? null
+                        : () async {
+                            final success = await ref
+                                .read(quotaPresetsProvider.notifier)
+                                .savePresets();
+                            if (mounted && success) {
+                              ScaffoldMessenger.of(context).showSnackBar(
+                                const SnackBar(
+                                  content: Text('Quota presets saved'),
+                                  backgroundColor: AppTheme.success,
+                                ),
+                              );
+                            }
+                          },
+                    icon: state.isLoading
+                        ? const SizedBox(
+                            width: 16,
+                            height: 16,
+                            child: CircularProgressIndicator(strokeWidth: 2),
+                          )
+                        : const Icon(Icons.save, size: 18),
+                    label: const Text('Save Presets'),
+                  ),
+                ],
+              ),
+            ],
+          ],
+        ),
+      ),
+    );
+  }
+
+  Widget _buildPresetRow(
+    BuildContext context,
+    String level,
+    QuotaPresetsState state,
+    bool isDark,
+  ) {
+    final controllers = _controllers[level]!;
+
+    return Padding(
+      padding: const EdgeInsets.only(bottom: 12),
+      child: Row(
+        children: [
+          // Level badge
+          Container(
+            width: 50,
+            padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
+            decoration: BoxDecoration(
+              color: _getLevelColor(level).withAlpha(25),
+              borderRadius: BorderRadius.circular(4),
+              border: Border.all(color: _getLevelColor(level).withAlpha(50)),
+            ),
+            child: Text(
+              'L$level',
+              textAlign: TextAlign.center,
+              style: TextStyle(
+                fontSize: 12,
+                fontWeight: FontWeight.bold,
+                color: _getLevelColor(level),
+              ),
+            ),
+          ),
+          const SizedBox(width: 8),
+          // Name field
+          Expanded(
+            flex: 2,
+            child: TextField(
+              controller: controllers.nameController,
+              decoration: const InputDecoration(
+                isDense: true,
+                contentPadding: EdgeInsets.symmetric(horizontal: 12, vertical: 10),
+              ),
+              style: const TextStyle(fontSize: 14),
+              onChanged: (value) {
+                ref.read(quotaPresetsProvider.notifier).updatePreset(level, name: value);
+              },
+            ),
+          ),
+          const SizedBox(width: 8),
+          // Domains field
+          Expanded(
+            child: TextField(
+              controller: controllers.domainsController,
+              decoration: const InputDecoration(
+                isDense: true,
+                contentPadding: EdgeInsets.symmetric(horizontal: 12, vertical: 10),
+              ),
+              style: const TextStyle(fontSize: 14),
+              keyboardType: TextInputType.number,
+              onChanged: (value) {
+                final intVal = int.tryParse(value) ?? 0;
+                ref.read(quotaPresetsProvider.notifier).updatePreset(level, maxDomains: intVal);
+              },
+            ),
+          ),
+          const SizedBox(width: 8),
+          // RPS field
+          Expanded(
+            child: TextField(
+              controller: controllers.rpsController,
+              decoration: const InputDecoration(
+                isDense: true,
+                contentPadding: EdgeInsets.symmetric(horizontal: 12, vertical: 10),
+              ),
+              style: const TextStyle(fontSize: 14),
+              keyboardType: TextInputType.number,
+              onChanged: (value) {
+                final intVal = int.tryParse(value) ?? 0;
+                ref.read(quotaPresetsProvider.notifier).updatePreset(level, maxRps: intVal);
+              },
+            ),
+          ),
+          const SizedBox(width: 8),
+          // Bandwidth field (in GB)
+          Expanded(
+            child: TextField(
+              controller: controllers.bandwidthController,
+              decoration: const InputDecoration(
+                isDense: true,
+                contentPadding: EdgeInsets.symmetric(horizontal: 12, vertical: 10),
+              ),
+              style: const TextStyle(fontSize: 14),
+              keyboardType: TextInputType.number,
+              onChanged: (value) {
+                final gbVal = double.tryParse(value) ?? 0;
+                final bytesVal = (gbVal * 1024 * 1024 * 1024).round();
+                ref.read(quotaPresetsProvider.notifier).updatePreset(level, maxBandwidth: bytesVal);
+              },
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+
+  Color _getLevelColor(String level) {
+    switch (level) {
+      case '1':
+        return Colors.grey;
+      case '2':
+        return Colors.blue;
+      case '3':
+        return Colors.purple;
+      case '4':
+        return AppTheme.success;
+      default:
+        return Colors.grey;
+    }
+  }
+}
+
+/// Helper class to hold controllers for each preset
+class _PresetControllers {
+  final nameController = TextEditingController();
+  final domainsController = TextEditingController();
+  final rpsController = TextEditingController();
+  final bandwidthController = TextEditingController();
+
+  void dispose() {
+    nameController.dispose();
+    domainsController.dispose();
+    rpsController.dispose();
+    bandwidthController.dispose();
   }
 }

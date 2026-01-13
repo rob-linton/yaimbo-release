@@ -82,7 +82,7 @@ class InitializationService {
   // Seed All Default Data
   // ============================================
 
-  /// Seed all default data (plans, config, DoS, bot signatures, license)
+  /// Seed all default data (plans, config, DoS, bot signatures, license, quota presets)
   Future<void> seedAllDefaults() async {
     await seedPlans();
     await seedConfigDefaults();
@@ -90,6 +90,7 @@ class InitializationService {
     await seedBotSignatures();
     await seedInstanceId();
     await seedDefaultPublicKey();
+    await seedQuotaPresets();
   }
 
   // ============================================
@@ -264,6 +265,61 @@ class InitializationService {
       'auto_block_threshold': '5',
       'auto_block_duration_secs': '3600',
     });
+  }
+
+  /// Seed quota presets for tenant licensing (Professional+ tiers only)
+  /// Levels 1-4 are hardcoded; names and values are editable by super-admin
+  Future<void> seedQuotaPresets() async {
+    final existing = await redisService.hlen('fh:quota:presets');
+    if (existing > 0) return;
+
+    // Level 1: Starter - entry level
+    await redisService.hset(
+      'fh:quota:presets',
+      '1',
+      jsonEncode({
+        'name': 'Starter',
+        'max_domains': 1,
+        'max_rps': 100,
+        'max_bandwidth': 10737418240, // 10 GB in bytes
+      }),
+    );
+
+    // Level 2: Growth - moderate usage
+    await redisService.hset(
+      'fh:quota:presets',
+      '2',
+      jsonEncode({
+        'name': 'Growth',
+        'max_domains': 5,
+        'max_rps': 500,
+        'max_bandwidth': 107374182400, // 100 GB in bytes
+      }),
+    );
+
+    // Level 3: Business - high usage
+    await redisService.hset(
+      'fh:quota:presets',
+      '3',
+      jsonEncode({
+        'name': 'Business',
+        'max_domains': 25,
+        'max_rps': 2000,
+        'max_bandwidth': 536870912000, // 500 GB in bytes
+      }),
+    );
+
+    // Level 4: Unlimited - no restrictions (0 = unlimited)
+    await redisService.hset(
+      'fh:quota:presets',
+      '4',
+      jsonEncode({
+        'name': 'Unlimited',
+        'max_domains': 0,
+        'max_rps': 0,
+        'max_bandwidth': 0,
+      }),
+    );
   }
 
   /// Seed bot protection signatures if not exist

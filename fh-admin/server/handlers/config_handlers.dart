@@ -116,21 +116,63 @@ class ConfigHandlers {
   }
 
   /// GET `/api/tenants/{id}/quota` - Get quotas
+  /// Returns quota values, current preset (1-4 or "custom"), and any warnings
   Future<Response> getQuota(Request request, String id) async {
     final accessCheck = checkTenantAccess(request, id);
     if (accessCheck != null) return accessCheck;
 
     final quota = await redisService.hgetall('fh:tenant:$id:quota');
+    final preset = await redisService.hget('fh:tenant:$id:metadata', 'quota_preset');
+
+    // If preset is 1-4, also include the preset name
+    String? presetName;
+    if (preset != null && ['1', '2', '3', '4'].contains(preset)) {
+      final presetJson = await redisService.hget('fh:quota:presets', preset);
+      if (presetJson != null) {
+        final presetData = jsonDecode(presetJson) as Map<String, dynamic>;
+        presetName = presetData['name'] as String?;
+      }
+    }
+
+    // Get quota warnings (80%+ usage)
+    final warnings = await redisService.hgetall('fh:tenant:$id:quota_warning');
+    final warningsList = <Map<String, dynamic>>[];
+
+    // Check for RPS warning
+    if (warnings['rps_warning_at'] != null) {
+      warningsList.add({
+        'type': 'rps',
+        'warning_at': int.tryParse(warnings['rps_warning_at'] ?? '0') ?? 0,
+        'current': int.tryParse(warnings['rps_current'] ?? '0') ?? 0,
+        'max': int.tryParse(warnings['rps_max'] ?? '0') ?? 0,
+      });
+    }
+
+    // Check for bandwidth warning
+    if (warnings['bandwidth_warning_at'] != null) {
+      warningsList.add({
+        'type': 'bandwidth',
+        'warning_at': int.tryParse(warnings['bandwidth_warning_at'] ?? '0') ?? 0,
+        'current': int.tryParse(warnings['bandwidth_current'] ?? '0') ?? 0,
+        'max': int.tryParse(warnings['bandwidth_max'] ?? '0') ?? 0,
+      });
+    }
 
     return Response.ok(
-      jsonEncode({'quota': quota}),
+      jsonEncode({
+        'quota': quota,
+        'preset': preset ?? 'custom',
+        'preset_name': presetName,
+        'warnings': warningsList,
+      }),
       headers: {'content-type': 'application/json'},
     );
   }
 
   /// PUT `/api/tenants/{id}/quota` - Update quotas
-  /// Note: When super-admin manually updates quotas, we set _custom flag
-  /// and update plan to 'custom' to indicate non-standard quotas
+  /// Accepts either:
+  /// - `preset`: "1"|"2"|"3"|"4" to apply a preset's values
+  /// - Individual values: max_domains, max_rps, max_bandwidth (sets to "custom")
   Future<Response> updateQuota(Request request, String id) async {
     final accessCheck = checkSuperAdmin(request);
     if (accessCheck != null) return accessCheck;
@@ -139,19 +181,54 @@ class ConfigHandlers {
       final body = await request.readAsString();
       final json = jsonDecode(body) as Map<String, dynamic>;
 
+      // Check if preset is specified
+      final preset = json['preset'] as String?;
+      if (preset != null && ['1', '2', '3', '4'].contains(preset)) {
+        // Load preset values from fh:quota:presets
+        final presetJson = await redisService.hget('fh:quota:presets', preset);
+        if (presetJson == null) {
+          return Response(400, body: jsonEncode({
+            'error': 'Preset $preset not found. Run setup to seed defaults.'
+          }));
+        }
+
+        final presetData = jsonDecode(presetJson) as Map<String, dynamic>;
+
+        // Apply preset values to tenant quota
+        await redisService.del('fh:tenant:$id:quota');
+        await redisService.hmset('fh:tenant:$id:quota', {
+          'max_domains': presetData['max_domains'].toString(),
+          'max_rps': presetData['max_rps'].toString(),
+          'max_bandwidth': presetData['max_bandwidth'].toString(),
+        });
+
+        // Store preset level in metadata
+        await redisService.hset('fh:tenant:$id:metadata', 'quota_preset', preset);
+
+        return Response.ok(
+          jsonEncode({
+            'updated': true,
+            'preset': preset,
+            'preset_name': presetData['name'],
+          }),
+          headers: {'content-type': 'application/json'},
+        );
+      }
+
+      // Manual values - set to "custom"
       await redisService.del('fh:tenant:$id:quota');
       if (json.isNotEmpty) {
-        // Add the _custom flag to indicate super-admin customization
+        // Remove 'preset' key if present since we're doing manual values
+        json.remove('preset');
         final quotaData = json.map((k, v) => MapEntry(k, v.toString()));
-        quotaData['_custom'] = 'true';
         await redisService.hmset('fh:tenant:$id:quota', quotaData);
       }
 
-      // Update plan metadata to 'custom' since quotas are manually set
-      await redisService.hset('fh:tenant:$id:metadata', 'plan', 'custom');
+      // Mark as custom preset in metadata
+      await redisService.hset('fh:tenant:$id:metadata', 'quota_preset', 'custom');
 
       return Response.ok(
-        jsonEncode({'updated': true}),
+        jsonEncode({'updated': true, 'preset': 'custom'}),
         headers: {'content-type': 'application/json'},
       );
     } catch (e) {
@@ -419,6 +496,82 @@ class ConfigHandlers {
         'fh:routes:updates',
         jsonEncode({'action': 'dos_defaults_updated'}),
       );
+
+      return Response.ok(
+        jsonEncode({'updated': true}),
+        headers: {'content-type': 'application/json'},
+      );
+    } catch (e) {
+      return Response(400, body: jsonEncode({'error': 'Invalid request: $e'}));
+    }
+  }
+
+  // ============================================================
+  // QUOTA PRESETS ENDPOINTS (Super-Admin Only)
+  // ============================================================
+
+  /// GET /api/config/quota-presets - Get all quota presets
+  /// Returns presets 1-4 with name, max_domains, max_rps, max_bandwidth
+  Future<Response> getQuotaPresets(Request request) async {
+    // SECURITY: Super-admin only
+    final accessCheck = checkSuperAdmin(request);
+    if (accessCheck != null) return accessCheck;
+
+    final presetsRaw = await redisService.hgetall('fh:quota:presets');
+
+    // Parse JSON values and return as structured data
+    final presets = <String, Map<String, dynamic>>{};
+    for (final entry in presetsRaw.entries) {
+      try {
+        presets[entry.key] = jsonDecode(entry.value) as Map<String, dynamic>;
+      } catch (e) {
+        // Skip malformed entries
+      }
+    }
+
+    return Response.ok(
+      jsonEncode({'presets': presets}),
+      headers: {'content-type': 'application/json'},
+    );
+  }
+
+  /// PUT /api/config/quota-presets - Update quota presets
+  /// Expects: {"1": {"name": "Starter", "max_domains": 1, ...}, "2": {...}, ...}
+  /// Only levels 1-4 are accepted; other keys are ignored
+  Future<Response> updateQuotaPresets(Request request) async {
+    // SECURITY: Super-admin only
+    final accessCheck = checkSuperAdmin(request);
+    if (accessCheck != null) return accessCheck;
+
+    try {
+      final body = await request.readAsString();
+      final json = jsonDecode(body) as Map<String, dynamic>;
+
+      // Only allow levels 1-4 (hardcoded)
+      const allowedLevels = ['1', '2', '3', '4'];
+
+      for (final level in allowedLevels) {
+        if (json.containsKey(level)) {
+          final preset = json[level] as Map<String, dynamic>;
+
+          // Validate required fields
+          if (!preset.containsKey('name') ||
+              !preset.containsKey('max_domains') ||
+              !preset.containsKey('max_rps') ||
+              !preset.containsKey('max_bandwidth')) {
+            return Response(400, body: jsonEncode({
+              'error': 'Preset $level missing required fields: name, max_domains, max_rps, max_bandwidth'
+            }));
+          }
+
+          // Store as JSON string
+          await redisService.hset(
+            'fh:quota:presets',
+            level,
+            jsonEncode(preset),
+          );
+        }
+      }
 
       return Response.ok(
         jsonEncode({'updated': true}),

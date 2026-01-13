@@ -347,6 +347,15 @@ class ApiClient {
     return put('/api/config/dos-defaults', defaults);
   }
 
+  // Quota Presets (Super-Admin)
+  Future<Map<String, dynamic>> getQuotaPresets() async {
+    return get('/api/config/quota-presets');
+  }
+
+  Future<Map<String, dynamic>> updateQuotaPresets(Map<String, dynamic> presets) async {
+    return put('/api/config/quota-presets', presets);
+  }
+
   // GeoIP Database (Super-Admin, Global Settings)
   Future<Map<String, dynamic>> getGeoIpSettings() async {
     return get('/api/geoip/settings');

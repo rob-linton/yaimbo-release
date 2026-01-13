@@ -124,25 +124,29 @@ class TenantHandlers {
       await redisService.hset(
           'fh:tenant:$tenantId:metadata', 'plan_changed_at', now.toString());
 
+      Map<String, dynamic>? tenantQuotas;
       if (json['quota'] != null) {
         // Use explicitly provided quotas
+        tenantQuotas = json['quota'] as Map<String, dynamic>;
         await redisService.hmset(
           'fh:tenant:$tenantId:quota',
-          (json['quota'] as Map<String, dynamic>)
-              .map((k, v) => MapEntry(k, v.toString())),
+          tenantQuotas.map((k, v) => MapEntry(k, v.toString())),
         );
       } else {
         // Get quotas from the assigned plan
         final planData = await redisService.hgetall('fh:plan:$defaultPlanId');
         if (planData.isNotEmpty && planData['quotas'] != null) {
-          final quotas =
-              jsonDecode(planData['quotas']!) as Map<String, dynamic>;
+          tenantQuotas = jsonDecode(planData['quotas']!) as Map<String, dynamic>;
           await redisService.hmset(
             'fh:tenant:$tenantId:quota',
-            quotas.map((k, v) => MapEntry(k, v.toString())),
+            tenantQuotas.map((k, v) => MapEntry(k, v.toString())),
           );
         }
       }
+
+      // Determine and store quota_preset based on the quotas
+      final quotaPreset = await _matchQuotaPreset(tenantQuotas);
+      await redisService.hset('fh:tenant:$tenantId:metadata', 'quota_preset', quotaPreset);
 
       // Routes hash will be created when first route is added (no initialization needed)
 
@@ -249,6 +253,50 @@ class TenantHandlers {
     // Domains are stored in tenant's domain set
     final domains = await redisService.smembers('fh:tenant:$tenantId:domains');
     return domains.toList();
+  }
+
+  /// Match tenant quotas against preset definitions (1-4) or return "custom"
+  Future<String> _matchQuotaPreset(Map<String, dynamic>? quotas) async {
+    if (quotas == null) return 'custom';
+
+    // Get all presets from Redis
+    final presets = await redisService.hgetall('fh:quota:presets');
+    if (presets.isEmpty) return 'custom';
+
+    final maxDomains = _toInt(quotas['max_domains']);
+    final maxRps = _toInt(quotas['max_rps']);
+    final maxBandwidth = _toInt(quotas['max_bandwidth']);
+
+    // Check each preset level (1-4)
+    for (final level in ['1', '2', '3', '4']) {
+      final presetJson = presets[level];
+      if (presetJson == null) continue;
+
+      try {
+        final preset = jsonDecode(presetJson) as Map<String, dynamic>;
+        final presetDomains = _toInt(preset['max_domains']);
+        final presetRps = _toInt(preset['max_rps']);
+        final presetBandwidth = _toInt(preset['max_bandwidth']);
+
+        if (maxDomains == presetDomains &&
+            maxRps == presetRps &&
+            maxBandwidth == presetBandwidth) {
+          return level;
+        }
+      } catch (_) {
+        // Skip malformed preset
+      }
+    }
+
+    return 'custom';
+  }
+
+  int _toInt(dynamic value) {
+    if (value == null) return 0;
+    if (value is int) return value;
+    if (value is String) return int.tryParse(value) ?? 0;
+    if (value is double) return value.toInt();
+    return 0;
   }
 
   /// PUT `/api/tenants/{id}` - Update tenant

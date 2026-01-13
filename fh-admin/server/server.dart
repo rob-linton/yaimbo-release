@@ -351,6 +351,10 @@ Future<void> startServer(ServerConfig config) async {
   protectedRouter.get('/api/config/dos-defaults', configHandlers.getGlobalDosDefaults);
   protectedRouter.put('/api/config/dos-defaults', configHandlers.updateGlobalDosDefaults);
 
+  // Quota presets routes (super-admin only)
+  protectedRouter.get('/api/config/quota-presets', configHandlers.getQuotaPresets);
+  protectedRouter.put('/api/config/quota-presets', configHandlers.updateQuotaPresets);
+
   // Admin API key routes (super-admin only)
   protectedRouter.get('/api/admin/apikeys', configHandlers.listAdminApiKeys);
   protectedRouter.post('/api/admin/apikeys', configHandlers.createAdminApiKey);
