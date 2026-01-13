@@ -27,7 +27,7 @@ ENV API_URL=$API_URL
 
 # Copy Flutter web source
 WORKDIR /build
-COPY yaimbo-web/web /build
+COPY yaimbo-web/ /build
 
 # Get dependencies and build
 RUN flutter pub get
