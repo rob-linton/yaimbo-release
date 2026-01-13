@@ -927,6 +927,8 @@ fh:account:token               # STRING: JWT token from yaimbo-web portal
 fh:account:refresh_token       # STRING: Refresh token for re-authentication
 fh:account:customer_id         # STRING: Customer ID from yaimbo-web
 fh:account:token_expires_at    # STRING: Token expiration timestamp
+fh:access:users                # SET: Customer IDs authorized to access this instance
+fh:access:user:{customer_id}   # HASH: User metadata (email, added_at, added_by)
 ```
 
 **Operations:**
@@ -939,6 +941,58 @@ redis-cli GET fh:license:last_fetch
 
 # Check stored account email
 redis-cli GET fh:account:email
+
+# List authorized users
+redis-cli SMEMBERS fh:access:users
+
+# Get user details
+redis-cli HGETALL fh:access:user:uuid-123-abc
+```
+
+---
+
+### Instance Access List
+
+Controls which portal users can log in as super-admin on this instance.
+
+#### `fh:access:users` (Set)
+
+Set of customer IDs (UUIDs) that are authorized to access this instance.
+
+```
+Type: SET
+Members: Portal customer IDs (UUIDs)
+```
+
+#### `fh:access:user:{customer_id}` (Hash)
+
+Metadata for each authorized user.
+
+```
+Fields:
+  email      # User's email address
+  added_at   # Unix timestamp when added
+  added_by   # Who added this user ("__setup__", "__migration__", or email)
+```
+
+**Operations:**
+```bash
+# Check if a customer is authorized
+redis-cli SISMEMBER fh:access:users "uuid-123-abc"
+
+# List all authorized users
+redis-cli SMEMBERS fh:access:users
+
+# Get user details
+redis-cli HGETALL fh:access:user:uuid-123-abc
+
+# Add a user (normally done via API)
+redis-cli SADD fh:access:users "uuid-456-def"
+redis-cli HMSET fh:access:user:uuid-456-def email "user@example.com" added_at "1704067200" added_by "admin@example.com"
+
+# Remove a user (normally done via API)
+redis-cli SREM fh:access:users "uuid-456-def"
+redis-cli DEL fh:access:user:uuid-456-def
 ```
 
 ---

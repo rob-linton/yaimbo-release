@@ -991,4 +991,35 @@ class ApiClient {
     final response = await get('/api/admin/license/portal-email');
     return response['email'] as String?;
   }
+
+  // ============================================================
+  // Instance Access List (Super-Admin)
+  // ============================================================
+
+  /// Get list of authorized users for this instance
+  Future<Map<String, dynamic>> getAccessList() async {
+    return get('/api/admin/access');
+  }
+
+  /// Add a user to the access list
+  Future<Map<String, dynamic>> addAccessUser({
+    required String customerId,
+    required String email,
+  }) async {
+    return post('/api/admin/access', {
+      'customer_id': customerId,
+      'email': email,
+    });
+  }
+
+  /// Remove a user from the access list
+  Future<Map<String, dynamic>> removeAccessUser(String customerId) async {
+    return delete('/api/admin/access/$customerId');
+  }
+
+  /// Lookup a portal user by email (to get customer_id before adding)
+  Future<Map<String, dynamic>> lookupAccessUser(String email) async {
+    final encodedEmail = Uri.encodeComponent(email);
+    return get('/api/admin/access/lookup?email=$encodedEmail');
+  }
 }

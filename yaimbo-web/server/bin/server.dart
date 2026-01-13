@@ -191,6 +191,9 @@ Future<void> main(List<String> args) async {
     router.post('/api/auth/instance-login', authHandlers.instanceLogin);
     router.post('/api/auth/instance-refresh', authHandlers.instanceRefresh);
 
+    // Customer lookup endpoint (for fh-admin access management)
+    router.get('/api/customers/lookup', authHandlers.lookupCustomer);
+
     // Instance email relay endpoint (for fh-admin)
     final instanceHandlers = InstanceHandlers(
       db: db,

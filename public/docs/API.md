@@ -1659,6 +1659,110 @@ Change super-admin password.
 
 ---
 
+## Instance Access List
+
+Manage which portal users can access this instance as super-admin.
+
+### GET /api/admin/access
+
+List authorized users.
+
+**Auth:** Super-Admin
+
+**Response:**
+```json
+{
+  "users": [
+    {
+      "customer_id": "uuid-123-abc",
+      "email": "admin@example.com",
+      "added_at": 1704067200,
+      "added_by": "__setup__"
+    }
+  ]
+}
+```
+
+### POST /api/admin/access
+
+Add user to access list.
+
+**Auth:** Super-Admin
+
+**Request:**
+```json
+{
+  "customer_id": "uuid-456-def",
+  "email": "colleague@example.com"
+}
+```
+
+**Response:**
+```json
+{
+  "added": true,
+  "customer_id": "uuid-456-def",
+  "email": "colleague@example.com"
+}
+```
+
+**Error (409):**
+```json
+{
+  "error": "User is already authorized"
+}
+```
+
+### DELETE /api/admin/access/:customerId
+
+Remove user from access list.
+
+**Auth:** Super-Admin
+
+**Response:**
+```json
+{
+  "removed": true
+}
+```
+
+**Error (400):**
+```json
+{
+  "error": "Cannot remove the last authorized user. This would lock you out."
+}
+```
+
+### GET /api/admin/access/lookup
+
+Lookup portal user by email before adding.
+
+**Auth:** Super-Admin
+
+**Query Parameters:**
+- `email` - Email address to lookup
+
+**Response (found):**
+```json
+{
+  "found": true,
+  "customer_id": "uuid-456-def",
+  "email": "colleague@example.com",
+  "already_authorized": false
+}
+```
+
+**Response (not found):**
+```json
+{
+  "found": false,
+  "email": "unknown@example.com",
+  "message": "No user found with this email on the portal"
+}
+```
+
+---
+
 ## Users
 
 ### GET /api/tenants/:id/users

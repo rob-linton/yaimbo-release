@@ -22,7 +22,6 @@ class _DevGenerateScreenState extends ConsumerState<DevGenerateScreen> {
 
   String _selectedTier = 'professional';
   String _selectedBillingPeriod = 'yearly';
-  bool _sendEmail = true;
   bool _isGenerating = false;
   Map<String, dynamic>? _generatedLicense;
 
@@ -63,7 +62,7 @@ class _DevGenerateScreenState extends ConsumerState<DevGenerateScreen> {
       tier: _selectedTier,
       licenseType: _selectedTier == 'free' ? 'free' : _selectedBillingPeriod,
       expiresInDays: _daysController.text.isNotEmpty ? int.tryParse(_daysController.text) : null,
-      sendEmail: _sendEmail,
+      sendEmail: false,
     );
 
     setState(() {
@@ -73,8 +72,8 @@ class _DevGenerateScreenState extends ConsumerState<DevGenerateScreen> {
 
     if (result != null && mounted) {
       ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(
-          content: Text(_sendEmail ? 'License generated and emailed!' : 'License generated!'),
+        const SnackBar(
+          content: Text('License generated! Customer can activate it from their instance.'),
           backgroundColor: Colors.green,
         ),
       );
@@ -102,7 +101,7 @@ class _DevGenerateScreenState extends ConsumerState<DevGenerateScreen> {
               const SizedBox(height: 8),
               Text(
                 'Create a license for a customer manually. The customer will be created if they don\'t exist.',
-                style: TextStyle(color: Colors.grey[600]),
+                style: TextStyle(color: Theme.of(context).colorScheme.onSurface.withAlpha(150)),
               ),
               const SizedBox(height: 24),
 
@@ -157,22 +156,24 @@ class _DevGenerateScreenState extends ConsumerState<DevGenerateScreen> {
               const SizedBox(height: 8),
 
               // Tier info card
-              Card(
-                color: Colors.blue[50],
-                child: Padding(
-                  padding: const EdgeInsets.all(12),
-                  child: Row(
-                    children: [
-                      Icon(Icons.info_outline, color: Colors.blue[700], size: 20),
-                      const SizedBox(width: 8),
-                      Expanded(
-                        child: Text(
-                          _getTierDescription(_selectedTier),
-                          style: TextStyle(color: Colors.blue[700], fontSize: 13),
-                        ),
+              Container(
+                padding: const EdgeInsets.all(12),
+                decoration: BoxDecoration(
+                  color: Theme.of(context).colorScheme.primary.withAlpha(25),
+                  borderRadius: BorderRadius.circular(8),
+                  border: Border.all(color: Theme.of(context).colorScheme.primary.withAlpha(50)),
+                ),
+                child: Row(
+                  children: [
+                    Icon(Icons.info_outline, color: Theme.of(context).colorScheme.primary, size: 20),
+                    const SizedBox(width: 8),
+                    Expanded(
+                      child: Text(
+                        _getTierDescription(_selectedTier),
+                        style: TextStyle(color: Theme.of(context).colorScheme.primary, fontSize: 13),
                       ),
-                    ],
-                  ),
+                    ),
+                  ],
                 ),
               ),
               const SizedBox(height: 16),
@@ -220,16 +221,26 @@ class _DevGenerateScreenState extends ConsumerState<DevGenerateScreen> {
               ),
               const SizedBox(height: 16),
 
-              // Send email checkbox
-              CheckboxListTile(
-                value: _sendEmail,
-                onChanged: (value) {
-                  setState(() => _sendEmail = value ?? true);
-                },
-                title: const Text('Send license email to customer'),
-                subtitle: const Text('Email will contain the license key and activation instructions'),
-                controlAffinity: ListTileControlAffinity.leading,
-                contentPadding: EdgeInsets.zero,
+              // Info note about automatic license fetching
+              Container(
+                padding: const EdgeInsets.all(12),
+                decoration: BoxDecoration(
+                  color: Theme.of(context).colorScheme.primary.withAlpha(25),
+                  borderRadius: BorderRadius.circular(8),
+                  border: Border.all(color: Theme.of(context).colorScheme.primary.withAlpha(50)),
+                ),
+                child: Row(
+                  children: [
+                    Icon(Icons.info_outline, color: Theme.of(context).colorScheme.primary, size: 20),
+                    const SizedBox(width: 8),
+                    Expanded(
+                      child: Text(
+                        'The customer\'s Yaimbo instance will automatically fetch this license from the portal when they link their account.',
+                        style: TextStyle(color: Theme.of(context).colorScheme.primary, fontSize: 13),
+                      ),
+                    ),
+                  ],
+                ),
               ),
               const SizedBox(height: 24),
 
@@ -239,16 +250,16 @@ class _DevGenerateScreenState extends ConsumerState<DevGenerateScreen> {
                   padding: const EdgeInsets.all(12),
                   margin: const EdgeInsets.only(bottom: 16),
                   decoration: BoxDecoration(
-                    color: Colors.red[50],
+                    color: Theme.of(context).colorScheme.error.withAlpha(25),
                     borderRadius: BorderRadius.circular(8),
-                    border: Border.all(color: Colors.red[200]!),
+                    border: Border.all(color: Theme.of(context).colorScheme.error.withAlpha(50)),
                   ),
                   child: Row(
                     children: [
-                      Icon(Icons.error, color: Colors.red[700]),
+                      Icon(Icons.error, color: Theme.of(context).colorScheme.error),
                       const SizedBox(width: 8),
                       Expanded(
-                        child: Text(state.error!, style: TextStyle(color: Colors.red[700])),
+                        child: Text(state.error!, style: TextStyle(color: Theme.of(context).colorScheme.error)),
                       ),
                     ],
                   ),
@@ -278,7 +289,7 @@ class _DevGenerateScreenState extends ConsumerState<DevGenerateScreen> {
                 const SizedBox(height: 16),
                 Text(
                   'License Generated Successfully',
-                  style: Theme.of(context).textTheme.titleLarge?.copyWith(color: Colors.green),
+                  style: Theme.of(context).textTheme.titleLarge?.copyWith(color: const Color(0xFF22C55E)),
                 ),
                 const SizedBox(height: 16),
                 Card(
@@ -287,8 +298,8 @@ class _DevGenerateScreenState extends ConsumerState<DevGenerateScreen> {
                     child: Column(
                       crossAxisAlignment: CrossAxisAlignment.start,
                       children: [
-                        _buildResultRow('License ID', _generatedLicense!['license']?['id'] ?? 'N/A'),
-                        _buildResultRow('Email Sent', _generatedLicense!['email_sent'] == true ? 'Yes' : 'No'),
+                        _buildResultRow(context, 'License ID', _generatedLicense!['license']?['id'] ?? 'N/A'),
+                        _buildResultRow(context, 'Tier', _generatedLicense!['license']?['tier']?.toString().toUpperCase() ?? 'N/A'),
                         const SizedBox(height: 16),
                         const Text('License Key:', style: TextStyle(fontWeight: FontWeight.bold)),
                         const SizedBox(height: 8),
@@ -296,13 +307,17 @@ class _DevGenerateScreenState extends ConsumerState<DevGenerateScreen> {
                           width: double.infinity,
                           padding: const EdgeInsets.all(12),
                           decoration: BoxDecoration(
-                            color: Colors.grey[100],
+                            color: Theme.of(context).colorScheme.surface,
                             borderRadius: BorderRadius.circular(8),
-                            border: Border.all(color: Colors.grey[300]!),
+                            border: Border.all(color: Theme.of(context).dividerColor),
                           ),
                           child: SelectableText(
                             _generatedLicense!['license']?['license_key'] ?? 'N/A',
-                            style: const TextStyle(fontFamily: 'monospace', fontSize: 11),
+                            style: TextStyle(
+                              fontFamily: 'monospace',
+                              fontSize: 11,
+                              color: Theme.of(context).colorScheme.onSurface.withAlpha(200),
+                            ),
                           ),
                         ),
                         const SizedBox(height: 12),
@@ -357,14 +372,14 @@ class _DevGenerateScreenState extends ConsumerState<DevGenerateScreen> {
     );
   }
 
-  Widget _buildResultRow(String label, String value) {
+  Widget _buildResultRow(BuildContext context, String label, String value) {
     return Padding(
       padding: const EdgeInsets.symmetric(vertical: 4),
       child: Row(
         children: [
           SizedBox(
             width: 100,
-            child: Text(label, style: TextStyle(color: Colors.grey[600])),
+            child: Text(label, style: TextStyle(color: Theme.of(context).colorScheme.onSurface.withAlpha(150))),
           ),
           Expanded(child: Text(value)),
         ],

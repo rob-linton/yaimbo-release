@@ -26,6 +26,7 @@ import 'handlers/tls_handlers.dart';
 import 'handlers/dns_handlers.dart';
 import 'handlers/license_handlers.dart';
 import 'handlers/invite_handlers.dart';
+import 'handlers/access_handlers.dart';
 import 'middleware/cors_middleware.dart';
 import 'services/license_service.dart';
 import 'services/license_fetch_service.dart';
@@ -34,6 +35,7 @@ import 'services/license_scheduler.dart';
 import 'services/initialization_service.dart';
 import 'services/yaimbo_auth_service.dart';
 import 'services/yaimbo_email_service.dart';
+import 'services/access_service.dart';
 import 'middleware/auth_middleware.dart';
 import 'middleware/rate_limit_middleware.dart';
 import 'redis_service.dart';
@@ -91,12 +93,16 @@ Future<void> startServer(ServerConfig config) async {
     licenseService: licenseService,
   );
 
+  // Create access service for instance access list management
+  final accessService = AccessService(redisService: redisService);
+
   // Create setup handlers (for first-run web setup)
   final setupHandlers = SetupHandlers(
     initService: initService,
     redisService: redisService,
     authService: authService,
     yaimboAuthService: yaimboAuthService,
+    accessService: accessService,
   );
 
   final quotaService = QuotaService(redisService: redisService);
@@ -127,6 +133,7 @@ Future<void> startServer(ServerConfig config) async {
     authService: authService,
     licenseService: licenseService,
     yaimboAuthService: yaimboAuthService,
+    accessService: accessService,
   );
   final tenantHandlers = TenantHandlers(
     redisService: redisService,
@@ -205,6 +212,11 @@ Future<void> startServer(ServerConfig config) async {
     redisService: redisService,
     authService: authService,
     yaimboEmailService: yaimboEmailService,
+  );
+  final accessHandlers = AccessHandlers(
+    redisService: redisService,
+    accessService: accessService,
+    licenseService: licenseService,
   );
 
   // Initialize GeoIP state (reset stale loading states from crashed sessions)
@@ -342,6 +354,12 @@ Future<void> startServer(ServerConfig config) async {
   protectedRouter.get('/api/admin/profile', authHandlers.getAdminProfile);
   protectedRouter.put('/api/admin/profile', authHandlers.updateAdminProfile);
   protectedRouter.put('/api/admin/password', authHandlers.updateAdminPassword);
+
+  // Instance access list routes (super-admin only)
+  protectedRouter.get('/api/admin/access', accessHandlers.listUsers);
+  protectedRouter.post('/api/admin/access', accessHandlers.addUser);
+  protectedRouter.delete('/api/admin/access/<customerId>', accessHandlers.removeUser);
+  protectedRouter.get('/api/admin/access/lookup', accessHandlers.lookupUser);
 
   // License routes (super-admin only)
   protectedRouter.get('/api/admin/license', licenseHandlers.getLicense);

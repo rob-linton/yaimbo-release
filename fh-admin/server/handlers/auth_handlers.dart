@@ -4,6 +4,7 @@ import 'package:shelf/shelf.dart';
 
 import '../auth_service.dart';
 import '../middleware/auth_middleware.dart';
+import '../services/access_service.dart';
 import '../services/license_service.dart';
 import '../services/yaimbo_auth_service.dart';
 
@@ -11,11 +12,13 @@ class AuthHandlers {
   final AuthService authService;
   final LicenseService? licenseService;
   final YaimboAuthService? yaimboAuthService;
+  final AccessService? accessService;
 
   AuthHandlers({
     required this.authService,
     this.licenseService,
     this.yaimboAuthService,
+    this.accessService,
   });
 
   /// POST /api/auth/login
@@ -133,6 +136,41 @@ class AuthHandlers {
         body: jsonEncode({'error': result.error ?? 'Invalid credentials'}),
         headers: {'content-type': 'application/json'},
       );
+    }
+
+    // Check access list authorization
+    if (accessService != null) {
+      final customerId = result.customerId;
+      if (customerId == null) {
+        return Response(
+          401,
+          body: jsonEncode({'error': 'No customer ID returned from portal'}),
+          headers: {'content-type': 'application/json'},
+        );
+      }
+
+      // Try migration for existing instances
+      await accessService!.migrateIfNeeded();
+
+      // Check if access list exists and user is authorized
+      final hasAccessList = await accessService!.hasAccessList();
+      if (hasAccessList) {
+        final isAuthorized = await accessService!.isAuthorized(customerId);
+        if (!isAuthorized) {
+          return Response(
+            403,
+            body: jsonEncode({
+              'error': 'access_denied',
+              'message': 'You are not authorized to access this instance. Contact the instance administrator.',
+            }),
+            headers: {'content-type': 'application/json'},
+          );
+        }
+
+        // Update email in case it changed on portal
+        await accessService!.updateUserEmail(customerId, email);
+      }
+      // If no access list exists (legacy instance), allow login but it's unprotected
     }
 
     // Create a local session token for the super admin

@@ -46,7 +46,7 @@ class _DevCustomersScreenState extends ConsumerState<DevCustomersScreen> {
               children: [
                 Text(
                   '${state.customers.length} of ${state.totalCustomers} customers',
-                  style: TextStyle(color: Colors.grey[600]),
+                  style: TextStyle(color: Theme.of(context).colorScheme.onSurface.withAlpha(150)),
                 ),
               ],
             ),
@@ -57,7 +57,7 @@ class _DevCustomersScreenState extends ConsumerState<DevCustomersScreen> {
             child: state.isLoading
                 ? const Center(child: CircularProgressIndicator())
                 : state.error != null
-                    ? Center(child: Text(state.error!, style: const TextStyle(color: Colors.red)))
+                    ? Center(child: Text(state.error!, style: TextStyle(color: Theme.of(context).colorScheme.error)))
                     : state.customers.isEmpty
                         ? const Center(child: Text('No customers found'))
                         : ListView.separated(
@@ -155,7 +155,7 @@ class _DevCustomersScreenState extends ConsumerState<DevCustomersScreen> {
                     padding: const EdgeInsets.symmetric(vertical: 16),
                     child: Text(
                       'No licenses yet',
-                      style: TextStyle(color: Colors.grey[500], fontStyle: FontStyle.italic),
+                      style: TextStyle(color: Theme.of(context).colorScheme.onSurface.withAlpha(120), fontStyle: FontStyle.italic),
                     ),
                   )
                 else
@@ -238,9 +238,9 @@ class _DevCustomersScreenState extends ConsumerState<DevCustomersScreen> {
       margin: const EdgeInsets.only(bottom: 8),
       padding: const EdgeInsets.all(12),
       decoration: BoxDecoration(
-        color: Colors.grey[900],
+        color: Theme.of(context).colorScheme.surface,
         borderRadius: BorderRadius.circular(8),
-        border: Border.all(color: Colors.grey[700]!),
+        border: Border.all(color: Theme.of(context).dividerColor),
       ),
       child: Row(
         children: [
@@ -250,7 +250,7 @@ class _DevCustomersScreenState extends ConsumerState<DevCustomersScreen> {
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
-                // Tier and type
+                // Tier and status badges
                 Row(
                   children: [
                     Container(
@@ -278,23 +278,53 @@ class _DevCustomersScreenState extends ConsumerState<DevCustomersScreen> {
                         style: TextStyle(color: statusColor, fontSize: 11),
                       ),
                     ),
-                    if (isBound) ...[
-                      const SizedBox(width: 6),
-                      Icon(Icons.link, size: 14, color: Colors.grey[400]),
-                      const SizedBox(width: 2),
-                      Text('bound', style: TextStyle(fontSize: 11, color: Colors.grey[400])),
-                    ],
                   ],
                 ),
                 const SizedBox(height: 4),
                 // Expiry and billing type
                 Text(
                   '${type == 'free' ? 'Free (never expires)' : 'Expires: ${_formatDate(expiresAt)}'} • ${type == 'yearly' ? 'Yearly' : type == 'monthly' ? 'Monthly' : 'Free'}',
-                  style: TextStyle(fontSize: 12, color: Colors.grey[400]),
+                  style: TextStyle(fontSize: 12, color: Theme.of(context).colorScheme.onSurface.withAlpha(150)),
                 ),
               ],
             ),
           ),
+          const SizedBox(width: 8),
+          // Bound/Unbound badge on right side
+          Container(
+            padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
+            decoration: BoxDecoration(
+              color: isBound
+                  ? Colors.green.withValues(alpha: 0.15)
+                  : Theme.of(context).colorScheme.onSurface.withAlpha(15),
+              borderRadius: BorderRadius.circular(6),
+              border: Border.all(
+                color: isBound
+                    ? Colors.green.withValues(alpha: 0.5)
+                    : Theme.of(context).colorScheme.onSurface.withAlpha(30),
+              ),
+            ),
+            child: Row(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                Icon(
+                  isBound ? Icons.link : Icons.link_off,
+                  size: 14,
+                  color: isBound ? Colors.green : Theme.of(context).colorScheme.onSurface.withAlpha(150),
+                ),
+                const SizedBox(width: 4),
+                Text(
+                  isBound ? 'Bound' : 'Unbound',
+                  style: TextStyle(
+                    fontSize: 12,
+                    fontWeight: FontWeight.w500,
+                    color: isBound ? Colors.green : Theme.of(context).colorScheme.onSurface.withAlpha(150),
+                  ),
+                ),
+              ],
+            ),
+          ),
+          const SizedBox(width: 4),
           IconButton(
             icon: const Icon(Icons.open_in_new, size: 18),
             tooltip: 'View in Licenses',
@@ -313,7 +343,7 @@ class _DevCustomersScreenState extends ConsumerState<DevCustomersScreen> {
         children: [
           SizedBox(
             width: 100,
-            child: Text(label, style: TextStyle(color: Colors.grey[500])),
+            child: Text(label, style: TextStyle(color: Theme.of(context).colorScheme.onSurface.withAlpha(150))),
           ),
           Expanded(
             child: SelectableText(

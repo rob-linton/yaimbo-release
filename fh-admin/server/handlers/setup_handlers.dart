@@ -4,6 +4,7 @@ import 'dart:io';
 import 'package:shelf/shelf.dart';
 
 import '../auth_service.dart';
+import '../services/access_service.dart';
 import '../services/initialization_service.dart';
 import '../services/yaimbo_auth_service.dart';
 import '../redis_service.dart';
@@ -15,12 +16,14 @@ class SetupHandlers {
   final RedisService redisService;
   final AuthService authService;
   final YaimboAuthService? yaimboAuthService;
+  final AccessService? accessService;
 
   SetupHandlers({
     required this.initService,
     required this.redisService,
     required this.authService,
     this.yaimboAuthService,
+    this.accessService,
   });
 
   /// GET /api/setup/status - Check initialization state (no auth required)
@@ -472,8 +475,16 @@ class SetupHandlers {
       // Mark as initialized
       await initService.markInitialized();
 
-      // Create super admin session token for auto-login
+      // Add the initial user to the access list
       final accountEmail = await yaimboAuthService!.getAccountEmail();
+      final customerId = await yaimboAuthService!.getCustomerId();
+      if (accessService != null && customerId != null && accountEmail != null) {
+        await accessService!.addUser(customerId, accountEmail, '__setup__');
+        // ignore: avoid_print
+        print('[Setup] Added initial user to access list: $accountEmail');
+      }
+
+      // Create super admin session token for auto-login
       String? token;
       if (accountEmail != null) {
         token = await authService.loginAsSuperAdminViaYaimbo(accountEmail);

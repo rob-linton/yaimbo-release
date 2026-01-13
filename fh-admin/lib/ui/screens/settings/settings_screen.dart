@@ -8,6 +8,7 @@ import '../../../providers/plan_provider.dart';
 import '../../../providers/tenant_provider.dart';
 import '../../../providers/users_provider.dart';
 import '../../theme/app_theme.dart';
+import '../../widgets/access_management_card.dart';
 import '../../widgets/api_keys_card.dart';
 import '../../widgets/confirmation_dialog.dart';
 import '../../widgets/plans_management_card.dart';
@@ -192,6 +193,10 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen>
                     licenseState: licenseState,
                     isDark: isDark,
                   ),
+                  const SizedBox(height: 16),
+
+                  // Instance Access List (who can log in as super-admin)
+                  AccessManagementCard(isDark: isDark),
                   const SizedBox(height: 16),
 
                   // Super-Admin API Keys Card (Professional+ only)

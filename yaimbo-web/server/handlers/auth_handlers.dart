@@ -801,6 +801,43 @@ class AuthHandlers {
     return jwt.sign(SecretKey(jwtSecret));
   }
 
+  /// GET /api/customers/lookup?email=... - Look up customer by email
+  /// Used by fh-admin to verify a user exists before adding to access list
+  /// Requires JWT authentication
+  Future<Response> lookupCustomer(Request request) async {
+    try {
+      final email = request.url.queryParameters['email']?.trim().toLowerCase();
+
+      if (email == null || email.isEmpty) {
+        return _errorResponse(400, 'email query parameter is required');
+      }
+
+      // Look up customer
+      final customer = await db.getCustomerByEmail(email);
+      if (customer == null) {
+        return Response(404,
+          body: jsonEncode({
+            'found': false,
+            'email': email,
+          }),
+          headers: {'content-type': 'application/json'},
+        );
+      }
+
+      // Only return basic info needed for access list
+      return Response.ok(
+        jsonEncode({
+          'found': true,
+          'customer_id': customer.id,
+          'email': customer.email,
+        }),
+        headers: {'content-type': 'application/json'},
+      );
+    } catch (e) {
+      return _errorResponse(500, 'Lookup failed: $e');
+    }
+  }
+
   bool _isValidEmail(String email) {
     return RegExp(r'^[\w\.\-\+]+@[\w\.\-]+\.\w{2,}$').hasMatch(email);
   }
