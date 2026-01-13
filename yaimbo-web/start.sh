@@ -54,7 +54,7 @@ while [[ $# -gt 0 ]]; do
       echo "Usage: ./start.sh [options]"
       echo ""
       echo "Options:"
-      echo "  --port=PORT           Server port (default: 8080)"
+      echo "  --port=PORT           Server port (default: 8090)"
       echo "  --host=HOST           Host to bind (default: 0.0.0.0)"
       echo "  --db-url=URL          PostgreSQL connection URL"
       echo "  --dev                 Development mode (hot reload Flutter, CORS enabled)"

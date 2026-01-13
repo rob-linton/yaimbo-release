@@ -1,7 +1,7 @@
 /// Yaimbo License Portal Backend Server
 ///
 /// Usage: dart run bin/server.dart [options]
-///   -p, --port          Port to listen on (default: 8080)
+///   -p, --port          Port to listen on (default: 8090)
 ///   -h, --host          Host to bind to (default: 0.0.0.0)
 ///       --dev           Enable development mode with CORS
 ///       --db-url        PostgreSQL connection URL
@@ -37,7 +37,7 @@ import '../middleware/rate_limit_middleware.dart';
 
 Future<void> main(List<String> args) async {
   final parser = ArgParser()
-    ..addOption('port', abbr: 'p', defaultsTo: '8080')
+    ..addOption('port', abbr: 'p', defaultsTo: '8090')
     ..addOption('host', abbr: 'h', defaultsTo: '0.0.0.0')
     ..addOption('db-url', defaultsTo: Platform.environment['DATABASE_URL'])
     ..addFlag('dev', defaultsTo: false);

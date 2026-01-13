@@ -6,7 +6,7 @@ import 'package:crypto/crypto.dart';
 /// Test script for agency metered billing
 /// Tests the usage reporting via phone-home endpoint
 void main() async {
-  final baseUrl = 'http://localhost:8080';
+  final baseUrl = 'http://localhost:8090';
   final webhookSecret = Platform.environment['STRIPE_WEBHOOK_SECRET'] ??
       'whsec_replace_me';
 

@@ -77,14 +77,14 @@ WORKDIR /app
 
 # Environment
 ENV WEB_ROOT=/app/web
-ENV PORT=8080
+ENV PORT=8090
 
 # Health check
 HEALTHCHECK --interval=30s --timeout=10s --start-period=5s --retries=3 \
     CMD curl -f http://localhost:${PORT}/health || exit 1
 
 # Expose port
-EXPOSE 8080
+EXPOSE 8090
 
 # Run server
-CMD ["/app/server", "--port", "8080", "--host", "0.0.0.0"]
+CMD ["/app/server", "--port", "8090", "--host", "0.0.0.0"]

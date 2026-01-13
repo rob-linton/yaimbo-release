@@ -242,7 +242,7 @@ STRIPE_PUBLISHABLE_KEY=pk_...
 DEV_PASSWORD=your-secure-dev-password  # Enables developer login with username "developer"
 
 # Frontend
-API_URL=http://localhost:8080
+API_URL=http://localhost:8090
 ```
 
 ### Generate Ed25519 Keys
@@ -258,14 +258,14 @@ dart run bin/generate_keypair.dart
 **Option 1: Using start.sh**
 ```bash
 ./start.sh
-# Starts backend on :8080, frontend on :3001
+# Starts backend on :8090, frontend on :3001
 ```
 
 **Option 2: Manual**
 ```bash
 # Terminal 1: Backend
 cd server
-dart run bin/server.dart --dev --port 8080
+dart run bin/server.dart --dev --port 8090
 
 # Terminal 2: Frontend
 flutter run -d chrome --web-port 3001
@@ -273,8 +273,8 @@ flutter run -d chrome --web-port 3001
 
 ### Access Points
 - Frontend: http://localhost:3001
-- Backend API: http://localhost:8080
-- Health check: http://localhost:8080/health
+- Backend API: http://localhost:8090
+- Health check: http://localhost:8090/health
 
 ## Database Schema
 

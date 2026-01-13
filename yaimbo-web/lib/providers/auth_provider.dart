@@ -6,7 +6,7 @@ final apiServiceProvider = Provider<ApiService>((ref) {
   // Default to localhost for development, can be configured via environment
   const baseUrl = String.fromEnvironment(
     'API_URL',
-    defaultValue: 'http://localhost:8080',
+    defaultValue: 'http://localhost:8090',
   );
   return ApiService(baseUrl: baseUrl);
 });

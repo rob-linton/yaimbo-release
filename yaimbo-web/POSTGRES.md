@@ -243,7 +243,7 @@ When `DATABASE_URL` is configured, all features are available:
 ```
 Connected to PostgreSQL database
 Stripe integration enabled
-Yaimbo License Portal Server running on http://0.0.0.0:8080
+Yaimbo License Portal Server running on http://0.0.0.0:8090
 ```
 
 ### Mode 2: Limited Mode (Without PostgreSQL)
@@ -275,7 +275,7 @@ When `DATABASE_URL` is not set, the server runs in API-only mode:
 WARNING: No DATABASE_URL set, running without database support
 WARNING: Stripe credentials not set, payment processing disabled
 No web assets found at /app/web - API only mode
-Yaimbo License Portal Server running on http://0.0.0.0:8080
+Yaimbo License Portal Server running on http://0.0.0.0:8090
 ```
 
 ---

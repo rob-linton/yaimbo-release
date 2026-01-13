@@ -251,7 +251,7 @@ brew install stripe/stripe-cli/stripe
 stripe login
 
 # Forward webhooks to local server
-stripe listen --forward-to localhost:8080/api/webhooks/stripe
+stripe listen --forward-to localhost:8090/api/webhooks/stripe
 
 # Note the webhook signing secret (whsec_xxx) and use it locally
 ```
