@@ -220,6 +220,12 @@ TOTAL_FAIL=0
 declare -A BOT_BLOCKED
 declare -A BROWSER_ALLOWED
 
+# Initialize detail arrays for individual test results
+BOT_UA_DETAILS=""
+BROWSER_UA_DETAILS=""
+HEADER_TEST_DETAILS=""
+PATH_TEST_DETAILS=""
+
 # Initialize JSON
 cat > "$JSON_FILE" << EOF
 {
@@ -272,6 +278,11 @@ for ua in "${BOT_USER_AGENTS[@]}"; do
 
     printf "%-40s %-8s %-10s\n" "$display_ua" "$status" "$result"
     TOTAL_TESTS=$((TOTAL_TESTS + 1))
+
+    # Capture individual result (escape quotes in UA)
+    escaped_ua=$(echo "$ua" | sed 's/"/\\"/g')
+    [[ -n "$BOT_UA_DETAILS" ]] && BOT_UA_DETAILS="$BOT_UA_DETAILS,"
+    BOT_UA_DETAILS="$BOT_UA_DETAILS{\"ua\":\"$escaped_ua\",\"status\":\"$result\",\"http_code\":\"$status\"}"
 done
 
 echo ""
@@ -332,6 +343,11 @@ for ua in "${BROWSER_USER_AGENTS[@]}"; do
 
     printf "%-60s %-8s %-10s\n" "$display_ua" "$status" "$result"
     TOTAL_TESTS=$((TOTAL_TESTS + 1))
+
+    # Capture individual result (escape quotes in UA)
+    escaped_ua=$(echo "$ua" | sed 's/"/\\"/g')
+    [[ -n "$BROWSER_UA_DETAILS" ]] && BROWSER_UA_DETAILS="$BROWSER_UA_DETAILS,"
+    BROWSER_UA_DETAILS="$BROWSER_UA_DETAILS{\"ua\":\"$escaped_ua\",\"status\":\"$result\",\"http_code\":\"$status\"}"
 done
 
 echo ""
@@ -367,62 +383,54 @@ header_tests=0
 header_detected=0
 header_ip_counter=150
 
+# Helper function to run header test and capture result
+run_header_test() {
+    local test_name="$1"
+    local test_ip="$2"
+    shift 2
+    local curl_args=("$@")
+
+    local status
+    status=$(curl $CURL_OPTS -o /dev/null -w "%{http_code}" \
+        -H "Host: $HOST" \
+        "${curl_args[@]}" \
+        "$ENDPOINT/ping" 2>/dev/null || echo "000")
+
+    local result
+    if [[ "$status" == "403" ]]; then
+        result="BLOCKED"
+        header_detected=$((header_detected + 1))
+    else
+        result="ALLOWED"
+    fi
+
+    printf "%-40s %-8s %-10s\n" "$test_name" "$status" "$result"
+    header_tests=$((header_tests + 1))
+
+    # Capture individual result
+    [[ -n "$HEADER_TEST_DETAILS" ]] && HEADER_TEST_DETAILS="$HEADER_TEST_DETAILS,"
+    HEADER_TEST_DETAILS="$HEADER_TEST_DETAILS{\"test\":\"$test_name\",\"status\":\"$result\",\"http_code\":\"$status\"}"
+}
+
 # Test: No User-Agent
 test_ip="203.0.113.$((header_ip_counter++ % 256))"
-status=$(curl $CURL_OPTS -o /dev/null -w "%{http_code}" \
-    -H "Host: $HOST" \
-    -H "X-Forwarded-For: $test_ip" \
-    -A "" \
-    "$ENDPOINT/ping" 2>/dev/null || echo "000")
-[[ "$status" == "403" ]] && header_detected=$((header_detected + 1))
-printf "%-40s %-8s %-10s\n" "No User-Agent" "$status" "$([[ $status == 403 ]] && echo BLOCKED || echo ALLOWED)"
-header_tests=$((header_tests + 1))
+run_header_test "No User-Agent" "$test_ip" -H "X-Forwarded-For: $test_ip" -A ""
 
 # Test: No Accept header
 test_ip="203.0.113.$((header_ip_counter++ % 256))"
-status=$(curl $CURL_OPTS -o /dev/null -w "%{http_code}" \
-    -H "Host: $HOST" \
-    -H "X-Forwarded-For: $test_ip" \
-    -H "Accept:" \
-    "$ENDPOINT/ping" 2>/dev/null || echo "000")
-[[ "$status" == "403" ]] && header_detected=$((header_detected + 1))
-printf "%-40s %-8s %-10s\n" "No Accept header" "$status" "$([[ $status == 403 ]] && echo BLOCKED || echo ALLOWED)"
-header_tests=$((header_tests + 1))
+run_header_test "No Accept header" "$test_ip" -H "X-Forwarded-For: $test_ip" -H "Accept:"
 
 # Test: Missing common browser headers
 test_ip="203.0.113.$((header_ip_counter++ % 256))"
-status=$(curl $CURL_OPTS -o /dev/null -w "%{http_code}" \
-    -H "Host: $HOST" \
-    -H "X-Forwarded-For: $test_ip" \
-    -H "User-Agent: Mozilla/5.0 (Windows NT 10.0; Win64; x64) Chrome/120.0" \
-    "$ENDPOINT/ping" 2>/dev/null || echo "000")
-[[ "$status" == "403" ]] && header_detected=$((header_detected + 1))
-printf "%-40s %-8s %-10s\n" "Browser UA, no Accept-Language" "$status" "$([[ $status == 403 ]] && echo BLOCKED || echo ALLOWED)"
-header_tests=$((header_tests + 1))
+run_header_test "Browser UA, no Accept-Language" "$test_ip" -H "X-Forwarded-For: $test_ip" -H "User-Agent: Mozilla/5.0 (Windows NT 10.0; Win64; x64) Chrome/120.0"
 
 # Test: Suspicious header combination (double X-Forwarded-For)
 test_ip="203.0.113.$((header_ip_counter++ % 256))"
-status=$(curl $CURL_OPTS -o /dev/null -w "%{http_code}" \
-    -H "Host: $HOST" \
-    -H "User-Agent: Mozilla/5.0 Chrome/120.0" \
-    -H "Accept: */*" \
-    -H "X-Forwarded-For: $test_ip, 127.0.0.1" \
-    "$ENDPOINT/ping" 2>/dev/null || echo "000")
-[[ "$status" == "403" ]] && header_detected=$((header_detected + 1))
-printf "%-40s %-8s %-10s\n" "Spoofed X-Forwarded-For chain" "$status" "$([[ $status == 403 ]] && echo BLOCKED || echo ALLOWED)"
-header_tests=$((header_tests + 1))
+run_header_test "Spoofed X-Forwarded-For chain" "$test_ip" -H "User-Agent: Mozilla/5.0 Chrome/120.0" -H "Accept: */*" -H "X-Forwarded-For: $test_ip, 127.0.0.1"
 
 # Test: Via header (proxy indicator)
 test_ip="203.0.113.$((header_ip_counter++ % 256))"
-status=$(curl $CURL_OPTS -o /dev/null -w "%{http_code}" \
-    -H "Host: $HOST" \
-    -H "X-Forwarded-For: $test_ip" \
-    -H "User-Agent: Mozilla/5.0 Chrome/120.0" \
-    -H "Via: 1.1 proxy.attacker.com" \
-    "$ENDPOINT/ping" 2>/dev/null || echo "000")
-[[ "$status" == "403" ]] && header_detected=$((header_detected + 1))
-printf "%-40s %-8s %-10s\n" "Via header (proxy)" "$status" "$([[ $status == 403 ]] && echo BLOCKED || echo ALLOWED)"
-header_tests=$((header_tests + 1))
+run_header_test "Via header (proxy)" "$test_ip" -H "X-Forwarded-For: $test_ip" -H "User-Agent: Mozilla/5.0 Chrome/120.0" -H "Via: 1.1 proxy.attacker.com"
 
 echo ""
 log_info "Detected via headers: $header_detected / $header_tests"
@@ -478,7 +486,7 @@ for path in "${SUSPICIOUS_PATHS[@]}"; do
         "$ENDPOINT$path" 2>/dev/null || echo "000")
 
     if [[ "$status" == "403" ]] || [[ "$status" == "404" ]]; then
-        result="BLOCKED/404"
+        result="BLOCKED"
         path_blocked=$((path_blocked + 1))
     else
         result="ALLOWED"
@@ -486,6 +494,10 @@ for path in "${SUSPICIOUS_PATHS[@]}"; do
 
     printf "%-30s %-8s %-10s\n" "$path" "$status" "$result"
     path_tests=$((path_tests + 1))
+
+    # Capture individual result
+    [[ -n "$PATH_TEST_DETAILS" ]] && PATH_TEST_DETAILS="$PATH_TEST_DETAILS,"
+    PATH_TEST_DETAILS="$PATH_TEST_DETAILS{\"path\":\"$path\",\"status\":\"$result\",\"http_code\":\"$status\"}"
 done
 
 echo ""
@@ -625,7 +637,7 @@ print_metric "Browsers Allowed" "$browser_allowed / ${#BROWSER_USER_AGENTS[@]}"
 print_metric "Header Detection" "$header_detected / $header_tests"
 print_metric "Path Blocking" "$path_blocked / $path_tests"
 
-# Generate summary file
+# Generate summary file with individual test details
 SUMMARY_FILE="$OUTPUT_DIR/bot_summary_$TIMESTAMP.json"
 
 cat > "$SUMMARY_FILE" << EOF
@@ -647,6 +659,12 @@ cat > "$SUMMARY_FILE" << EOF
     "path_total": $path_tests,
     "multi_ip_requests": $request_count,
     "multi_ip_blocked": $blocked_count
+  },
+  "details": {
+    "bot_ua_tests": [$BOT_UA_DETAILS],
+    "browser_ua_tests": [$BROWSER_UA_DETAILS],
+    "header_tests": [$HEADER_TEST_DETAILS],
+    "path_tests": [$PATH_TEST_DETAILS]
   }
 }
 EOF
