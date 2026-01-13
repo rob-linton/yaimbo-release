@@ -187,7 +187,8 @@ class _DevCustomersScreenState extends ConsumerState<DevCustomersScreen> {
     final status = license['status'] as String? ?? 'active';
     final type = license['type'] as String? ?? 'monthly';
     final expiresAt = DateTime.parse(license['expires_at'] as String);
-    final isBound = license['bound_instance_id'] != null;
+    final boundInstanceId = license['bound_instance_id'] as String?;
+    final isBound = boundInstanceId != null;
     final isExpired = DateTime.now().isAfter(expiresAt);
 
     // Determine status color
@@ -291,37 +292,57 @@ class _DevCustomersScreenState extends ConsumerState<DevCustomersScreen> {
           ),
           const SizedBox(width: 8),
           // Bound/Unbound badge on right side
-          Container(
-            padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
-            decoration: BoxDecoration(
-              color: isBound
-                  ? Colors.green.withValues(alpha: 0.15)
-                  : Theme.of(context).colorScheme.onSurface.withAlpha(15),
-              borderRadius: BorderRadius.circular(6),
-              border: Border.all(
+          Tooltip(
+            message: isBound ? 'Instance: $boundInstanceId' : 'Not bound to any instance',
+            child: Container(
+              padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
+              decoration: BoxDecoration(
                 color: isBound
-                    ? Colors.green.withValues(alpha: 0.5)
-                    : Theme.of(context).colorScheme.onSurface.withAlpha(30),
+                    ? Colors.green.withValues(alpha: 0.15)
+                    : Theme.of(context).colorScheme.onSurface.withAlpha(15),
+                borderRadius: BorderRadius.circular(6),
+                border: Border.all(
+                  color: isBound
+                      ? Colors.green.withValues(alpha: 0.5)
+                      : Theme.of(context).colorScheme.onSurface.withAlpha(30),
+                ),
               ),
-            ),
-            child: Row(
-              mainAxisSize: MainAxisSize.min,
-              children: [
-                Icon(
-                  isBound ? Icons.link : Icons.link_off,
-                  size: 14,
-                  color: isBound ? Colors.green : Theme.of(context).colorScheme.onSurface.withAlpha(150),
-                ),
-                const SizedBox(width: 4),
-                Text(
-                  isBound ? 'Bound' : 'Unbound',
-                  style: TextStyle(
-                    fontSize: 12,
-                    fontWeight: FontWeight.w500,
-                    color: isBound ? Colors.green : Theme.of(context).colorScheme.onSurface.withAlpha(150),
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                crossAxisAlignment: CrossAxisAlignment.center,
+                children: [
+                  Row(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      Icon(
+                        isBound ? Icons.link : Icons.link_off,
+                        size: 14,
+                        color: isBound ? Colors.green : Theme.of(context).colorScheme.onSurface.withAlpha(150),
+                      ),
+                      const SizedBox(width: 4),
+                      Text(
+                        isBound ? 'Bound' : 'Unbound',
+                        style: TextStyle(
+                          fontSize: 12,
+                          fontWeight: FontWeight.w500,
+                          color: isBound ? Colors.green : Theme.of(context).colorScheme.onSurface.withAlpha(150),
+                        ),
+                      ),
+                    ],
                   ),
-                ),
-              ],
+                  if (boundInstanceId != null) ...[
+                    const SizedBox(height: 2),
+                    Text(
+                      boundInstanceId.length > 8 ? '${boundInstanceId.substring(0, 8)}...' : boundInstanceId,
+                      style: TextStyle(
+                        fontSize: 9,
+                        fontFamily: 'monospace',
+                        color: Colors.green.withValues(alpha: 0.7),
+                      ),
+                    ),
+                  ],
+                ],
+              ),
             ),
           ),
           const SizedBox(width: 4),
