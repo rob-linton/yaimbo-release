@@ -38,6 +38,7 @@ services:
     environment:
       - REDIS_URL=redis://:${REDIS_PASSWORD}@redis:6379
       - RUST_LOG=${RUST_LOG:-info}
+      - FH_ADMIN_URL=http://admin:8888
     volumes:
       - certs:/certs
     networks:

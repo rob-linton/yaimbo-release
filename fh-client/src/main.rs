@@ -272,42 +272,85 @@ async fn main() -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
         std::process::exit(0);
     });
 
-    // Accept connections
+    // Accept connections on health port - restricted to health, status, and admin only
     loop {
         let (stream, remote_addr) = listener.accept().await?;
         let io = TokioIo::new(stream);
-
-        // Arc cloning performance note:
-        // These Arc::clone() calls are just atomic reference count increments (~1-2 CPU cycles).
-        // The clones happen once per connection (not per request within a connection).
-        // Total overhead is ~20ns per connection, negligible compared to network I/O.
-        // Alternative (using references with lifetimes) would massively complicate async code.
-        let config = shared_config.clone();
         let state = redis_state.clone();
-        let routes = shared_routes.clone();
-        let proxy_client = proxy_client.clone();
 
         tokio::spawn(async move {
-            // Inner clones are required by service_fn's FnMut bound for request handling
             let service = service_fn(move |req: Request<Incoming>| {
-                let config = config.clone();
                 let state = state.clone();
-                let routes = routes.clone();
-                let proxy_client = proxy_client.clone();
-                async move { handle_request(req, config, state, routes, proxy_client, remote_addr).await }
+                async move { handle_health_only_request(req, state).await }
             });
 
             if let Err(e) = http1::Builder::new()
                 .serve_connection(io, service)
-                .with_upgrades()
+                .with_upgrades() // Keep WebSocket support for /_admin console
                 .await
             {
-                // Connection errors are common during load tests or client aborts
-                // Log at trace level to avoid spamming logs
-                trace!("Connection error from {}: {}", remote_addr, e);
+                trace!("Health connection error from {}: {}", remote_addr, e);
             }
         });
     }
+}
+
+/// Handle health-only requests on the dedicated health port (8080)
+/// Only responds to /health, /healthz, /api/status, and /_admin/* - returns 403 for all other paths
+async fn handle_health_only_request(
+    req: Request<Incoming>,
+    state: Option<Arc<RedisState>>,
+) -> Result<Response<BoxBody<Bytes, hyper::Error>>, hyper::Error> {
+    let path = req.uri().path().to_string();
+    let redis_ok = state.is_some();
+
+    // Admin console - proxy to fh-admin
+    if path.starts_with("/_admin") {
+        return handle_admin_request(req, &path).await;
+    }
+
+    // Health check endpoints - simple format for Docker/K8s
+    if path == "/health" || path == "/healthz" {
+        let status_json = format!(r#"{{"status":"ok","redis":{}}}"#, redis_ok);
+        return Ok(Response::builder()
+            .status(StatusCode::OK)
+            .header("content-type", "application/json")
+            .body(
+                http_body_util::Full::new(Bytes::from(status_json))
+                    .map_err(|never| match never {})
+                    .boxed()
+            )
+            .unwrap());
+    }
+
+    // Status endpoint - includes version info for monitoring tools
+    if path == "/api/status" {
+        let status_json = format!(
+            r#"{{"status":"ok","version":"{}","redis":{}}}"#,
+            VERSION, redis_ok
+        );
+        return Ok(Response::builder()
+            .status(StatusCode::OK)
+            .header("content-type", "application/json")
+            .body(
+                http_body_util::Full::new(Bytes::from(status_json))
+                    .map_err(|never| match never {})
+                    .boxed()
+            )
+            .unwrap());
+    }
+
+    // Return 403 Forbidden for all other paths
+    let error_json = r#"{"error":"forbidden","message":"Health port only serves /health, /api/status, and /_admin endpoints"}"#;
+    Ok(Response::builder()
+        .status(StatusCode::FORBIDDEN)
+        .header("content-type", "application/json")
+        .body(
+            http_body_util::Full::new(Bytes::from(error_json))
+                .map_err(|never| match never {})
+                .boxed()
+        )
+        .unwrap())
 }
 
 /// Create a JSON response for WAF test mode results
