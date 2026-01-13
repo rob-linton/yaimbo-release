@@ -1852,10 +1852,11 @@ Global CRS settings including version info and MaxMind-style metadata.
 ```
 Type: HASH
 Fields:
-  - version: CRS version string (e.g., "4.0.0")
+  - version: CRS version string (e.g., "4.7.0")
   - loaded_at: Unix timestamp when rules were loaded
   - rule_count: Total number of parsed rules
   - source_url: GitHub release URL used for download
+  - seeded: "true" if pre-seeded during Docker build (all-in-one only)
 ```
 
 **Operations:**
@@ -2863,6 +2864,10 @@ fh:
 │   ├── stats:essential_count                  # STRING: Count of essential tier rules
 │   ├── stats:balanced_count                   # STRING: Count of balanced tier rules
 │   ├── stats:comprehensive_count              # STRING: Count of comprehensive tier rules
+│   ├── stats:phase1_count                     # STRING: Count of phase 1 (request headers) rules
+│   ├── stats:phase2_count                     # STRING: Count of phase 2 (request body) rules
+│   ├── stats:phase3_count                     # STRING: Count of phase 3 (response headers) rules
+│   ├── stats:phase4_count                     # STRING: Count of phase 4 (response body) rules
 │   └── presets                                # HASH: preset_id → JSON preset definition
 │
 ├── domain:{domain}                            # STRING: tenant_id (ownership)

@@ -524,6 +524,7 @@ class CrsConfigState {
   final int totalWarned;
   final String? crsVersion;
   final String? crsLoadedAt;
+  final bool crsSeeded; // Pre-seeded during Docker build
   // Aggregate rule counts by tier
   final int tierEssentialCount;
   final int tierBalancedCount;
@@ -563,6 +564,7 @@ class CrsConfigState {
     this.totalWarned = 0,
     this.crsVersion,
     this.crsLoadedAt,
+    this.crsSeeded = false,
     this.tierEssentialCount = 0,
     this.tierBalancedCount = 0,
     this.tierComprehensiveCount = 0,
@@ -598,6 +600,7 @@ class CrsConfigState {
     int? totalWarned,
     String? crsVersion,
     String? crsLoadedAt,
+    bool? crsSeeded,
     int? tierEssentialCount,
     int? tierBalancedCount,
     int? tierComprehensiveCount,
@@ -631,6 +634,7 @@ class CrsConfigState {
       totalWarned: totalWarned ?? this.totalWarned,
       crsVersion: crsVersion ?? this.crsVersion,
       crsLoadedAt: crsLoadedAt ?? this.crsLoadedAt,
+      crsSeeded: crsSeeded ?? this.crsSeeded,
       tierEssentialCount: tierEssentialCount ?? this.tierEssentialCount,
       tierBalancedCount: tierBalancedCount ?? this.tierBalancedCount,
       tierComprehensiveCount: tierComprehensiveCount ?? this.tierComprehensiveCount,
@@ -714,6 +718,7 @@ class CrsConfigNotifier extends StateNotifier<CrsConfigState> {
       final totalWarned = configData['total_warned'] as int? ?? 0;
       final crsVersion = configData['crs_version'] as String?;
       final crsLoadedAt = configData['crs_loaded_at'] as String?;
+      final crsSeeded = configData['crs_seeded'] as bool? ?? false;
 
       // Parse tier rule counts
       final tierCounts = configData['tier_rule_counts'] as Map<String, dynamic>? ?? {};
@@ -778,6 +783,7 @@ class CrsConfigNotifier extends StateNotifier<CrsConfigState> {
         totalWarned: totalWarned,
         crsVersion: crsVersion,
         crsLoadedAt: crsLoadedAt,
+        crsSeeded: crsSeeded,
         tierEssentialCount: tierEssentialCount,
         tierBalancedCount: tierBalancedCount,
         tierComprehensiveCount: tierComprehensiveCount,

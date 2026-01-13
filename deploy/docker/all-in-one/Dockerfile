@@ -40,6 +40,9 @@ RUN flutter pub get && flutter build web --release --base-href=/_admin/
 # Build Dart server binary
 RUN dart compile exe bin/server.dart -o fh-admin-server
 
+# Build CRS seeder binary (for pre-populating WAF rules during build)
+RUN dart compile exe bin/seed_crs.dart -o seed-crs
+
 # =============================================================================
 # Stage 3: Build backend-go (Go)
 # =============================================================================
@@ -89,11 +92,12 @@ WORKDIR /app
 # Copy binaries from build stages
 COPY --from=rust-builder /build/target/release/fh-client /app/fh-client
 COPY --from=dart-builder /build/fh-admin-server /app/fh-admin-server
+COPY --from=dart-builder /build/seed-crs /app/seed-crs
 COPY --from=dart-builder /build/build/web /app/web
 COPY --from=go-builder /build/backend-go /app/backend-go
 
 # Make binaries executable
-RUN chmod +x /app/fh-client /app/fh-admin-server /app/backend-go
+RUN chmod +x /app/fh-client /app/fh-admin-server /app/backend-go /app/seed-crs
 
 # Copy s6 service definitions
 COPY deploy/docker/all-in-one/etc/s6-overlay /etc/s6-overlay
@@ -102,6 +106,21 @@ COPY deploy/docker/all-in-one/etc/s6-overlay /etc/s6-overlay
 COPY deploy/docker/all-in-one/scripts/healthz /app/healthz
 COPY deploy/docker/all-in-one/scripts/generate-config.sh /app/generate-config.sh
 RUN chmod +x /app/healthz /app/generate-config.sh
+
+# =============================================================================
+# Pre-seed CRS (OWASP WAF rules) during build
+# This eliminates the need for users to download CRS after first run
+# =============================================================================
+ARG CRS_VERSION=v4.7.0
+RUN echo "Pre-seeding CRS rules (version: ${CRS_VERSION})..." && \
+    mkdir -p /data && \
+    redis-server --daemonize yes --dir /data && \
+    sleep 2 && \
+    /app/seed-crs --version=${CRS_VERSION} --quiet && \
+    redis-cli BGSAVE && \
+    sleep 3 && \
+    redis-cli SHUTDOWN SAVE && \
+    echo "CRS pre-seed complete"
 
 # Re-declare VERSION arg for this stage (ARGs don't persist across stages)
 ARG VERSION=dev

@@ -753,6 +753,7 @@ class CrsHandlers {
     final settings = await redisService.hgetall(_settingsKey);
     final crsVersion = settings['version'];
     final crsLoadedAt = settings['loaded_at'];
+    final crsSeeded = settings['seeded'] == 'true'; // Pre-seeded during Docker build
 
     // Get phase rule counts from global stats
     final phase1Count = int.tryParse(await redisService.get('fh:crs:stats:phase1_count') ?? '0') ?? 0;
@@ -778,6 +779,7 @@ class CrsHandlers {
         'categories': categoryInfo,
         'crs_version': crsVersion,
         'crs_loaded_at': crsLoadedAt,
+        'crs_seeded': crsSeeded,
         // Aggregate tier counts (for visualization)
         'tier_rule_counts': {
           'essential': totalEssential,
