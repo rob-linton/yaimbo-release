@@ -22,7 +22,7 @@ use crate::routes::Route;
 use crate::state::RedisState;
 use crate::waf::{CompiledWafConfig, WafEngine, WafMode, WafRequestContext, WafResponseContext, WafResult};
 
-/// WAF Phase 2 block result (returned when request is blocked after body inspection)
+/// WAF block result (returned when request/response is blocked by WAF rules)
 #[derive(Debug, Clone)]
 pub struct WafBlockInfo {
     pub rule_id: String,
@@ -31,6 +31,16 @@ pub struct WafBlockInfo {
     pub message: String,
     pub matched_var: String,
     pub matched_data: String,
+    /// Which phase blocked (1, 2, 3, or 4)
+    pub phase: u8,
+}
+
+/// Internal result from do_proxy_request
+struct InternalProxyResult {
+    response: Response<BoxBody<Bytes, hyper::Error>>,
+    bytes_out: Option<u64>,
+    /// WAF Phase 3/4 block info (if blocked)
+    waf_block: Option<WafBlockInfo>,
 }
 
 /// Result of a proxy request including body size metrics
@@ -314,6 +324,9 @@ impl ProxyClient {
         // Track WAF warn info for metrics (warn mode only)
         let mut waf_warn_info: Option<WafBlockInfo> = None;
 
+        // Track request anomaly score from Phase 1/2 for continuity to Phase 3/4
+        let mut request_anomaly_score: i32 = 0;
+
         // Extract WAF config for Phase 3/4 (after Phase 2 consumes waf_params)
         let waf_config_for_response: Option<Arc<CompiledWafConfig>> = waf_params.as_ref().map(|(c, _)| c.clone());
 
@@ -380,6 +393,7 @@ impl ProxyClient {
                                 message,
                                 matched_var,
                                 matched_data,
+                                phase: 2,
                             }),
                             waf_warn: None,
                             unhealthy_upstream: None,
@@ -398,10 +412,14 @@ impl ProxyClient {
                             message,
                             matched_var,
                             matched_data,
+                            phase: 2,
                         });
                     }
                 }
                 WafResult::Score { anomaly_score, matches } => {
+                    // Capture anomaly score for Phase 3/4 continuity
+                    request_anomaly_score = anomaly_score;
+
                     if !matches.is_empty() {
                         debug!(
                             "WAF Phase 2 scored: {} matches, total score={}",
@@ -417,6 +435,7 @@ impl ProxyClient {
                                 message: blocked.message.clone(),
                                 matched_var: blocked.matched_var.clone(),
                                 matched_data: blocked.matched_data.clone(),
+                                phase: 2,
                             });
                         }
                     }
@@ -459,13 +478,15 @@ impl ProxyClient {
             client_addr,
             waf_config_for_response.as_deref(),
             max_body_size,
+            request_anomaly_score,
         ).await;
 
         match result {
-            Ok((response, bytes_out)) => {
+            Ok(InternalProxyResult { response, bytes_out, waf_block }) => {
                 // Success - mark upstream healthy and return
                 upstream.mark_success();
-                Ok(ProxyResult { response, bytes_in, bytes_out, waf_block: None, waf_warn: waf_warn_info, unhealthy_upstream: None, failover_upstream: None })
+                // Use Phase 3/4 waf_block if present, otherwise use Phase 2 waf_warn as waf_warn
+                Ok(ProxyResult { response, bytes_in, bytes_out, waf_block, waf_warn: waf_warn_info, unhealthy_upstream: None, failover_upstream: None })
             }
             Err(e) => {
                 warn!(
@@ -530,11 +551,12 @@ impl ProxyClient {
                     client_addr,
                     waf_config_for_response.as_deref(),
                     max_body_size,
+                    request_anomaly_score,
                 ).await {
-                    Ok((response, bytes_out)) => {
+                    Ok(InternalProxyResult { response, bytes_out, waf_block }) => {
                         next_upstream.mark_success();
                         // Set failover_upstream so caller can update sticky session mapping
-                        Ok(ProxyResult { response, bytes_in, bytes_out, waf_block: None, waf_warn: waf_warn_info, unhealthy_upstream, failover_upstream: Some(next_upstream.url.clone()) })
+                        Ok(ProxyResult { response, bytes_in, bytes_out, waf_block, waf_warn: waf_warn_info, unhealthy_upstream, failover_upstream: Some(next_upstream.url.clone()) })
                     }
                     Err(retry_err) => {
                         warn!(
@@ -567,8 +589,9 @@ impl ProxyClient {
     }
 
     /// Internal method to send a request to a specific upstream with buffered body
-    /// Returns the response and bytes_out (from Content-Length if available)
+    /// Returns InternalProxyResult with response, bytes_out, and optional WAF block info
     /// If waf_config is provided, runs Phase 3/4 evaluation on the response
+    /// request_anomaly_score carries the score from Phase 1/2 for score continuity
     async fn do_proxy_request(
         &self,
         parts: &http::request::Parts,
@@ -577,7 +600,8 @@ impl ProxyClient {
         client_addr: SocketAddr,
         waf_config: Option<&CompiledWafConfig>,
         max_body_size: usize,
-    ) -> Result<(Response<BoxBody<Bytes, hyper::Error>>, Option<u64>), Box<dyn std::error::Error + Send + Sync>>
+        request_anomaly_score: i32,
+    ) -> Result<InternalProxyResult, Box<dyn std::error::Error + Send + Sync>>
     {
         // Parse upstream URL
         let upstream_uri: Uri = upstream.url.parse()?;
@@ -681,27 +705,37 @@ impl ProxyClient {
 
             // Phase 3: Response header inspection
             if config.phase3_enabled && !config.phase3_rules.is_empty() {
-                let mut response_ctx = WafResponseContext::from_response_parts(
+                let mut response_ctx = WafResponseContext::from_response_parts_with_score(
                     resp_parts.status.as_u16(),
                     &protocol,
                     &headers_vec,
+                    request_anomaly_score,
                 );
 
                 let phase3_result = WafEngine::evaluate_phase3(config, &mut response_ctx);
 
                 match phase3_result {
-                    WafResult::Block { rule_id, category, severity, message, matched_var, .. } => {
+                    WafResult::Block { rule_id, category, severity, message, matched_var, matched_data } => {
                         if config.mode == WafMode::Block {
                             warn!(
                                 "WAF Phase 3 blocked response: rule={}, category={}, severity={:?}, var={}, msg={}",
                                 rule_id, category, severity, matched_var, message
                             );
-                            // Drop the body and return 502
+                            // Drop the body and return 502 with block info
                             drop(body);
-                            return Ok((
-                                error_response(StatusCode::BAD_GATEWAY, "Response blocked by security rules"),
-                                Some(0),
-                            ));
+                            return Ok(InternalProxyResult {
+                                response: error_response(StatusCode::BAD_GATEWAY, "Response blocked by security rules"),
+                                bytes_out: Some(0),
+                                waf_block: Some(WafBlockInfo {
+                                    rule_id,
+                                    category,
+                                    severity,
+                                    message,
+                                    matched_var,
+                                    matched_data,
+                                    phase: 3,
+                                }),
+                            });
                         } else {
                             warn!(
                                 "WAF Phase 3 would block response (warn mode): rule={}, category={}, msg={}",
@@ -721,26 +755,36 @@ impl ProxyClient {
                 // Buffer the response body for inspection
                 match buffer_response_body(body, max_body_size).await {
                     Ok(body_bytes) => {
-                        let mut response_ctx = WafResponseContext::from_response_parts(
+                        let mut response_ctx = WafResponseContext::from_response_parts_with_score(
                             resp_parts.status.as_u16(),
                             &protocol,
                             &headers_vec,
+                            request_anomaly_score,
                         );
                         response_ctx.set_body(&body_bytes);
 
                         let phase4_result = WafEngine::evaluate_phase4(config, &mut response_ctx);
 
                         match phase4_result {
-                            WafResult::Block { rule_id, category, severity, message, matched_var, .. } => {
+                            WafResult::Block { rule_id, category, severity, message, matched_var, matched_data } => {
                                 if config.mode == WafMode::Block {
                                     warn!(
                                         "WAF Phase 4 blocked response: rule={}, category={}, severity={:?}, var={}, msg={}",
                                         rule_id, category, severity, matched_var, message
                                     );
-                                    return Ok((
-                                        error_response(StatusCode::BAD_GATEWAY, "Response blocked by security rules"),
-                                        Some(0),
-                                    ));
+                                    return Ok(InternalProxyResult {
+                                        response: error_response(StatusCode::BAD_GATEWAY, "Response blocked by security rules"),
+                                        bytes_out: Some(0),
+                                        waf_block: Some(WafBlockInfo {
+                                            rule_id,
+                                            category,
+                                            severity,
+                                            message,
+                                            matched_var,
+                                            matched_data,
+                                            phase: 4,
+                                        }),
+                                    });
                                 } else {
                                     warn!(
                                         "WAF Phase 4 would block response (warn mode): rule={}, category={}, msg={}",
@@ -761,17 +805,22 @@ impl ProxyClient {
                         let response = response_builder.body(
                             Full::new(body_bytes).map_err(|never| match never {}).boxed()
                         )?;
-                        return Ok((response, bytes_out));
+                        return Ok(InternalProxyResult {
+                            response,
+                            bytes_out,
+                            waf_block: None,
+                        });
                     }
                     Err(()) => {
                         // Buffering failed - skip Phase 4 and stream the response
                         // This shouldn't happen since we checked Content-Length, but handle gracefully
                         warn!("Phase 4 body buffering failed, streaming response without inspection");
                         // We consumed the body trying to buffer it, so we need to return an error
-                        return Ok((
-                            error_response(StatusCode::BAD_GATEWAY, "Response body buffering failed"),
-                            Some(0),
-                        ));
+                        return Ok(InternalProxyResult {
+                            response: error_response(StatusCode::BAD_GATEWAY, "Response body buffering failed"),
+                            bytes_out: Some(0),
+                            waf_block: None,
+                        });
                     }
                 }
             }
@@ -788,7 +837,11 @@ impl ProxyClient {
 
         let response = response_builder.body(body.map_err(|e| e).boxed())?;
 
-        Ok((response, bytes_out))
+        Ok(InternalProxyResult {
+            response,
+            bytes_out,
+            waf_block: None,
+        })
     }
 }
 

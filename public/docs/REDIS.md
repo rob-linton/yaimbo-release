@@ -2053,6 +2053,43 @@ Values: Integer (default: "5")
 
 Rules contribute scores (1-5 based on severity). When cumulative score exceeds threshold, request is blocked (block mode) or logged (warn mode).
 
+#### `fh:tenant:{tenant_id}:crs:enabled_phases` (Set)
+
+WAF evaluation phases enabled for this tenant.
+
+```
+Type: SET
+Members: "1", "2", "3", "4"
+Default: ["1", "2"] (request inspection only)
+```
+
+**Phase Descriptions:**
+
+| Phase | Description | Default | Performance Impact |
+|-------|-------------|---------|-------------------|
+| 1 | Request headers inspection | Enabled | Minimal |
+| 2 | Request body inspection | Enabled | Low |
+| 3 | Response headers inspection | Disabled | Low |
+| 4 | Response body inspection | Disabled | ~24% throughput reduction |
+
+**Notes:**
+- Phase 1 and 2 inspect incoming requests and are enabled by default
+- Phase 3 and 4 inspect outgoing responses and are opt-in
+- Phase 4 requires response body buffering which impacts performance
+- Anomaly scores accumulate across all enabled phases
+
+**Operations:**
+```bash
+# Enable Phase 3/4 for response inspection
+redis-cli SADD fh:tenant:acme:crs:enabled_phases 3 4
+
+# Check enabled phases
+redis-cli SMEMBERS fh:tenant:acme:crs:enabled_phases
+
+# Disable Phase 4 (keep 1, 2, 3)
+redis-cli SREM fh:tenant:acme:crs:enabled_phases 4
+```
+
 #### `fh:tenant:{tenant_id}:crs:categories` (Set)
 
 Enabled CRS categories for this tenant.

@@ -2906,13 +2906,30 @@ Update CRS configuration.
   "mode": "block",
   "paranoia_level": 2,
   "anomaly_threshold": 8,
-  "performance_tier": "balanced"
+  "performance_tier": "balanced",
+  "enabled_phases": ["1", "2", "3", "4"]
 }
 ```
 
 **Values for mode:** `off`, `warn`, `block`
 **Values for paranoia_level:** `1`, `2`, `3`, `4`
 **Values for performance_tier:** `essential`, `balanced`, `comprehensive`
+**Values for enabled_phases:** Array of `"1"`, `"2"`, `"3"`, `"4"` (default: `["1", "2"]`)
+
+#### WAF Phases
+
+| Phase | Description | Default | Performance Impact |
+|-------|-------------|---------|-------------------|
+| 1 | Request headers inspection | Enabled | Minimal |
+| 2 | Request body inspection | Enabled | Low |
+| 3 | Response headers inspection | Disabled | Low |
+| 4 | Response body inspection | Disabled | ~24% throughput reduction |
+
+**Notes:**
+- Phase 1 and 2 inspect incoming requests and are enabled by default
+- Phase 3 and 4 inspect outgoing responses and are opt-in
+- Phase 4 requires response body buffering, which impacts throughput
+- Anomaly scores accumulate across all enabled phases (e.g., if request scores 3 in Phase 2 and response scores 3 in Phase 3, total is 6)
 
 **Response:**
 ```json

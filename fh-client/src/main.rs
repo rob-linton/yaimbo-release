@@ -958,12 +958,16 @@ async fn handle_request(
                 }
             }
 
-            // Get geo info only if tenant has geo rules and we have a Redis connection
+            // Get geo info only if tenant has geo rules, GeoIP is ready, and we have Redis
         let (country_code, asn) = if shared_routes.has_geo_rules(&tenant_id) {
             if let Some(ref redis_state) = state {
-                // Lookup geo info from Redis (GeoIP database loaded by fh-admin)
-                let geo_info = geo::lookup_geo(redis_state.client(), &client_ip).await;
-                (geo_info.country_code, geo_info.asn)
+                // Only lookup if GeoIP database is ready (cached after first check)
+                if shared_routes.is_geoip_ready(redis_state).await {
+                    let geo_info = geo::lookup_geo(redis_state.client(), &client_ip).await;
+                    (geo_info.country_code, geo_info.asn)
+                } else {
+                    (None, None)
+                }
             } else {
                 (None, None)
             }

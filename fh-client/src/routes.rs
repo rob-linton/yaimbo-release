@@ -10,6 +10,7 @@ use futures_util::StreamExt;
 use parking_lot::RwLock;
 use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 use tracing::{debug, error, info, warn};
@@ -17,6 +18,7 @@ use tracing::{debug, error, info, warn};
 use crate::blockrules::BlockRuleSet;
 use crate::bot_protection::{BotCategory, BotCheckResult, BotProtectionConfig, WhitelistEntry};
 use crate::config::{Config, LoadBalancerConfig, UpstreamConfig};
+use crate::geo;
 use crate::dos_protection::{DosConfig, DosDecision, DosProtectionEngine};
 use crate::license::LicenseStatusHolder;
 use crate::loadbalancer::{HealthStatus, LoadBalancer};
@@ -470,6 +472,8 @@ pub struct DynamicRoutes {
     acme_challenges: Option<Arc<crate::tls::AcmeChallenges>>,
     /// License status for header injection (expired/unlicensed notifications)
     license_status: Arc<LicenseStatusHolder>,
+    /// Cached GeoIP database ready status (avoids repeated Redis checks)
+    geoip_ready: AtomicBool,
 }
 
 impl DynamicRoutes {
@@ -499,6 +503,7 @@ impl DynamicRoutes {
             cert_store,
             acme_challenges,
             license_status: Arc::new(LicenseStatusHolder::new()),
+            geoip_ready: AtomicBool::new(false),
         }
     }
 
@@ -1181,6 +1186,25 @@ impl DynamicRoutes {
             return rules.has_geo_rules();
         }
         false
+    }
+
+    /// Check if GeoIP database is ready (with caching)
+    ///
+    /// Returns true if GeoIP is ready for lookups. The result is cached
+    /// once GeoIP becomes ready to avoid repeated Redis checks.
+    pub async fn is_geoip_ready(&self, state: &SharedState) -> bool {
+        // Fast path: already cached as ready
+        if self.geoip_ready.load(Ordering::Relaxed) {
+            return true;
+        }
+
+        // Check Redis and cache if ready
+        let ready = geo::is_geoip_ready(state.client()).await;
+        if ready {
+            self.geoip_ready.store(true, Ordering::Relaxed);
+            info!("GeoIP database is ready - caching status");
+        }
+        ready
     }
 
     /// Check request against bot protection rules

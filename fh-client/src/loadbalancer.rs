@@ -32,7 +32,8 @@ impl std::fmt::Display for HealthStatus {
 pub struct Upstream {
     /// URL of the upstream server
     pub url: String,
-    /// Weight for weighted round-robin (not used yet, reserved for future)
+    /// Weight for weighted round-robin selection (default: 1).
+    /// Higher weight = proportionally more traffic.
     pub weight: u32,
     /// Current health status
     status: RwLock<HealthStatus>,

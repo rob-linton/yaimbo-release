@@ -5,9 +5,11 @@
 //! - CIDR range matching (e.g., 192.168.0.0/24)
 //! - User-Agent pattern matching (glob patterns)
 //! - Header-based rules (presence/absence/value matching)
+//! - Country code blocking (requires GeoIP database in Redis)
+//! - ASN blocking (requires GeoIP database in Redis)
 //!
-//! GeoIP-based rules (Country/ASN) require external MaxMind database integration
-//! and are documented in IP.md but not implemented in this module.
+//! GeoIP-based rules use the `check_geo()` method which takes country/ASN
+//! data from the geo module's lookup_geo() function.
 
 // CompiledRule and BlockRuleMeta for future rule metadata display
 #![allow(dead_code)]
@@ -29,9 +31,9 @@ pub enum BlockRuleType {
     Ip,
     /// CIDR range match (e.g., 192.168.0.0/24)
     Cidr,
-    /// Country code match (requires GeoIP - NOT YET IMPLEMENTED)
+    /// Country code match (evaluated via check_geo method)
     Country,
-    /// ASN match (requires GeoIP - NOT YET IMPLEMENTED)
+    /// ASN match (evaluated via check_geo method)
     Asn,
     /// User-Agent glob pattern match
     UaPattern,
@@ -70,9 +72,9 @@ pub enum CompiledRule {
     UaPattern(GlobMatcher),
     /// Header rule (header_name, condition)
     Header(String, HeaderCondition),
-    /// Country code (NOT YET IMPLEMENTED - stored for future use)
+    /// Country code (evaluated via BlockRuleSet::check_geo)
     Country(String),
-    /// ASN (NOT YET IMPLEMENTED - stored for future use)
+    /// ASN (evaluated via BlockRuleSet::check_geo)
     Asn(String),
 }
 
@@ -183,10 +185,10 @@ pub struct BlockRuleSet {
     /// Header rules (checked in order)
     pub header_rules: Vec<(String, HeaderCondition, String)>, // (header, condition, reason)
 
-    /// Country codes (NOT YET IMPLEMENTED - requires GeoIP)
+    /// Country codes for GeoIP blocking (evaluated via check_geo)
     pub country_codes: Vec<(String, String)>, // (country_code, reason)
 
-    /// ASNs (NOT YET IMPLEMENTED - requires GeoIP)
+    /// ASNs for GeoIP blocking (evaluated via check_geo)
     pub asns: Vec<(String, String)>, // (asn, reason)
 }
 
@@ -250,14 +252,12 @@ impl BlockRuleSet {
                 }
             }
             BlockRuleType::Country => {
-                // Store for future GeoIP integration
                 self.country_codes.push((pattern.to_string(), reason.to_string()));
-                info!("Added country block rule (requires GeoIP): {}", pattern);
+                info!("Added country block rule: {}", pattern);
             }
             BlockRuleType::Asn => {
-                // Store for future GeoIP integration
                 self.asns.push((pattern.to_string(), reason.to_string()));
-                info!("Added ASN block rule (requires GeoIP): {}", pattern);
+                info!("Added ASN block rule: {}", pattern);
             }
         }
     }
@@ -445,5 +445,91 @@ mod tests {
         assert_eq!(BlockRuleType::from_reason("[ASN] Block datacenter"), BlockRuleType::Asn);
         assert_eq!(BlockRuleType::from_reason("[User-Agent] Block bot"), BlockRuleType::UaPattern);
         assert_eq!(BlockRuleType::from_reason("[Header] Block missing lang"), BlockRuleType::Header);
+    }
+
+    #[test]
+    fn test_geo_blocking_country() {
+        let mut rules = BlockRuleSet::new();
+        rules.add_rule("CN", "[Country] Block China");
+        rules.add_rule("RU", "[Country] Block Russia");
+
+        // Test country matches
+        let (country, asn) = rules.check_geo(Some("CN"), None);
+        assert!(country.is_some());
+        assert!(asn.is_none());
+
+        let (country, _) = rules.check_geo(Some("RU"), None);
+        assert!(country.is_some());
+
+        // Test non-blocked country
+        let (country, asn) = rules.check_geo(Some("US"), None);
+        assert!(country.is_none());
+        assert!(asn.is_none());
+
+        // Test case insensitivity
+        let (country, _) = rules.check_geo(Some("cn"), None);
+        assert!(country.is_some());
+
+        let (country, _) = rules.check_geo(Some("Cn"), None);
+        assert!(country.is_some());
+    }
+
+    #[test]
+    fn test_geo_blocking_asn() {
+        let mut rules = BlockRuleSet::new();
+        rules.add_rule("AS14061", "[ASN] Block DigitalOcean");
+        rules.add_rule("AS16509", "[ASN] Block Amazon");
+
+        // Test ASN matches
+        let (country, asn) = rules.check_geo(None, Some("AS14061"));
+        assert!(country.is_none());
+        assert!(asn.is_some());
+
+        let (_, asn) = rules.check_geo(None, Some("AS16509"));
+        assert!(asn.is_some());
+
+        // Test non-blocked ASN
+        let (_, asn) = rules.check_geo(None, Some("AS12345"));
+        assert!(asn.is_none());
+
+        // Test case insensitivity
+        let (_, asn) = rules.check_geo(None, Some("as14061"));
+        assert!(asn.is_some());
+    }
+
+    #[test]
+    fn test_geo_blocking_combined() {
+        let mut rules = BlockRuleSet::new();
+        rules.add_rule("CN", "[Country] Block China");
+        rules.add_rule("AS14061", "[ASN] Block DigitalOcean");
+
+        // Test both country and ASN blocked
+        let (country, asn) = rules.check_geo(Some("CN"), Some("AS14061"));
+        assert!(country.is_some());
+        assert!(asn.is_some());
+
+        // Test only country blocked
+        let (country, asn) = rules.check_geo(Some("CN"), Some("AS12345"));
+        assert!(country.is_some());
+        assert!(asn.is_none());
+
+        // Test only ASN blocked
+        let (country, asn) = rules.check_geo(Some("US"), Some("AS14061"));
+        assert!(country.is_none());
+        assert!(asn.is_some());
+    }
+
+    #[test]
+    fn test_has_geo_rules() {
+        let empty_rules = BlockRuleSet::new();
+        assert!(!empty_rules.has_geo_rules());
+
+        let mut country_rules = BlockRuleSet::new();
+        country_rules.add_rule("CN", "[Country] Block China");
+        assert!(country_rules.has_geo_rules());
+
+        let mut asn_rules = BlockRuleSet::new();
+        asn_rules.add_rule("AS14061", "[ASN] Block datacenter");
+        assert!(asn_rules.has_geo_rules());
     }
 }
