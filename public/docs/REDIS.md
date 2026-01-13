@@ -997,6 +997,93 @@ redis-cli DEL fh:access:user:uuid-456-def
 
 ---
 
+### Billing Configuration (Agency Tier)
+
+Billing features for Agency tier customers to assign pricing and calculate monthly bills.
+
+#### `fh:billing:config` (Hash)
+
+Billing configuration settings.
+
+```
+Fields:
+  enabled                      # "true" | "false"
+  currency                     # Currency code (USD, EUR, GBP)
+  bandwidth_overage_enabled    # "true" | "false"
+  bandwidth_overage_price_per_gb  # Price per GB in cents
+  rps_overage_enabled          # "true" | "false"
+  rps_overage_price_per_100_rps   # Price per 100 RPS in cents
+```
+
+#### `fh:billing:presets` (Hash)
+
+Preset pricing (level → price in cents).
+
+```
+Fields:
+  1    # Price for preset level 1 (cents)
+  2    # Price for preset level 2 (cents)
+  3    # Price for preset level 3 (cents)
+  4    # Price for preset level 4 (cents)
+```
+
+**Example:**
+```bash
+# Set preset pricing
+redis-cli HMSET fh:billing:presets 1 2500 2 7500 3 15000 4 30000
+
+# Get all preset prices
+redis-cli HGETALL fh:billing:presets
+```
+
+#### `fh:billing:history:{year}:{month}` (Hash)
+
+Archived monthly billing summary.
+
+```
+Fields:
+  total_revenue    # Total revenue in cents
+  tenant_count     # Number of tenants billed
+  calculated_at    # Unix timestamp
+  currency         # Currency code
+```
+
+#### `fh:billing:history:{year}:{month}:tenant:{id}` (Hash)
+
+Per-tenant archived bill.
+
+```
+Fields:
+  preset           # Preset level ("1", "2", "3", "4", or "custom")
+  preset_price     # Preset price in cents
+  bandwidth_used_gb        # GB used
+  bandwidth_overage_charge # Overage charge in cents
+  rps_peak         # Peak RPS observed
+  rps_overage_charge       # Overage charge in cents
+  total            # Total charge in cents
+  calculated_at    # Unix timestamp
+```
+
+**Operations:**
+```bash
+# Get billing config
+redis-cli HGETALL fh:billing:config
+
+# Get preset prices
+redis-cli HGETALL fh:billing:presets
+
+# Get archived month summary
+redis-cli HGETALL fh:billing:history:2026:01
+
+# Get tenant's archived bill
+redis-cli HGETALL fh:billing:history:2026:01:tenant:acme
+
+# List all archived months
+redis-cli KEYS "fh:billing:history:*" | grep -v tenant
+```
+
+---
+
 ### Phone-Home Analytics
 
 Optional anonymous usage analytics for product improvement. All phone-home functionality is opt-in.

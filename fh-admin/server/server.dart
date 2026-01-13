@@ -28,6 +28,7 @@ import 'handlers/license_handlers.dart';
 import 'handlers/invite_handlers.dart';
 import 'handlers/access_handlers.dart';
 import 'handlers/version_handlers.dart';
+import 'handlers/billing_handlers.dart';
 import 'middleware/cors_middleware.dart';
 import 'services/license_service.dart';
 import 'services/license_fetch_service.dart';
@@ -43,6 +44,7 @@ import 'redis_service.dart';
 import 'services/metrics_stream_service.dart';
 import 'services/quota_service.dart';
 import 'services/auto_upgrade_service.dart';
+import 'services/billing_service.dart';
 
 class ServerConfig {
   final String redisUrl;
@@ -221,6 +223,11 @@ Future<void> startServer(ServerConfig config) async {
   );
   final versionHandlers = VersionHandlers(
     redisService: redisService,
+  );
+  final billingService = BillingService(redisService: redisService);
+  final billingHandlers = BillingHandlers(
+    redisService: redisService,
+    billingService: billingService,
   );
 
   // Initialize GeoIP state (reset stale loading states from crashed sessions)
@@ -510,6 +517,19 @@ Future<void> startServer(ServerConfig config) async {
   protectedRouter.post('/api/tenants/<id>/dos/reset-counters', dosHandlers.resetCounters);
   protectedRouter.get('/api/tenants/<id>/dos/attacks', dosHandlers.getAttackHistory);
   protectedRouter.get('/api/tenants/<id>/metrics/dos-summary', dosHandlers.getMetricsSummary);
+
+  // Billing routes (super-admin + Agency tier only)
+  protectedRouter.get('/api/billing/config', billingHandlers.getConfig);
+  protectedRouter.put('/api/billing/config', billingHandlers.updateConfig);
+  protectedRouter.get('/api/billing/presets', billingHandlers.getPresets);
+  protectedRouter.put('/api/billing/presets', billingHandlers.updatePresets);
+  protectedRouter.get('/api/billing/tenants', billingHandlers.listTenants);
+  protectedRouter.get('/api/billing/tenants/<id>', billingHandlers.getTenant);
+  protectedRouter.post('/api/billing/calculate', billingHandlers.calculate);
+  protectedRouter.get('/api/billing/export', billingHandlers.export);
+  protectedRouter.get('/api/billing/history', billingHandlers.getHistory);
+  protectedRouter.post('/api/billing/archive', billingHandlers.archiveMonth);
+  protectedRouter.get('/api/billing/history/<period>', billingHandlers.getArchivedMonth);
 
   // Raw access routes (super-admin only)
   protectedRouter.get('/api/raw/keys', rawHandlers.scanKeys);

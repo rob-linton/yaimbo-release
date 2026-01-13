@@ -38,6 +38,7 @@ const sidebarItems = [
   SidebarItem(title: 'OWASP Rules', icon: Icons.shield, route: '/owasp-rules'),
   SidebarItem(title: 'Audit Log', icon: Icons.history, route: '/audit'),
   SidebarItem(title: 'Settings', icon: Icons.settings, route: '/settings'),
+  SidebarItem(title: 'Billing', icon: Icons.receipt_long, route: '/billing', superAdminOnly: true),
   SidebarItem(title: 'Raw Keys', icon: Icons.key, route: '/admin/raw', superAdminOnly: true),
 ];
 

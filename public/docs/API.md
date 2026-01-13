@@ -19,6 +19,7 @@ This document provides a comprehensive reference for all REST API endpoints in t
 - [API Keys](#api-keys)
 - [Users](#users)
 - [Plans](#plans)
+- [Billing (Agency Tier)](#billing-agency-tier)
 - [Metrics](#metrics)
 - [IP Blocking](#ip-blocking)
 - [Global Whitelist](#global-whitelist)
@@ -2037,6 +2038,278 @@ Change tenant's plan.
     "max_routes": "50",
     "max_domains": "25"
   }
+}
+```
+
+---
+
+## Billing (Agency Tier)
+
+Billing features allow Agency tier customers to assign pricing to quota presets and calculate monthly bills for their tenants. All billing endpoints require Agency license tier.
+
+### GET /api/billing/config
+
+Get billing configuration.
+
+**Auth:** Super-Admin (Agency tier)
+
+**Response:**
+```json
+{
+  "config": {
+    "enabled": true,
+    "currency": "USD",
+    "bandwidth_overage_enabled": true,
+    "bandwidth_overage_price_per_gb": 50,
+    "rps_overage_enabled": false,
+    "rps_overage_price_per_100_rps": 500
+  }
+}
+```
+
+**Error (403):**
+```json
+{
+  "error": "billing_requires_agency_tier",
+  "message": "Billing features require Agency license tier."
+}
+```
+
+### PUT /api/billing/config
+
+Update billing configuration.
+
+**Auth:** Super-Admin (Agency tier)
+
+**Request Body:**
+```json
+{
+  "enabled": true,
+  "currency": "USD",
+  "bandwidth_overage_enabled": true,
+  "bandwidth_overage_price_per_gb": 50,
+  "rps_overage_enabled": true,
+  "rps_overage_price_per_100_rps": 500
+}
+```
+
+**Response:**
+```json
+{
+  "updated": true
+}
+```
+
+### GET /api/billing/presets
+
+Get preset pricing.
+
+**Auth:** Super-Admin (Agency tier)
+
+**Response:**
+```json
+{
+  "presets": {
+    "1": {"name": "Starter", "price": 2500},
+    "2": {"name": "Growth", "price": 7500},
+    "3": {"name": "Business", "price": 15000},
+    "4": {"name": "Unlimited", "price": 30000}
+  }
+}
+```
+
+**Note:** Prices are in cents (e.g., 2500 = $25.00).
+
+### PUT /api/billing/presets
+
+Update preset pricing.
+
+**Auth:** Super-Admin (Agency tier)
+
+**Request Body:**
+```json
+{
+  "1": 2500,
+  "2": 7500,
+  "3": 15000,
+  "4": 30000
+}
+```
+
+**Response:**
+```json
+{
+  "updated": true
+}
+```
+
+### GET /api/billing/tenants
+
+List all tenants with billing data.
+
+**Auth:** Super-Admin (Agency tier)
+
+**Response:**
+```json
+{
+  "tenants": [
+    {
+      "tenant_id": "acme",
+      "preset": "3",
+      "preset_name": "Business",
+      "preset_price": 15000,
+      "bandwidth_used_gb": 450,
+      "bandwidth_limit_gb": 500,
+      "bandwidth_overage_gb": 0,
+      "bandwidth_overage_charge": 0,
+      "peak_rps": 1500,
+      "rps_limit": 2000,
+      "rps_overage": 0,
+      "rps_overage_charge": 0,
+      "total_charge": 15000,
+      "calculated_at": 1704153600
+    }
+  ],
+  "total_revenue": 75000,
+  "tenant_count": 5,
+  "average_bill": 15000,
+  "currency": "USD"
+}
+```
+
+### GET /api/billing/tenants/:id
+
+Get billing details for a specific tenant.
+
+**Auth:** Super-Admin (Agency tier)
+
+**Response:**
+```json
+{
+  "tenant_id": "acme",
+  "preset": "3",
+  "preset_name": "Business",
+  "preset_price": 15000,
+  "bandwidth_used_gb": 520,
+  "bandwidth_limit_gb": 500,
+  "bandwidth_overage_gb": 20,
+  "bandwidth_overage_charge": 1000,
+  "peak_rps": 2100,
+  "rps_limit": 2000,
+  "rps_overage": 100,
+  "rps_overage_charge": 500,
+  "total_charge": 16500,
+  "calculated_at": 1704153600
+}
+```
+
+### POST /api/billing/calculate
+
+Recalculate all tenant bills.
+
+**Auth:** Super-Admin (Agency tier)
+
+**Response:**
+```json
+{
+  "calculated": true,
+  "tenant_count": 5,
+  "total_revenue": 76500,
+  "calculated_at": 1704153600
+}
+```
+
+### GET /api/billing/export
+
+Export billing data.
+
+**Auth:** Super-Admin (Agency tier)
+
+**Query Parameters:**
+- `format`: Export format: `csv` or `json` (default: `csv`)
+- `period`: Billing period: `current` or `YYYY-MM` (default: `current`)
+
+**Response (CSV):**
+```csv
+tenant_id,preset,preset_name,preset_price,bandwidth_used_gb,bandwidth_limit_gb,bandwidth_overage_gb,bandwidth_overage_charge,peak_rps,rps_limit,rps_overage,rps_overage_charge,total_charge
+acme,3,Business,150.00,520,500,20,10.00,2100,2000,100,5.00,165.00
+```
+
+**Response (JSON):**
+```json
+{
+  "billing_period": "2026-01",
+  "currency": "USD",
+  "total_revenue": 76500,
+  "tenants": [...]
+}
+```
+
+### GET /api/billing/history
+
+Get billing history (archived months).
+
+**Auth:** Super-Admin (Agency tier)
+
+**Response:**
+```json
+{
+  "history": [
+    {
+      "year": 2025,
+      "month": 12,
+      "period": "2025-12",
+      "total_revenue": 72500,
+      "tenant_count": 5,
+      "calculated_at": 1704067200,
+      "currency": "USD"
+    }
+  ]
+}
+```
+
+### POST /api/billing/archive
+
+Archive current month's billing data.
+
+**Auth:** Super-Admin (Agency tier)
+
+**Response:**
+```json
+{
+  "archived": true,
+  "period": "2026-01",
+  "total_revenue": 76500,
+  "tenant_count": 5
+}
+```
+
+### GET /api/billing/history/:period
+
+Get archived billing data for a specific month.
+
+**Auth:** Super-Admin (Agency tier)
+
+**Response:**
+```json
+{
+  "period": "2025-12",
+  "year": 2025,
+  "month": 12,
+  "total_revenue": 72500,
+  "tenant_count": 5,
+  "currency": "USD",
+  "calculated_at": 1704067200,
+  "tenants": [
+    {
+      "tenant_id": "acme",
+      "preset": "3",
+      "preset_price": 15000,
+      "bandwidth_overage_charge": 0,
+      "rps_overage_charge": 0,
+      "total_charge": 15000
+    }
+  ]
 }
 ```
 

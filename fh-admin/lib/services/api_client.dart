@@ -356,6 +356,62 @@ class ApiClient {
     return put('/api/config/quota-presets', presets);
   }
 
+  // Billing (Super-Admin + Agency Tier)
+  Future<Map<String, dynamic>> getBillingConfig() async {
+    return get('/api/billing/config');
+  }
+
+  Future<Map<String, dynamic>> updateBillingConfig(Map<String, dynamic> config) async {
+    return put('/api/billing/config', config);
+  }
+
+  Future<Map<String, dynamic>> getBillingPresets() async {
+    return get('/api/billing/presets');
+  }
+
+  Future<Map<String, dynamic>> updateBillingPresets(Map<String, int> prices) async {
+    return put('/api/billing/presets', prices);
+  }
+
+  Future<Map<String, dynamic>> getBillingTenants() async {
+    return get('/api/billing/tenants');
+  }
+
+  Future<Map<String, dynamic>> getBillingTenant(String tenantId) async {
+    return get('/api/billing/tenants/$tenantId');
+  }
+
+  Future<Map<String, dynamic>> calculateBilling() async {
+    return post('/api/billing/calculate');
+  }
+
+  Future<String> exportBilling({String format = 'csv', String period = 'current'}) async {
+    final response = await http.get(
+      Uri.parse('$baseUrl/api/billing/export?format=$format&period=$period'),
+      headers: _headers,
+    );
+    if (response.statusCode != 200) {
+      throw ApiException(response.statusCode, response.body);
+    }
+    return response.body;
+  }
+
+  Future<Map<String, dynamic>> exportBillingJson({String format = 'json', String period = 'current'}) async {
+    return get('/api/billing/export?format=$format&period=$period');
+  }
+
+  Future<Map<String, dynamic>> getBillingHistory() async {
+    return get('/api/billing/history');
+  }
+
+  Future<Map<String, dynamic>> archiveBillingMonth() async {
+    return post('/api/billing/archive');
+  }
+
+  Future<Map<String, dynamic>> getArchivedBillingMonth(String period) async {
+    return get('/api/billing/history/$period');
+  }
+
   // GeoIP Database (Super-Admin, Global Settings)
   Future<Map<String, dynamic>> getGeoIpSettings() async {
     return get('/api/geoip/settings');
