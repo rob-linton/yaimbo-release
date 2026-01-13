@@ -4123,9 +4123,12 @@ class _LicenseManagementCardState extends ConsumerState<_LicenseManagementCard> 
           ),
           child: Column(
             children: [
+              // Always show instance ID prominently at the top
+              if (state.instanceId != null)
+                _buildDetailRow('Instance ID', state.instanceId!, isDark, isMonospace: true),
               if (license != null) ...[
                 if (license.licenseId != null)
-                  _buildDetailRow('License ID', license.licenseId!, isDark),
+                  _buildDetailRow('License ID', license.licenseId!, isDark, isMonospace: true),
                 if (license.customer != null)
                   _buildDetailRow('Customer', license.customer!, isDark),
                 if (license.email != null)
@@ -4159,7 +4162,7 @@ class _LicenseManagementCardState extends ConsumerState<_LicenseManagementCard> 
   }
 
   Widget _buildDetailRow(String label, String value, bool isDark,
-      {Color? valueColor}) {
+      {Color? valueColor, bool isMonospace = false}) {
     return Padding(
       padding: const EdgeInsets.symmetric(vertical: 4),
       child: Row(
@@ -4178,11 +4181,12 @@ class _LicenseManagementCardState extends ConsumerState<_LicenseManagementCard> 
             ),
           ),
           Expanded(
-            child: Text(
+            child: SelectableText(
               value,
               style: TextStyle(
-                fontSize: 13,
+                fontSize: isMonospace ? 12 : 13,
                 fontWeight: FontWeight.w500,
+                fontFamily: isMonospace ? 'monospace' : null,
                 color: valueColor ??
                     (isDark ? AppTheme.darkText : AppTheme.lightText),
               ),

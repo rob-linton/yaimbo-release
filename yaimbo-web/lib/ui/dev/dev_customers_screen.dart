@@ -235,123 +235,129 @@ class _DevCustomersScreenState extends ConsumerState<DevCustomersScreen> {
         tierColor = Colors.grey;
     }
 
-    return Container(
-      margin: const EdgeInsets.only(bottom: 8),
-      padding: const EdgeInsets.all(12),
-      decoration: BoxDecoration(
-        color: Theme.of(context).colorScheme.surface,
+    final licenseId = license['id'] as String;
+
+    return Material(
+      color: Colors.transparent,
+      child: InkWell(
+        onTap: () => context.go('/dev/licenses?license_id=$licenseId'),
         borderRadius: BorderRadius.circular(8),
-        border: Border.all(color: Theme.of(context).dividerColor),
-      ),
-      child: Row(
-        children: [
-          Icon(Icons.vpn_key, color: statusColor, size: 20),
-          const SizedBox(width: 12),
-          Expanded(
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                // Tier and status badges
-                Row(
+        child: Container(
+          margin: const EdgeInsets.only(bottom: 8),
+          padding: const EdgeInsets.all(12),
+          decoration: BoxDecoration(
+            color: Theme.of(context).colorScheme.surface,
+            borderRadius: BorderRadius.circular(8),
+            border: Border.all(color: Theme.of(context).dividerColor),
+          ),
+          child: Row(
+            children: [
+              Icon(Icons.vpn_key, color: statusColor, size: 20),
+              const SizedBox(width: 12),
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
-                    Container(
-                      padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
-                      decoration: BoxDecoration(
-                        color: tierColor.withValues(alpha: 0.2),
-                        borderRadius: BorderRadius.circular(4),
-                        border: Border.all(color: tierColor),
-                      ),
-                      child: Text(
-                        tier[0].toUpperCase() + tier.substring(1),
-                        style: TextStyle(color: tierColor, fontSize: 11, fontWeight: FontWeight.w500),
-                      ),
+                    // Tier and status badges
+                    Row(
+                      children: [
+                        Container(
+                          padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
+                          decoration: BoxDecoration(
+                            color: tierColor.withValues(alpha: 0.2),
+                            borderRadius: BorderRadius.circular(4),
+                            border: Border.all(color: tierColor),
+                          ),
+                          child: Text(
+                            tier[0].toUpperCase() + tier.substring(1),
+                            style: TextStyle(color: tierColor, fontSize: 11, fontWeight: FontWeight.w500),
+                          ),
+                        ),
+                        const SizedBox(width: 6),
+                        Container(
+                          padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
+                          decoration: BoxDecoration(
+                            color: statusColor.withValues(alpha: 0.2),
+                            borderRadius: BorderRadius.circular(4),
+                            border: Border.all(color: statusColor),
+                          ),
+                          child: Text(
+                            displayStatus,
+                            style: TextStyle(color: statusColor, fontSize: 11),
+                          ),
+                        ),
+                      ],
                     ),
-                    const SizedBox(width: 6),
-                    Container(
-                      padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
-                      decoration: BoxDecoration(
-                        color: statusColor.withValues(alpha: 0.2),
-                        borderRadius: BorderRadius.circular(4),
-                        border: Border.all(color: statusColor),
-                      ),
-                      child: Text(
-                        displayStatus,
-                        style: TextStyle(color: statusColor, fontSize: 11),
-                      ),
+                    const SizedBox(height: 4),
+                    // Expiry and billing type
+                    Text(
+                      '${type == 'free' ? 'Free (never expires)' : 'Expires: ${_formatDate(expiresAt)}'} • ${type == 'yearly' ? 'Yearly' : type == 'monthly' ? 'Monthly' : 'Free'}',
+                      style: TextStyle(fontSize: 12, color: Theme.of(context).colorScheme.onSurface.withAlpha(150)),
                     ),
                   ],
                 ),
-                const SizedBox(height: 4),
-                // Expiry and billing type
-                Text(
-                  '${type == 'free' ? 'Free (never expires)' : 'Expires: ${_formatDate(expiresAt)}'} • ${type == 'yearly' ? 'Yearly' : type == 'monthly' ? 'Monthly' : 'Free'}',
-                  style: TextStyle(fontSize: 12, color: Theme.of(context).colorScheme.onSurface.withAlpha(150)),
-                ),
-              ],
-            ),
-          ),
-          const SizedBox(width: 8),
-          // Bound/Unbound badge on right side
-          Tooltip(
-            message: isBound ? 'Instance: $boundInstanceId' : 'Not bound to any instance',
-            child: Container(
-              padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
-              decoration: BoxDecoration(
-                color: isBound
-                    ? Colors.green.withValues(alpha: 0.15)
-                    : Theme.of(context).colorScheme.onSurface.withAlpha(15),
-                borderRadius: BorderRadius.circular(6),
-                border: Border.all(
-                  color: isBound
-                      ? Colors.green.withValues(alpha: 0.5)
-                      : Theme.of(context).colorScheme.onSurface.withAlpha(30),
-                ),
               ),
-              child: Column(
-                mainAxisSize: MainAxisSize.min,
-                crossAxisAlignment: CrossAxisAlignment.center,
-                children: [
-                  Row(
-                    mainAxisSize: MainAxisSize.min,
-                    children: [
-                      Icon(
-                        isBound ? Icons.link : Icons.link_off,
-                        size: 14,
-                        color: isBound ? Colors.green : Theme.of(context).colorScheme.onSurface.withAlpha(150),
-                      ),
-                      const SizedBox(width: 4),
-                      Text(
-                        isBound ? 'Bound' : 'Unbound',
-                        style: TextStyle(
-                          fontSize: 12,
-                          fontWeight: FontWeight.w500,
+              const SizedBox(width: 8),
+              // Bound/Unbound badge on right side
+              Container(
+                padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
+                decoration: BoxDecoration(
+                  color: isBound
+                      ? Colors.green.withValues(alpha: 0.15)
+                      : Theme.of(context).colorScheme.onSurface.withAlpha(15),
+                  borderRadius: BorderRadius.circular(6),
+                  border: Border.all(
+                    color: isBound
+                        ? Colors.green.withValues(alpha: 0.5)
+                        : Theme.of(context).colorScheme.onSurface.withAlpha(30),
+                  ),
+                ),
+                child: Column(
+                  mainAxisSize: MainAxisSize.min,
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Row(
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        Icon(
+                          isBound ? Icons.link : Icons.link_off,
+                          size: 14,
                           color: isBound ? Colors.green : Theme.of(context).colorScheme.onSurface.withAlpha(150),
+                        ),
+                        const SizedBox(width: 4),
+                        Text(
+                          isBound ? 'Bound' : 'Unbound',
+                          style: TextStyle(
+                            fontSize: 12,
+                            fontWeight: FontWeight.w500,
+                            color: isBound ? Colors.green : Theme.of(context).colorScheme.onSurface.withAlpha(150),
+                          ),
+                        ),
+                      ],
+                    ),
+                    if (boundInstanceId != null) ...[
+                      const SizedBox(height: 4),
+                      SelectableText(
+                        boundInstanceId,
+                        style: TextStyle(
+                          fontSize: 10,
+                          fontFamily: 'monospace',
+                          color: Colors.green.withValues(alpha: 0.8),
                         ),
                       ),
                     ],
-                  ),
-                  if (boundInstanceId != null) ...[
-                    const SizedBox(height: 2),
-                    Text(
-                      boundInstanceId.length > 8 ? '${boundInstanceId.substring(0, 8)}...' : boundInstanceId,
-                      style: TextStyle(
-                        fontSize: 9,
-                        fontFamily: 'monospace',
-                        color: Colors.green.withValues(alpha: 0.7),
-                      ),
-                    ),
                   ],
-                ],
+                ),
               ),
-            ),
+              const SizedBox(width: 4),
+              Icon(
+                Icons.chevron_right,
+                size: 20,
+                color: Theme.of(context).colorScheme.onSurface.withAlpha(100),
+              ),
+            ],
           ),
-          const SizedBox(width: 4),
-          IconButton(
-            icon: const Icon(Icons.open_in_new, size: 18),
-            tooltip: 'View in Licenses',
-            onPressed: () => context.go('/dev/licenses'),
-          ),
-        ],
+        ),
       ),
     );
   }

@@ -55,6 +55,9 @@ class LicenseHandlers {
       final maxTenants = await redisService.get('fh:license:max_tenants') ?? '1';
       final apiAccessStr = await redisService.get('fh:license:api_access') ?? 'false';
 
+      // Get instance ID
+      final instanceId = await redisService.get('fh:instance:id');
+
       // Calculate grace days remaining from payload if expired
       int graceDays = 0;
       if (licenseKey != null && licenseKey.isNotEmpty) {
@@ -84,6 +87,7 @@ class LicenseHandlers {
         'tier': effectiveTier,
         'api_access': effectiveApiAccess,
         'per_tenant_billing': isAgencyTier,
+        'instance_id': instanceId,
       };
 
       // Add license details if present

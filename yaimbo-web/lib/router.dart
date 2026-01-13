@@ -279,7 +279,10 @@ final routerProvider = Provider<GoRouter>((ref) {
           GoRoute(
             path: 'licenses',
             name: 'dev-licenses',
-            builder: (context, state) => const DevLicensesScreen(),
+            builder: (context, state) {
+              final licenseId = state.uri.queryParameters['license_id'];
+              return DevLicensesScreen(selectedLicenseId: licenseId);
+            },
           ),
           GoRoute(
             path: 'customers',

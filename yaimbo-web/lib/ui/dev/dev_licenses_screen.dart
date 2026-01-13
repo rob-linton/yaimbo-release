@@ -8,7 +8,9 @@ import 'edit_license_dialog.dart';
 
 /// Developer licenses management screen
 class DevLicensesScreen extends ConsumerStatefulWidget {
-  const DevLicensesScreen({super.key});
+  final String? selectedLicenseId;
+
+  const DevLicensesScreen({super.key, this.selectedLicenseId});
 
   @override
   ConsumerState<DevLicensesScreen> createState() => _DevLicensesScreenState();
@@ -17,10 +19,15 @@ class DevLicensesScreen extends ConsumerStatefulWidget {
 class _DevLicensesScreenState extends ConsumerState<DevLicensesScreen> {
   final _searchController = TextEditingController();
   String? _selectedStatus;
+  final Set<String> _expandedLicenses = {};
 
   @override
   void initState() {
     super.initState();
+    // If a license ID is provided, add it to expanded set
+    if (widget.selectedLicenseId != null) {
+      _expandedLicenses.add(widget.selectedLicenseId!);
+    }
     Future.microtask(() {
       ref.read(developerStateProvider.notifier).loadLicenses();
     });
@@ -187,8 +194,22 @@ class _DevLicensesScreenState extends ConsumerState<DevLicensesScreen> {
         tierColor = Colors.grey;
     }
 
+    final licenseId = license['id'] as String;
+    final isExpanded = _expandedLicenses.contains(licenseId);
+
     return Card(
       child: ExpansionTile(
+        key: Key('license_$licenseId'),
+        initiallyExpanded: isExpanded,
+        onExpansionChanged: (expanded) {
+          setState(() {
+            if (expanded) {
+              _expandedLicenses.add(licenseId);
+            } else {
+              _expandedLicenses.remove(licenseId);
+            }
+          });
+        },
         leading: Icon(Icons.vpn_key, color: statusColor),
         title: Text(license['customer_email'] as String? ?? 'Unknown'),
         subtitle: Column(

@@ -183,6 +183,7 @@ class LicenseState {
   final LicenseDetails? license;
   final bool isLoading;
   final String? error;
+  final String? instanceId; // This instance's unique ID
 
   // Phone-home settings
   final bool phoneHomeEnabled;
@@ -204,6 +205,7 @@ class LicenseState {
     this.license,
     this.isLoading = false,
     this.error,
+    this.instanceId,
     this.phoneHomeEnabled = false,
     this.phoneHomeUrl,
     this.phoneHomeLastReport,
@@ -234,6 +236,7 @@ class LicenseState {
     LicenseDetails? license,
     bool? isLoading,
     String? error,
+    String? instanceId,
     bool? phoneHomeEnabled,
     String? phoneHomeUrl,
     int? phoneHomeLastReport,
@@ -253,6 +256,7 @@ class LicenseState {
       license: license ?? this.license,
       isLoading: isLoading ?? this.isLoading,
       error: error,
+      instanceId: instanceId ?? this.instanceId,
       phoneHomeEnabled: phoneHomeEnabled ?? this.phoneHomeEnabled,
       phoneHomeUrl: phoneHomeUrl ?? this.phoneHomeUrl,
       phoneHomeLastReport: phoneHomeLastReport ?? this.phoneHomeLastReport,
@@ -293,6 +297,7 @@ class LicenseNotifier extends StateNotifier<LicenseState> {
         message: result['message'] as String?,
         license: licenseDetails,
         isLoading: false,
+        instanceId: result['instance_id'] as String?,
       );
     } catch (e) {
       state = state.copyWith(isLoading: false, error: e.toString());
