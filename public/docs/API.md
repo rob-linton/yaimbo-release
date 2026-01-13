@@ -31,6 +31,7 @@ This document provides a comprehensive reference for all REST API endpoints in t
 - [License Management](#license-management)
 - [Attack Dashboard](#attack-dashboard)
 - [Phone-Home Analytics](#phone-home-analytics)
+- [Version Check](#version-check)
 - [Audit Log](#audit-log)
 - [WebSocket](#websocket)
 - [System Status](#system-status)
@@ -4274,6 +4275,64 @@ Manually trigger a phone-home report.
 ```json
 {
   "error": "Phone-home is disabled"
+}
+```
+
+---
+
+## Version Check
+
+Check for available Yaimbo updates.
+
+### GET /api/admin/version-check
+
+Check if a newer version is available.
+
+**Auth:** Super-Admin
+
+**Response:**
+```json
+{
+  "current_version": "0.1.13",
+  "latest_version": "0.1.14",
+  "update_available": true,
+  "release_notes_url": "https://github.com/rob-linton/yaimbo-release/releases",
+  "docker_image": "yaimbo/all-in-one"
+}
+```
+
+**Note:** Results are cached for 1 hour to avoid spamming the portal.
+
+### POST /api/admin/version-check/dismiss
+
+Dismiss the update banner for a specific version.
+
+**Auth:** Super-Admin
+
+**Request Body:**
+```json
+{
+  "version": "0.1.14"
+}
+```
+
+**Response:**
+```json
+{
+  "success": true
+}
+```
+
+### GET /api/admin/version-check/dismissed
+
+Get the version for which the update banner was dismissed.
+
+**Auth:** Super-Admin
+
+**Response:**
+```json
+{
+  "dismissed_version": "0.1.14"
 }
 ```
 

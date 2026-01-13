@@ -47,6 +47,7 @@ while [[ $# -gt 0 ]]; do
       echo "  PORT                  Server port"
       echo "  DEV_MODE              Set to 'true' for development mode"
       echo "  LICENSE_PORTAL_URL    License portal URL (default: http://localhost:8090 in dev)"
+      echo "  VERSION_CHECK_URL     Version check URL (default: http://localhost:8090/api/version in dev)"
       exit 0
       ;;
     *)
@@ -90,6 +91,10 @@ else
         LICENSE_PORTAL_URL="${LICENSE_PORTAL_URL:-http://localhost:8090}"
         redis-cli -h "$REDIS_HOST" -p "$REDIS_PORT" SET fh:license:portal_url "$LICENSE_PORTAL_URL" &> /dev/null
         echo -e "${GREEN}✓ License portal URL set to $LICENSE_PORTAL_URL${NC}"
+
+        # Set version check URL to local portal for dev
+        export VERSION_CHECK_URL="${VERSION_CHECK_URL:-http://localhost:8090/api/version}"
+        echo -e "${GREEN}✓ Version check URL set to $VERSION_CHECK_URL${NC}"
     fi
 fi
 

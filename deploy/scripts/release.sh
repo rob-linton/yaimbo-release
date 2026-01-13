@@ -8,7 +8,9 @@
 # 3. Updates fh-client/Cargo.toml version
 # 4. Updates fh-admin/pubspec.yaml version
 # 5. Updates fh-admin/lib/version.dart
-# 6. Commits changes and creates annotated git tag
+# 6. Updates yaimbo-web/pubspec.yaml version
+# 7. Updates yaimbo-web/server/VERSION file
+# 8. Commits changes and creates annotated git tag
 #
 # After running, push with: git push origin main --tags
 
@@ -112,7 +114,25 @@ else
     print_warning "  fh-admin/lib directory not found, skipping"
 fi
 
-# 5. Update Cargo.lock (run cargo check to update it)
+# 5. Update yaimbo-web/pubspec.yaml
+echo "Updating yaimbo-web/pubspec.yaml..."
+if [ -f "yaimbo-web/pubspec.yaml" ]; then
+    perl -i -pe 's/^version: .*/version: '"$VERSION"'/' yaimbo-web/pubspec.yaml
+    print_success "  Updated yaimbo-web/pubspec.yaml"
+else
+    print_warning "  yaimbo-web/pubspec.yaml not found, skipping"
+fi
+
+# 6. Update yaimbo-web/server/VERSION
+echo "Updating yaimbo-web/server/VERSION..."
+if [ -d "yaimbo-web/server" ]; then
+    echo "$VERSION" > yaimbo-web/server/VERSION
+    print_success "  Updated yaimbo-web/server/VERSION"
+else
+    print_warning "  yaimbo-web/server directory not found, skipping"
+fi
+
+# 7. Update Cargo.lock (run cargo check to update it)
 echo "Updating Cargo.lock..."
 if [ -f "fh-client/Cargo.toml" ]; then
     (cd fh-client && cargo check --quiet 2>/dev/null) || true
@@ -128,6 +148,8 @@ git add fh-client/Cargo.toml 2>/dev/null || true
 git add fh-client/Cargo.lock 2>/dev/null || true
 git add fh-admin/pubspec.yaml 2>/dev/null || true
 git add fh-admin/lib/version.dart 2>/dev/null || true
+git add yaimbo-web/pubspec.yaml 2>/dev/null || true
+git add yaimbo-web/server/VERSION 2>/dev/null || true
 
 # Commit
 git commit -m "Release v$VERSION"

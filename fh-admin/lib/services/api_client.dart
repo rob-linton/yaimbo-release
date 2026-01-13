@@ -1022,4 +1022,23 @@ class ApiClient {
     final encodedEmail = Uri.encodeComponent(email);
     return get('/api/admin/access/lookup?email=$encodedEmail');
   }
+
+  // ============================================================
+  // Version Update Checking
+  // ============================================================
+
+  /// Check for available updates
+  Future<Map<String, dynamic>> checkVersion() async {
+    return get('/api/admin/version-check');
+  }
+
+  /// Dismiss the update banner for a specific version
+  Future<Map<String, dynamic>> dismissUpdate(String version) async {
+    return post('/api/admin/version-check/dismiss', {'version': version});
+  }
+
+  /// Get the dismissed version
+  Future<Map<String, dynamic>> getDismissedVersion() async {
+    return get('/api/admin/version-check/dismissed');
+  }
 }

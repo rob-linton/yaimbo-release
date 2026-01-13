@@ -27,6 +27,7 @@ import 'handlers/dns_handlers.dart';
 import 'handlers/license_handlers.dart';
 import 'handlers/invite_handlers.dart';
 import 'handlers/access_handlers.dart';
+import 'handlers/version_handlers.dart';
 import 'middleware/cors_middleware.dart';
 import 'services/license_service.dart';
 import 'services/license_fetch_service.dart';
@@ -218,6 +219,9 @@ Future<void> startServer(ServerConfig config) async {
     accessService: accessService,
     licenseService: licenseService,
   );
+  final versionHandlers = VersionHandlers(
+    redisService: redisService,
+  );
 
   // Initialize GeoIP state (reset stale loading states from crashed sessions)
   await geoipHandlers.initialize();
@@ -375,6 +379,11 @@ Future<void> startServer(ServerConfig config) async {
   protectedRouter.get('/api/admin/phone-home', licenseHandlers.getPhoneHomeSettings);
   protectedRouter.put('/api/admin/phone-home', licenseHandlers.updatePhoneHomeSettings);
   protectedRouter.post('/api/admin/phone-home/report', licenseHandlers.triggerPhoneHomeReport);
+
+  // Version check routes (super-admin only)
+  protectedRouter.get('/api/admin/version-check', versionHandlers.checkVersion);
+  protectedRouter.post('/api/admin/version-check/dismiss', versionHandlers.dismissUpdate);
+  protectedRouter.get('/api/admin/version-check/dismissed', versionHandlers.getDismissedVersion);
 
   // GeoIP routes (super-admin only)
   protectedRouter.get('/api/geoip/settings', geoipHandlers.getSettings);

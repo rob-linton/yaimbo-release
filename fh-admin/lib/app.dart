@@ -31,6 +31,7 @@ import 'ui/theme/app_theme.dart';
 import 'ui/widgets/sidebar.dart';
 import 'ui/widgets/tls_warning_banner.dart';
 import 'ui/widgets/license_banner.dart';
+import 'ui/widgets/update_banner.dart';
 
 // Theme mode provider
 final themeModeProvider = StateProvider<ThemeMode>((ref) => ThemeMode.dark);
@@ -395,6 +396,9 @@ class MainShell extends ConsumerWidget {
 
                 // License banner (shown for trial/expired licenses)
                 const LicenseBanner(),
+
+                // Update banner (shown when new version available)
+                const UpdateBanner(),
 
                 // Page content
                 Expanded(

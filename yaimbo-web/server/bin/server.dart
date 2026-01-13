@@ -142,6 +142,7 @@ Future<void> main(List<String> args) async {
   final healthHandlers = HealthHandlers();
   router.get('/health', healthHandlers.health);
   router.get('/api/status', healthHandlers.status);
+  router.get('/api/version', healthHandlers.getLatestVersion);
 
   // Public key endpoint
   router.get('/api/public-key', (Request request) {
