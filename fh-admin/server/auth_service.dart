@@ -415,6 +415,9 @@ class AuthService {
     // Mark password as set by user
     await redisService.set('fh:tenant:$tenantId:password_set', 'true');
 
+    // Activate tenant now that onboarding is complete
+    await redisService.set('fh:tenant:$tenantId:status', 'active');
+
     return true;
   }
 

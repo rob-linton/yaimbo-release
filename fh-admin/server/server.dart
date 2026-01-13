@@ -29,6 +29,7 @@ import 'handlers/invite_handlers.dart';
 import 'handlers/access_handlers.dart';
 import 'handlers/version_handlers.dart';
 import 'handlers/billing_handlers.dart';
+import 'handlers/notification_handlers.dart';
 import 'middleware/cors_middleware.dart';
 import 'services/license_service.dart';
 import 'services/license_fetch_service.dart';
@@ -229,6 +230,9 @@ Future<void> startServer(ServerConfig config) async {
     redisService: redisService,
     billingService: billingService,
   );
+  final notificationHandlers = NotificationHandlers(
+    redisService: redisService,
+  );
 
   // Initialize GeoIP state (reset stale loading states from crashed sessions)
   await geoipHandlers.initialize();
@@ -397,6 +401,18 @@ Future<void> startServer(ServerConfig config) async {
   protectedRouter.get('/api/admin/version-check', versionHandlers.checkVersion);
   protectedRouter.post('/api/admin/version-check/dismiss', versionHandlers.dismissUpdate);
   protectedRouter.get('/api/admin/version-check/dismissed', versionHandlers.getDismissedVersion);
+
+  // Billing report routes (super-admin only)
+  protectedRouter.get('/api/billing/report', billingHandlers.getReport);
+  protectedRouter.get('/api/billing/summary', billingHandlers.getSummary);
+  protectedRouter.get('/api/billing/export', billingHandlers.exportCsv);
+
+  // Notification routes (super-admin only)
+  protectedRouter.get('/api/notifications', notificationHandlers.listNotifications);
+  protectedRouter.get('/api/notifications/unread-count', notificationHandlers.getUnreadCount);
+  protectedRouter.put('/api/notifications/read-all', notificationHandlers.markAllAsRead);
+  protectedRouter.put('/api/notifications/<id>/read', notificationHandlers.markAsRead);
+  protectedRouter.delete('/api/notifications/<id>', notificationHandlers.deleteNotification);
 
   // GeoIP routes (super-admin only)
   protectedRouter.get('/api/geoip/settings', geoipHandlers.getSettings);

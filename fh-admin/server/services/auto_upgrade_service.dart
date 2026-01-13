@@ -312,6 +312,14 @@ class AutoUpgradeService {
         'triggered_by': 'system',
       });
 
+      // Create notification for super-admin
+      await _createUpgradeNotification(
+        tenantId: tenantId,
+        oldPlan: currentPlanId,
+        newPlan: nextPlanId,
+        reason: reason,
+      );
+
       print('[AutoUpgradeService] Successfully upgraded tenant $tenantId to $nextPlanId');
     } catch (e) {
       print('[AutoUpgradeService] Error auto-upgrading tenant $tenantId: $e');
@@ -357,5 +365,54 @@ class AutoUpgradeService {
     };
     await redisService.lpush('fh:tenant:$tenantId:audit', jsonEncode(entry));
     await redisService.ltrim('fh:tenant:$tenantId:audit', 0, 99);
+  }
+
+  /// Create a notification for super-admin when a tenant is auto-upgraded
+  Future<void> _createUpgradeNotification({
+    required String tenantId,
+    required String oldPlan,
+    required String newPlan,
+    required String reason,
+  }) async {
+    try {
+      final now = DateTime.now().millisecondsSinceEpoch ~/ 1000;
+      final notificationId = 'upgrade_${tenantId}_$now';
+
+      // Get tenant name for display
+      final metadata = await redisService.hgetall('fh:tenant:$tenantId:metadata');
+      final tenantName = metadata['company_name'] ?? tenantId;
+
+      // Create notification
+      final notification = {
+        'id': notificationId,
+        'type': 'auto_upgrade',
+        'tenant_id': tenantId,
+        'tenant_name': tenantName,
+        'old_plan': oldPlan,
+        'new_plan': newPlan,
+        'reason': reason,
+        'timestamp': now,
+        'read': 'false',
+      };
+
+      // Store notification data
+      await redisService.hmset('fh:notification:$notificationId',
+          notification.map((k, v) => MapEntry(k, v.toString())));
+
+      // Add to pending notifications list (newest first)
+      await redisService.lpush('fh:notifications:pending', notificationId);
+
+      // Keep only last 100 notifications
+      await redisService.ltrim('fh:notifications:pending', 0, 99);
+
+      // Update unread count
+      final unreadKey = 'fh:notifications:unread_count';
+      await redisService.incr(unreadKey);
+
+      print('[AutoUpgradeService] Created notification $notificationId for tenant upgrade');
+    } catch (e) {
+      print('[AutoUpgradeService] Error creating upgrade notification: $e');
+      // Don't fail the upgrade if notification creation fails
+    }
   }
 }

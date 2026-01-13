@@ -6,6 +6,7 @@ import 'package:go_router/go_router.dart';
 import '../../../models/tenant.dart';
 import '../../../providers/auth_provider.dart';
 import '../../../providers/config_provider.dart';
+import '../../../providers/plan_provider.dart';
 import '../../../providers/tenant_provider.dart';
 import '../../theme/app_theme.dart';
 import '../../widgets/status_badge.dart';
@@ -496,6 +497,54 @@ class _OverviewTabState extends ConsumerState<_OverviewTab> {
     }
   }
 
+  Future<void> _showPlanDialog() async {
+    // Load plans
+    final notifier = ref.read(superAdminPlanProvider(widget.tenant.id).notifier);
+    await notifier.load();
+
+    if (!mounted) return;
+
+    final planState = ref.read(superAdminPlanProvider(widget.tenant.id));
+    if (planState.availablePlans.isEmpty) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(content: Text('No plans available')),
+      );
+      return;
+    }
+
+    final selectedPlan = await showDialog<PlanDefinition>(
+      context: context,
+      builder: (context) => _PlanSelectionDialog(
+        currentPlanId: widget.tenant.plan,
+        plans: planState.availablePlans,
+      ),
+    );
+
+    if (selectedPlan != null && mounted) {
+      final success = await notifier.changePlan(selectedPlan.id);
+      if (mounted) {
+        if (success) {
+          ScaffoldMessenger.of(context).showSnackBar(
+            SnackBar(
+              content: Text('Plan changed to ${selectedPlan.name}'),
+              backgroundColor: AppTheme.success,
+            ),
+          );
+          // Refresh tenant data
+          ref.read(tenantDetailProvider(widget.tenant.id).notifier).loadTenant();
+        } else {
+          final error = ref.read(superAdminPlanProvider(widget.tenant.id)).error;
+          ScaffoldMessenger.of(context).showSnackBar(
+            SnackBar(
+              content: Text(error ?? 'Failed to change plan'),
+              backgroundColor: AppTheme.error,
+            ),
+          );
+        }
+      }
+    }
+  }
+
   @override
   Widget build(BuildContext context) {
     final authState = ref.watch(authProvider);
@@ -527,6 +576,7 @@ class _OverviewTabState extends ConsumerState<_OverviewTab> {
                 value: widget.tenant.plan,
                 icon: Icons.workspace_premium,
                 color: AppTheme.warning,
+                onTap: authState.isSuperAdmin ? _showPlanDialog : null,
               ),
               _StatCard(
                 title: 'Password',
@@ -870,17 +920,19 @@ class _StatCard extends StatelessWidget {
   final String value;
   final IconData icon;
   final Color color;
+  final VoidCallback? onTap;
 
   const _StatCard({
     required this.title,
     required this.value,
     required this.icon,
     required this.color,
+    this.onTap,
   });
 
   @override
   Widget build(BuildContext context) {
-    return SizedBox(
+    final card = SizedBox(
       width: 160,
       child: Card(
         child: Padding(
@@ -888,13 +940,20 @@ class _StatCard extends StatelessWidget {
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
-              Container(
-                padding: const EdgeInsets.all(8),
-                decoration: BoxDecoration(
-                  color: color.withAlpha(25),
-                  borderRadius: BorderRadius.circular(8),
-                ),
-                child: Icon(icon, color: color, size: 20),
+              Row(
+                mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                children: [
+                  Container(
+                    padding: const EdgeInsets.all(8),
+                    decoration: BoxDecoration(
+                      color: color.withAlpha(25),
+                      borderRadius: BorderRadius.circular(8),
+                    ),
+                    child: Icon(icon, color: color, size: 20),
+                  ),
+                  if (onTap != null)
+                    Icon(Icons.edit, size: 16, color: Theme.of(context).hintColor),
+                ],
               ),
               const SizedBox(height: 12),
               Text(
@@ -913,6 +972,17 @@ class _StatCard extends StatelessWidget {
         ),
       ),
     );
+
+    if (onTap != null) {
+      return MouseRegion(
+        cursor: SystemMouseCursors.click,
+        child: GestureDetector(
+          onTap: onTap,
+          child: card,
+        ),
+      );
+    }
+    return card;
   }
 }
 
@@ -2122,4 +2192,129 @@ Widget _buildEmptyState(
       ],
     ),
   );
+}
+
+/// Dialog for selecting a plan
+class _PlanSelectionDialog extends StatelessWidget {
+  final String currentPlanId;
+  final List<PlanDefinition> plans;
+
+  const _PlanSelectionDialog({
+    required this.currentPlanId,
+    required this.plans,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    final isDark = Theme.of(context).brightness == Brightness.dark;
+
+    return AlertDialog(
+      title: const Text('Change Plan'),
+      content: SizedBox(
+        width: 400,
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            Text(
+              'Select a plan for this tenant:',
+              style: Theme.of(context).textTheme.bodyMedium,
+            ),
+            const SizedBox(height: 16),
+            ...plans.where((p) => p.selectable).map((plan) {
+              final isSelected = plan.id == currentPlanId;
+              return Padding(
+                padding: const EdgeInsets.only(bottom: 8),
+                child: Material(
+                  color: isSelected
+                      ? AppTheme.primary.withAlpha(25)
+                      : (isDark ? Colors.white.withAlpha(5) : Colors.black.withAlpha(5)),
+                  borderRadius: BorderRadius.circular(8),
+                  child: InkWell(
+                    onTap: isSelected ? null : () => Navigator.of(context).pop(plan),
+                    borderRadius: BorderRadius.circular(8),
+                    child: Container(
+                      padding: const EdgeInsets.all(16),
+                      decoration: BoxDecoration(
+                        borderRadius: BorderRadius.circular(8),
+                        border: Border.all(
+                          color: isSelected
+                              ? AppTheme.primary
+                              : (isDark ? AppTheme.darkBorder : AppTheme.lightBorder),
+                          width: isSelected ? 2 : 1,
+                        ),
+                      ),
+                      child: Row(
+                        children: [
+                          Expanded(
+                            child: Column(
+                              crossAxisAlignment: CrossAxisAlignment.start,
+                              children: [
+                                Row(
+                                  children: [
+                                    Text(
+                                      plan.name,
+                                      style: Theme.of(context).textTheme.titleMedium?.copyWith(
+                                            fontWeight: FontWeight.bold,
+                                          ),
+                                    ),
+                                    if (isSelected) ...[
+                                      const SizedBox(width: 8),
+                                      Container(
+                                        padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 2),
+                                        decoration: BoxDecoration(
+                                          color: AppTheme.primary,
+                                          borderRadius: BorderRadius.circular(4),
+                                        ),
+                                        child: const Text(
+                                          'Current',
+                                          style: TextStyle(
+                                            color: Colors.white,
+                                            fontSize: 11,
+                                            fontWeight: FontWeight.bold,
+                                          ),
+                                        ),
+                                      ),
+                                    ],
+                                  ],
+                                ),
+                                if (plan.description.isNotEmpty) ...[
+                                  const SizedBox(height: 4),
+                                  Text(
+                                    plan.description,
+                                    style: Theme.of(context).textTheme.bodySmall?.copyWith(
+                                          color: isDark
+                                              ? AppTheme.darkTextSecondary
+                                              : AppTheme.lightTextSecondary,
+                                        ),
+                                  ),
+                                ],
+                              ],
+                            ),
+                          ),
+                          const SizedBox(width: 16),
+                          Text(
+                            plan.formattedPrice,
+                            style: Theme.of(context).textTheme.titleMedium?.copyWith(
+                                  fontWeight: FontWeight.bold,
+                                  color: plan.priceMonthly == 0 ? AppTheme.success : null,
+                                ),
+                          ),
+                        ],
+                      ),
+                    ),
+                  ),
+                ),
+              );
+            }),
+          ],
+        ),
+      ),
+      actions: [
+        TextButton(
+          onPressed: () => Navigator.of(context).pop(),
+          child: const Text('Cancel'),
+        ),
+      ],
+    );
+  }
 }

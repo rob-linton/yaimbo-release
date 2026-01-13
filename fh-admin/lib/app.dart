@@ -25,9 +25,10 @@ import 'ui/screens/owasp/owasp_rules_screen.dart';
 import 'ui/screens/admin/raw_key_browser_screen.dart';
 import 'ui/screens/settings/settings_screen.dart';
 import 'ui/screens/settings/audit_log_screen.dart';
+import 'ui/screens/billing/billing_screen.dart';
+import 'ui/screens/notifications/notifications_screen.dart';
 import 'ui/screens/auth/invite_screen.dart';
 import 'ui/screens/auth/set_password_screen.dart';
-import 'ui/screens/billing/billing_screen.dart';
 import 'ui/theme/app_theme.dart';
 import 'ui/widgets/sidebar.dart';
 import 'ui/widgets/tls_warning_banner.dart';
@@ -195,6 +196,10 @@ final routerProvider = Provider<GoRouter>((ref) {
           GoRoute(
             path: '/billing',
             builder: (context, state) => const BillingScreen(),
+          ),
+          GoRoute(
+            path: '/notifications',
+            builder: (context, state) => const NotificationsScreen(),
           ),
         ],
       ),

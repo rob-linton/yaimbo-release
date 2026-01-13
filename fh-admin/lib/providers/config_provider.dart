@@ -243,6 +243,8 @@ class QuotaState {
   final bool isDirty;
   final String preset; // '1', '2', '3', '4', or 'custom'
   final String? presetName; // Display name if preset is 1-4
+  final int? priceMonthly; // Monthly price in cents
+  final int? priceYearly; // Yearly price in cents
   final List<QuotaWarning> warnings; // Active warnings (80%+ usage)
 
   const QuotaState({
@@ -252,6 +254,8 @@ class QuotaState {
     this.isDirty = false,
     this.preset = 'custom',
     this.presetName,
+    this.priceMonthly,
+    this.priceYearly,
     this.warnings = const [],
   });
 
@@ -263,6 +267,9 @@ class QuotaState {
     String? preset,
     String? presetName,
     bool clearPresetName = false,
+    int? priceMonthly,
+    int? priceYearly,
+    bool clearPricing = false,
     List<QuotaWarning>? warnings,
   }) {
     return QuotaState(
@@ -272,9 +279,24 @@ class QuotaState {
       isDirty: isDirty ?? this.isDirty,
       preset: preset ?? this.preset,
       presetName: clearPresetName ? null : (presetName ?? this.presetName),
+      priceMonthly: clearPricing ? null : (priceMonthly ?? this.priceMonthly),
+      priceYearly: clearPricing ? null : (priceYearly ?? this.priceYearly),
       warnings: warnings ?? this.warnings,
     );
   }
+
+  /// Format price in cents as a currency string (e.g., "$25.00")
+  String formatPrice(int? cents) {
+    if (cents == null) return '-';
+    final dollars = cents / 100;
+    return '\$${dollars.toStringAsFixed(cents % 100 == 0 ? 0 : 2)}';
+  }
+
+  /// Get formatted monthly price
+  String get formattedMonthlyPrice => formatPrice(priceMonthly);
+
+  /// Get formatted yearly price
+  String get formattedYearlyPrice => formatPrice(priceYearly);
 
   /// Get display name for current preset
   String get presetDisplayName {
@@ -364,6 +386,8 @@ class QuotaNotifier extends StateNotifier<QuotaState> {
 
       final preset = result['preset'] as String? ?? 'custom';
       final presetName = result['preset_name'] as String?;
+      final priceMonthly = result['price_monthly'] as int?;
+      final priceYearly = result['price_yearly'] as int?;
 
       // Parse warnings
       final warningsData = result['warnings'] as List<dynamic>? ?? [];
@@ -378,6 +402,9 @@ class QuotaNotifier extends StateNotifier<QuotaState> {
         preset: preset,
         presetName: presetName,
         clearPresetName: presetName == null,
+        priceMonthly: priceMonthly,
+        priceYearly: priceYearly,
+        clearPricing: priceMonthly == null && priceYearly == null,
         warnings: warnings,
       );
     } catch (e) {
@@ -1278,6 +1305,8 @@ class QuotaPreset {
   final int maxDomains;
   final int maxRps;
   final int maxBandwidth; // bytes
+  final int priceMonthly; // cents
+  final int priceYearly; // cents
 
   const QuotaPreset({
     required this.level,
@@ -1285,6 +1314,8 @@ class QuotaPreset {
     required this.maxDomains,
     required this.maxRps,
     required this.maxBandwidth,
+    this.priceMonthly = 0,
+    this.priceYearly = 0,
   });
 
   factory QuotaPreset.fromJson(String level, Map<String, dynamic> json) {
@@ -1294,6 +1325,8 @@ class QuotaPreset {
       maxDomains: json['max_domains'] as int? ?? 0,
       maxRps: json['max_rps'] as int? ?? 0,
       maxBandwidth: json['max_bandwidth'] as int? ?? 0,
+      priceMonthly: json['price_monthly'] as int? ?? 0,
+      priceYearly: json['price_yearly'] as int? ?? 0,
     );
   }
 
@@ -1302,10 +1335,27 @@ class QuotaPreset {
     'max_domains': maxDomains,
     'max_rps': maxRps,
     'max_bandwidth': maxBandwidth,
+    'price_monthly': priceMonthly,
+    'price_yearly': priceYearly,
   };
 
   /// Get bandwidth in GB for display
   double get maxBandwidthGb => maxBandwidth / (1024 * 1024 * 1024);
+
+  /// Get monthly price as dollars
+  double get priceMonthlyDollars => priceMonthly / 100;
+
+  /// Get yearly price as dollars
+  double get priceYearlyDollars => priceYearly / 100;
+
+  /// Format price for display
+  String get priceMonthlyFormatted => priceMonthly == 0
+      ? 'Free'
+      : '\$${priceMonthlyDollars.toStringAsFixed(priceMonthlyDollars == priceMonthlyDollars.truncate() ? 0 : 2)}/mo';
+
+  String get priceYearlyFormatted => priceYearly == 0
+      ? 'Free'
+      : '\$${priceYearlyDollars.toStringAsFixed(priceYearlyDollars == priceYearlyDollars.truncate() ? 0 : 2)}/yr';
 
   QuotaPreset copyWith({
     String? level,
@@ -1313,6 +1363,8 @@ class QuotaPreset {
     int? maxDomains,
     int? maxRps,
     int? maxBandwidth,
+    int? priceMonthly,
+    int? priceYearly,
   }) {
     return QuotaPreset(
       level: level ?? this.level,
@@ -1320,6 +1372,8 @@ class QuotaPreset {
       maxDomains: maxDomains ?? this.maxDomains,
       maxRps: maxRps ?? this.maxRps,
       maxBandwidth: maxBandwidth ?? this.maxBandwidth,
+      priceMonthly: priceMonthly ?? this.priceMonthly,
+      priceYearly: priceYearly ?? this.priceYearly,
     );
   }
 }
@@ -1390,7 +1444,14 @@ class QuotaPresetsNotifier extends StateNotifier<QuotaPresetsState> {
   }
 
   /// Update a preset's values
-  void updatePreset(String level, {String? name, int? maxDomains, int? maxRps, int? maxBandwidth}) {
+  void updatePreset(String level, {
+    String? name,
+    int? maxDomains,
+    int? maxRps,
+    int? maxBandwidth,
+    int? priceMonthly,
+    int? priceYearly,
+  }) {
     final current = state.presets[level];
     if (current == null) return;
 
@@ -1399,6 +1460,8 @@ class QuotaPresetsNotifier extends StateNotifier<QuotaPresetsState> {
       maxDomains: maxDomains,
       maxRps: maxRps,
       maxBandwidth: maxBandwidth,
+      priceMonthly: priceMonthly,
+      priceYearly: priceYearly,
     );
 
     final newPresets = Map<String, QuotaPreset>.from(state.presets);

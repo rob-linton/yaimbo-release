@@ -273,7 +273,7 @@ class InitializationService {
     final existing = await redisService.hlen('fh:quota:presets');
     if (existing > 0) return;
 
-    // Level 1: Starter - entry level
+    // Level 1: Starter - entry level (free tier)
     await redisService.hset(
       'fh:quota:presets',
       '1',
@@ -282,6 +282,8 @@ class InitializationService {
         'max_domains': 1,
         'max_rps': 100,
         'max_bandwidth': 10737418240, // 10 GB in bytes
+        'price_monthly': 0, // cents ($0)
+        'price_yearly': 0, // cents ($0)
       }),
     );
 
@@ -294,6 +296,8 @@ class InitializationService {
         'max_domains': 5,
         'max_rps': 500,
         'max_bandwidth': 107374182400, // 100 GB in bytes
+        'price_monthly': 2500, // cents ($25)
+        'price_yearly': 25000, // cents ($250)
       }),
     );
 
@@ -306,6 +310,8 @@ class InitializationService {
         'max_domains': 25,
         'max_rps': 2000,
         'max_bandwidth': 536870912000, // 500 GB in bytes
+        'price_monthly': 7500, // cents ($75)
+        'price_yearly': 75000, // cents ($750)
       }),
     );
 
@@ -318,6 +324,8 @@ class InitializationService {
         'max_domains': 0,
         'max_rps': 0,
         'max_bandwidth': 0,
+        'price_monthly': 15000, // cents ($150)
+        'price_yearly': 150000, // cents ($1500)
       }),
     );
   }
