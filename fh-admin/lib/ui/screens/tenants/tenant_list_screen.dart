@@ -71,7 +71,7 @@ class _TenantListScreenState extends ConsumerState<TenantListScreen> {
                   ],
                 ),
               ),
-              if (authState.isSuperAdmin && !ref.watch(licenseProvider).isFreeTier)
+              if (authState.isSuperAdmin && ref.watch(licenseProvider).hasTenantLicensing)
                 FilledButton.icon(
                   onPressed: () => context.go('/tenants/create'),
                   icon: const Icon(Icons.add),
@@ -232,7 +232,7 @@ class _TenantListScreenState extends ConsumerState<TenantListScreen> {
                       : AppTheme.lightTextSecondary,
                 ),
           ),
-          if (!ref.watch(licenseProvider).isFreeTier) ...[
+          if (ref.watch(licenseProvider).hasTenantLicensing) ...[
             const SizedBox(height: 24),
             FilledButton.icon(
               onPressed: () => context.go('/tenants/create'),

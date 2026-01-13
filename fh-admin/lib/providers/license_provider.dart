@@ -218,8 +218,12 @@ class LicenseState {
   /// Check if Agency tier (per-tenant billing, unlimited tenants)
   bool get isAgencyTier => tier == 'agency';
 
-  /// Check if Free tier
-  bool get isFreeTier => tier == 'free' || tier == null;
+  /// Check if Free or Personal tier (no tenant licensing features)
+  bool get isFreeTier => tier == null || tier == 'free' || tier == 'personal';
+
+  /// Check if tenant licensing features are available (Professional+)
+  bool get hasTenantLicensing =>
+      tier != null && !['free', 'personal'].contains(tier);
 
   LicenseState copyWith({
     LicenseStatusType? status,

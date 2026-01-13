@@ -522,14 +522,14 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen>
     return SingleChildScrollView(
       child: Column(
         children: [
-          // Plan Management Card (Super-Admin only, NOT for free tier)
-          if (!licenseState.isFreeTier) ...[
+          // Plan Management Card (Super-Admin only, Professional+ Yaimbo license)
+          if (licenseState.hasTenantLicensing) ...[
             _SuperAdminPlanCard(tenantId: tenantId, isDark: isDark),
             const SizedBox(height: 16),
           ],
 
-          // Admin-Only: Quotas section (NOT for free tier)
-          if (!licenseState.isFreeTier) ...[
+          // Admin-Only: Quotas section (Professional+ Yaimbo license)
+          if (licenseState.hasTenantLicensing) ...[
             _buildAdminQuotaCard(tenantId, quotaState, isDark),
             const SizedBox(height: 16),
           ],
@@ -760,14 +760,14 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen>
                     const SizedBox(height: 16),
                   ],
 
-                  // Plan Selection Card (admin only, NOT for free tier)
-                  if (hasWriteAccess && !licenseState.isFreeTier) ...[
+                  // Plan Selection Card (admin only, Professional+ Yaimbo license)
+                  if (hasWriteAccess && licenseState.hasTenantLicensing) ...[
                     _PlanSelectionCard(tenantId: tenantId, isDark: isDark),
                     const SizedBox(height: 16),
                   ],
 
-                  // User Management Card (admin only, NOT for free tier)
-                  if (hasWriteAccess && !authState.isOperationalUser && !licenseState.isFreeTier) ...[
+                  // User Management Card (admin only, Professional+ Yaimbo license)
+                  if (hasWriteAccess && !authState.isOperationalUser && licenseState.hasTenantLicensing) ...[
                     _UserManagementCard(tenantId: tenantId, isDark: isDark),
                     const SizedBox(height: 16),
                   ],
