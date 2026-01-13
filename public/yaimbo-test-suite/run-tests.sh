@@ -343,11 +343,12 @@ for test in "${TEST_ARRAY[@]}"; do
             fi
 
             if "$BASH4" "$SCRIPT_DIR/tests/crs/run.sh" $CRS_OPTS; then
-                SUMMARY_FILE=$(ls -t "$OUTPUT_DIR/crs/crs_summary_"*.json 2>/dev/null | head -1)
-                add_test_result "crs" "PASS" "$SUMMARY_FILE"
+                # Use raw results file (has .run, .success[], .failed[]) not summary
+                RESULTS_FILE=$(ls -t "$OUTPUT_DIR/crs/crs_results_"*.json 2>/dev/null | head -1)
+                add_test_result "crs" "PASS" "$RESULTS_FILE"
             else
-                SUMMARY_FILE=$(ls -t "$OUTPUT_DIR/crs/crs_summary_"*.json 2>/dev/null | head -1)
-                add_test_result "crs" "FAIL" "$SUMMARY_FILE"
+                RESULTS_FILE=$(ls -t "$OUTPUT_DIR/crs/crs_results_"*.json 2>/dev/null | head -1)
+                add_test_result "crs" "FAIL" "$RESULTS_FILE"
                 OVERALL_EXIT=1
             fi
             ;;

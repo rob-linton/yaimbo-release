@@ -325,11 +325,13 @@ print_section "Parsing Results"
 if [[ -f "$JSON_FILE" ]] && command -v jq &>/dev/null; then
     # Try to parse JSON results (go-ftw output format)
     # go-ftw outputs: {"run": N, "success": [...], "failed": [...], "skipped": [...]}
-    if jq -e '.run' "$JSON_FILE" &>/dev/null; then
-        TOTAL=$(jq -r '.run // 0' "$JSON_FILE")
-        PASSED=$(jq -r '.success | length // 0' "$JSON_FILE")
-        FAILED=$(jq -r '.failed | length // 0' "$JSON_FILE")
-        SKIPPED=$(jq -r '.skipped | length // 0' "$JSON_FILE")
+    # Note: go-ftw appends text output after JSON (e.g., "Error: failed N tests")
+    # which causes jq parse errors, but jq can still extract values. Use lenient check.
+    TOTAL=$(jq -r '.run // 0' "$JSON_FILE" 2>/dev/null)
+    if [[ "$TOTAL" =~ ^[0-9]+$ ]] && [[ "$TOTAL" -gt 0 ]]; then
+        PASSED=$(jq -r '.success | length // 0' "$JSON_FILE" 2>/dev/null)
+        FAILED=$(jq -r '.failed | length // 0' "$JSON_FILE" 2>/dev/null)
+        SKIPPED=$(jq -r '.skipped | length // 0' "$JSON_FILE" 2>/dev/null)
 
         if [[ $TOTAL -gt 0 ]]; then
             PASS_RATE=$(echo "scale=2; $PASSED * 100 / $TOTAL" | bc)
