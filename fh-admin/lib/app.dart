@@ -94,7 +94,10 @@ final routerProvider = Provider<GoRouter>((ref) {
       ),
       GoRoute(
         path: '/set-password',
-        builder: (context, state) => const SetPasswordScreen(),
+        builder: (context, state) {
+          final tenantId = state.uri.queryParameters['tenant'];
+          return SetPasswordScreen(tenantId: tenantId);
+        },
       ),
       ShellRoute(
         builder: (context, state, child) => MainShell(child: child),

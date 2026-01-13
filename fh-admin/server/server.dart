@@ -257,6 +257,9 @@ Future<void> startServer(ServerConfig config) async {
   // Invite validation (no auth required - this is the login mechanism for invites)
   apiRouter.post('/api/auth/invite/validate', inviteHandlers.validateInvite);
 
+  // Set password (validates JWT internally - part of invite flow)
+  apiRouter.post('/api/auth/set-password', inviteHandlers.setPassword);
+
   // Health/status routes (no auth required)
   Future<Response> healthHandler(Request request) async {
     return Response.ok(
@@ -305,7 +308,6 @@ Future<void> startServer(ServerConfig config) async {
   // Tenant invitation routes (super-admin only)
   protectedRouter.post('/api/tenants/<id>/invite', inviteHandlers.sendInvite);
   protectedRouter.get('/api/tenants/<id>/invite/status', inviteHandlers.getInviteStatus);
-  protectedRouter.post('/api/auth/set-password', inviteHandlers.setPassword);
 
   // Domain routes
   protectedRouter.get('/api/domains', domainHandlers.list);
@@ -528,31 +530,121 @@ Future<void> startServer(ServerConfig config) async {
   // Check both 'web' (Docker) and 'build/web' (local dev) paths
   Handler staticHandler;
   String? webPath;
-  if (Directory('web').existsSync()) {
-    webPath = 'web'; // Docker: files at /app/web
-  } else if (Directory('build/web').existsSync()) {
+  // Check build/web first (local dev), then web (Docker production)
+  // In local dev, web/ is the source folder with unprocessed index.html
+  // In Docker, web/ contains the built output (copied from build/web)
+  if (Directory('build/web').existsSync()) {
     webPath = 'build/web'; // Local dev: files at build/web
+  } else if (Directory('web').existsSync()) {
+    webPath = 'web'; // Docker: files at /app/web
   }
+
+  // SPA fallback handler - serves index.html for non-API routes (Flutter routing)
+  Handler spaFallbackHandler;
 
   if (webPath != null) {
     staticHandler = createStaticHandler(
       webPath,
       defaultDocument: 'index.html',
     );
+    // SPA fallback: serve index.html for SPA routes, handle asset path mismatches
+    final indexPath = '$webPath/index.html';
+
+    // Static file extensions that should never serve index.html
+    const staticExtensions = [
+      '.js',
+      '.css',
+      '.png',
+      '.jpg',
+      '.jpeg',
+      '.gif',
+      '.ico',
+      '.svg',
+      '.woff',
+      '.woff2',
+      '.ttf',
+      '.json',
+      '.map',
+      '.wasm',
+    ];
+
+    // Content type mapping for static files
+    String getContentType(String filename) {
+      if (filename.endsWith('.js')) return 'application/javascript';
+      if (filename.endsWith('.css')) return 'text/css';
+      if (filename.endsWith('.json')) return 'application/json';
+      if (filename.endsWith('.png')) return 'image/png';
+      if (filename.endsWith('.jpg') || filename.endsWith('.jpeg')) {
+        return 'image/jpeg';
+      }
+      if (filename.endsWith('.gif')) return 'image/gif';
+      if (filename.endsWith('.ico')) return 'image/x-icon';
+      if (filename.endsWith('.svg')) return 'image/svg+xml';
+      if (filename.endsWith('.woff')) return 'font/woff';
+      if (filename.endsWith('.woff2')) return 'font/woff2';
+      if (filename.endsWith('.ttf')) return 'font/ttf';
+      if (filename.endsWith('.map')) return 'application/json';
+      if (filename.endsWith('.wasm')) return 'application/wasm';
+      return 'application/octet-stream';
+    }
+
+    spaFallbackHandler = (Request request) {
+      final path = request.url.path;
+
+      // Don't catch API routes
+      if (path.startsWith('api/')) {
+        return Response.notFound('Not found');
+      }
+
+      // For static file requests, try serving from web root
+      // This handles base-href mismatch (e.g., /invite/flutter_bootstrap.js -> /flutter_bootstrap.js)
+      final isStaticFile = staticExtensions.any((ext) => path.endsWith(ext));
+      if (isStaticFile) {
+        // Extract just the filename and try to serve from root
+        final filename = path.split('/').last;
+        final rootFile = File('$webPath/$filename');
+        if (rootFile.existsSync()) {
+          return Response.ok(
+            rootFile.readAsBytesSync(),
+            headers: {'content-type': getContentType(filename)},
+          );
+        }
+        // If not at root, try the full path under webPath (for assets/ subdirectory etc.)
+        final fullPathFile = File('$webPath/$path');
+        if (fullPathFile.existsSync()) {
+          return Response.ok(
+            fullPathFile.readAsBytesSync(),
+            headers: {'content-type': getContentType(filename)},
+          );
+        }
+        return Response.notFound('Static file not found: $path');
+      }
+
+      // Serve index.html for SPA routes (invite, login, dashboard, etc.)
+      final indexFile = File(indexPath);
+      if (indexFile.existsSync()) {
+        return Response.ok(
+          indexFile.readAsBytesSync(),
+          headers: {'content-type': 'text/html'},
+        );
+      }
+      return Response.notFound('index.html not found');
+    };
   } else {
     // Web build not found
     staticHandler = (Request request) => Response.ok(
           'Flutter web build not found. Run: flutter build web',
           headers: {'content-type': 'text/plain'},
         );
+    spaFallbackHandler = staticHandler;
   }
 
   // Create rate limiting middleware for public endpoints
   final rateLimitMiddleware = createRateLimitMiddleware(rateLimiter);
 
-  // Cascade: API routes first, then static files
-  // Order: unprotected API (rate limited) → static files → protected API
-  // This ensures static files (Flutter web) are served without auth
+  // Cascade: API routes first, then static files, then SPA fallback, then protected API
+  // Order: unprotected API (rate limited) → static files → SPA fallback → protected API
+  // SPA fallback serves index.html for Flutter routes like /invite/:token
   final handler = const Pipeline()
       .addMiddleware(logRequests())
       .addMiddleware(corsMiddleware)
@@ -560,6 +652,7 @@ Future<void> startServer(ServerConfig config) async {
         Cascade()
             .add(Pipeline().addMiddleware(rateLimitMiddleware).addHandler(apiRouter.call).call)
             .add(staticHandler)
+            .add(spaFallbackHandler)
             .add(Pipeline().addMiddleware(authMiddleware).addHandler(protectedRouter.call).call)
             .handler,
       );

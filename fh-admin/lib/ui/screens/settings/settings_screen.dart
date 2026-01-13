@@ -471,11 +471,42 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen>
     return SingleChildScrollView(
       child: Column(
         children: [
-          // Default Load Balancer Config
+          // Load Balancer Config
           _GlobalConfigDefaultsCard(
-            title: 'Default Load Balancer Config',
+            title: 'Load Balancer Config',
             icon: Icons.balance,
             description: 'These defaults apply to all tenants unless they override them',
+            fieldKeys: _loadBalancerFields,
+            isDark: isDark,
+          ),
+          const SizedBox(height: 16),
+
+          // Request Limits
+          _GlobalConfigDefaultsCard(
+            title: 'Request Limits',
+            icon: Icons.data_usage,
+            description: 'Default request size limits',
+            fieldKeys: _requestLimitsFields,
+            isDark: isDark,
+          ),
+          const SizedBox(height: 16),
+
+          // WebSocket Settings
+          _GlobalConfigDefaultsCard(
+            title: 'WebSocket Settings',
+            icon: Icons.sync_alt,
+            description: 'Default WebSocket sticky session settings',
+            fieldKeys: _webSocketFields,
+            isDark: isDark,
+          ),
+          const SizedBox(height: 16),
+
+          // HTTP Sticky Sessions
+          _GlobalConfigDefaultsCard(
+            title: 'HTTP Sticky Sessions',
+            icon: Icons.http,
+            description: 'Default HTTP sticky session settings',
+            fieldKeys: _httpStickyFields,
             isDark: isDark,
           ),
         ],
@@ -799,12 +830,14 @@ class _GlobalConfigDefaultsCard extends ConsumerWidget {
   final String title;
   final IconData icon;
   final String description;
+  final List<String> fieldKeys;
   final bool isDark;
 
   const _GlobalConfigDefaultsCard({
     required this.title,
     required this.icon,
     required this.description,
+    required this.fieldKeys,
     required this.isDark,
   });
 
@@ -873,7 +906,10 @@ class _GlobalConfigDefaultsCard extends ConsumerWidget {
             if (state.isLoading && state.defaults.isEmpty)
               const Center(child: CircularProgressIndicator())
             else
-              ...ConfigState.configFields.values.map((field) {
+              ...fieldKeys
+                  .where((key) => ConfigState.configFields.containsKey(key))
+                  .map((key) => ConfigState.configFields[key]!)
+                  .map((field) {
                 final currentValue = state.defaults[field.key] ?? '';
                 return _GlobalConfigFieldEditor(
                   field: field,

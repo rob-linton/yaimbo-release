@@ -8,7 +8,7 @@ import '../../theme/app_theme.dart';
 
 /// Screen shown after invite validation to let tenant set their password.
 ///
-/// Route: /set-password
+/// Route: /set-password?tenant={tenantId}
 ///
 /// Requirements:
 /// - User must be authenticated (JWT from invite validation)
@@ -20,7 +20,9 @@ import '../../theme/app_theme.dart';
 /// 3. On submit: calls /api/auth/set-password
 /// 4. On success: refreshes auth and redirects to dashboard
 class SetPasswordScreen extends ConsumerStatefulWidget {
-  const SetPasswordScreen({super.key});
+  final String? tenantId;
+
+  const SetPasswordScreen({super.key, this.tenantId});
 
   @override
   ConsumerState<SetPasswordScreen> createState() => _SetPasswordScreenState();
@@ -136,6 +138,17 @@ class _SetPasswordScreenState extends ConsumerState<SetPasswordScreen> {
                       ),
                   textAlign: TextAlign.center,
                 ),
+                if (widget.tenantId != null) ...[
+                  const SizedBox(height: 8),
+                  Text(
+                    'Account: ${widget.tenantId}',
+                    style: Theme.of(context).textTheme.titleSmall?.copyWith(
+                          color: AppTheme.primary,
+                          fontWeight: FontWeight.w600,
+                        ),
+                    textAlign: TextAlign.center,
+                  ),
+                ],
                 const SizedBox(height: 48),
 
                 // Password form
@@ -310,79 +323,37 @@ class _PasswordStrengthIndicator extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final checks = [
-      ('At least 12 characters', password.length >= 12),
-      ('Contains uppercase', password.contains(RegExp(r'[A-Z]'))),
-      ('Contains lowercase', password.contains(RegExp(r'[a-z]'))),
-      ('Contains number', password.contains(RegExp(r'[0-9]'))),
-      ('Contains special character', password.contains(RegExp(r'[!@#$%^&*(),.?":{}|<>]'))),
-    ];
+    final meetsLength = password.length >= 12;
+    final isDark = Theme.of(context).brightness == Brightness.dark;
 
-    final passedCount = checks.where((c) => c.$2).length;
-    final strength = password.isEmpty
-        ? 'Enter password'
-        : passedCount < 2
-            ? 'Weak'
-            : passedCount < 4
-                ? 'Medium'
-                : 'Strong';
-
-    final strengthColor = password.isEmpty
-        ? Colors.grey
-        : passedCount < 2
-            ? AppTheme.error
-            : passedCount < 4
-                ? AppTheme.warning
-                : AppTheme.success;
-
-    return Column(
-      crossAxisAlignment: CrossAxisAlignment.start,
+    return Row(
       children: [
-        Row(
-          children: [
-            Text(
-              'Password strength: ',
-              style: TextStyle(
-                fontSize: 12,
-                color: Theme.of(context).brightness == Brightness.dark
-                    ? AppTheme.darkTextSecondary
-                    : AppTheme.lightTextSecondary,
-              ),
-            ),
-            Text(
-              strength,
-              style: TextStyle(
-                fontSize: 12,
-                fontWeight: FontWeight.w600,
-                color: strengthColor,
-              ),
-            ),
-          ],
+        Icon(
+          meetsLength ? Icons.check_circle : Icons.circle_outlined,
+          size: 16,
+          color: meetsLength ? AppTheme.success : Colors.grey,
         ),
-        const SizedBox(height: 8),
-        ...checks.map((check) {
-          final (label, passed) = check;
-          return Padding(
-            padding: const EdgeInsets.only(bottom: 4),
-            child: Row(
-              children: [
-                Icon(
-                  passed ? Icons.check_circle : Icons.circle_outlined,
-                  size: 14,
-                  color: passed ? AppTheme.success : Colors.grey,
-                ),
-                const SizedBox(width: 8),
-                Text(
-                  label,
-                  style: TextStyle(
-                    fontSize: 12,
-                    color: passed ? AppTheme.success : Colors.grey,
-                  ),
-                ),
-              ],
+        const SizedBox(width: 8),
+        Text(
+          'At least 12 characters',
+          style: TextStyle(
+            fontSize: 13,
+            color: meetsLength
+                ? AppTheme.success
+                : (isDark ? AppTheme.darkTextSecondary : AppTheme.lightTextSecondary),
+          ),
+        ),
+        if (password.isNotEmpty) ...[
+          const Spacer(),
+          Text(
+            '${password.length}/12',
+            style: TextStyle(
+              fontSize: 12,
+              fontWeight: FontWeight.w500,
+              color: meetsLength ? AppTheme.success : Colors.grey,
             ),
-          );
-        }),
+          ),
+        ],
       ],
     );
   }

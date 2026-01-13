@@ -55,11 +55,12 @@ class _InviteScreenState extends ConsumerState<InviteScreen> {
 
         // Update auth state
         final mustSetPassword = result['must_set_password'] as bool? ?? true;
+        final tenantId = result['tenant_id'] as String?;
 
         if (mounted) {
           if (mustSetPassword) {
-            // Redirect to set password screen
-            context.go('/set-password');
+            // Redirect to set password screen with tenant context
+            context.go('/set-password${tenantId != null ? '?tenant=$tenantId' : ''}');
           } else {
             // Password already set (shouldn't happen in normal flow)
             // Refresh auth state and redirect to dashboard

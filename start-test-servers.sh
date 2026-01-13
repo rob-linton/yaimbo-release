@@ -156,7 +156,7 @@ echo -e "  ${GREEN}Build complete${NC}"
 # Start fh-client
 echo ""
 echo -e "${YELLOW}Starting fh-client proxy on port 8080...${NC}"
-RUST_LOG=info ./target/release/fh-client &
+RUST_LOG=info FH_ADMIN_URL=http://localhost:8888 ./target/release/fh-client &
 PROXY_PID=$!
 echo "$PROXY_PID" >> "$PID_FILE"
 echo -e "  ${GREEN}fh-client started (PID: $PROXY_PID)${NC}"
@@ -173,6 +173,7 @@ echo ""
 echo -e "  ${GREEN}backend-1${NC}  http://localhost:8081"
 echo -e "  ${GREEN}backend-2${NC}  http://localhost:8082"
 echo -e "  ${GREEN}fh-client${NC}  http://localhost:8080"
+echo -e "  ${GREEN}fh-admin${NC}   http://localhost:8888 (via /_admin/ proxy)"
 echo ""
 echo -e "Test domains:"
 echo -e "  ${BLUE}test.local${NC}      -> backend-1 (single)"

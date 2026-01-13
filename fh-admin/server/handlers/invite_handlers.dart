@@ -195,13 +195,27 @@ class InviteHandlers {
 
   /// POST /api/auth/set-password - Set initial password
   /// JWT required (issued during invite validation)
+  /// Note: This endpoint validates JWT directly (not via auth middleware)
+  /// because it's accessed during the invite flow before full session is established
   Future<Response> setPassword(Request request) async {
-    // Get session from context (injected by auth middleware)
-    final session = request.context['session'] as AuthSession?;
-    if (session == null) {
+    // Validate JWT from Authorization header directly
+    // This endpoint is on the unprotected router because the invite JWT
+    // may not pass the full session validation in auth middleware
+    final authHeader = request.headers['authorization'];
+    if (authHeader == null || !authHeader.startsWith('Bearer ')) {
       return Response(
         401,
         body: jsonEncode({'error': 'Authentication required'}),
+        headers: {'content-type': 'application/json'},
+      );
+    }
+
+    final token = authHeader.substring(7);
+    final session = authService.verifyToken(token);
+    if (session == null) {
+      return Response(
+        401,
+        body: jsonEncode({'error': 'Invalid or expired token'}),
         headers: {'content-type': 'application/json'},
       );
     }
