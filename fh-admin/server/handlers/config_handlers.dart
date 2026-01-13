@@ -116,7 +116,7 @@ class ConfigHandlers {
   }
 
   /// GET `/api/tenants/{id}/quota` - Get quotas
-  /// Returns quota values, current preset (1-4 or "custom"), and any warnings
+  /// Returns quota values, current preset (1-4 or "custom"), pricing, and any warnings
   Future<Response> getQuota(Request request, String id) async {
     final accessCheck = checkTenantAccess(request, id);
     if (accessCheck != null) return accessCheck;
@@ -124,13 +124,17 @@ class ConfigHandlers {
     final quota = await redisService.hgetall('fh:tenant:$id:quota');
     final preset = await redisService.hget('fh:tenant:$id:metadata', 'quota_preset');
 
-    // If preset is 1-4, also include the preset name
+    // If preset is 1-4, also include the preset name and pricing
     String? presetName;
+    int? priceMonthly;
+    int? priceYearly;
     if (preset != null && ['1', '2', '3', '4'].contains(preset)) {
       final presetJson = await redisService.hget('fh:quota:presets', preset);
       if (presetJson != null) {
         final presetData = jsonDecode(presetJson) as Map<String, dynamic>;
         presetName = presetData['name'] as String?;
+        priceMonthly = presetData['price_monthly'] as int?;
+        priceYearly = presetData['price_yearly'] as int?;
       }
     }
 
@@ -163,6 +167,8 @@ class ConfigHandlers {
         'quota': quota,
         'preset': preset ?? 'custom',
         'preset_name': presetName,
+        'price_monthly': priceMonthly,
+        'price_yearly': priceYearly,
         'warnings': warningsList,
       }),
       headers: {'content-type': 'application/json'},
@@ -558,9 +564,25 @@ class ConfigHandlers {
           if (!preset.containsKey('name') ||
               !preset.containsKey('max_domains') ||
               !preset.containsKey('max_rps') ||
-              !preset.containsKey('max_bandwidth')) {
+              !preset.containsKey('max_bandwidth') ||
+              !preset.containsKey('price_monthly') ||
+              !preset.containsKey('price_yearly')) {
             return Response(400, body: jsonEncode({
-              'error': 'Preset $level missing required fields: name, max_domains, max_rps, max_bandwidth'
+              'error': 'Preset $level missing required fields: name, max_domains, max_rps, max_bandwidth, price_monthly, price_yearly'
+            }));
+          }
+
+          // Validate pricing fields are non-negative integers
+          final priceMonthly = preset['price_monthly'];
+          final priceYearly = preset['price_yearly'];
+          if (priceMonthly is! int || priceMonthly < 0) {
+            return Response(400, body: jsonEncode({
+              'error': 'Preset $level price_monthly must be a non-negative integer (cents)'
+            }));
+          }
+          if (priceYearly is! int || priceYearly < 0) {
+            return Response(400, body: jsonEncode({
+              'error': 'Preset $level price_yearly must be a non-negative integer (cents)'
             }));
           }
 

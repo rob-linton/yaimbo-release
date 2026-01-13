@@ -32,6 +32,8 @@ This document provides a comprehensive reference for all REST API endpoints in t
 - [Attack Dashboard](#attack-dashboard)
 - [Phone-Home Analytics](#phone-home-analytics)
 - [Version Check](#version-check)
+- [Billing Report](#billing-report)
+- [Notifications](#notifications)
 - [Audit Log](#audit-log)
 - [WebSocket](#websocket)
 - [System Status](#system-status)
@@ -1325,7 +1327,7 @@ Update load balancer config.
 
 ### GET /api/tenants/:id/quota
 
-Get tenant quotas.
+Get tenant quotas, preset level, pricing, and any quota warnings.
 
 **Auth:** Tenant
 
@@ -1337,10 +1339,28 @@ Get tenant quotas.
     "max_domains": "10",
     "max_apikeys": "5",
     "max_rps": "1000",
-    "max_bandwidth_gb": "100"
-  }
+    "max_bandwidth": "107374182400"
+  },
+  "preset": "2",
+  "preset_name": "Growth",
+  "price_monthly": 2500,
+  "price_yearly": 25000,
+  "warnings": [
+    {
+      "type": "rps",
+      "warning_at": 1704153600,
+      "current": 450,
+      "max": 500
+    }
+  ]
 }
 ```
+
+**Notes:**
+- `preset`: Current quota preset level ("1"-"4" or "custom")
+- `preset_name`: Display name of the preset (e.g., "Starter", "Growth")
+- `price_monthly` / `price_yearly`: Pricing in cents (only for presets 1-4)
+- `warnings`: Active quota warnings when usage exceeds 80%
 
 ### PUT /api/tenants/:id/quota
 
@@ -4350,6 +4370,178 @@ Get the version for which the update banner was dismissed.
 ```json
 {
   "dismissed_version": "0.1.14"
+}
+```
+
+---
+
+## Billing Report
+
+Super-admin billing report for agency invoicing. Shows tenant usage, costs by quota preset level, and supports CSV export.
+
+### GET /api/billing/report
+
+Get detailed billing data for all tenants.
+
+**Auth:** Super-Admin
+
+**Response:**
+```json
+{
+  "tenants": [
+    {
+      "tenant_id": "acme",
+      "tenant_name": "Acme Corp",
+      "email": "admin@acme.com",
+      "preset_level": "2",
+      "preset_name": "Growth",
+      "price_monthly": 2500,
+      "price_yearly": 25000,
+      "bandwidth_used": 53687091200,
+      "peak_rps": 450,
+      "billing_cycle_start": 1704067200,
+      "status": "active",
+      "has_warnings": false
+    }
+  ],
+  "generated_at": 1704153600
+}
+```
+
+### GET /api/billing/summary
+
+Get aggregated billing summary by quota preset level.
+
+**Auth:** Super-Admin
+
+**Response:**
+```json
+{
+  "by_preset": [
+    {
+      "level": "1",
+      "name": "Starter",
+      "price_monthly": 0,
+      "price_yearly": 0,
+      "tenant_count": 3,
+      "subtotal_monthly": 0,
+      "subtotal_yearly": 0
+    },
+    {
+      "level": "2",
+      "name": "Growth",
+      "price_monthly": 2500,
+      "price_yearly": 25000,
+      "tenant_count": 5,
+      "subtotal_monthly": 12500,
+      "subtotal_yearly": 125000
+    }
+  ],
+  "total_tenants": 8,
+  "total_monthly": 12500,
+  "total_yearly": 125000,
+  "generated_at": 1704153600
+}
+```
+
+### GET /api/billing/export
+
+Download billing data as CSV.
+
+**Auth:** Super-Admin
+
+**Response:** CSV file download with Content-Type: text/csv
+
+---
+
+## Notifications
+
+Super-admin notifications for auto-upgrade alerts and system events.
+
+### GET /api/notifications
+
+List notifications with pagination.
+
+**Auth:** Super-Admin
+
+**Query Parameters:**
+- `limit` (optional): Number of notifications to return (default: 20)
+- `offset` (optional): Pagination offset (default: 0)
+- `unread_only` (optional): Filter to unread only (default: false)
+
+**Response:**
+```json
+{
+  "notifications": [
+    {
+      "id": "notif-uuid-123",
+      "type": "auto_upgrade",
+      "tenant_id": "acme",
+      "tenant_name": "Acme Corp",
+      "old_plan": "Starter",
+      "new_plan": "Growth",
+      "reason": "rps_exceeded",
+      "timestamp": 1704153600,
+      "read": false
+    }
+  ],
+  "total": 15,
+  "unread_count": 3,
+  "limit": 20,
+  "offset": 0
+}
+```
+
+### GET /api/notifications/unread-count
+
+Get count of unread notifications.
+
+**Auth:** Super-Admin
+
+**Response:**
+```json
+{
+  "unread_count": 3
+}
+```
+
+### PUT /api/notifications/:id/read
+
+Mark a notification as read.
+
+**Auth:** Super-Admin
+
+**Response:**
+```json
+{
+  "success": true
+}
+```
+
+### PUT /api/notifications/read-all
+
+Mark all notifications as read.
+
+**Auth:** Super-Admin
+
+**Response:**
+```json
+{
+  "success": true,
+  "marked_count": 5
+}
+```
+
+### DELETE /api/notifications/:id
+
+Delete/dismiss a notification.
+
+**Auth:** Super-Admin
+
+**Response:**
+```json
+{
+  "success": true
 }
 ```
 

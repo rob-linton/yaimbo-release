@@ -24,6 +24,8 @@ This document describes the complete Redis data model used by Yaimbo for configu
    - [Tenant Configuration](#tenant-configuration)
    - [Routes](#routes)
    - [Subscription Plans](#subscription-plans)
+   - [Quota Presets](#quota-presets)
+   - [Notifications](#notifications)
    - [GeoIP Database](#geoip-database)
    - [License Keys](#license-keys)
    - [Phone-Home Analytics](#phone-home-analytics)
@@ -2858,6 +2860,28 @@ fh:
 │   ├── display_order                          # Sort order (lower=first)
 │   ├── created_at                             # Unix timestamp
 │   └── updated_at                             # Unix timestamp
+│
+│ # Quota Presets (Super-Admin editable, 4 fixed levels for agency billing)
+├── quota:presets                              # HASH: Preset levels 1-4 → JSON
+│   ├── 1                                      # JSON: {name, max_domains, max_rps, max_bandwidth, price_monthly, price_yearly}
+│   ├── 2                                      # JSON: {name, max_domains, max_rps, max_bandwidth, price_monthly, price_yearly}
+│   ├── 3                                      # JSON: {name, max_domains, max_rps, max_bandwidth, price_monthly, price_yearly}
+│   └── 4                                      # JSON: {name, max_domains, max_rps, max_bandwidth, price_monthly, price_yearly}
+│
+│ # Notifications (Super-Admin only, auto-upgrade alerts)
+├── notifications:
+│   ├── pending                                # LIST: Notification IDs (FIFO order)
+│   └── unread_count                           # STRING: Count of unread notifications
+├── notification:{id}                          # HASH: Individual notification data
+│   ├── id                                     # Notification UUID
+│   ├── type                                   # "auto_upgrade" | "quota_warning" | "quota_exceeded"
+│   ├── tenant_id                              # Affected tenant ID
+│   ├── tenant_name                            # Tenant display name (cached)
+│   ├── old_plan                               # Previous plan (for upgrades)
+│   ├── new_plan                               # New plan (for upgrades)
+│   ├── reason                                 # Upgrade reason (e.g., "rps_exceeded")
+│   ├── timestamp                              # Unix timestamp
+│   └── read                                   # "true" | "false"
 │
 │ # GeoIP Database (Super-Admin Only)
 ├── geo:

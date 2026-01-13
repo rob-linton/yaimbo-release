@@ -172,6 +172,15 @@ class RedisService {
     await _send(['LTRIM', key, start, stop]);
   }
 
+  /// Remove elements from a list (LREM)
+  /// count > 0: Remove first count occurrences
+  /// count < 0: Remove last abs(count) occurrences
+  /// count = 0: Remove all occurrences
+  Future<int> lrem(String key, int count, String value) async {
+    final result = await _send(['LREM', key, count, value]);
+    return result as int? ?? 0;
+  }
+
   // Sorted set operations
   Future<void> zadd(String key, double score, String member) async {
     // Redis expects score as string representation

@@ -5,6 +5,7 @@ import 'package:go_router/go_router.dart';
 
 import '../../providers/auth_provider.dart';
 import '../../providers/tenant_branding_provider.dart';
+import '../../providers/notification_provider.dart';
 import '../../version.dart';
 import '../theme/app_theme.dart';
 import 'profile_dialog.dart';
@@ -37,6 +38,8 @@ const sidebarItems = [
   SidebarItem(title: 'DoS Protection', icon: Icons.speed, route: '/dos-protection'),
   SidebarItem(title: 'OWASP Rules', icon: Icons.shield, route: '/owasp-rules'),
   SidebarItem(title: 'Audit Log', icon: Icons.history, route: '/audit'),
+  SidebarItem(title: 'Billing', icon: Icons.receipt_long, route: '/billing', superAdminOnly: true),
+  SidebarItem(title: 'Notifications', icon: Icons.notifications, route: '/notifications', superAdminOnly: true),
   SidebarItem(title: 'Settings', icon: Icons.settings, route: '/settings'),
   SidebarItem(title: 'Raw Keys', icon: Icons.key, route: '/admin/raw', superAdminOnly: true),
 ];
@@ -201,8 +204,9 @@ class _SidebarState extends ConsumerState<Sidebar> {
               padding: const EdgeInsets.symmetric(vertical: 8),
               children: [
                 for (final item in visibleItems)
-                  _buildNavItem(
+                  _buildNavItemWithBadge(
                     context,
+                    ref,
                     item: item,
                     isSelected: currentPath == item.route ||
                         (item.route != '/' && currentPath.startsWith(item.route)),
@@ -382,6 +386,72 @@ class _SidebarState extends ConsumerState<Sidebar> {
         ],
       ),
     );
+  }
+
+  Widget _buildNavItemWithBadge(
+    BuildContext context,
+    WidgetRef ref, {
+    required SidebarItem item,
+    required bool isSelected,
+    required bool isCollapsed,
+    required bool isDark,
+    required Color accentColor,
+    VoidCallback? onTap,
+  }) {
+    final navItem = _buildNavItem(
+      context,
+      item: item,
+      isSelected: isSelected,
+      isCollapsed: isCollapsed,
+      isDark: isDark,
+      accentColor: accentColor,
+      onTap: onTap,
+    );
+
+    // Add badge for Notifications item
+    if (item.route == '/notifications') {
+      final unreadCountAsync = ref.watch(unreadCountProvider);
+      return unreadCountAsync.when(
+        data: (count) {
+          if (count == 0) return navItem;
+          return Stack(
+            clipBehavior: Clip.none,
+            children: [
+              navItem,
+              Positioned(
+                right: isCollapsed ? 4 : 16,
+                top: 6,
+                child: Container(
+                  padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
+                  decoration: BoxDecoration(
+                    color: AppTheme.error,
+                    borderRadius: BorderRadius.circular(10),
+                  ),
+                  constraints: const BoxConstraints(
+                    minWidth: 18,
+                    minHeight: 18,
+                  ),
+                  child: Center(
+                    child: Text(
+                      count > 99 ? '99+' : count.toString(),
+                      style: const TextStyle(
+                        color: Colors.white,
+                        fontSize: 10,
+                        fontWeight: FontWeight.bold,
+                      ),
+                    ),
+                  ),
+                ),
+              ),
+            ],
+          );
+        },
+        loading: () => navItem,
+        error: (_, __) => navItem,
+      );
+    }
+
+    return navItem;
   }
 
   Widget _buildNavItem(

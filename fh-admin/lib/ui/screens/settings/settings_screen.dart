@@ -1001,6 +1001,10 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen>
             child: SingleChildScrollView(
               child: Column(
                 children: [
+                  // Current Plan & Pricing Card (read-only for all users)
+                  _CurrentPlanCard(tenantId: tenantId, isDark: isDark),
+                  const SizedBox(height: 16),
+
                   // API Keys Card (Professional+ only)
                   if (hasWriteAccess && licenseState.hasApiAccess) ...[
                     ApiKeysCard(tenantId: tenantId, readOnly: !hasWriteAccess),
@@ -1071,6 +1075,305 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen>
 // ============================================================
 // REUSABLE WIDGETS
 // ============================================================
+
+/// Current Plan Card - Shows the tenant's current plan/preset and pricing (read-only)
+class _CurrentPlanCard extends ConsumerStatefulWidget {
+  final String tenantId;
+  final bool isDark;
+
+  const _CurrentPlanCard({
+    required this.tenantId,
+    required this.isDark,
+  });
+
+  @override
+  ConsumerState<_CurrentPlanCard> createState() => _CurrentPlanCardState();
+}
+
+class _CurrentPlanCardState extends ConsumerState<_CurrentPlanCard> {
+  @override
+  void initState() {
+    super.initState();
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      ref.read(quotaProvider(widget.tenantId).notifier).loadQuota();
+    });
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final quotaState = ref.watch(quotaProvider(widget.tenantId));
+
+    return Card(
+      child: Padding(
+        padding: const EdgeInsets.all(20),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Row(
+              children: [
+                Container(
+                  padding: const EdgeInsets.all(8),
+                  decoration: BoxDecoration(
+                    color: AppTheme.primary.withAlpha(25),
+                    borderRadius: BorderRadius.circular(8),
+                  ),
+                  child: const Icon(Icons.workspace_premium, color: AppTheme.primary, size: 20),
+                ),
+                const SizedBox(width: 12),
+                Expanded(
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Text(
+                        'Current Plan',
+                        style: Theme.of(context).textTheme.titleMedium?.copyWith(
+                              fontWeight: FontWeight.bold,
+                            ),
+                      ),
+                      Text(
+                        'Your subscription plan and pricing',
+                        style: Theme.of(context).textTheme.bodySmall?.copyWith(
+                              color: widget.isDark
+                                  ? AppTheme.darkTextSecondary
+                                  : AppTheme.lightTextSecondary,
+                            ),
+                      ),
+                    ],
+                  ),
+                ),
+              ],
+            ),
+            const SizedBox(height: 20),
+
+            if (quotaState.isLoading)
+              const Center(child: CircularProgressIndicator())
+            else if (quotaState.error != null)
+              Center(
+                child: Text(
+                  'Failed to load plan info',
+                  style: TextStyle(color: AppTheme.error),
+                ),
+              )
+            else ...[
+              // Plan name and level
+              Container(
+                padding: const EdgeInsets.all(16),
+                decoration: BoxDecoration(
+                  color: widget.isDark
+                      ? Colors.white.withAlpha(5)
+                      : Colors.black.withAlpha(5),
+                  borderRadius: BorderRadius.circular(8),
+                  border: Border.all(
+                    color: widget.isDark
+                        ? AppTheme.darkBorder
+                        : AppTheme.lightBorder,
+                  ),
+                ),
+                child: Row(
+                  children: [
+                    Expanded(
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          Text(
+                            'Plan Level',
+                            style: Theme.of(context).textTheme.bodySmall?.copyWith(
+                                  color: widget.isDark
+                                      ? AppTheme.darkTextSecondary
+                                      : AppTheme.lightTextSecondary,
+                                ),
+                          ),
+                          const SizedBox(height: 4),
+                          Row(
+                            children: [
+                              Container(
+                                padding: const EdgeInsets.symmetric(
+                                  horizontal: 8,
+                                  vertical: 4,
+                                ),
+                                decoration: BoxDecoration(
+                                  color: _getPresetColor(quotaState.preset).withAlpha(25),
+                                  borderRadius: BorderRadius.circular(4),
+                                ),
+                                child: Text(
+                                  quotaState.preset == 'custom'
+                                      ? 'Custom'
+                                      : 'Level ${quotaState.preset}',
+                                  style: TextStyle(
+                                    fontWeight: FontWeight.bold,
+                                    color: _getPresetColor(quotaState.preset),
+                                  ),
+                                ),
+                              ),
+                              const SizedBox(width: 8),
+                              Text(
+                                quotaState.presetDisplayName,
+                                style: Theme.of(context).textTheme.titleMedium?.copyWith(
+                                      fontWeight: FontWeight.w600,
+                                    ),
+                              ),
+                            ],
+                          ),
+                        ],
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+
+              // Pricing (only shown if preset has pricing)
+              if (quotaState.priceMonthly != null || quotaState.priceYearly != null) ...[
+                const SizedBox(height: 16),
+                Row(
+                  children: [
+                    Expanded(
+                      child: _PricingTile(
+                        label: 'Monthly',
+                        price: quotaState.formattedMonthlyPrice,
+                        isDark: widget.isDark,
+                        icon: Icons.calendar_today,
+                      ),
+                    ),
+                    const SizedBox(width: 16),
+                    Expanded(
+                      child: _PricingTile(
+                        label: 'Yearly',
+                        price: quotaState.formattedYearlyPrice,
+                        isDark: widget.isDark,
+                        icon: Icons.calendar_month,
+                        subtitle: quotaState.priceYearly != null && quotaState.priceMonthly != null && quotaState.priceMonthly! > 0
+                            ? 'Save ${((1 - (quotaState.priceYearly! / (quotaState.priceMonthly! * 12))) * 100).round()}%'
+                            : null,
+                      ),
+                    ),
+                  ],
+                ),
+              ],
+
+              const SizedBox(height: 16),
+              // Info message
+              Container(
+                padding: const EdgeInsets.all(12),
+                decoration: BoxDecoration(
+                  color: AppTheme.info.withAlpha(15),
+                  borderRadius: BorderRadius.circular(8),
+                  border: Border.all(color: AppTheme.info.withAlpha(50)),
+                ),
+                child: Row(
+                  children: [
+                    Icon(Icons.info_outline, color: AppTheme.info, size: 18),
+                    const SizedBox(width: 12),
+                    Expanded(
+                      child: Text(
+                        'Contact your administrator to change your plan.',
+                        style: Theme.of(context).textTheme.bodySmall?.copyWith(
+                              color: AppTheme.info,
+                            ),
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+            ],
+          ],
+        ),
+      ),
+    );
+  }
+
+  Color _getPresetColor(String preset) {
+    switch (preset) {
+      case '1':
+        return AppTheme.darkTextSecondary;
+      case '2':
+        return AppTheme.info;
+      case '3':
+        return AppTheme.primary;
+      case '4':
+        return AppTheme.warning;
+      default:
+        return AppTheme.darkTextSecondary;
+    }
+  }
+}
+
+/// Pricing tile widget for displaying monthly/yearly prices
+class _PricingTile extends StatelessWidget {
+  final String label;
+  final String price;
+  final bool isDark;
+  final IconData icon;
+  final String? subtitle;
+
+  const _PricingTile({
+    required this.label,
+    required this.price,
+    required this.isDark,
+    required this.icon,
+    this.subtitle,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    return Container(
+      padding: const EdgeInsets.all(16),
+      decoration: BoxDecoration(
+        color: isDark ? Colors.white.withAlpha(5) : Colors.black.withAlpha(5),
+        borderRadius: BorderRadius.circular(8),
+        border: Border.all(
+          color: isDark ? AppTheme.darkBorder : AppTheme.lightBorder,
+        ),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Row(
+            children: [
+              Icon(
+                icon,
+                size: 16,
+                color: isDark ? AppTheme.darkTextSecondary : AppTheme.lightTextSecondary,
+              ),
+              const SizedBox(width: 6),
+              Text(
+                label,
+                style: Theme.of(context).textTheme.bodySmall?.copyWith(
+                      color: isDark ? AppTheme.darkTextSecondary : AppTheme.lightTextSecondary,
+                    ),
+              ),
+            ],
+          ),
+          const SizedBox(height: 8),
+          Text(
+            price,
+            style: Theme.of(context).textTheme.headlineSmall?.copyWith(
+                  fontWeight: FontWeight.bold,
+                  color: AppTheme.success,
+                ),
+          ),
+          if (subtitle != null) ...[
+            const SizedBox(height: 4),
+            Container(
+              padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
+              decoration: BoxDecoration(
+                color: AppTheme.success.withAlpha(25),
+                borderRadius: BorderRadius.circular(4),
+              ),
+              child: Text(
+                subtitle!,
+                style: TextStyle(
+                  fontSize: 11,
+                  fontWeight: FontWeight.w600,
+                  color: AppTheme.success,
+                ),
+              ),
+            ),
+          ],
+        ],
+      ),
+    );
+  }
+}
 
 // Global Config Defaults Card (super-admin only)
 class _GlobalConfigDefaultsCard extends ConsumerWidget {
@@ -5420,6 +5723,12 @@ class _QuotaPresetsCardState extends ConsumerState<_QuotaPresetsCard> {
         c.domainsController.text = preset.maxDomains.toString();
         c.rpsController.text = preset.maxRps.toString();
         c.bandwidthController.text = preset.maxBandwidthGb.toStringAsFixed(0);
+        c.priceMonthlyController.text = preset.priceMonthlyDollars.toStringAsFixed(
+          preset.priceMonthlyDollars == preset.priceMonthlyDollars.truncate() ? 0 : 2
+        );
+        c.priceYearlyController.text = preset.priceYearlyDollars.toStringAsFixed(
+          preset.priceYearlyDollars == preset.priceYearlyDollars.truncate() ? 0 : 2
+        );
       }
     }
   }
@@ -5464,7 +5773,7 @@ class _QuotaPresetsCardState extends ConsumerState<_QuotaPresetsCard> {
                             ),
                       ),
                       Text(
-                        'Define quota levels for tenant licensing (domains, RPS, bandwidth)',
+                        'Define quota levels and pricing for tenant billing',
                         style: TextStyle(
                           fontSize: 12,
                           color: isDark ? AppTheme.darkTextSecondary : AppTheme.lightTextSecondary,
@@ -5556,6 +5865,28 @@ class _QuotaPresetsCardState extends ConsumerState<_QuotaPresetsCard> {
                     Expanded(
                       child: Text(
                         'Bandwidth (GB)',
+                        style: TextStyle(
+                          fontWeight: FontWeight.w600,
+                          fontSize: 12,
+                          color: isDark ? AppTheme.darkTextSecondary : AppTheme.lightTextSecondary,
+                        ),
+                      ),
+                    ),
+                    const SizedBox(width: 8),
+                    Expanded(
+                      child: Text(
+                        'Monthly (\$)',
+                        style: TextStyle(
+                          fontWeight: FontWeight.w600,
+                          fontSize: 12,
+                          color: isDark ? AppTheme.darkTextSecondary : AppTheme.lightTextSecondary,
+                        ),
+                      ),
+                    ),
+                    const SizedBox(width: 8),
+                    Expanded(
+                      child: Text(
+                        'Yearly (\$)',
                         style: TextStyle(
                           fontWeight: FontWeight.w600,
                           fontSize: 12,
@@ -5720,6 +6051,44 @@ class _QuotaPresetsCardState extends ConsumerState<_QuotaPresetsCard> {
               },
             ),
           ),
+          const SizedBox(width: 8),
+          // Monthly price field (in dollars, stored as cents)
+          Expanded(
+            child: TextField(
+              controller: controllers.priceMonthlyController,
+              decoration: const InputDecoration(
+                isDense: true,
+                contentPadding: EdgeInsets.symmetric(horizontal: 12, vertical: 10),
+                prefixText: '\$ ',
+              ),
+              style: const TextStyle(fontSize: 14),
+              keyboardType: const TextInputType.numberWithOptions(decimal: true),
+              onChanged: (value) {
+                final dollars = double.tryParse(value) ?? 0;
+                final cents = (dollars * 100).round();
+                ref.read(quotaPresetsProvider.notifier).updatePreset(level, priceMonthly: cents);
+              },
+            ),
+          ),
+          const SizedBox(width: 8),
+          // Yearly price field (in dollars, stored as cents)
+          Expanded(
+            child: TextField(
+              controller: controllers.priceYearlyController,
+              decoration: const InputDecoration(
+                isDense: true,
+                contentPadding: EdgeInsets.symmetric(horizontal: 12, vertical: 10),
+                prefixText: '\$ ',
+              ),
+              style: const TextStyle(fontSize: 14),
+              keyboardType: const TextInputType.numberWithOptions(decimal: true),
+              onChanged: (value) {
+                final dollars = double.tryParse(value) ?? 0;
+                final cents = (dollars * 100).round();
+                ref.read(quotaPresetsProvider.notifier).updatePreset(level, priceYearly: cents);
+              },
+            ),
+          ),
         ],
       ),
     );
@@ -5747,11 +6116,15 @@ class _PresetControllers {
   final domainsController = TextEditingController();
   final rpsController = TextEditingController();
   final bandwidthController = TextEditingController();
+  final priceMonthlyController = TextEditingController();
+  final priceYearlyController = TextEditingController();
 
   void dispose() {
     nameController.dispose();
     domainsController.dispose();
     rpsController.dispose();
     bandwidthController.dispose();
+    priceMonthlyController.dispose();
+    priceYearlyController.dispose();
   }
 }
