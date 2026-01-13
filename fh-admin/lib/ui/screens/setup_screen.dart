@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_svg/flutter_svg.dart';
 
+import '../../providers/auth_provider.dart';
 import '../../providers/setup_provider.dart';
 import '../theme/app_theme.dart';
 
@@ -54,9 +55,10 @@ class _SetupScreenState extends ConsumerState<SetupScreen> {
     }
 
     // Step 3: Complete setup
-    final completed = await setupNotifier.completeSetup();
+    final authNotifier = ref.read(authProvider.notifier);
+    final token = await setupNotifier.completeSetup(authNotifier);
 
-    if (completed && mounted) {
+    if (token != null && mounted) {
       widget.onSetupComplete();
     }
   }

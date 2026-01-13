@@ -4,12 +4,12 @@ import 'dart:convert';
 import '../redis_service.dart';
 
 /// Background service that monitors tenant usage and auto-upgrades
-/// tenants when they exceed their plan's RPS or bandwidth limits.
+/// tenants when they exceed their quota preset's RPS or bandwidth limits.
 ///
 /// Key behaviors:
 /// - Runs every 5 minutes
 /// - Never blocks traffic (fh-client doesn't enforce RPS/bandwidth)
-/// - Auto-upgrades to next tier when limits exceeded
+/// - Auto-upgrades to next preset level (1→2→3→4) when limits exceeded
 /// - Records last_quota_breach timestamp (blocks downgrade for 30 days)
 class AutoUpgradeService {
   final RedisService redisService;
@@ -252,62 +252,60 @@ class AutoUpgradeService {
     return monthlyBytes;
   }
 
-  /// Auto-upgrade tenant to the next plan tier
+  /// Auto-upgrade tenant to the next quota preset level (1→2→3→4)
   Future<void> _autoUpgradeTenant(String tenantId, String reason) async {
     try {
-      // Get current plan
+      // Get current preset level
       final metadata = await redisService.hgetall('fh:tenant:$tenantId:metadata');
-      final currentPlanId = metadata['plan'] ?? 'free';
+      final currentLevel = metadata['quota_preset'] ?? '1';
+      final currentLevelInt = int.tryParse(currentLevel) ?? 1;
 
-      // Get all plans sorted by display_order
-      final plans = await _getAllPlans();
-      if (plans.isEmpty) return;
-
-      // Find current plan and next tier
-      final currentPlanIndex =
-          plans.indexWhere((p) => p['id'] == currentPlanId);
-      if (currentPlanIndex < 0 || currentPlanIndex >= plans.length - 1) {
-        // Already on highest plan or plan not found
-        print('[AutoUpgradeService] Tenant $tenantId already on highest plan or plan not found');
+      // Check if already at max level
+      if (currentLevelInt >= 4) {
+        print('[AutoUpgradeService] Tenant $tenantId already on highest preset level (4)');
         return;
       }
 
-      final nextPlan = plans[currentPlanIndex + 1];
-      final nextPlanId = nextPlan['id'] as String;
+      final nextLevel = currentLevelInt + 1;
+      final nextLevelStr = nextLevel.toString();
 
-      // Skip if next plan is not selectable
-      if (nextPlan['selectable'] != true) {
-        print('[AutoUpgradeService] Next plan $nextPlanId is not selectable');
+      // Get the next preset's quotas
+      final presetJson = await redisService.hget('fh:quota:presets', nextLevelStr);
+      if (presetJson == null) {
+        print('[AutoUpgradeService] Preset level $nextLevelStr not found');
         return;
       }
 
-      print('[AutoUpgradeService] Auto-upgrading tenant $tenantId from $currentPlanId to $nextPlanId - $reason');
+      final presetData = jsonDecode(presetJson) as Map<String, dynamic>;
+      final presetName = presetData['name'] as String? ?? 'Level $nextLevel';
+
+      print('[AutoUpgradeService] Auto-upgrading tenant $tenantId from preset $currentLevel to $nextLevelStr - $reason');
 
       final now = DateTime.now().millisecondsSinceEpoch ~/ 1000;
 
-      // Update plan in metadata
-      await redisService.hset('fh:tenant:$tenantId:metadata', 'plan', nextPlanId);
-      await redisService.hset(
-          'fh:tenant:$tenantId:metadata', 'plan_changed_at', now.toString());
+      // Update preset level in metadata
+      await redisService.hset('fh:tenant:$tenantId:metadata', 'quota_preset', nextLevelStr);
 
-      // Update quotas from new plan
-      final quotas = nextPlan['quotas'] as Map<String, dynamic>?;
-      if (quotas != null && quotas.isNotEmpty) {
-        await redisService.del('fh:tenant:$tenantId:quota');
-        await redisService.hmset(
-          'fh:tenant:$tenantId:quota',
-          quotas.map((k, v) => MapEntry(k, v.toString())),
-        );
-      }
+      // Update quotas from new preset
+      final quotas = {
+        'max_domains': presetData['max_domains'],
+        'max_rps': presetData['max_rps'],
+        'max_bandwidth': presetData['max_bandwidth'],
+      };
+      await redisService.hmset(
+        'fh:tenant:$tenantId:quota',
+        quotas.map((k, v) => MapEntry(k, v.toString())),
+      );
 
       // Record quota breach timestamp (blocks downgrade for 30 days)
       await redisService.set(
           'fh:tenant:$tenantId:last_quota_breach', now.toString());
 
       // Audit log
-      await _auditLog(tenantId, 'auto_upgrade', {
-        'previous_plan': currentPlanId,
-        'new_plan': nextPlanId,
+      await _auditLog(tenantId, 'quota_auto_upgrade', {
+        'from_level': currentLevel,
+        'to_level': nextLevelStr,
+        'to_preset_name': presetName,
         'reason': reason,
         'triggered_by': 'system',
       });
@@ -315,44 +313,16 @@ class AutoUpgradeService {
       // Create notification for super-admin
       await _createUpgradeNotification(
         tenantId: tenantId,
-        oldPlan: currentPlanId,
-        newPlan: nextPlanId,
+        oldLevel: currentLevel,
+        newLevel: nextLevelStr,
+        newPresetName: presetName,
         reason: reason,
       );
 
-      print('[AutoUpgradeService] Successfully upgraded tenant $tenantId to $nextPlanId');
+      print('[AutoUpgradeService] Successfully upgraded tenant $tenantId to preset level $nextLevelStr ($presetName)');
     } catch (e) {
       print('[AutoUpgradeService] Error auto-upgrading tenant $tenantId: $e');
     }
-  }
-
-  /// Get all plans sorted by display_order
-  Future<List<Map<String, dynamic>>> _getAllPlans() async {
-    final planIds = await redisService.smembers('fh:plans');
-    final plans = <Map<String, dynamic>>[];
-
-    for (final id in planIds) {
-      final data = await redisService.hgetall('fh:plan:$id');
-      if (data.isNotEmpty) {
-        Map<String, int> quotas = {};
-        if (data['quotas'] != null) {
-          final quotaJson = jsonDecode(data['quotas']!) as Map<String, dynamic>;
-          quotas = quotaJson.map((k, v) => MapEntry(k, v as int));
-        }
-
-        plans.add({
-          'id': id,
-          'name': data['name'] ?? id,
-          'display_order': int.tryParse(data['display_order'] ?? '0') ?? 0,
-          'selectable': data['selectable'] == 'true',
-          'quotas': quotas,
-        });
-      }
-    }
-
-    plans.sort((a, b) =>
-        (a['display_order'] as int).compareTo(b['display_order'] as int));
-    return plans;
   }
 
   /// Add an entry to the tenant's audit log
@@ -370,8 +340,9 @@ class AutoUpgradeService {
   /// Create a notification for super-admin when a tenant is auto-upgraded
   Future<void> _createUpgradeNotification({
     required String tenantId,
-    required String oldPlan,
-    required String newPlan,
+    required String oldLevel,
+    required String newLevel,
+    required String newPresetName,
     required String reason,
   }) async {
     try {
@@ -385,11 +356,12 @@ class AutoUpgradeService {
       // Create notification
       final notification = {
         'id': notificationId,
-        'type': 'auto_upgrade',
+        'type': 'quota_auto_upgrade',
         'tenant_id': tenantId,
         'tenant_name': tenantName,
-        'old_plan': oldPlan,
-        'new_plan': newPlan,
+        'old_level': oldLevel,
+        'new_level': newLevel,
+        'new_preset_name': newPresetName,
         'reason': reason,
         'timestamp': now,
         'read': 'false',
@@ -409,7 +381,7 @@ class AutoUpgradeService {
       final unreadKey = 'fh:notifications:unread_count';
       await redisService.incr(unreadKey);
 
-      print('[AutoUpgradeService] Created notification $notificationId for tenant upgrade');
+      print('[AutoUpgradeService] Created notification $notificationId for tenant preset upgrade');
     } catch (e) {
       print('[AutoUpgradeService] Error creating upgrade notification: $e');
       // Don't fail the upgrade if notification creation fails

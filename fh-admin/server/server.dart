@@ -16,7 +16,6 @@ import 'handlers/raw_handlers.dart';
 import 'handlers/websocket_handlers.dart';
 import 'handlers/geoip_handlers.dart';
 import 'handlers/user_handlers.dart';
-import 'handlers/plan_handlers.dart';
 import 'handlers/bot_protection_handlers.dart';
 import 'handlers/whitelist_handlers.dart';
 import 'handlers/crs_handlers.dart';
@@ -175,10 +174,6 @@ Future<void> startServer(ServerConfig config) async {
     authService: authService,
   );
   final userHandlers = UserHandlers(
-    redisService: redisService,
-    authService: authService,
-  );
-  final planHandlers = PlanHandlers(
     redisService: redisService,
     authService: authService,
   );
@@ -403,9 +398,9 @@ Future<void> startServer(ServerConfig config) async {
   protectedRouter.get('/api/admin/version-check/dismissed', versionHandlers.getDismissedVersion);
 
   // Billing report routes (super-admin only)
-  protectedRouter.get('/api/billing/report', billingHandlers.getReport);
-  protectedRouter.get('/api/billing/summary', billingHandlers.getSummary);
-  protectedRouter.get('/api/billing/export', billingHandlers.exportCsv);
+  protectedRouter.get('/api/billing/tenants', billingHandlers.listTenants);
+  protectedRouter.get('/api/billing/tenants/<tenantId>', billingHandlers.getTenant);
+  protectedRouter.get('/api/billing/export', billingHandlers.export);
 
   // Notification routes (super-admin only)
   protectedRouter.get('/api/notifications', notificationHandlers.listNotifications);
@@ -443,14 +438,6 @@ Future<void> startServer(ServerConfig config) async {
   protectedRouter.delete('/api/tenants/<id>/users/<uid>', userHandlers.deleteUser);
   protectedRouter.put('/api/tenants/<id>/users/<uid>/password', userHandlers.updateUserPassword);
   protectedRouter.put('/api/tenants/<id>/users/<uid>/enabled', userHandlers.updateUserEnabled);
-
-  // Plan routes
-  protectedRouter.get('/api/plans', planHandlers.listPlans);
-  protectedRouter.post('/api/plans', planHandlers.create);
-  protectedRouter.put('/api/plans/<id>', planHandlers.update);
-  protectedRouter.delete('/api/plans/<id>', planHandlers.delete);
-  protectedRouter.get('/api/tenants/<id>/plan', planHandlers.getTenantPlan);
-  protectedRouter.put('/api/tenants/<id>/plan', planHandlers.updateTenantPlan);
 
   // Metrics routes
   protectedRouter.get('/api/tenants/<id>/metrics/summary', metricsHandlers.getSummary);

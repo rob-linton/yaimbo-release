@@ -32,7 +32,7 @@ void main() {
     test('computed properties work', () {
       final tenant = Tenant(
         id: 'acme',
-        metadata: {'company_name': 'Acme Corp', 'plan': 'enterprise'},
+        metadata: {'company_name': 'Acme Corp', 'quota_preset': '3'},
         routes: [
           TenantRoute(id: 'route1', host: '*', pathPrefix: '/'),
         ],
@@ -40,7 +40,7 @@ void main() {
       );
 
       expect(tenant.displayName, 'Acme Corp');
-      expect(tenant.plan, 'enterprise');
+      expect(tenant.quotaPreset, '3');
       expect(tenant.routeCount, 1);
       expect(tenant.domainCount, 2);
     });

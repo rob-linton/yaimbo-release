@@ -201,6 +201,7 @@ class TenantCreateNotifier extends StateNotifier<TenantCreateState> {
   Future<bool> createTenant({
     required String id,
     String? password,
+    String? quotaPreset,
     Map<String, String>? metadata,
   }) async {
     state = state.copyWith(isLoading: true, error: null);
@@ -209,6 +210,7 @@ class TenantCreateNotifier extends StateNotifier<TenantCreateState> {
       final data = <String, dynamic>{
         'id': id,
         if (password != null) 'password': password,
+        if (quotaPreset != null) 'quota_preset': quotaPreset,
         if (metadata != null) 'metadata': metadata,
       };
 

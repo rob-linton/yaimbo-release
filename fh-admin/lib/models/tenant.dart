@@ -98,7 +98,7 @@ class Tenant {
 
   String? get contactEmail => metadata['contact_email'];
 
-  String get plan => metadata['plan'] ?? 'free';
+  String get quotaPreset => metadata['quota_preset'] ?? '1';
 
   DateTime? get createdAtDateTime =>
       createdAt != null ? DateTime.fromMillisecondsSinceEpoch(createdAt! * 1000) : null;

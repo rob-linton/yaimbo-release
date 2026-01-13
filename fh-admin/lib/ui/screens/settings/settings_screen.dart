@@ -4,14 +4,12 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import '../../../providers/auth_provider.dart';
 import '../../../providers/config_provider.dart';
 import '../../../providers/license_provider.dart';
-import '../../../providers/plan_provider.dart';
 import '../../../providers/tenant_provider.dart';
 import '../../../providers/users_provider.dart';
 import '../../theme/app_theme.dart';
 import '../../widgets/access_management_card.dart';
 import '../../widgets/api_keys_card.dart';
 import '../../widgets/confirmation_dialog.dart';
-import '../../widgets/plans_management_card.dart';
 import '../../widgets/quota_usage_bar.dart';
 import '../../../providers/route_provider.dart';
 import '../../../providers/domain_provider.dart';
@@ -202,12 +200,6 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen>
                   // Super-Admin API Keys Card (Professional+ only)
                   if (licenseState.hasApiAccess) ...[
                     const AdminApiKeysCard(),
-                    const SizedBox(height: 16),
-                  ],
-
-                  // Plans Management Card (Agency only)
-                  if (licenseState.isAgencyTier) ...[
-                    const PlansManagementCard(),
                     const SizedBox(height: 16),
                   ],
 
@@ -528,12 +520,6 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen>
     return SingleChildScrollView(
       child: Column(
         children: [
-          // Plan Management Card (Super-Admin only, Professional+ Yaimbo license)
-          if (licenseState.hasTenantLicensing) ...[
-            _SuperAdminPlanCard(tenantId: tenantId, isDark: isDark),
-            const SizedBox(height: 16),
-          ],
-
           // Admin-Only: Quotas section (Professional+ Yaimbo license)
           if (licenseState.hasTenantLicensing) ...[
             _buildAdminQuotaCard(tenantId, quotaState, isDark),
@@ -1011,12 +997,6 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen>
                     const SizedBox(height: 16),
                   ],
 
-                  // Plan Selection Card (admin only, Professional+ Yaimbo license)
-                  if (hasWriteAccess && licenseState.hasTenantLicensing) ...[
-                    _PlanSelectionCard(tenantId: tenantId, isDark: isDark),
-                    const SizedBox(height: 16),
-                  ],
-
                   // User Management Card (admin only, Professional+ Yaimbo license)
                   if (hasWriteAccess && !authState.isOperationalUser && licenseState.hasTenantLicensing) ...[
                     _UserManagementCard(tenantId: tenantId, isDark: isDark),
@@ -1076,7 +1056,7 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen>
 // REUSABLE WIDGETS
 // ============================================================
 
-/// Current Plan Card - Shows the tenant's current plan/preset and pricing (read-only)
+/// Current Preset Card - Shows the tenant's current quota preset and pricing (read-only)
 class _CurrentPlanCard extends ConsumerStatefulWidget {
   final String tenantId;
   final bool isDark;
@@ -1125,13 +1105,13 @@ class _CurrentPlanCardState extends ConsumerState<_CurrentPlanCard> {
                     crossAxisAlignment: CrossAxisAlignment.start,
                     children: [
                       Text(
-                        'Current Plan',
+                        'Current Preset',
                         style: Theme.of(context).textTheme.titleMedium?.copyWith(
                               fontWeight: FontWeight.bold,
                             ),
                       ),
                       Text(
-                        'Your subscription plan and pricing',
+                        'Your quota preset and pricing',
                         style: Theme.of(context).textTheme.bodySmall?.copyWith(
                               color: widget.isDark
                                   ? AppTheme.darkTextSecondary
@@ -1150,12 +1130,12 @@ class _CurrentPlanCardState extends ConsumerState<_CurrentPlanCard> {
             else if (quotaState.error != null)
               Center(
                 child: Text(
-                  'Failed to load plan info',
+                  'Failed to load quota info',
                   style: TextStyle(color: AppTheme.error),
                 ),
               )
             else ...[
-              // Plan name and level
+              // Preset name and level
               Container(
                 padding: const EdgeInsets.all(16),
                 decoration: BoxDecoration(
@@ -1176,7 +1156,7 @@ class _CurrentPlanCardState extends ConsumerState<_CurrentPlanCard> {
                         crossAxisAlignment: CrossAxisAlignment.start,
                         children: [
                           Text(
-                            'Plan Level',
+                            'Preset Level',
                             style: Theme.of(context).textTheme.bodySmall?.copyWith(
                                   color: widget.isDark
                                       ? AppTheme.darkTextSecondary
@@ -1265,7 +1245,7 @@ class _CurrentPlanCardState extends ConsumerState<_CurrentPlanCard> {
                     const SizedBox(width: 12),
                     Expanded(
                       child: Text(
-                        'Contact your administrator to change your plan.',
+                        'Contact your administrator to change your quota preset.',
                         style: Theme.of(context).textTheme.bodySmall?.copyWith(
                               color: AppTheme.info,
                             ),
@@ -1294,6 +1274,389 @@ class _CurrentPlanCardState extends ConsumerState<_CurrentPlanCard> {
       default:
         return AppTheme.darkTextSecondary;
     }
+  }
+}
+// ============================================================
+// USER MANAGEMENT CARD
+// ============================================================
+
+class _UserManagementCard extends ConsumerStatefulWidget {
+  final String tenantId;
+  final bool isDark;
+
+  const _UserManagementCard({
+    required this.tenantId,
+    required this.isDark,
+  });
+
+  @override
+  ConsumerState<_UserManagementCard> createState() => _UserManagementCardState();
+}
+
+class _UserManagementCardState extends ConsumerState<_UserManagementCard> {
+  @override
+  void initState() {
+    super.initState();
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      ref.read(usersProvider.notifier).loadUsers();
+    });
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final usersState = ref.watch(usersProvider);
+
+    return Card(
+      child: Padding(
+        padding: const EdgeInsets.all(20),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Row(
+              children: [
+                Container(
+                  padding: const EdgeInsets.all(8),
+                  decoration: BoxDecoration(
+                    color: Colors.teal.withAlpha(25),
+                    borderRadius: BorderRadius.circular(8),
+                  ),
+                  child: const Icon(Icons.people, color: Colors.teal, size: 20),
+                ),
+                const SizedBox(width: 12),
+                Text(
+                  'Team Members',
+                  style: Theme.of(context).textTheme.titleMedium?.copyWith(
+                        fontWeight: FontWeight.bold,
+                      ),
+                ),
+                const Spacer(),
+                FilledButton.icon(
+                  onPressed: usersState.isLoading ? null : () => _showAddUserDialog(context),
+                  icon: const Icon(Icons.add, size: 18),
+                  label: const Text('Add User'),
+                ),
+              ],
+            ),
+            const SizedBox(height: 16),
+
+            if (usersState.error != null)
+              Padding(
+                padding: const EdgeInsets.only(bottom: 16),
+                child: Container(
+                  padding: const EdgeInsets.all(12),
+                  decoration: BoxDecoration(
+                    color: AppTheme.error.withAlpha(25),
+                    borderRadius: BorderRadius.circular(8),
+                  ),
+                  child: Row(
+                    children: [
+                      Icon(Icons.error_outline, color: AppTheme.error, size: 20),
+                      const SizedBox(width: 8),
+                      Expanded(child: Text(usersState.error!)),
+                    ],
+                  ),
+                ),
+              ),
+
+            if (usersState.isLoading && usersState.users.isEmpty)
+              const Center(child: CircularProgressIndicator())
+            else if (usersState.users.isEmpty)
+              Text(
+                'No team members added',
+                style: TextStyle(
+                  color: widget.isDark ? AppTheme.darkTextSecondary : AppTheme.lightTextSecondary,
+                  fontStyle: FontStyle.italic,
+                ),
+              )
+            else
+              ...usersState.users.map((user) => _UserRow(
+                    user: user,
+                    isDark: widget.isDark,
+                    onDelete: () => _deleteUser(user),
+                    onResetPassword: () => _resetPassword(user),
+                    onToggleEnabled: () => _toggleEnabled(user),
+                  )),
+          ],
+        ),
+      ),
+    );
+  }
+
+  Future<void> _showAddUserDialog(BuildContext context) async {
+    final usernameController = TextEditingController();
+    final passwordController = TextEditingController();
+    String selectedRole = 'operator';
+    final scaffoldMessenger = ScaffoldMessenger.of(context);
+
+    final result = await showDialog<Map<String, String>?>(
+      context: context,
+      builder: (context) => StatefulBuilder(
+        builder: (context, setDialogState) => AlertDialog(
+          title: const Text('Add Team Member'),
+          content: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              TextField(
+                controller: usernameController,
+                decoration: const InputDecoration(
+                  labelText: 'Username',
+                  hintText: 'Enter username',
+                  prefixIcon: Icon(Icons.person),
+                ),
+              ),
+              const SizedBox(height: 16),
+              TextField(
+                controller: passwordController,
+                decoration: const InputDecoration(
+                  labelText: 'Password',
+                  hintText: 'Enter password',
+                  prefixIcon: Icon(Icons.lock),
+                ),
+                obscureText: true,
+              ),
+              const SizedBox(height: 16),
+              DropdownButtonFormField<String>(
+                initialValue: selectedRole,
+                decoration: const InputDecoration(
+                  labelText: 'Role',
+                  hintText: 'Select role',
+                ),
+                items: const [
+                  DropdownMenuItem(value: 'operator', child: Text('Operator (View + IP Blocks)')),
+                  DropdownMenuItem(value: 'admin', child: Text('Admin (Full Access)')),
+                ],
+                onChanged: (value) => setDialogState(() => selectedRole = value ?? 'operator'),
+              ),
+            ],
+          ),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.of(context).pop(),
+              child: const Text('Cancel'),
+            ),
+            FilledButton(
+              onPressed: () {
+                if (usernameController.text.isNotEmpty && passwordController.text.isNotEmpty) {
+                  Navigator.of(context).pop({
+                    'username': usernameController.text,
+                    'password': passwordController.text,
+                    'role': selectedRole,
+                  });
+                }
+              },
+              child: const Text('Add'),
+            ),
+          ],
+        ),
+      ),
+    );
+
+    if (result != null && mounted) {
+      final success = await ref.read(usersProvider.notifier).createUser(
+            username: result['username']!,
+            password: result['password']!,
+            role: result['role']!,
+          );
+      if (mounted) {
+        scaffoldMessenger.showSnackBar(
+          SnackBar(
+            content: Text(success ? 'User created' : 'Failed to create user'),
+            backgroundColor: success ? AppTheme.success : AppTheme.error,
+          ),
+        );
+      }
+    }
+  }
+
+  Future<void> _deleteUser(TenantUser user) async {
+    final confirmed = await showConfirmationDialog(
+      context: context,
+      title: 'Delete User',
+      message: 'Are you sure you want to delete "${user.username}"?',
+      confirmText: 'Delete',
+      isDestructive: true,
+    );
+
+    if (confirmed == true) {
+      final success = await ref.read(usersProvider.notifier).deleteUser(user.id);
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(
+            content: Text(success ? 'User deleted' : 'Failed to delete user'),
+            backgroundColor: success ? AppTheme.success : AppTheme.error,
+          ),
+        );
+      }
+    }
+  }
+
+  Future<void> _resetPassword(TenantUser user) async {
+    final passwordController = TextEditingController();
+
+    final newPassword = await showDialog<String>(
+      context: context,
+      builder: (context) => AlertDialog(
+        title: Text('Reset Password for ${user.username}'),
+        content: TextField(
+          controller: passwordController,
+          decoration: const InputDecoration(
+            labelText: 'New Password',
+            hintText: 'Enter new password',
+            prefixIcon: Icon(Icons.lock),
+          ),
+          obscureText: true,
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.of(context).pop(),
+            child: const Text('Cancel'),
+          ),
+          FilledButton(
+            onPressed: () => Navigator.of(context).pop(passwordController.text),
+            child: const Text('Reset'),
+          ),
+        ],
+      ),
+    );
+
+    if (newPassword != null && newPassword.isNotEmpty && mounted) {
+      final success = await ref.read(usersProvider.notifier).updateUserPassword(user.id, newPassword);
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(
+            content: Text(success ? 'Password reset' : 'Failed to reset password'),
+            backgroundColor: success ? AppTheme.success : AppTheme.error,
+          ),
+        );
+      }
+    }
+  }
+
+  Future<void> _toggleEnabled(TenantUser user) async {
+    final success = await ref.read(usersProvider.notifier).setUserEnabled(user.id, !user.enabled);
+    if (mounted) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text(success
+              ? 'User ${user.enabled ? 'disabled' : 'enabled'}'
+              : 'Failed to update user'),
+          backgroundColor: success ? AppTheme.success : AppTheme.error,
+        ),
+      );
+    }
+  }
+}
+
+class _UserRow extends StatelessWidget {
+  final TenantUser user;
+  final bool isDark;
+  final VoidCallback onDelete;
+  final VoidCallback onResetPassword;
+  final VoidCallback onToggleEnabled;
+
+  const _UserRow({
+    required this.user,
+    required this.isDark,
+    required this.onDelete,
+    required this.onResetPassword,
+    required this.onToggleEnabled,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    return Container(
+      padding: const EdgeInsets.symmetric(vertical: 12),
+      decoration: BoxDecoration(
+        border: Border(
+          bottom: BorderSide(
+            color: isDark ? AppTheme.darkBorder.withAlpha(50) : AppTheme.lightBorder.withAlpha(50),
+          ),
+        ),
+      ),
+      child: Row(
+        children: [
+          CircleAvatar(
+            radius: 16,
+            backgroundColor: user.enabled ? AppTheme.primary.withAlpha(25) : Colors.grey.withAlpha(25),
+            child: Icon(
+              Icons.person,
+              size: 18,
+              color: user.enabled ? AppTheme.primary : Colors.grey,
+            ),
+          ),
+          const SizedBox(width: 12),
+          Expanded(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Row(
+                  children: [
+                    Text(
+                      user.username,
+                      style: TextStyle(
+                        fontWeight: FontWeight.w500,
+                        color: user.enabled ? null : Colors.grey,
+                      ),
+                    ),
+                    const SizedBox(width: 8),
+                    Container(
+                      padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
+                      decoration: BoxDecoration(
+                        color: user.isAdmin ? Colors.purple.withAlpha(25) : Colors.teal.withAlpha(25),
+                        borderRadius: BorderRadius.circular(4),
+                      ),
+                      child: Text(
+                        user.isAdmin ? 'Admin' : 'Operator',
+                        style: TextStyle(
+                          fontSize: 10,
+                          color: user.isAdmin ? Colors.purple : Colors.teal,
+                          fontWeight: FontWeight.w500,
+                        ),
+                      ),
+                    ),
+                    if (!user.enabled) ...[
+                      const SizedBox(width: 8),
+                      Container(
+                        padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
+                        decoration: BoxDecoration(
+                          color: Colors.grey.withAlpha(25),
+                          borderRadius: BorderRadius.circular(4),
+                        ),
+                        child: const Text(
+                          'Disabled',
+                          style: TextStyle(
+                            fontSize: 10,
+                            color: Colors.grey,
+                          ),
+                        ),
+                      ),
+                    ],
+                  ],
+                ),
+              ],
+            ),
+          ),
+          IconButton(
+            icon: Icon(
+              user.enabled ? Icons.block : Icons.check_circle_outline,
+              size: 20,
+            ),
+            onPressed: onToggleEnabled,
+            tooltip: user.enabled ? 'Disable user' : 'Enable user',
+          ),
+          IconButton(
+            icon: const Icon(Icons.key, size: 20),
+            onPressed: onResetPassword,
+            tooltip: 'Reset password',
+          ),
+          IconButton(
+            icon: Icon(Icons.delete_outline, color: AppTheme.error, size: 20),
+            onPressed: onDelete,
+            tooltip: 'Delete user',
+          ),
+        ],
+      ),
+    );
   }
 }
 
@@ -2720,1321 +3083,6 @@ class _CrsDatabaseCardState extends ConsumerState<_CrsDatabaseCard> {
         ),
       );
     }
-  }
-}
-
-// ============================================================
-// PLAN SELECTION CARD
-// ============================================================
-
-class _PlanSelectionCard extends ConsumerStatefulWidget {
-  final String tenantId;
-  final bool isDark;
-
-  const _PlanSelectionCard({
-    required this.tenantId,
-    required this.isDark,
-  });
-
-  @override
-  ConsumerState<_PlanSelectionCard> createState() => _PlanSelectionCardState();
-}
-
-class _PlanSelectionCardState extends ConsumerState<_PlanSelectionCard> {
-  @override
-  void initState() {
-    super.initState();
-    WidgetsBinding.instance.addPostFrameCallback((_) {
-      ref.read(planProvider.notifier).load();
-    });
-  }
-
-  @override
-  Widget build(BuildContext context) {
-    final planState = ref.watch(planProvider);
-
-    return Card(
-      child: Padding(
-        padding: const EdgeInsets.all(20),
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            Row(
-              children: [
-                Container(
-                  padding: const EdgeInsets.all(8),
-                  decoration: BoxDecoration(
-                    color: Colors.purple.withAlpha(25),
-                    borderRadius: BorderRadius.circular(8),
-                  ),
-                  child: const Icon(Icons.workspace_premium, color: Colors.purple, size: 20),
-                ),
-                const SizedBox(width: 12),
-                Text(
-                  'Plan',
-                  style: Theme.of(context).textTheme.titleMedium?.copyWith(
-                        fontWeight: FontWeight.bold,
-                      ),
-                ),
-                const Spacer(),
-                if (planState.currentPlan != null)
-                  Container(
-                    padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
-                    decoration: BoxDecoration(
-                      color: AppTheme.primary.withAlpha(25),
-                      borderRadius: BorderRadius.circular(16),
-                    ),
-                    child: Row(
-                      mainAxisSize: MainAxisSize.min,
-                      children: [
-                        Text(
-                          planState.currentPlan!.planName,
-                          style: const TextStyle(
-                            color: AppTheme.primary,
-                            fontWeight: FontWeight.w600,
-                          ),
-                        ),
-                        if (planState.currentPlan!.priceMonthly != null) ...[
-                          const SizedBox(width: 8),
-                          Text(
-                            planState.currentPlan!.priceMonthly == 0
-                                ? 'Free'
-                                : planState.currentPlan!.priceMonthly! < 0
-                                    ? 'Custom'
-                                    : '\$${(planState.currentPlan!.priceMonthly! / 100).toStringAsFixed(0)}/mo',
-                            style: TextStyle(
-                              color: AppTheme.primary.withAlpha(180),
-                              fontWeight: FontWeight.w500,
-                              fontSize: 13,
-                            ),
-                          ),
-                        ],
-                      ],
-                    ),
-                  ),
-              ],
-            ),
-            const SizedBox(height: 16),
-
-            // Policy info banner
-            Container(
-              padding: const EdgeInsets.all(12),
-              margin: const EdgeInsets.only(bottom: 16),
-              decoration: BoxDecoration(
-                color: Colors.blue.withAlpha(15),
-                borderRadius: BorderRadius.circular(8),
-                border: Border.all(color: Colors.blue.withAlpha(50)),
-              ),
-              child: Row(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  Icon(Icons.info_outline, color: Colors.blue.shade600, size: 18),
-                  const SizedBox(width: 10),
-                  Expanded(
-                    child: Column(
-                      crossAxisAlignment: CrossAxisAlignment.start,
-                      children: [
-                        Text(
-                          'Plan Policy',
-                          style: TextStyle(
-                            fontWeight: FontWeight.w600,
-                            fontSize: 13,
-                            color: Colors.blue.shade700,
-                          ),
-                        ),
-                        const SizedBox(height: 4),
-                        Text(
-                          'Your plan automatically upgrades if you exceed RPS or bandwidth limits. '
-                          'You can upgrade anytime. Downgrades are available 30 days after your last '
-                          'usage overage. Contact support for immediate downgrade assistance.',
-                          style: TextStyle(
-                            fontSize: 12,
-                            color: widget.isDark ? AppTheme.darkTextSecondary : AppTheme.lightTextSecondary,
-                          ),
-                        ),
-                      ],
-                    ),
-                  ),
-                ],
-              ),
-            ),
-
-            // Billing cycle information
-            if (planState.currentPlan != null) ...[
-              Container(
-                padding: const EdgeInsets.all(12),
-                margin: const EdgeInsets.only(bottom: 16),
-                decoration: BoxDecoration(
-                  color: widget.isDark ? Colors.grey.shade800 : Colors.grey.shade100,
-                  borderRadius: BorderRadius.circular(8),
-                  border: Border.all(
-                    color: widget.isDark ? Colors.grey.shade700 : Colors.grey.shade300,
-                  ),
-                ),
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    Row(
-                      children: [
-                        Icon(
-                          Icons.calendar_today,
-                          size: 16,
-                          color: widget.isDark ? AppTheme.darkTextSecondary : AppTheme.lightTextSecondary,
-                        ),
-                        const SizedBox(width: 8),
-                        Text(
-                          'Billing Cycle',
-                          style: TextStyle(
-                            fontWeight: FontWeight.w600,
-                            fontSize: 13,
-                            color: widget.isDark ? AppTheme.darkText : AppTheme.lightText,
-                          ),
-                        ),
-                      ],
-                    ),
-                    const SizedBox(height: 8),
-                    if (planState.currentPlan!.billingCycleStartDate != null &&
-                        planState.currentPlan!.billingCycleEndDate != null)
-                      Text(
-                        '${_formatDate(planState.currentPlan!.billingCycleStartDate!)} - '
-                        '${_formatDate(planState.currentPlan!.billingCycleEndDate!)}',
-                        style: TextStyle(
-                          fontSize: 12,
-                          color: widget.isDark ? AppTheme.darkTextSecondary : AppTheme.lightTextSecondary,
-                        ),
-                      )
-                    else
-                      Text(
-                        'Billing cycle starts when usage tracking begins',
-                        style: TextStyle(
-                          fontSize: 12,
-                          fontStyle: FontStyle.italic,
-                          color: widget.isDark ? AppTheme.darkTextSecondary : AppTheme.lightTextSecondary,
-                        ),
-                      ),
-                    if (planState.currentPlan!.isDowngradeBlocked) ...[
-                      const SizedBox(height: 8),
-                      Container(
-                        padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
-                        decoration: BoxDecoration(
-                          color: Colors.orange.withAlpha(25),
-                          borderRadius: BorderRadius.circular(4),
-                          border: Border.all(color: Colors.orange.withAlpha(100)),
-                        ),
-                        child: Row(
-                          mainAxisSize: MainAxisSize.min,
-                          children: [
-                            Icon(Icons.lock_clock, size: 14, color: Colors.orange.shade700),
-                            const SizedBox(width: 6),
-                            Text(
-                              'Downgrade available in ${planState.currentPlan!.daysUntilDowngradeAllowed} days',
-                              style: TextStyle(
-                                fontSize: 11,
-                                fontWeight: FontWeight.w500,
-                                color: Colors.orange.shade700,
-                              ),
-                            ),
-                          ],
-                        ),
-                      ),
-                    ],
-                  ],
-                ),
-              ),
-            ],
-
-            // Usage bars section
-            if (planState.currentPlan != null) ...[
-              Container(
-                padding: const EdgeInsets.all(12),
-                margin: const EdgeInsets.only(bottom: 16),
-                decoration: BoxDecoration(
-                  color: widget.isDark ? Colors.grey.shade800 : Colors.grey.shade100,
-                  borderRadius: BorderRadius.circular(8),
-                  border: Border.all(
-                    color: widget.isDark ? Colors.grey.shade700 : Colors.grey.shade300,
-                  ),
-                ),
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    Row(
-                      children: [
-                        Icon(
-                          Icons.bar_chart,
-                          size: 16,
-                          color: widget.isDark ? AppTheme.darkTextSecondary : AppTheme.lightTextSecondary,
-                        ),
-                        const SizedBox(width: 8),
-                        Text(
-                          'Current Usage',
-                          style: TextStyle(
-                            fontWeight: FontWeight.w600,
-                            fontSize: 13,
-                            color: widget.isDark ? AppTheme.darkText : AppTheme.lightText,
-                          ),
-                        ),
-                      ],
-                    ),
-                    const SizedBox(height: 12),
-                    QuotaUsageBar(
-                      label: 'Routes',
-                      used: planState.currentPlan!.routesCount,
-                      limit: planState.currentPlan!.quotas['max_routes'] ?? 0,
-                    ),
-                    const SizedBox(height: 10),
-                    QuotaUsageBar(
-                      label: 'Domains',
-                      used: planState.currentPlan!.domainsCount,
-                      limit: planState.currentPlan!.quotas['max_domains'] ?? 0,
-                    ),
-                    const SizedBox(height: 10),
-                    QuotaUsageBar(
-                      label: 'API Keys',
-                      used: planState.currentPlan!.apikeysCount,
-                      limit: planState.currentPlan!.quotas['max_apikeys'] ?? 0,
-                    ),
-                    const SizedBox(height: 10),
-                    QuotaUsageBarDouble(
-                      label: 'Bandwidth (this month)',
-                      used: planState.currentPlan!.bandwidthUsedGb,
-                      limit: (planState.currentPlan!.quotas['max_bandwidth'] ?? 0).toDouble(),
-                      unit: ' GB',
-                    ),
-                    const SizedBox(height: 10),
-                    QuotaUsageBar(
-                      label: 'Peak RPS',
-                      used: planState.currentPlan!.peakRps,
-                      limit: planState.currentPlan!.quotas['max_rps'] ?? 0,
-                      unit: ' req/sec',
-                    ),
-                  ],
-                ),
-              ),
-            ],
-
-            if (planState.error != null)
-              Padding(
-                padding: const EdgeInsets.only(bottom: 16),
-                child: Container(
-                  padding: const EdgeInsets.all(12),
-                  decoration: BoxDecoration(
-                    color: AppTheme.error.withAlpha(25),
-                    borderRadius: BorderRadius.circular(8),
-                  ),
-                  child: Row(
-                    children: [
-                      Icon(Icons.error_outline, color: AppTheme.error, size: 20),
-                      const SizedBox(width: 8),
-                      Expanded(child: Text(planState.error!)),
-                    ],
-                  ),
-                ),
-              ),
-
-            if (planState.isLoading && planState.availablePlans.isEmpty)
-              const Center(child: CircularProgressIndicator())
-            else
-              LayoutBuilder(
-                builder: (context, constraints) {
-                  const cardWidth = 220.0;
-                  const spacing = 12.0;
-                  final cardsPerRow = ((constraints.maxWidth + spacing) / (cardWidth + spacing)).floor().clamp(1, 10);
-                  final plans = planState.availablePlans.where((p) => p.selectable).toList();
-                  final rows = <List<PlanDefinition>>[];
-
-                  for (var i = 0; i < plans.length; i += cardsPerRow) {
-                    rows.add(plans.sublist(i, (i + cardsPerRow).clamp(0, plans.length)));
-                  }
-
-                  return Column(
-                    children: rows.asMap().entries.map((entry) {
-                      final rowIndex = entry.key;
-                      final rowPlans = entry.value;
-                      return Padding(
-                        padding: EdgeInsets.only(bottom: rowIndex < rows.length - 1 ? spacing : 0),
-                        child: IntrinsicHeight(
-                          child: Row(
-                            crossAxisAlignment: CrossAxisAlignment.stretch,
-                            children: rowPlans.asMap().entries.map((planEntry) {
-                              final planIndex = planEntry.key;
-                              final plan = planEntry.value;
-                              return Padding(
-                                padding: EdgeInsets.only(right: planIndex < rowPlans.length - 1 ? spacing : 0),
-                                child: _PlanCard(
-                                  plan: plan,
-                                  isSelected: planState.currentPlan?.planId == plan.id,
-                                  isLoading: planState.isLoading,
-                                  onSelect: () => _selectPlan(plan),
-                                  isDark: widget.isDark,
-                                ),
-                              );
-                            }).toList(),
-                          ),
-                        ),
-                      );
-                    }).toList(),
-                  );
-                },
-              ),
-
-          ],
-        ),
-      ),
-    );
-  }
-
-  String _formatDate(DateTime date) {
-    const months = [
-      'Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun',
-      'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'
-    ];
-    return '${months[date.month - 1]} ${date.day}, ${date.year}';
-  }
-
-  Future<void> _selectPlan(PlanDefinition plan) async {
-    final confirmed = await showConfirmationDialog(
-      context: context,
-      title: 'Change Plan',
-      message: 'Switch to ${plan.name} plan? This will update your quotas.',
-      confirmText: 'Switch Plan',
-    );
-
-    if (confirmed == true) {
-      final success = await ref.read(planProvider.notifier).changePlan(plan.id);
-      if (mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(
-            content: Text(success ? 'Plan changed to ${plan.name}' : 'Failed to change plan'),
-            backgroundColor: success ? AppTheme.success : AppTheme.error,
-          ),
-        );
-      }
-    }
-  }
-}
-
-class _PlanCard extends StatelessWidget {
-  final PlanDefinition plan;
-  final bool isSelected;
-  final bool isLoading;
-  final VoidCallback onSelect;
-  final bool isDark;
-
-  const _PlanCard({
-    required this.plan,
-    required this.isSelected,
-    required this.isLoading,
-    required this.onSelect,
-    required this.isDark,
-  });
-
-  @override
-  Widget build(BuildContext context) {
-    final secondaryColor = isDark ? AppTheme.darkTextSecondary : AppTheme.lightTextSecondary;
-
-    return InkWell(
-      onTap: isSelected || isLoading ? null : onSelect,
-      borderRadius: BorderRadius.circular(12),
-      child: Container(
-        width: 220,
-        padding: const EdgeInsets.all(16),
-        decoration: BoxDecoration(
-          borderRadius: BorderRadius.circular(12),
-          border: Border.all(
-            color: isSelected ? AppTheme.primary : Colors.grey.withAlpha(50),
-            width: isSelected ? 2 : 1,
-          ),
-          color: isSelected ? AppTheme.primary.withAlpha(10) : null,
-        ),
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            // Header: Name + Badge/Check
-            Row(
-              children: [
-                Expanded(
-                  child: Text(
-                    plan.name,
-                    style: TextStyle(
-                      fontWeight: FontWeight.bold,
-                      fontSize: 16,
-                      color: isSelected ? AppTheme.primary : null,
-                    ),
-                  ),
-                ),
-                if (plan.badge != null)
-                  Container(
-                    padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
-                    decoration: BoxDecoration(
-                      color: Colors.orange,
-                      borderRadius: BorderRadius.circular(4),
-                    ),
-                    child: Text(
-                      plan.badge!,
-                      style: const TextStyle(
-                        color: Colors.white,
-                        fontSize: 10,
-                        fontWeight: FontWeight.bold,
-                      ),
-                    ),
-                  ),
-                if (isSelected)
-                  const Icon(Icons.check_circle, color: AppTheme.primary, size: 20),
-              ],
-            ),
-            const SizedBox(height: 8),
-
-            // Price
-            Text(
-              plan.formattedPrice,
-              style: TextStyle(
-                fontSize: 24,
-                fontWeight: FontWeight.bold,
-                color: plan.priceMonthly == 0
-                    ? AppTheme.success
-                    : plan.priceMonthly < 0
-                        ? Colors.purple
-                        : null,
-              ),
-            ),
-            if (plan.formattedYearlyPrice != null)
-              Text(
-                '${plan.formattedYearlyPrice} billed annually',
-                style: TextStyle(fontSize: 11, color: secondaryColor),
-              ),
-            const SizedBox(height: 12),
-
-            // Description
-            Text(
-              plan.description,
-              style: TextStyle(fontSize: 12, color: secondaryColor),
-            ),
-            const SizedBox(height: 12),
-
-            // Key quotas
-            if (plan.quotas.isNotEmpty) ...[
-              Divider(color: Colors.grey.withAlpha(50)),
-              const SizedBox(height: 8),
-              _buildQuotaRow('Routes', plan.quotas['max_routes'], secondaryColor),
-              _buildQuotaRow('Domains', plan.quotas['max_domains'], secondaryColor),
-              _buildQuotaRow('RPS', plan.quotas['max_rps'], secondaryColor),
-              _buildQuotaRow('API Keys', plan.quotas['max_apikeys'], secondaryColor),
-              _buildQuotaRow('Bandwidth', plan.quotas['max_bandwidth'], secondaryColor, suffix: ' GB'),
-            ],
-          ],
-        ),
-      ),
-    );
-  }
-
-  Widget _buildQuotaRow(String label, int? value, Color secondaryColor, {String suffix = ''}) {
-    if (value == null) return const SizedBox.shrink();
-    final displayValue = value == 0 ? 'Unlimited' : '$value$suffix';
-    return Padding(
-      padding: const EdgeInsets.only(bottom: 4),
-      child: Row(
-        mainAxisAlignment: MainAxisAlignment.spaceBetween,
-        children: [
-          Text(label, style: TextStyle(fontSize: 12, color: secondaryColor)),
-          Text(
-            displayValue,
-            style: TextStyle(
-              fontSize: 12,
-              fontWeight: FontWeight.w500,
-              color: value == 0 ? AppTheme.success : null,
-            ),
-          ),
-        ],
-      ),
-    );
-  }
-}
-
-// ============================================================
-// USER MANAGEMENT CARD
-// ============================================================
-
-class _UserManagementCard extends ConsumerStatefulWidget {
-  final String tenantId;
-  final bool isDark;
-
-  const _UserManagementCard({
-    required this.tenantId,
-    required this.isDark,
-  });
-
-  @override
-  ConsumerState<_UserManagementCard> createState() => _UserManagementCardState();
-}
-
-class _UserManagementCardState extends ConsumerState<_UserManagementCard> {
-  @override
-  void initState() {
-    super.initState();
-    WidgetsBinding.instance.addPostFrameCallback((_) {
-      ref.read(usersProvider.notifier).loadUsers();
-    });
-  }
-
-  @override
-  Widget build(BuildContext context) {
-    final usersState = ref.watch(usersProvider);
-
-    return Card(
-      child: Padding(
-        padding: const EdgeInsets.all(20),
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            Row(
-              children: [
-                Container(
-                  padding: const EdgeInsets.all(8),
-                  decoration: BoxDecoration(
-                    color: Colors.teal.withAlpha(25),
-                    borderRadius: BorderRadius.circular(8),
-                  ),
-                  child: const Icon(Icons.people, color: Colors.teal, size: 20),
-                ),
-                const SizedBox(width: 12),
-                Text(
-                  'Team Members',
-                  style: Theme.of(context).textTheme.titleMedium?.copyWith(
-                        fontWeight: FontWeight.bold,
-                      ),
-                ),
-                const Spacer(),
-                FilledButton.icon(
-                  onPressed: usersState.isLoading ? null : () => _showAddUserDialog(context),
-                  icon: const Icon(Icons.add, size: 18),
-                  label: const Text('Add User'),
-                ),
-              ],
-            ),
-            const SizedBox(height: 16),
-
-            if (usersState.error != null)
-              Padding(
-                padding: const EdgeInsets.only(bottom: 16),
-                child: Container(
-                  padding: const EdgeInsets.all(12),
-                  decoration: BoxDecoration(
-                    color: AppTheme.error.withAlpha(25),
-                    borderRadius: BorderRadius.circular(8),
-                  ),
-                  child: Row(
-                    children: [
-                      Icon(Icons.error_outline, color: AppTheme.error, size: 20),
-                      const SizedBox(width: 8),
-                      Expanded(child: Text(usersState.error!)),
-                    ],
-                  ),
-                ),
-              ),
-
-            if (usersState.isLoading && usersState.users.isEmpty)
-              const Center(child: CircularProgressIndicator())
-            else if (usersState.users.isEmpty)
-              Text(
-                'No team members added',
-                style: TextStyle(
-                  color: widget.isDark ? AppTheme.darkTextSecondary : AppTheme.lightTextSecondary,
-                  fontStyle: FontStyle.italic,
-                ),
-              )
-            else
-              ...usersState.users.map((user) => _UserRow(
-                    user: user,
-                    isDark: widget.isDark,
-                    onDelete: () => _deleteUser(user),
-                    onResetPassword: () => _resetPassword(user),
-                    onToggleEnabled: () => _toggleEnabled(user),
-                  )),
-          ],
-        ),
-      ),
-    );
-  }
-
-  Future<void> _showAddUserDialog(BuildContext context) async {
-    final usernameController = TextEditingController();
-    final passwordController = TextEditingController();
-    String selectedRole = 'operator';
-    final scaffoldMessenger = ScaffoldMessenger.of(context);
-
-    final result = await showDialog<Map<String, String>?>(
-      context: context,
-      builder: (context) => StatefulBuilder(
-        builder: (context, setDialogState) => AlertDialog(
-          title: const Text('Add Team Member'),
-          content: Column(
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              TextField(
-                controller: usernameController,
-                decoration: const InputDecoration(
-                  labelText: 'Username',
-                  hintText: 'Enter username',
-                  prefixIcon: Icon(Icons.person),
-                ),
-              ),
-              const SizedBox(height: 16),
-              TextField(
-                controller: passwordController,
-                decoration: const InputDecoration(
-                  labelText: 'Password',
-                  hintText: 'Enter password',
-                  prefixIcon: Icon(Icons.lock),
-                ),
-                obscureText: true,
-              ),
-              const SizedBox(height: 16),
-              DropdownButtonFormField<String>(
-                initialValue: selectedRole,
-                decoration: const InputDecoration(
-                  labelText: 'Role',
-                  hintText: 'Select role',
-                ),
-                items: const [
-                  DropdownMenuItem(value: 'operator', child: Text('Operator (View + IP Blocks)')),
-                  DropdownMenuItem(value: 'admin', child: Text('Admin (Full Access)')),
-                ],
-                onChanged: (value) => setDialogState(() => selectedRole = value ?? 'operator'),
-              ),
-            ],
-          ),
-          actions: [
-            TextButton(
-              onPressed: () => Navigator.of(context).pop(),
-              child: const Text('Cancel'),
-            ),
-            FilledButton(
-              onPressed: () {
-                if (usernameController.text.isNotEmpty && passwordController.text.isNotEmpty) {
-                  Navigator.of(context).pop({
-                    'username': usernameController.text,
-                    'password': passwordController.text,
-                    'role': selectedRole,
-                  });
-                }
-              },
-              child: const Text('Add'),
-            ),
-          ],
-        ),
-      ),
-    );
-
-    if (result != null && mounted) {
-      final success = await ref.read(usersProvider.notifier).createUser(
-            username: result['username']!,
-            password: result['password']!,
-            role: result['role']!,
-          );
-      if (mounted) {
-        scaffoldMessenger.showSnackBar(
-          SnackBar(
-            content: Text(success ? 'User created' : 'Failed to create user'),
-            backgroundColor: success ? AppTheme.success : AppTheme.error,
-          ),
-        );
-      }
-    }
-  }
-
-  Future<void> _deleteUser(TenantUser user) async {
-    final confirmed = await showConfirmationDialog(
-      context: context,
-      title: 'Delete User',
-      message: 'Are you sure you want to delete "${user.username}"?',
-      confirmText: 'Delete',
-      isDestructive: true,
-    );
-
-    if (confirmed == true) {
-      final success = await ref.read(usersProvider.notifier).deleteUser(user.id);
-      if (mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(
-            content: Text(success ? 'User deleted' : 'Failed to delete user'),
-            backgroundColor: success ? AppTheme.success : AppTheme.error,
-          ),
-        );
-      }
-    }
-  }
-
-  Future<void> _resetPassword(TenantUser user) async {
-    final passwordController = TextEditingController();
-
-    final newPassword = await showDialog<String>(
-      context: context,
-      builder: (context) => AlertDialog(
-        title: Text('Reset Password for ${user.username}'),
-        content: TextField(
-          controller: passwordController,
-          decoration: const InputDecoration(
-            labelText: 'New Password',
-            hintText: 'Enter new password',
-            prefixIcon: Icon(Icons.lock),
-          ),
-          obscureText: true,
-        ),
-        actions: [
-          TextButton(
-            onPressed: () => Navigator.of(context).pop(),
-            child: const Text('Cancel'),
-          ),
-          FilledButton(
-            onPressed: () => Navigator.of(context).pop(passwordController.text),
-            child: const Text('Reset'),
-          ),
-        ],
-      ),
-    );
-
-    if (newPassword != null && newPassword.isNotEmpty && mounted) {
-      final success = await ref.read(usersProvider.notifier).updateUserPassword(user.id, newPassword);
-      if (mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(
-            content: Text(success ? 'Password reset' : 'Failed to reset password'),
-            backgroundColor: success ? AppTheme.success : AppTheme.error,
-          ),
-        );
-      }
-    }
-  }
-
-  Future<void> _toggleEnabled(TenantUser user) async {
-    final success = await ref.read(usersProvider.notifier).setUserEnabled(user.id, !user.enabled);
-    if (mounted) {
-      ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(
-          content: Text(success
-              ? 'User ${user.enabled ? 'disabled' : 'enabled'}'
-              : 'Failed to update user'),
-          backgroundColor: success ? AppTheme.success : AppTheme.error,
-        ),
-      );
-    }
-  }
-}
-
-class _UserRow extends StatelessWidget {
-  final TenantUser user;
-  final bool isDark;
-  final VoidCallback onDelete;
-  final VoidCallback onResetPassword;
-  final VoidCallback onToggleEnabled;
-
-  const _UserRow({
-    required this.user,
-    required this.isDark,
-    required this.onDelete,
-    required this.onResetPassword,
-    required this.onToggleEnabled,
-  });
-
-  @override
-  Widget build(BuildContext context) {
-    return Container(
-      padding: const EdgeInsets.symmetric(vertical: 12),
-      decoration: BoxDecoration(
-        border: Border(
-          bottom: BorderSide(
-            color: isDark ? AppTheme.darkBorder.withAlpha(50) : AppTheme.lightBorder.withAlpha(50),
-          ),
-        ),
-      ),
-      child: Row(
-        children: [
-          CircleAvatar(
-            radius: 16,
-            backgroundColor: user.enabled ? AppTheme.primary.withAlpha(25) : Colors.grey.withAlpha(25),
-            child: Icon(
-              Icons.person,
-              size: 18,
-              color: user.enabled ? AppTheme.primary : Colors.grey,
-            ),
-          ),
-          const SizedBox(width: 12),
-          Expanded(
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Row(
-                  children: [
-                    Text(
-                      user.username,
-                      style: TextStyle(
-                        fontWeight: FontWeight.w500,
-                        color: user.enabled ? null : Colors.grey,
-                      ),
-                    ),
-                    const SizedBox(width: 8),
-                    Container(
-                      padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
-                      decoration: BoxDecoration(
-                        color: user.isAdmin ? Colors.purple.withAlpha(25) : Colors.teal.withAlpha(25),
-                        borderRadius: BorderRadius.circular(4),
-                      ),
-                      child: Text(
-                        user.isAdmin ? 'Admin' : 'Operator',
-                        style: TextStyle(
-                          fontSize: 10,
-                          color: user.isAdmin ? Colors.purple : Colors.teal,
-                          fontWeight: FontWeight.w500,
-                        ),
-                      ),
-                    ),
-                    if (!user.enabled) ...[
-                      const SizedBox(width: 8),
-                      Container(
-                        padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
-                        decoration: BoxDecoration(
-                          color: Colors.grey.withAlpha(25),
-                          borderRadius: BorderRadius.circular(4),
-                        ),
-                        child: const Text(
-                          'Disabled',
-                          style: TextStyle(
-                            fontSize: 10,
-                            color: Colors.grey,
-                          ),
-                        ),
-                      ),
-                    ],
-                  ],
-                ),
-              ],
-            ),
-          ),
-          IconButton(
-            icon: Icon(
-              user.enabled ? Icons.block : Icons.check_circle_outline,
-              size: 20,
-            ),
-            onPressed: onToggleEnabled,
-            tooltip: user.enabled ? 'Disable user' : 'Enable user',
-          ),
-          IconButton(
-            icon: const Icon(Icons.key, size: 20),
-            onPressed: onResetPassword,
-            tooltip: 'Reset password',
-          ),
-          IconButton(
-            icon: Icon(Icons.delete_outline, color: AppTheme.error, size: 20),
-            onPressed: onDelete,
-            tooltip: 'Delete user',
-          ),
-        ],
-      ),
-    );
-  }
-}
-
-// ============================================================
-// Super-Admin Plan Card (Tenant Settings)
-// ============================================================
-
-class _SuperAdminPlanCard extends ConsumerStatefulWidget {
-  final String tenantId;
-  final bool isDark;
-
-  const _SuperAdminPlanCard({
-    required this.tenantId,
-    required this.isDark,
-  });
-
-  @override
-  ConsumerState<_SuperAdminPlanCard> createState() => _SuperAdminPlanCardState();
-}
-
-class _SuperAdminPlanCardState extends ConsumerState<_SuperAdminPlanCard> {
-  @override
-  void initState() {
-    super.initState();
-    // Load plan data when card mounts
-    Future.microtask(() {
-      ref.read(superAdminPlanProvider(widget.tenantId).notifier).load();
-      // Also load usage counts if not already loaded
-      final routeState = ref.read(routeListProvider(widget.tenantId));
-      if (routeState.routes.isEmpty && !routeState.isLoading) {
-        ref.read(routeListProvider(widget.tenantId).notifier).loadRoutes();
-      }
-      final apiKeyState = ref.read(apiKeysProvider(widget.tenantId));
-      if (!apiKeyState.hasLoaded && !apiKeyState.isLoading) {
-        ref.read(apiKeysProvider(widget.tenantId).notifier).loadApiKeys();
-      }
-      final domainState = ref.read(domainListProvider);
-      if (domainState.domains.isEmpty && !domainState.isLoading) {
-        ref.read(domainListProvider.notifier).loadDomains();
-      }
-    });
-  }
-
-  @override
-  void didUpdateWidget(_SuperAdminPlanCard oldWidget) {
-    super.didUpdateWidget(oldWidget);
-    if (oldWidget.tenantId != widget.tenantId) {
-      // Tenant changed, reload plan data
-      Future.microtask(() {
-        ref.read(superAdminPlanProvider(widget.tenantId).notifier).load();
-        ref.read(routeListProvider(widget.tenantId).notifier).loadRoutes();
-        ref.read(apiKeysProvider(widget.tenantId).notifier).loadApiKeys();
-      });
-    }
-  }
-
-  @override
-  Widget build(BuildContext context) {
-    final planState = ref.watch(superAdminPlanProvider(widget.tenantId));
-    final quotaState = ref.watch(quotaProvider(widget.tenantId));
-    final routeState = ref.watch(routeListProvider(widget.tenantId));
-    final apiKeyState = ref.watch(apiKeysProvider(widget.tenantId));
-    final domainState = ref.watch(domainListProvider);
-
-    // Count domains for this tenant
-    final tenantDomains = domainState.domains
-        .where((d) => d.tenantId == widget.tenantId)
-        .length;
-
-    return Card(
-      child: Padding(
-        padding: const EdgeInsets.all(20),
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            // Header with "SUPER-ADMIN" badge
-            Row(
-              children: [
-                Container(
-                  padding: const EdgeInsets.all(8),
-                  decoration: BoxDecoration(
-                    color: Colors.orange.withAlpha(25),
-                    borderRadius: BorderRadius.circular(8),
-                  ),
-                  child: const Icon(Icons.workspace_premium, color: Colors.orange, size: 20),
-                ),
-                const SizedBox(width: 12),
-                Text(
-                  'Tenant Plan',
-                  style: Theme.of(context).textTheme.titleMedium?.copyWith(
-                        fontWeight: FontWeight.bold,
-                      ),
-                ),
-                const Spacer(),
-                Container(
-                  padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 2),
-                  decoration: BoxDecoration(
-                    color: Colors.orange.withAlpha(50),
-                    borderRadius: BorderRadius.circular(4),
-                  ),
-                  child: const Text(
-                    'SUPER-ADMIN',
-                    style: TextStyle(fontSize: 10, color: Colors.orange, fontWeight: FontWeight.w600),
-                  ),
-                ),
-              ],
-            ),
-            const SizedBox(height: 20),
-
-            // Error display
-            if (planState.error != null)
-              Padding(
-                padding: const EdgeInsets.only(bottom: 16),
-                child: Container(
-                  padding: const EdgeInsets.all(12),
-                  decoration: BoxDecoration(
-                    color: AppTheme.error.withAlpha(25),
-                    borderRadius: BorderRadius.circular(8),
-                  ),
-                  child: Row(
-                    children: [
-                      Icon(Icons.error_outline, color: AppTheme.error, size: 20),
-                      const SizedBox(width: 8),
-                      Expanded(child: Text(planState.error!)),
-                    ],
-                  ),
-                ),
-              ),
-
-            // Plan dropdown
-            if (planState.isLoading && !planState.hasLoaded)
-              const Center(child: CircularProgressIndicator())
-            else
-              _buildPlanDropdown(planState),
-
-            const SizedBox(height: 24),
-
-            // Quota usage section
-            Text(
-              'Quota Usage',
-              style: Theme.of(context).textTheme.titleSmall?.copyWith(
-                    fontWeight: FontWeight.w600,
-                  ),
-            ),
-            const SizedBox(height: 12),
-
-            // Usage bars
-            _buildQuotaUsageBars(
-              quotaState,
-              routeState.routes.length,
-              tenantDomains,
-              apiKeyState.keys.length,
-              planState.tenantPlan,
-            ),
-
-            // Billing cycle info
-            if (planState.tenantPlan?.billingCycleStartDate != null) ...[
-              const SizedBox(height: 20),
-              _buildBillingCycleInfo(planState.tenantPlan!),
-            ],
-
-            // Breach warning
-            if (planState.tenantPlan?.isDowngradeBlocked == true) ...[
-              const SizedBox(height: 16),
-              _buildBreachWarning(planState.tenantPlan!),
-            ],
-          ],
-        ),
-      ),
-    );
-  }
-
-  Widget _buildPlanDropdown(SuperAdminPlanState state) {
-    final currentPlanId = state.tenantPlan?.planId ?? 'free';
-    final plans = state.availablePlans;
-
-    return Row(
-      children: [
-        Expanded(
-          child: DropdownButtonFormField<String>(
-            initialValue: plans.any((p) => p.id == currentPlanId) ? currentPlanId : null,
-            decoration: const InputDecoration(
-              labelText: 'Current Plan',
-              hintText: 'Select a plan',
-            ),
-            items: plans.map((plan) {
-              return DropdownMenuItem<String>(
-                value: plan.id,
-                child: Row(
-                  children: [
-                    Text(plan.name),
-                    const SizedBox(width: 8),
-                    Text(
-                      plan.formattedPrice,
-                      style: TextStyle(
-                        color: widget.isDark ? Colors.grey[400] : Colors.grey[600],
-                        fontSize: 12,
-                      ),
-                    ),
-                    if (plan.badge != null) ...[
-                      const SizedBox(width: 8),
-                      Container(
-                        padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
-                        decoration: BoxDecoration(
-                          color: AppTheme.primary.withAlpha(25),
-                          borderRadius: BorderRadius.circular(4),
-                        ),
-                        child: Text(
-                          plan.badge!,
-                          style: const TextStyle(
-                            fontSize: 10,
-                            color: AppTheme.primary,
-                            fontWeight: FontWeight.w600,
-                          ),
-                        ),
-                      ),
-                    ],
-                  ],
-                ),
-              );
-            }).toList(),
-            onChanged: state.isLoading
-                ? null
-                : (newPlanId) async {
-                    if (newPlanId != null && newPlanId != currentPlanId) {
-                      final confirmed = await showDialog<bool>(
-                        context: context,
-                        builder: (context) => ConfirmationDialog(
-                          title: 'Change Plan',
-                          message: 'Are you sure you want to change this tenant\'s plan to "${plans.firstWhere((p) => p.id == newPlanId).name}"?\n\nThis will update their quotas immediately.',
-                          confirmText: 'Change Plan',
-                          isDestructive: false,
-                        ),
-                      );
-                      if (confirmed == true) {
-                        final success = await ref
-                            .read(superAdminPlanProvider(widget.tenantId).notifier)
-                            .changePlan(newPlanId);
-                        if (success && mounted) {
-                          // Reload quota to reflect new limits
-                          ref.read(quotaProvider(widget.tenantId).notifier).loadQuota();
-                          ScaffoldMessenger.of(context).showSnackBar(
-                            const SnackBar(content: Text('Plan updated successfully')),
-                          );
-                        }
-                      }
-                    }
-                  },
-          ),
-        ),
-        if (state.isLoading) ...[
-          const SizedBox(width: 12),
-          const SizedBox(
-            width: 20,
-            height: 20,
-            child: CircularProgressIndicator(strokeWidth: 2),
-          ),
-        ],
-      ],
-    );
-  }
-
-  Widget _buildQuotaUsageBars(
-    QuotaState quotaState,
-    int routeCount,
-    int domainCount,
-    int apiKeyCount,
-    TenantPlan? tenantPlan,
-  ) {
-    final quota = quotaState.quota;
-
-    // Get limits from quota (defaults to 0 = unlimited)
-    final maxRoutes = int.tryParse(quota['max_routes'] ?? '0') ?? 0;
-    final maxDomains = int.tryParse(quota['max_domains'] ?? '0') ?? 0;
-    final maxApiKeys = int.tryParse(quota['max_apikeys'] ?? '0') ?? 0;
-    final maxBandwidth = int.tryParse(quota['max_bandwidth'] ?? '0') ?? 0;
-    final maxRps = int.tryParse(quota['max_rps'] ?? '0') ?? 0;
-
-    // Get usage from tenantPlan
-    final bandwidthUsedGb = tenantPlan?.bandwidthUsedGb ?? 0.0;
-    final peakRps = tenantPlan?.peakRps ?? 0;
-
-    return Column(
-      children: [
-        QuotaUsageBar(
-          label: 'Routes',
-          used: routeCount,
-          limit: maxRoutes,
-        ),
-        const SizedBox(height: 12),
-        QuotaUsageBar(
-          label: 'Domains',
-          used: domainCount,
-          limit: maxDomains,
-        ),
-        const SizedBox(height: 12),
-        QuotaUsageBar(
-          label: 'API Keys',
-          used: apiKeyCount,
-          limit: maxApiKeys,
-        ),
-        const SizedBox(height: 12),
-        // Bandwidth usage bar
-        QuotaUsageBarDouble(
-          label: 'Bandwidth (this month)',
-          used: bandwidthUsedGb,
-          limit: maxBandwidth.toDouble(),
-          unit: ' GB',
-        ),
-        const SizedBox(height: 12),
-        // RPS usage bar (peak RPS vs limit)
-        QuotaUsageBar(
-          label: 'Peak RPS',
-          used: peakRps,
-          limit: maxRps,
-          unit: ' req/sec',
-        ),
-      ],
-    );
-  }
-
-  Widget _buildBillingCycleInfo(TenantPlan plan) {
-    final startDate = plan.billingCycleStartDate;
-    final endDate = plan.billingCycleEndDate;
-
-    if (startDate == null) return const SizedBox.shrink();
-
-    final startStr = _formatDate(startDate);
-    final endStr = endDate != null ? _formatDate(endDate) : 'End of month';
-
-    return Container(
-      padding: const EdgeInsets.all(12),
-      decoration: BoxDecoration(
-        color: widget.isDark ? Colors.grey[800]!.withAlpha(100) : Colors.grey[100],
-        borderRadius: BorderRadius.circular(8),
-      ),
-      child: Row(
-        children: [
-          Icon(
-            Icons.calendar_today,
-            size: 16,
-            color: widget.isDark ? Colors.grey[400] : Colors.grey[600],
-          ),
-          const SizedBox(width: 8),
-          Text(
-            'Billing cycle: $startStr - $endStr',
-            style: TextStyle(
-              fontSize: 13,
-              color: widget.isDark ? Colors.grey[300] : Colors.grey[700],
-            ),
-          ),
-        ],
-      ),
-    );
-  }
-
-  Widget _buildBreachWarning(TenantPlan plan) {
-    final daysRemaining = plan.daysUntilDowngradeAllowed;
-    final breachDate = plan.lastQuotaBreachDate;
-    final breachDateStr = breachDate != null ? _formatDate(breachDate) : 'recently';
-
-    return Container(
-      padding: const EdgeInsets.all(12),
-      decoration: BoxDecoration(
-        color: Colors.orange.withAlpha(25),
-        borderRadius: BorderRadius.circular(8),
-        border: Border.all(color: Colors.orange.withAlpha(100)),
-      ),
-      child: Row(
-        children: [
-          const Icon(Icons.warning_amber, size: 20, color: Colors.orange),
-          const SizedBox(width: 12),
-          Expanded(
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                const Text(
-                  'Downgrade Blocked',
-                  style: TextStyle(
-                    fontWeight: FontWeight.w600,
-                    color: Colors.orange,
-                    fontSize: 13,
-                  ),
-                ),
-                Text(
-                  'Tenant exceeded quota on $breachDateStr. Downgrade available in $daysRemaining days.',
-                  style: TextStyle(
-                    fontSize: 12,
-                    color: widget.isDark ? Colors.grey[300] : Colors.grey[700],
-                  ),
-                ),
-              ],
-            ),
-          ),
-        ],
-      ),
-    );
-  }
-
-  String _formatDate(DateTime date) {
-    const months = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
-    return '${months[date.month - 1]} ${date.day}, ${date.year}';
   }
 }
 

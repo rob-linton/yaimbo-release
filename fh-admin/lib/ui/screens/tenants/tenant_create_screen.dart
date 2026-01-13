@@ -2,7 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 
-import '../../../providers/plan_provider.dart';
+import '../../../providers/config_provider.dart';
 import '../../../providers/tenant_provider.dart';
 import '../../theme/app_theme.dart';
 
@@ -20,7 +20,7 @@ class _TenantCreateScreenState extends ConsumerState<TenantCreateScreen> {
   final _contactEmailController = TextEditingController();
 
   int _currentStep = 0;
-  String _selectedPlan = 'free';
+  String _selectedPreset = '1'; // Preset level 1-4
 
   @override
   void dispose() {
@@ -173,7 +173,7 @@ class _TenantCreateScreenState extends ConsumerState<TenantCreateScreen> {
                       // Step 2: Tenant Details
                       Step(
                         title: const Text('Tenant Details'),
-                        subtitle: const Text('Contact information and plan'),
+                        subtitle: const Text('Contact information and quota preset'),
                         isActive: _currentStep >= 1,
                         state: _currentStep > 1
                             ? StepState.complete
@@ -263,28 +263,23 @@ class _TenantCreateScreenState extends ConsumerState<TenantCreateScreen> {
   }
 
   Widget _buildStep2() {
-    // Get plans from provider
-    final plansState = ref.watch(plansManagementProvider);
+    // Get quota presets from provider
+    final presetsState = ref.watch(quotaPresetsProvider);
 
-    // Load plans if not already loaded
-    if (!plansState.hasLoaded && !plansState.isLoading) {
+    // Load presets if not already loaded
+    if (presetsState.presets.isEmpty && !presetsState.isLoading) {
       Future.microtask(() {
-        ref.read(plansManagementProvider.notifier).loadPlans();
+        ref.read(quotaPresetsProvider.notifier).loadPresets();
       });
     }
 
-    // Filter to only selectable plans and sort by display order
-    final selectablePlans = plansState.plans
-        .where((p) => p.selectable)
-        .toList()
-      ..sort((a, b) => a.displayOrder.compareTo(b.displayOrder));
+    // Get sorted presets (by level: 1, 2, 3, 4)
+    final sortedPresets = presetsState.sortedPresets;
 
-    // Ensure selected plan is valid
-    if (selectablePlans.isNotEmpty &&
-        !selectablePlans.any((p) => p.id == _selectedPlan)) {
-      Future.microtask(() {
-        setState(() => _selectedPlan = selectablePlans.first.id);
-      });
+    // Get name for selected preset
+    String getPresetName(String level) {
+      final preset = presetsState.presets[level];
+      return preset?.name ?? 'Level $level';
     }
 
     return Column(
@@ -321,25 +316,22 @@ class _TenantCreateScreenState extends ConsumerState<TenantCreateScreen> {
         ),
         const SizedBox(height: 16),
         DropdownButtonFormField<String>(
-          initialValue: _selectedPlan,
+          value: _selectedPreset,
           decoration: const InputDecoration(
-            labelText: 'Tenant Plan',
-            prefixIcon: Icon(Icons.workspace_premium),
+            labelText: 'Quota Preset',
+            prefixIcon: Icon(Icons.tune),
           ),
-          items: plansState.isLoading
-              ? [const DropdownMenuItem(value: 'free', child: Text('Loading...'))]
-              : selectablePlans.map((plan) {
-                  final label = plan.badge != null
-                      ? '${plan.name} (${plan.badge})'
-                      : plan.name;
+          items: presetsState.isLoading
+              ? [const DropdownMenuItem(value: '1', child: Text('Loading...'))]
+              : sortedPresets.map((preset) {
                   return DropdownMenuItem(
-                    value: plan.id,
-                    child: Text(label),
+                    value: preset.level,
+                    child: Text(preset.name),
                   );
                 }).toList(),
           onChanged: (value) {
             if (value != null) {
-              setState(() => _selectedPlan = value);
+              setState(() => _selectedPreset = value);
             }
           },
         ),
@@ -390,12 +382,8 @@ class _TenantCreateScreenState extends ConsumerState<TenantCreateScreen> {
                 _SummaryRow(
                     label: 'Email', value: _contactEmailController.text),
                 _SummaryRow(
-                  label: 'Plan',
-                  value: selectablePlans
-                          .where((p) => p.id == _selectedPlan)
-                          .firstOrNull
-                          ?.name ??
-                      _selectedPlan,
+                  label: 'Quota Preset',
+                  value: getPresetName(_selectedPreset),
                 ),
               ],
             ),
@@ -444,7 +432,6 @@ class _TenantCreateScreenState extends ConsumerState<TenantCreateScreen> {
     }
 
     final metadata = <String, String>{
-      'plan': _selectedPlan,
       // Use 'email' for invitation emails (checked by backend)
       'email': _contactEmailController.text,
       // Also store as contact_email for display purposes
@@ -457,6 +444,7 @@ class _TenantCreateScreenState extends ConsumerState<TenantCreateScreen> {
 
     final success = await ref.read(tenantCreateProvider.notifier).createTenant(
           id: _idController.text,
+          quotaPreset: _selectedPreset,
           metadata: metadata,
         );
 

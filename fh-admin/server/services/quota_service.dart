@@ -31,7 +31,7 @@ class QuotaService {
         body: jsonEncode({
           'error': 'Route quota exceeded',
           'message':
-              'You have reached your limit of $maxRoutes routes. Please upgrade your plan.',
+              'You have reached your limit of $maxRoutes routes. Contact your administrator to upgrade.',
           'current': currentRoutes,
           'limit': maxRoutes,
           'resource': 'routes',
@@ -63,7 +63,7 @@ class QuotaService {
         body: jsonEncode({
           'error': 'Domain quota exceeded',
           'message':
-              'You have reached your limit of $maxDomains domains. Please upgrade your plan.',
+              'You have reached your limit of $maxDomains domains. Contact your administrator to upgrade.',
           'current': currentDomains,
           'limit': maxDomains,
           'resource': 'domains',
@@ -95,7 +95,7 @@ class QuotaService {
         body: jsonEncode({
           'error': 'API key quota exceeded',
           'message':
-              'You have reached your limit of $maxApiKeys API keys. Please upgrade your plan.',
+              'You have reached your limit of $maxApiKeys API keys. Contact your administrator to upgrade.',
           'current': currentApiKeys,
           'limit': maxApiKeys,
           'resource': 'apikeys',

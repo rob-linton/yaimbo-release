@@ -115,38 +115,42 @@ class TenantHandlers {
         );
       }
 
-      // Assign default plan and quotas
-      // If quota was explicitly provided, use that; otherwise use plan quotas
-      final defaultPlanId = json['plan'] as String? ?? 'free';
+      // Assign quota preset
+      // Accept quota_preset (1-4) or default to '1' (Starter)
+      final presetLevel = json['quota_preset'] as String? ?? '1';
 
-      // Set plan in metadata
-      await redisService.hset('fh:tenant:$tenantId:metadata', 'plan', defaultPlanId);
-      await redisService.hset(
-          'fh:tenant:$tenantId:metadata', 'plan_changed_at', now.toString());
+      // Store quota_preset in metadata
+      await redisService.hset('fh:tenant:$tenantId:metadata', 'quota_preset', presetLevel);
 
       Map<String, dynamic>? tenantQuotas;
       if (json['quota'] != null) {
-        // Use explicitly provided quotas
+        // Use explicitly provided quotas (custom)
         tenantQuotas = json['quota'] as Map<String, dynamic>;
         await redisService.hmset(
           'fh:tenant:$tenantId:quota',
           tenantQuotas.map((k, v) => MapEntry(k, v.toString())),
         );
+        // Mark as custom if quotas don't match the preset
+        final matchedPreset = await _matchQuotaPreset(tenantQuotas);
+        if (matchedPreset != presetLevel) {
+          await redisService.hset('fh:tenant:$tenantId:metadata', 'quota_preset', matchedPreset);
+        }
       } else {
-        // Get quotas from the assigned plan
-        final planData = await redisService.hgetall('fh:plan:$defaultPlanId');
-        if (planData.isNotEmpty && planData['quotas'] != null) {
-          tenantQuotas = jsonDecode(planData['quotas']!) as Map<String, dynamic>;
+        // Get quotas from the quota preset
+        final presetJson = await redisService.hget('fh:quota:presets', presetLevel);
+        if (presetJson != null) {
+          final presetData = jsonDecode(presetJson) as Map<String, dynamic>;
+          tenantQuotas = {
+            'max_domains': presetData['max_domains'],
+            'max_rps': presetData['max_rps'],
+            'max_bandwidth': presetData['max_bandwidth'],
+          };
           await redisService.hmset(
             'fh:tenant:$tenantId:quota',
             tenantQuotas.map((k, v) => MapEntry(k, v.toString())),
           );
         }
       }
-
-      // Determine and store quota_preset based on the quotas
-      final quotaPreset = await _matchQuotaPreset(tenantQuotas);
-      await redisService.hset('fh:tenant:$tenantId:metadata', 'quota_preset', quotaPreset);
 
       // Routes hash will be created when first route is added (no initialization needed)
 

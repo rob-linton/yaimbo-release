@@ -82,15 +82,16 @@ class InitializationService {
   // Seed All Default Data
   // ============================================
 
-  /// Seed all default data (plans, config, DoS, bot signatures, license, quota presets)
+  /// Seed all default data (config, DoS, bot signatures, license, quota presets)
+  /// Also runs migration to convert old plans to quota presets
   Future<void> seedAllDefaults() async {
-    await seedPlans();
     await seedConfigDefaults();
     await seedDosDefaults();
     await seedBotSignatures();
     await seedInstanceId();
     await seedDefaultPublicKey();
     await seedQuotaPresets();
+    await migratePlansToPresets(); // Migrate any existing plans to presets
   }
 
   // ============================================
@@ -163,73 +164,56 @@ class InitializationService {
         '${hex.substring(20, 32)}';
   }
 
-  /// Seed default tenant plans if not exist
-  Future<void> seedPlans() async {
-    final existingPlans = await redisService.smembers('fh:plans');
-    if (existingPlans.isNotEmpty) return;
+  /// Migrate tenants from old plan system to quota presets
+  /// Maps plan names to preset levels and cleans up old plan keys
+  Future<void> migratePlansToPresets() async {
+    // Plan to preset mapping
+    const planToPreset = {
+      'free': '1',
+      'starter': '1',
+      'personal': '1',
+      'standard': '2',
+      'growth': '2',
+      'professional': '2',
+      'business': '3',
+      'unlimited': '4',
+      'agency': '4',
+      'system': '4', // Default tenant gets unlimited
+    };
 
-    final now = DateTime.now().millisecondsSinceEpoch ~/ 1000;
+    // Get all tenants
+    final tenants = await redisService.smembers('fh:tenants');
 
-    // Free Plan - Basic starter with limited resources
-    await redisService.sadd('fh:plans', 'free');
-    await redisService.hmset('fh:plan:free', {
-      'name': 'Free',
-      'description': 'Basic tenant with limited resources',
-      'quotas': jsonEncode({
-        'max_domains': 1,
-        'max_routes': 3,
-      }),
-      'price_monthly': '0',
-      'features': jsonEncode([
-        '1 domain',
-        '3 routes',
-      ]),
-      'selectable': 'true',
-      'display_order': '1',
-      'created_at': now.toString(),
-      'updated_at': now.toString(),
-    });
+    for (final tenantId in tenants) {
+      final metadata = await redisService.hgetall('fh:tenant:$tenantId:metadata');
+      final currentPlan = metadata['plan'];
+      final hasPreset = metadata['quota_preset'] != null;
 
-    // Standard Plan - Most tenants
-    await redisService.sadd('fh:plans', 'standard');
-    await redisService.hmset('fh:plan:standard', {
-      'name': 'Standard',
-      'description': 'Standard tenant with moderate limits',
-      'quotas': jsonEncode({
-        'max_domains': 10,
-        'max_routes': 25,
-      }),
-      'price_monthly': '0',
-      'features': jsonEncode([
-        '10 domains',
-        '25 routes',
-      ]),
-      'selectable': 'true',
-      'display_order': '2',
-      'created_at': now.toString(),
-      'updated_at': now.toString(),
-    });
+      // Skip if already has quota_preset or no plan set
+      if (hasPreset || currentPlan == null) continue;
 
-    // Unlimited Plan - Full access with no restrictions
-    await redisService.sadd('fh:plans', 'unlimited');
-    await redisService.hmset('fh:plan:unlimited', {
-      'name': 'Unlimited',
-      'description': 'Full access with no resource restrictions',
-      'quotas': jsonEncode({
-        'max_domains': 0,
-        'max_routes': 0,
-      }),
-      'price_monthly': '0',
-      'features': jsonEncode([
-        'Unlimited domains',
-        'Unlimited routes',
-      ]),
-      'selectable': 'true',
-      'display_order': '3',
-      'badge': 'Recommended',
-      'created_at': now.toString(),
-      'updated_at': now.toString(),
-    });
+      // Map plan to preset level
+      final presetLevel = planToPreset[currentPlan.toLowerCase()] ?? '1';
+
+      // Set the quota_preset
+      await redisService.hset('fh:tenant:$tenantId:metadata', 'quota_preset', presetLevel);
+
+      // Remove old plan fields
+      await redisService.hdel('fh:tenant:$tenantId:metadata', 'plan');
+      await redisService.hdel('fh:tenant:$tenantId:metadata', 'plan_changed_at');
+
+      print('[Migration] Tenant $tenantId: plan "$currentPlan" -> preset level $presetLevel');
+    }
+
+    // Clean up old plan keys (optional - keeps database clean)
+    final oldPlanIds = await redisService.smembers('fh:plans');
+    for (final planId in oldPlanIds) {
+      await redisService.del('fh:plan:$planId');
+    }
+    if (oldPlanIds.isNotEmpty) {
+      await redisService.del('fh:plans');
+      print('[Migration] Cleaned up ${oldPlanIds.length} old plan definitions');
+    }
   }
 
   /// Seed global config defaults if not exist
@@ -694,11 +678,11 @@ class InitializationService {
     await redisService.sadd('fh:tenant:$tenantId:domains', '*');
     await redisService.sadd('fh:tenant:$tenantId:domains:verified', 'localhost');
 
-    // Set metadata
+    // Set metadata (quota_preset '4' = Unlimited for default tenant)
     await redisService.hmset('fh:tenant:$tenantId:metadata', {
       'description': 'Default system tenant from fh-client.config',
       'created_by': 'system',
-      'plan': 'system',
+      'quota_preset': '4',
     });
 
     // Set unlimited quotas for default tenant
