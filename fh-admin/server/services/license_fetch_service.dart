@@ -311,6 +311,69 @@ class LicenseFetchService {
     }
   }
 
+  /// Sync license status with the portal.
+  /// Checks if the license is still bound to this instance.
+  /// If the license was released from the portal, clears local license.
+  /// Returns true if license is still valid and bound.
+  Future<bool> syncLicenseStatus() async {
+    try {
+      // Prefer the license_id from the key payload (fh:license:license_id) as it's
+      // the authoritative source. Fall back to fh:license:id for compatibility.
+      var licenseId = await redisService.get('fh:license:license_id');
+      licenseId ??= await getLicenseId();
+      if (licenseId == null) {
+        return false; // No license ID stored
+      }
+
+      // Get stored token for authentication
+      final authToken = await getPortalToken();
+      if (authToken == null) {
+        return false; // No token available - can't check
+      }
+
+      final portalUrl = await getPortalUrl();
+      final instanceId = await licenseService.getInstanceId();
+
+      final uri = Uri.parse('$portalUrl/api/licenses/$licenseId/status');
+      final request = await _httpClient.getUrl(uri);
+      request.headers.set('Authorization', 'Bearer $authToken');
+      request.headers.set('X-Instance-ID', instanceId);
+      request.headers.set('Content-Type', 'application/json');
+
+      final response = await request.close().timeout(requestTimeout);
+      final body = await response.transform(utf8.decoder).join();
+
+      if (response.statusCode == 200) {
+        final data = jsonDecode(body) as Map<String, dynamic>;
+        final isBound = data['is_bound'] as bool? ?? false;
+        final boundInstanceId = data['bound_instance_id'] as String?;
+
+        // Check if license was released from the portal
+        if (!isBound || boundInstanceId != instanceId) {
+          // License was released - clear local license
+          await licenseService.removeLicense();
+          await redisService.set('fh:license:status', LicenseStatus.released.name);
+          return false;
+        }
+
+        return true; // License is still valid and bound to this instance
+      }
+
+      if (response.statusCode == 404) {
+        // License no longer exists in portal - clear local
+        await licenseService.removeLicense();
+        await redisService.set('fh:license:status', LicenseStatus.released.name);
+        return false;
+      }
+
+      // Other error - don't change state, just return current status
+      return true;
+    } catch (e) {
+      // Network error - don't change state
+      return true;
+    }
+  }
+
   /// Refresh the license from the portal (for auto-fetch mode)
   /// Requires valid JWT token
   Future<LicenseFetchResult?> refreshLicense() async {

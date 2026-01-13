@@ -599,6 +599,7 @@ class LicenseHandlers {
   }
 
   /// POST `/api/admin/license/refresh` - Force refresh license from portal
+  /// Also syncs status to detect if license was released from portal
   Future<Response> refreshLicense(Request request) async {
     final accessCheck = checkSuperAdmin(request);
     if (accessCheck != null) return accessCheck;
@@ -620,6 +621,25 @@ class LicenseHandlers {
           body: jsonEncode({
             'error': 'no_license_id',
             'message': 'No license ID stored. Use activate endpoint first.',
+          }),
+          headers: {'content-type': 'application/json'},
+        );
+      }
+
+      // First, sync status with portal to check if license was released
+      final isStillBound = await licenseFetchService!.syncLicenseStatus();
+      if (!isStillBound) {
+        // License was released from portal - notify and return
+        await redisService.publish(
+          'fh:routes:updates',
+          jsonEncode({'action': 'license_released'}),
+        );
+
+        return Response.ok(
+          jsonEncode({
+            'success': true,
+            'released': true,
+            'message': 'License was released from the portal. Operating in free tier mode.',
           }),
           headers: {'content-type': 'application/json'},
         );

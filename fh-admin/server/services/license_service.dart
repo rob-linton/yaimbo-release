@@ -214,6 +214,9 @@ class LicenseService {
 
     await redisService.set('fh:license:key', licenseKey);
     await redisService.set('fh:license:license_id', payload.licenseId);
+    // Also set fh:license:id to match for portal sync operations
+    // This ensures syncLicenseStatus() checks the correct license
+    await redisService.set('fh:license:id', payload.licenseId);
     await redisService.set('fh:license:max_domains', payload.maxDomains.toString());
     await redisService.set('fh:license:expires_at', payload.expiresAt.toString());
     await redisService.set('fh:license:issued_at', payload.issuedAt.toString());
@@ -238,13 +241,14 @@ class LicenseService {
   }
 
   /// Remove license from Redis (revert to trial/unlicensed)
+  /// Note: portal_url is preserved as it's configuration, not license state
   Future<void> removeLicense() async {
     final keys = [
       'fh:license:key',
       'fh:license:id',
       'fh:license:license_id',
       'fh:license:mode',
-      'fh:license:portal_url',
+      // 'fh:license:portal_url' - preserved for re-activation
       'fh:license:last_fetch',
       'fh:license:max_domains',
       'fh:license:max_tenants',

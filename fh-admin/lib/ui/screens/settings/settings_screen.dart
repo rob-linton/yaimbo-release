@@ -486,17 +486,22 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen>
   Widget _buildTenantSettingsContent(String tenantId, bool isDark) {
     final configState = ref.watch(configProvider(tenantId));
     final quotaState = ref.watch(quotaProvider(tenantId));
+    final licenseState = ref.watch(licenseProvider);
 
     return SingleChildScrollView(
       child: Column(
         children: [
-          // Plan Management Card (Super-Admin only)
-          _SuperAdminPlanCard(tenantId: tenantId, isDark: isDark),
-          const SizedBox(height: 16),
+          // Plan Management Card (Super-Admin only, NOT for free tier)
+          if (!licenseState.isFreeTier) ...[
+            _SuperAdminPlanCard(tenantId: tenantId, isDark: isDark),
+            const SizedBox(height: 16),
+          ],
 
-          // Admin-Only: Quotas section
-          _buildAdminQuotaCard(tenantId, quotaState, isDark),
-          const SizedBox(height: 16),
+          // Admin-Only: Quotas section (NOT for free tier)
+          if (!licenseState.isFreeTier) ...[
+            _buildAdminQuotaCard(tenantId, quotaState, isDark),
+            const SizedBox(height: 16),
+          ],
 
           // Tenant Config section (also editable by tenant)
           _ConfigSectionCard(
@@ -724,15 +729,17 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen>
                     const SizedBox(height: 16),
                   ],
 
-                  // Plan Selection Card (admin only)
-                  if (hasWriteAccess)
+                  // Plan Selection Card (admin only, NOT for free tier)
+                  if (hasWriteAccess && !licenseState.isFreeTier) ...[
                     _PlanSelectionCard(tenantId: tenantId, isDark: isDark),
-                  if (hasWriteAccess) const SizedBox(height: 16),
+                    const SizedBox(height: 16),
+                  ],
 
-                  // User Management Card (admin only)
-                  if (hasWriteAccess && !authState.isOperationalUser)
+                  // User Management Card (admin only, NOT for free tier)
+                  if (hasWriteAccess && !authState.isOperationalUser && !licenseState.isFreeTier) ...[
                     _UserManagementCard(tenantId: tenantId, isDark: isDark),
-                  if (hasWriteAccess && !authState.isOperationalUser) const SizedBox(height: 16),
+                    const SizedBox(height: 16),
+                  ],
 
                   // Load Balancer Config
                   _ConfigSectionCard(
@@ -4129,12 +4136,15 @@ class _LicenseManagementCardState extends ConsumerState<_LicenseManagementCard> 
               if (license != null) ...[
                 if (license.licenseId != null)
                   _buildDetailRow('License ID', license.licenseId!, isDark, isMonospace: true),
+                // Show tier prominently
+                if (state.tier != null)
+                  _buildDetailRow('Plan', _formatTier(state.tier!), isDark, valueColor: AppTheme.info),
                 if (license.customer != null)
                   _buildDetailRow('Customer', license.customer!, isDark),
                 if (license.email != null)
                   _buildDetailRow('Email', license.email!, isDark),
                 if (license.type != null)
-                  _buildDetailRow('Type', license.type!, isDark),
+                  _buildDetailRow('Billing', license.type!, isDark),
                 if (license.expiresAtDateTime != null)
                   _buildDetailRow(
                     'Expires',
@@ -4195,6 +4205,23 @@ class _LicenseManagementCardState extends ConsumerState<_LicenseManagementCard> 
         ],
       ),
     );
+  }
+
+  String _formatTier(String tier) {
+    switch (tier.toLowerCase()) {
+      case 'free':
+        return 'Free';
+      case 'personal':
+        return 'Personal';
+      case 'professional':
+        return 'Professional';
+      case 'business':
+        return 'Business';
+      case 'agency':
+        return 'Agency';
+      default:
+        return tier[0].toUpperCase() + tier.substring(1);
+    }
   }
 
   Widget _buildDomainUsageSection(LicenseState state, bool isDark) {
@@ -4735,9 +4762,12 @@ class _LicenseManagementCardState extends ConsumerState<_LicenseManagementCard> 
       if (result.isActivated) {
         // Single license was auto-activated
         final tier = result.activatedLicense?['tier'] as String? ?? 'License';
+        // Force refresh to update all UI elements
+        await ref.read(licenseProvider.notifier).loadLicenseStatus();
+        if (!mounted) return;
         ScaffoldMessenger.of(context).showSnackBar(
           SnackBar(
-            content: Text('$tier license activated successfully!'),
+            content: Text('${_formatTier(tier)} license activated successfully!'),
             backgroundColor: AppTheme.success,
           ),
         );
@@ -4749,9 +4779,13 @@ class _LicenseManagementCardState extends ConsumerState<_LicenseManagementCard> 
         );
 
         if (selectedLicense != null && mounted) {
+          // Force refresh to update all UI elements
+          await ref.read(licenseProvider.notifier).loadLicenseStatus();
+          if (!mounted) return;
+          final tier = selectedLicense['tier'] as String? ?? 'License';
           ScaffoldMessenger.of(context).showSnackBar(
             SnackBar(
-              content: Text('${selectedLicense['tier'] ?? 'License'} license activated!'),
+              content: Text('${_formatTier(tier)} license activated!'),
               backgroundColor: AppTheme.success,
             ),
           );
@@ -4929,10 +4963,14 @@ class _LicensePickerDialogState extends State<_LicensePickerDialog> {
   ) {
     final tier = license['tier'] as String? ?? 'Unknown';
     final tierCapitalized = tier.isEmpty ? 'Unknown' : tier[0].toUpperCase() + tier.substring(1);
-    final expiresAt = license['expires_at'] as int?;
-    final expiresDate = expiresAt != null
-        ? DateTime.fromMillisecondsSinceEpoch(expiresAt * 1000)
-        : null;
+    // Handle expires_at as either int (Unix timestamp) or String (ISO 8601)
+    DateTime? expiresDate;
+    final expiresAtRaw = license['expires_at'];
+    if (expiresAtRaw is int) {
+      expiresDate = DateTime.fromMillisecondsSinceEpoch(expiresAtRaw * 1000);
+    } else if (expiresAtRaw is String) {
+      expiresDate = DateTime.tryParse(expiresAtRaw);
+    }
     final maxDomains = license['max_domains'] as int? ?? 0;
     final maxTenants = license['max_tenants'] as int? ?? 1;
 

@@ -1550,13 +1550,19 @@ class _SetupLicensePickerDialog extends StatelessWidget {
   Widget _buildLicenseOption(BuildContext context, Map<String, dynamic> license, bool isDark) {
     final tier = license['tier'] as String? ?? 'unknown';
     final tierCapitalized = tier.isEmpty ? 'Unknown' : tier[0].toUpperCase() + tier.substring(1);
-    final expiresAt = license['expires_at'] as int?;
+    // Handle expires_at as either int (Unix timestamp) or String (ISO 8601)
+    DateTime? expiryDate;
+    final expiresAtRaw = license['expires_at'];
+    if (expiresAtRaw is int) {
+      expiryDate = DateTime.fromMillisecondsSinceEpoch(expiresAtRaw * 1000);
+    } else if (expiresAtRaw is String) {
+      expiryDate = DateTime.tryParse(expiresAtRaw);
+    }
     final maxDomains = license['max_domains'] as int? ?? 0;
     final maxTenants = license['max_tenants'] as int? ?? 1;
 
     String expiryText = 'No expiration';
-    if (expiresAt != null) {
-      final expiryDate = DateTime.fromMillisecondsSinceEpoch(expiresAt * 1000);
+    if (expiryDate != null) {
       expiryText = 'Expires: ${DateFormat('MMM d, yyyy').format(expiryDate)}';
     }
 

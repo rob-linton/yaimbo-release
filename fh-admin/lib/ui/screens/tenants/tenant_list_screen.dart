@@ -4,6 +4,7 @@ import 'package:go_router/go_router.dart';
 
 import '../../../models/tenant.dart';
 import '../../../providers/auth_provider.dart';
+import '../../../providers/license_provider.dart';
 import '../../../providers/tenant_provider.dart';
 import '../../theme/app_theme.dart';
 import '../../widgets/status_badge.dart';
@@ -70,7 +71,7 @@ class _TenantListScreenState extends ConsumerState<TenantListScreen> {
                   ],
                 ),
               ),
-              if (authState.isSuperAdmin)
+              if (authState.isSuperAdmin && !ref.watch(licenseProvider).isFreeTier)
                 FilledButton.icon(
                   onPressed: () => context.go('/tenants/create'),
                   icon: const Icon(Icons.add),
@@ -231,12 +232,14 @@ class _TenantListScreenState extends ConsumerState<TenantListScreen> {
                       : AppTheme.lightTextSecondary,
                 ),
           ),
-          const SizedBox(height: 24),
-          FilledButton.icon(
-            onPressed: () => context.go('/tenants/create'),
-            icon: const Icon(Icons.add),
-            label: const Text('Create Tenant'),
-          ),
+          if (!ref.watch(licenseProvider).isFreeTier) ...[
+            const SizedBox(height: 24),
+            FilledButton.icon(
+              onPressed: () => context.go('/tenants/create'),
+              icon: const Icon(Icons.add),
+              label: const Text('Create Tenant'),
+            ),
+          ],
         ],
       ),
     );

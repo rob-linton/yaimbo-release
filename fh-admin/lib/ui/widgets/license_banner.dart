@@ -16,6 +16,7 @@ class LicenseBanner extends ConsumerStatefulWidget {
 
 class _LicenseBannerState extends ConsumerState<LicenseBanner> {
   bool _dismissed = false;
+  LicenseStatusType? _lastStatus;
 
   @override
   void initState() {
@@ -31,12 +32,19 @@ class _LicenseBannerState extends ConsumerState<LicenseBanner> {
 
   @override
   Widget build(BuildContext context) {
+    final licenseState = ref.watch(licenseProvider);
+
+    // Reset dismissed state when status changes (e.g., after activation)
+    if (_lastStatus != null && _lastStatus != licenseState.status) {
+      _dismissed = false;
+    }
+    _lastStatus = licenseState.status;
+
     if (_dismissed) return const SizedBox.shrink();
 
     final authState = ref.watch(authProvider);
     if (!authState.isSuperAdmin) return const SizedBox.shrink();
 
-    final licenseState = ref.watch(licenseProvider);
     final isDark = Theme.of(context).brightness == Brightness.dark;
 
     // Don't show if loading
