@@ -11,6 +11,7 @@ import '../../../providers/tenant_provider.dart';
 import '../../theme/app_theme.dart';
 import '../../widgets/status_badge.dart';
 import '../../widgets/confirmation_dialog.dart';
+import '../../widgets/usage_trends_chart.dart';
 
 class TenantDetailScreen extends ConsumerStatefulWidget {
   final String tenantId;
@@ -585,13 +586,6 @@ class _OverviewTabState extends ConsumerState<_OverviewTab> {
                 color: AppTheme.info,
               ),
               _StatCard(
-                title: 'Preset',
-                value: _getPresetName(widget.tenant.quotaPreset),
-                icon: Icons.tune,
-                color: AppTheme.warning,
-                onTap: canEditPreset ? () => _showPresetDialog() : null,
-              ),
-              _StatCard(
                 title: 'Password',
                 value: widget.tenant.hasPassword ? 'Set' : 'Not set',
                 icon: Icons.lock,
@@ -599,6 +593,19 @@ class _OverviewTabState extends ConsumerState<_OverviewTab> {
               ),
             ],
           ),
+          const SizedBox(height: 24),
+
+          // Featured Quota Plan Card
+          _QuotaPlanCard(
+            tenantId: widget.tenant.id,
+            quotaPreset: widget.tenant.quotaPreset,
+            canEdit: canEditPreset,
+            onChangePlan: _showPresetDialog,
+          ),
+          const SizedBox(height: 24),
+
+          // Usage Trends Chart (shows 3-month history)
+          _UsageTrendsCard(tenantId: widget.tenant.id),
           const SizedBox(height: 24),
 
           // Invitation status card (super-admin only)
@@ -870,6 +877,31 @@ class _InviteStatusCard extends StatelessWidget {
                     ],
                   ),
                 ),
+                const SizedBox(height: 16),
+                SizedBox(
+                  width: double.infinity,
+                  child: OutlinedButton.icon(
+                    onPressed: isResending ? null : onResend,
+                    icon: isResending
+                        ? const SizedBox(
+                            width: 16,
+                            height: 16,
+                            child: CircularProgressIndicator(strokeWidth: 2),
+                          )
+                        : const Icon(Icons.lock_reset),
+                    label: const Text('Reset Password'),
+                  ),
+                ),
+                const SizedBox(height: 8),
+                Text(
+                  'Sends a new invitation email allowing the tenant admin to set a new password.',
+                  style: TextStyle(
+                    fontSize: 12,
+                    color: Theme.of(context).brightness == Brightness.dark
+                        ? Colors.grey[400]
+                        : Colors.grey[600],
+                  ),
+                ),
               ],
             ],
           ],
@@ -996,6 +1028,243 @@ class _StatCard extends StatelessWidget {
       );
     }
     return card;
+  }
+}
+
+/// Featured card showing the tenant's current quota plan with limits
+class _QuotaPlanCard extends ConsumerWidget {
+  final String tenantId;
+  final String quotaPreset;
+  final bool canEdit;
+  final VoidCallback onChangePlan;
+
+  const _QuotaPlanCard({
+    required this.tenantId,
+    required this.quotaPreset,
+    required this.canEdit,
+    required this.onChangePlan,
+  });
+
+  Color _getLevelColor(String level) {
+    switch (level) {
+      case '1':
+        return Colors.grey;
+      case '2':
+        return Colors.blue;
+      case '3':
+        return Colors.purple;
+      case '4':
+        return AppTheme.success;
+      default:
+        return AppTheme.warning;
+    }
+  }
+
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    final presetsState = ref.watch(quotaPresetsProvider);
+    final authState = ref.watch(authProvider);
+    final isDark = Theme.of(context).brightness == Brightness.dark;
+    final levelColor = _getLevelColor(quotaPreset);
+
+    // Load presets if not already loaded (super-admin only - tenant admins can't access this endpoint)
+    if (presetsState.presets.isEmpty && !presetsState.isLoading && authState.isSuperAdmin) {
+      Future.microtask(() {
+        ref.read(quotaPresetsProvider.notifier).loadPresets();
+      });
+    }
+
+    final preset = presetsState.presets[quotaPreset];
+    final planName = preset?.name ?? _getDefaultPresetName(quotaPreset);
+
+    return Card(
+      clipBehavior: Clip.antiAlias,
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          // Header with gradient background
+          Container(
+            width: double.infinity,
+            padding: const EdgeInsets.all(20),
+            decoration: BoxDecoration(
+              gradient: LinearGradient(
+                colors: [
+                  levelColor.withAlpha(40),
+                  levelColor.withAlpha(15),
+                ],
+                begin: Alignment.topLeft,
+                end: Alignment.bottomRight,
+              ),
+            ),
+            child: Row(
+              children: [
+                // Plan icon
+                Container(
+                  padding: const EdgeInsets.all(12),
+                  decoration: BoxDecoration(
+                    color: levelColor.withAlpha(30),
+                    borderRadius: BorderRadius.circular(12),
+                    border: Border.all(color: levelColor.withAlpha(60)),
+                  ),
+                  child: Icon(
+                    Icons.workspace_premium,
+                    color: levelColor,
+                    size: 28,
+                  ),
+                ),
+                const SizedBox(width: 16),
+                // Plan name and label
+                Expanded(
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Text(
+                        'Current Plan',
+                        style: TextStyle(
+                          fontSize: 12,
+                          color: isDark
+                              ? AppTheme.darkTextSecondary
+                              : AppTheme.lightTextSecondary,
+                        ),
+                      ),
+                      const SizedBox(height: 4),
+                      Text(
+                        planName,
+                        style: Theme.of(context).textTheme.headlineSmall?.copyWith(
+                              fontWeight: FontWeight.bold,
+                              color: levelColor,
+                            ),
+                      ),
+                    ],
+                  ),
+                ),
+                // Change Plan button
+                if (canEdit)
+                  FilledButton.icon(
+                    onPressed: onChangePlan,
+                    icon: const Icon(Icons.swap_horiz, size: 18),
+                    label: const Text('Change Plan'),
+                    style: FilledButton.styleFrom(
+                      backgroundColor: levelColor,
+                      foregroundColor: Colors.white,
+                    ),
+                  ),
+              ],
+            ),
+          ),
+          // Plan limits
+          Padding(
+            padding: const EdgeInsets.all(20),
+            child: presetsState.isLoading && preset == null
+                ? const Center(
+                    child: Padding(
+                      padding: EdgeInsets.all(16),
+                      child: CircularProgressIndicator(),
+                    ),
+                  )
+                : Row(
+                    children: [
+                      Expanded(
+                        child: _PlanLimitItem(
+                          icon: Icons.dns,
+                          label: 'Domains',
+                          value: preset?.maxDomains == 0
+                              ? 'Unlimited'
+                              : '${preset?.maxDomains ?? '-'}',
+                          isDark: isDark,
+                        ),
+                      ),
+                      _buildDivider(isDark),
+                      Expanded(
+                        child: _PlanLimitItem(
+                          icon: Icons.speed,
+                          label: 'RPS Limit',
+                          value: preset?.maxRps == 0
+                              ? 'Unlimited'
+                              : '${preset?.maxRps ?? '-'}',
+                          isDark: isDark,
+                        ),
+                      ),
+                      _buildDivider(isDark),
+                      Expanded(
+                        child: _PlanLimitItem(
+                          icon: Icons.cloud_upload,
+                          label: 'Bandwidth',
+                          value: preset?.maxBandwidth == 0
+                              ? 'Unlimited'
+                              : '${preset?.maxBandwidthGb.toStringAsFixed(0)} GB',
+                          isDark: isDark,
+                        ),
+                      ),
+                    ],
+                  ),
+          ),
+        ],
+      ),
+    );
+  }
+
+  Widget _buildDivider(bool isDark) {
+    return Container(
+      width: 1,
+      height: 40,
+      margin: const EdgeInsets.symmetric(horizontal: 8),
+      color: isDark ? AppTheme.darkBorder : AppTheme.lightBorder,
+    );
+  }
+
+  String _getDefaultPresetName(String level) {
+    const presetNames = {
+      '1': 'Starter',
+      '2': 'Growth',
+      '3': 'Business',
+      '4': 'Unlimited',
+      'custom': 'Custom',
+    };
+    return presetNames[level] ?? 'Level $level';
+  }
+}
+
+/// Individual limit item in the plan card
+class _PlanLimitItem extends StatelessWidget {
+  final IconData icon;
+  final String label;
+  final String value;
+  final bool isDark;
+
+  const _PlanLimitItem({
+    required this.icon,
+    required this.label,
+    required this.value,
+    required this.isDark,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    return Column(
+      children: [
+        Icon(
+          icon,
+          size: 20,
+          color: isDark ? AppTheme.darkTextSecondary : AppTheme.lightTextSecondary,
+        ),
+        const SizedBox(height: 8),
+        Text(
+          value,
+          style: Theme.of(context).textTheme.titleMedium?.copyWith(
+                fontWeight: FontWeight.bold,
+              ),
+        ),
+        const SizedBox(height: 4),
+        Text(
+          label,
+          style: TextStyle(
+            fontSize: 12,
+            color: isDark ? AppTheme.darkTextSecondary : AppTheme.lightTextSecondary,
+          ),
+        ),
+      ],
+    );
   }
 }
 
@@ -2339,5 +2608,80 @@ Widget _buildEmptyState(
       ],
     ),
   );
+}
+
+// ============================================================
+// USAGE TRENDS CARD
+// ============================================================
+
+/// Card showing 3-month usage trends for RPS and bandwidth
+class _UsageTrendsCard extends ConsumerStatefulWidget {
+  final String tenantId;
+
+  const _UsageTrendsCard({required this.tenantId});
+
+  @override
+  ConsumerState<_UsageTrendsCard> createState() => _UsageTrendsCardState();
+}
+
+class _UsageTrendsCardState extends ConsumerState<_UsageTrendsCard> {
+  bool _isLoading = true;
+  String? _error;
+  List<MonthlyUsageData> _months = [];
+  int _rpsLimit = 0;
+  int _bandwidthLimitGb = 0;
+
+  @override
+  void initState() {
+    super.initState();
+    _loadTrends();
+  }
+
+  Future<void> _loadTrends() async {
+    setState(() {
+      _isLoading = true;
+      _error = null;
+    });
+
+    try {
+      final apiClient = ref.read(apiClientProvider);
+      final data = await apiClient.getUsageTrends(widget.tenantId, months: 3);
+
+      if (mounted) {
+        final monthsList = (data['months'] as List<dynamic>?) ?? [];
+        setState(() {
+          _months = monthsList
+              .map((m) => MonthlyUsageData.fromJson(m as Map<String, dynamic>))
+              .toList();
+          _rpsLimit = data['rps_limit'] as int? ?? 0;
+          _bandwidthLimitGb = data['bandwidth_limit_gb'] as int? ?? 0;
+          _isLoading = false;
+        });
+      }
+    } catch (e) {
+      if (mounted) {
+        setState(() {
+          _error = e.toString();
+          _isLoading = false;
+        });
+      }
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    if (_error != null) {
+      // Don't show error card, just hide the widget if there's no data
+      return const SizedBox.shrink();
+    }
+
+    return UsageTrendsChart(
+      title: 'Usage History (Last 3 Months)',
+      months: _months,
+      rpsLimit: _rpsLimit,
+      bandwidthLimitGb: _bandwidthLimitGb,
+      isLoading: _isLoading,
+    );
+  }
 }
 

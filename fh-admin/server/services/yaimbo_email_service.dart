@@ -214,6 +214,106 @@ class YaimboEmailService {
     );
   }
 
+  /// Send quota warning email (at 90% usage)
+  ///
+  /// Sends notification to tenant when approaching quota limit.
+  /// Deduplicates: only sends once per warning period.
+  Future<EmailSendResult> sendQuotaWarning({
+    required String toEmail,
+    required String tenantId,
+    required String type, // 'rps' or 'bandwidth'
+    required int currentValue,
+    required int maxValue,
+    required int percentage,
+    String? tenantName,
+  }) async {
+    // Deduplication: only send once per warning per type per month
+    final sentKey = 'fh:tenant:$tenantId:quota_email_sent:warning:$type';
+    final alreadySent = await redisService.get(sentKey);
+    if (alreadySent != null) {
+      return EmailSendResult.ok(); // Already sent this warning
+    }
+
+    final result = await _sendEmail(
+      type: 'quota_warning',
+      to: toEmail,
+      data: {
+        'tenant_id': tenantId,
+        'tenant_name': tenantName ?? tenantId,
+        'quota_type': type,
+        'current_value': currentValue,
+        'max_value': maxValue,
+        'percentage': percentage,
+      },
+    );
+
+    if (result.success) {
+      // Mark as sent (clear when warning clears or month changes)
+      final now = DateTime.now().millisecondsSinceEpoch ~/ 1000;
+      await redisService.set(sentKey, now.toString());
+    }
+
+    return result;
+  }
+
+  /// Send quota breach notification (at 100% usage)
+  ///
+  /// Sends notification when quota limit is exceeded.
+  /// Unlike warnings, breaches can be sent multiple times if tenant
+  /// drops below and exceeds again.
+  Future<EmailSendResult> sendQuotaBreach({
+    required String toEmail,
+    required String tenantId,
+    required String type, // 'rps' or 'bandwidth'
+    required int currentValue,
+    required int maxValue,
+    String? tenantName,
+  }) async {
+    // Deduplication: only send once per breach per type per month
+    final sentKey = 'fh:tenant:$tenantId:quota_email_sent:breach:$type';
+    final alreadySent = await redisService.get(sentKey);
+    if (alreadySent != null) {
+      return EmailSendResult.ok(); // Already notified this breach
+    }
+
+    final result = await _sendEmail(
+      type: 'quota_breach',
+      to: toEmail,
+      data: {
+        'tenant_id': tenantId,
+        'tenant_name': tenantName ?? tenantId,
+        'quota_type': type,
+        'current_value': currentValue,
+        'max_value': maxValue,
+      },
+    );
+
+    if (result.success) {
+      // Mark as sent
+      final now = DateTime.now().millisecondsSinceEpoch ~/ 1000;
+      await redisService.set(sentKey, now.toString());
+    }
+
+    return result;
+  }
+
+  /// Clear quota email sent flags for a tenant
+  ///
+  /// Call when quota warning is cleared (usage drops below threshold)
+  /// or at the start of a new billing cycle.
+  Future<void> clearQuotaEmailFlags(String tenantId, {String? type}) async {
+    if (type != null) {
+      await redisService.del('fh:tenant:$tenantId:quota_email_sent:warning:$type');
+      await redisService.del('fh:tenant:$tenantId:quota_email_sent:breach:$type');
+    } else {
+      // Clear all quota email flags for this tenant
+      for (final quotaType in ['rps', 'bandwidth']) {
+        await redisService.del('fh:tenant:$tenantId:quota_email_sent:warning:$quotaType');
+        await redisService.del('fh:tenant:$tenantId:quota_email_sent:breach:$quotaType');
+      }
+    }
+  }
+
   // ============================================
   // Utility Methods
   // ============================================

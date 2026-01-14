@@ -43,7 +43,7 @@ import 'middleware/rate_limit_middleware.dart';
 import 'redis_service.dart';
 import 'services/metrics_stream_service.dart';
 import 'services/quota_service.dart';
-import 'services/auto_upgrade_service.dart';
+import 'services/quota_alert_service.dart';
 import 'services/billing_service.dart';
 
 class ServerConfig {
@@ -241,8 +241,12 @@ Future<void> startServer(ServerConfig config) async {
     authService: authService,
   );
 
-  // Create auto-upgrade service for usage monitoring
-  final autoUpgradeService = AutoUpgradeService(redisService: redisService);
+  // Create quota alert service for usage monitoring and email alerts
+  final quotaAlertService = QuotaAlertService(
+    redisService: redisService,
+    emailService: yaimboEmailService,
+    billingService: billingService,
+  );
 
   // Create rate limiter for public endpoints
   final rateLimiter = RateLimiter();
@@ -423,6 +427,7 @@ Future<void> startServer(ServerConfig config) async {
   protectedRouter.put('/api/tenants/<id>/config', configHandlers.updateConfig);
   protectedRouter.get('/api/tenants/<id>/quota', configHandlers.getQuota);
   protectedRouter.put('/api/tenants/<id>/quota', configHandlers.updateQuota);
+  protectedRouter.put('/api/tenants/<id>/quota/self-service', configHandlers.updateQuotaSelfService);
   protectedRouter.get('/api/tenants/<id>/metadata', configHandlers.getMetadata);
   protectedRouter.put('/api/tenants/<id>/metadata', configHandlers.updateMetadata);
   protectedRouter.get('/api/tenants/<id>/apikeys', configHandlers.listApiKeys);
@@ -533,6 +538,7 @@ Future<void> startServer(ServerConfig config) async {
   protectedRouter.get('/api/billing/history', billingHandlers.getHistory);
   protectedRouter.post('/api/billing/archive', billingHandlers.archiveMonth);
   protectedRouter.get('/api/billing/history/<period>', billingHandlers.getArchivedMonth);
+  protectedRouter.get('/api/billing/trends/<tenantId>', billingHandlers.getUsageTrends);
 
   // Raw access routes (super-admin only)
   protectedRouter.get('/api/raw/keys', rawHandlers.scanKeys);
@@ -695,7 +701,7 @@ Future<void> startServer(ServerConfig config) async {
   print('fh-admin $appVersion running on http://localhost:${server.port}');
 
   // Start background services
-  autoUpgradeService.start();
+  quotaAlertService.start();
   licenseScheduler.start();
 
   if (config.autoOpen) {
@@ -713,7 +719,7 @@ Future<void> startServer(ServerConfig config) async {
   ProcessSignal.sigint.watch().listen((_) async {
     // ignore: avoid_print
     print('\nShutting down...');
-    autoUpgradeService.stop();
+    quotaAlertService.stop();
     licenseScheduler.stop();
     rateLimiter.dispose();
     metricsStreamService.dispose();

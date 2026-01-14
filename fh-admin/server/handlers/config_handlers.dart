@@ -242,6 +242,73 @@ class ConfigHandlers {
     }
   }
 
+  /// PUT `/api/tenants/{id}/quota/self-service` - Self-service plan change
+  /// Allows tenants to change their own plan with domain count validation.
+  /// Downgrades blocked if current domain count exceeds new plan's max_domains.
+  Future<Response> updateQuotaSelfService(Request request, String id) async {
+    final accessCheck = checkTenantAccess(request, id);
+    if (accessCheck != null) return accessCheck;
+
+    try {
+      final body = await request.readAsString();
+      final json = jsonDecode(body) as Map<String, dynamic>;
+
+      final preset = json['preset'] as String?;
+      if (preset == null || !['1', '2', '3', '4'].contains(preset)) {
+        return Response(400, body: jsonEncode({
+          'error': 'Invalid preset. Must be 1, 2, 3, or 4.'
+        }));
+      }
+
+      // Load preset values
+      final presetJson = await redisService.hget('fh:quota:presets', preset);
+      if (presetJson == null) {
+        return Response(400, body: jsonEncode({
+          'error': 'Preset $preset not found. Run setup to seed defaults.'
+        }));
+      }
+
+      final presetData = jsonDecode(presetJson) as Map<String, dynamic>;
+      final maxDomains = presetData['max_domains'] as int? ?? 0;
+
+      // Get current domain count
+      final domains = await redisService.smembers('fh:tenant:$id:domains');
+      final domainCount = domains.length;
+
+      // Validate downgrade - check if domain count exceeds new plan's limit
+      // (0 = unlimited, so no restriction)
+      if (maxDomains > 0 && domainCount > maxDomains) {
+        return Response(400, body: jsonEncode({
+          'error': 'Cannot change to this plan: you have $domainCount domains but this plan allows only $maxDomains. Please remove ${domainCount - maxDomains} domain(s) first.',
+          'domain_count': domainCount,
+          'max_domains': maxDomains,
+        }));
+      }
+
+      // Apply preset values to tenant quota
+      await redisService.del('fh:tenant:$id:quota');
+      await redisService.hmset('fh:tenant:$id:quota', {
+        'max_domains': presetData['max_domains'].toString(),
+        'max_rps': presetData['max_rps'].toString(),
+        'max_bandwidth': presetData['max_bandwidth'].toString(),
+      });
+
+      // Store preset level in metadata
+      await redisService.hset('fh:tenant:$id:metadata', 'quota_preset', preset);
+
+      return Response.ok(
+        jsonEncode({
+          'updated': true,
+          'preset': preset,
+          'preset_name': presetData['name'],
+        }),
+        headers: {'content-type': 'application/json'},
+      );
+    } catch (e) {
+      return Response(400, body: jsonEncode({'error': 'Invalid request: $e'}));
+    }
+  }
+
   /// GET `/api/tenants/{id}/metadata` - Get metadata
   Future<Response> getMetadata(Request request, String id) async {
     final accessCheck = checkTenantAccess(request, id);

@@ -412,6 +412,11 @@ class ApiClient {
     return get('/api/billing/history/$period');
   }
 
+  /// Get usage trends for a tenant (accessible by tenant and super-admin)
+  Future<Map<String, dynamic>> getUsageTrends(String tenantId, {int months = 3}) async {
+    return get('/api/billing/trends/$tenantId', queryParams: {'months': months.toString()});
+  }
+
   // GeoIP Database (Super-Admin, Global Settings)
   Future<Map<String, dynamic>> getGeoIpSettings() async {
     return get('/api/geoip/settings');
@@ -458,6 +463,10 @@ class ApiClient {
 
   Future<Map<String, dynamic>> updateQuota(String tenantId, Map<String, dynamic> quota) async {
     return put('/api/tenants/$tenantId/quota', quota);
+  }
+
+  Future<Map<String, dynamic>> updateQuotaSelfService(String tenantId, String preset) async {
+    return put('/api/tenants/$tenantId/quota/self-service', {'preset': preset});
   }
 
   // API Keys

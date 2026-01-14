@@ -47,7 +47,7 @@ class _NotificationsScreenState extends ConsumerState<NotificationsScreen> {
                     ),
                     const SizedBox(height: 4),
                     Text(
-                      'Auto-upgrade alerts and system notifications',
+                      'Quota alerts and system notifications',
                       style: Theme.of(context).textTheme.bodyMedium?.copyWith(
                             color: isDark
                                 ? AppTheme.darkTextSecondary
@@ -134,7 +134,7 @@ class _NotificationsScreenState extends ConsumerState<NotificationsScreen> {
           ),
           const SizedBox(height: 8),
           Text(
-            'You\'ll be notified when tenants are auto-upgraded',
+            'You\'ll be notified when tenants exceed their quota limits',
             style: Theme.of(context).textTheme.bodyMedium?.copyWith(
                   color: isDark ? AppTheme.darkTextSecondary : AppTheme.lightTextSecondary,
                 ),
@@ -272,12 +272,12 @@ class _NotificationsScreenState extends ConsumerState<NotificationsScreen> {
 
   Color _getNotificationColor(String type) {
     switch (type) {
-      case 'auto_upgrade':
-        return AppTheme.warning;
+      case 'quota_breach':
+        return AppTheme.error;
       case 'quota_warning':
         return AppTheme.warning;
-      case 'quota_exceeded':
-        return AppTheme.error;
+      case 'auto_upgrade': // Legacy support
+        return AppTheme.warning;
       default:
         return AppTheme.info;
     }
@@ -285,12 +285,12 @@ class _NotificationsScreenState extends ConsumerState<NotificationsScreen> {
 
   IconData _getNotificationIcon(String type) {
     switch (type) {
-      case 'auto_upgrade':
-        return Icons.upgrade;
+      case 'quota_breach':
+        return Icons.warning_amber;
       case 'quota_warning':
-        return Icons.warning;
-      case 'quota_exceeded':
-        return Icons.error;
+        return Icons.trending_up;
+      case 'auto_upgrade': // Legacy support
+        return Icons.upgrade;
       default:
         return Icons.notifications;
     }
@@ -298,12 +298,12 @@ class _NotificationsScreenState extends ConsumerState<NotificationsScreen> {
 
   String _getNotificationTitle(NotificationData notification) {
     switch (notification.type) {
-      case 'auto_upgrade':
-        return 'Tenant Auto-Upgraded';
+      case 'quota_breach':
+        return 'Quota Exceeded';
       case 'quota_warning':
         return 'Quota Warning';
-      case 'quota_exceeded':
-        return 'Quota Exceeded';
+      case 'auto_upgrade': // Legacy support
+        return 'Tenant Auto-Upgraded';
       default:
         return 'Notification';
     }
@@ -313,15 +313,18 @@ class _NotificationsScreenState extends ConsumerState<NotificationsScreen> {
     final tenantName = notification.tenantName ?? notification.tenantId;
 
     switch (notification.type) {
-      case 'auto_upgrade':
+      case 'quota_breach':
+        final quotaLabel = notification.quotaType == 'bandwidth' ? 'bandwidth' : 'RPS';
+        final current = notification.currentValue ?? '?';
+        final max = notification.maxValue ?? '?';
+        return '$tenantName exceeded $quotaLabel quota ($current / $max)';
+      case 'quota_warning':
+        return '$tenantName is approaching their quota limit';
+      case 'auto_upgrade': // Legacy support
         final oldPlan = notification.oldPlan ?? 'unknown';
         final newPlan = notification.newPlan ?? 'unknown';
         final reason = notification.reason ?? 'quota exceeded';
         return '$tenantName was upgraded from $oldPlan to $newPlan due to $reason';
-      case 'quota_warning':
-        return '$tenantName is approaching their quota limit';
-      case 'quota_exceeded':
-        return '$tenantName has exceeded their quota';
       default:
         return 'Notification for $tenantName';
     }

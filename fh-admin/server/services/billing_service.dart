@@ -349,6 +349,65 @@ class BillingService {
     );
   }
 
+  /// Get usage trends for a tenant over N months
+  /// Returns monthly peak RPS and bandwidth for chart display
+  Future<UsageTrends> getUsageTrends(String tenantId, {int months = 3}) async {
+    final trends = <MonthlyUsage>[];
+    final now = DateTime.now();
+
+    // Get current quota limits for reference lines
+    final maxRps = int.tryParse(
+            await redisService.hget('fh:tenant:$tenantId:quota', 'max_rps') ?? '0') ?? 0;
+    final maxBandwidth = int.tryParse(
+            await redisService.hget('fh:tenant:$tenantId:quota', 'max_bandwidth') ?? '0') ?? 0;
+    final maxBandwidthGb = maxBandwidth > 0 ? (maxBandwidth / (1024 * 1024 * 1024)).floor() : 0;
+
+    for (var i = 0; i < months; i++) {
+      final targetDate = DateTime(now.year, now.month - i, 1);
+      final year = targetDate.year;
+      final month = targetDate.month;
+
+      if (i == 0) {
+        // Current month: calculate on-demand
+        final bill = await calculateTenantBill(tenantId);
+        trends.add(MonthlyUsage(
+          year: year,
+          month: month,
+          peakRps: bill.peakRps,
+          bandwidthGb: bill.bandwidthUsedGb,
+        ));
+      } else {
+        // Past months: get from archive
+        final monthKey = 'fh:billing:history:$year:${month.toString().padLeft(2, '0')}:tenant:$tenantId';
+        final archived = await redisService.hgetall(monthKey);
+
+        if (archived.isNotEmpty) {
+          trends.add(MonthlyUsage(
+            year: year,
+            month: month,
+            peakRps: int.tryParse(archived['peak_rps'] ?? '0') ?? 0,
+            bandwidthGb: int.tryParse(archived['bandwidth_used_gb'] ?? '0') ?? 0,
+          ));
+        } else {
+          // No archived data for this month
+          trends.add(MonthlyUsage(
+            year: year,
+            month: month,
+            peakRps: 0,
+            bandwidthGb: 0,
+          ));
+        }
+      }
+    }
+
+    // Reverse so oldest is first (for chart display)
+    return UsageTrends(
+      months: trends.reversed.toList(),
+      rpsLimit: maxRps,
+      bandwidthLimitGb: maxBandwidthGb,
+    );
+  }
+
   /// Export billing data as CSV
   String exportCsv(BillingSummary summary, String billingPeriod) {
     final buffer = StringBuffer();
@@ -607,5 +666,56 @@ class ArchivedMonth {
         'tenant_count': tenantCount,
         'calculated_at': calculatedAt,
         'currency': currency,
+      };
+}
+
+/// Monthly usage data for trends chart
+class MonthlyUsage {
+  final int year;
+  final int month;
+  final int peakRps;
+  final int bandwidthGb;
+
+  MonthlyUsage({
+    required this.year,
+    required this.month,
+    required this.peakRps,
+    required this.bandwidthGb,
+  });
+
+  String get period => '$year-${month.toString().padLeft(2, '0')}';
+
+  String get monthName {
+    const months = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun',
+                    'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
+    return months[month - 1];
+  }
+
+  Map<String, dynamic> toJson() => {
+        'year': year,
+        'month': month,
+        'period': period,
+        'month_name': monthName,
+        'peak_rps': peakRps,
+        'bandwidth_gb': bandwidthGb,
+      };
+}
+
+/// Usage trends for a tenant over multiple months
+class UsageTrends {
+  final List<MonthlyUsage> months;
+  final int rpsLimit;       // Current plan limit for reference line (0 = unlimited)
+  final int bandwidthLimitGb; // Current plan limit for reference line (0 = unlimited)
+
+  UsageTrends({
+    required this.months,
+    required this.rpsLimit,
+    required this.bandwidthLimitGb,
+  });
+
+  Map<String, dynamic> toJson() => {
+        'months': months.map((m) => m.toJson()).toList(),
+        'rps_limit': rpsLimit,
+        'bandwidth_limit_gb': bandwidthLimitGb,
       };
 }

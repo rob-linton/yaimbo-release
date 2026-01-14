@@ -462,6 +462,27 @@ class QuotaNotifier extends StateNotifier<QuotaState> {
     }
   }
 
+  /// Self-service plan change (tenant users can use this)
+  /// Returns error message on failure, null on success
+  Future<String?> saveQuotaSelfService() async {
+    state = state.copyWith(isLoading: true, error: null);
+
+    try {
+      if (state.preset == 'custom' || !['1', '2', '3', '4'].contains(state.preset)) {
+        state = state.copyWith(isLoading: false, error: 'Please select a plan');
+        return 'Please select a plan';
+      }
+
+      await apiClient.updateQuotaSelfService(tenantId, state.preset);
+      state = state.copyWith(isLoading: false, isDirty: false);
+      return null;
+    } catch (e) {
+      final errorMsg = e.toString();
+      state = state.copyWith(isLoading: false, error: errorMsg);
+      return errorMsg;
+    }
+  }
+
   void reset() {
     state = const QuotaState();
   }
@@ -1384,12 +1405,14 @@ class QuotaPresetsState {
   final bool isLoading;
   final String? error;
   final bool isDirty;
+  final bool hasAttemptedLoad; // Prevents retry loop on 403 errors
 
   const QuotaPresetsState({
     this.presets = const {},
     this.isLoading = false,
     this.error,
     this.isDirty = false,
+    this.hasAttemptedLoad = false,
   });
 
   QuotaPresetsState copyWith({
@@ -1397,12 +1420,14 @@ class QuotaPresetsState {
     bool? isLoading,
     String? error,
     bool? isDirty,
+    bool? hasAttemptedLoad,
   }) {
     return QuotaPresetsState(
       presets: presets ?? this.presets,
       isLoading: isLoading ?? this.isLoading,
       error: error,
       isDirty: isDirty ?? this.isDirty,
+      hasAttemptedLoad: hasAttemptedLoad ?? this.hasAttemptedLoad,
     );
   }
 
@@ -1424,7 +1449,10 @@ class QuotaPresetsNotifier extends StateNotifier<QuotaPresetsState> {
 
   /// Load all quota presets from backend
   Future<void> loadPresets() async {
-    state = state.copyWith(isLoading: true, error: null);
+    // Don't retry if we've already attempted and got an error (prevents 403 loop)
+    if (state.hasAttemptedLoad && state.error != null) return;
+
+    state = state.copyWith(isLoading: true, hasAttemptedLoad: true);
 
     try {
       final result = await apiClient.getQuotaPresets();
@@ -1437,7 +1465,7 @@ class QuotaPresetsNotifier extends StateNotifier<QuotaPresetsState> {
         presets[level] = QuotaPreset.fromJson(level, data);
       }
 
-      state = state.copyWith(presets: presets, isLoading: false, isDirty: false);
+      state = state.copyWith(presets: presets, isLoading: false, isDirty: false, error: null);
     } catch (e) {
       state = state.copyWith(isLoading: false, error: e.toString());
     }

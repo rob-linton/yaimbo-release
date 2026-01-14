@@ -379,4 +379,31 @@ class BillingHandlers {
       headers: {'content-type': 'application/json'},
     );
   }
+
+  // ============================================================
+  // USAGE TRENDS ENDPOINT (Tenant-accessible)
+  // ============================================================
+
+  /// GET /api/billing/trends/:tenantId - Get usage trends for a tenant
+  /// Query params:
+  ///   - months: Number of months to include (default: 3)
+  ///
+  /// Accessible by: tenant (own data) or super-admin (any tenant)
+  /// Note: Does NOT require Agency tier - useful for all users
+  Future<Response> getUsageTrends(Request request, String tenantId) async {
+    final accessCheck = checkTenantAccess(request, tenantId);
+    if (accessCheck != null) return accessCheck;
+
+    // Parse months parameter (default: 3)
+    final monthsStr = request.url.queryParameters['months'] ?? '3';
+    final months = int.tryParse(monthsStr) ?? 3;
+    final clampedMonths = months.clamp(1, 12); // Limit to 1-12 months
+
+    final trends = await billingService.getUsageTrends(tenantId, months: clampedMonths);
+
+    return Response.ok(
+      jsonEncode(trends.toJson()),
+      headers: {'content-type': 'application/json'},
+    );
+  }
 }

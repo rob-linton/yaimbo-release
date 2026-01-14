@@ -10,6 +10,7 @@ import '../../theme/app_theme.dart';
 import '../../widgets/access_management_card.dart';
 import '../../widgets/api_keys_card.dart';
 import '../../widgets/confirmation_dialog.dart';
+import '../../widgets/usage_trends_chart.dart';
 import '../../../providers/crs_provider.dart';
 
 // Define which fields belong to which section
@@ -197,12 +198,6 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen>
                   // Super-Admin API Keys Card (Professional+ only)
                   if (licenseState.hasApiAccess) ...[
                     const AdminApiKeysCard(),
-                    const SizedBox(height: 16),
-                  ],
-
-                  // Quota Presets Card (Professional+ only)
-                  if (licenseState.hasTenantLicensing) ...[
-                    _QuotaPresetsCard(isDark: isDark),
                     const SizedBox(height: 16),
                   ],
 
@@ -513,12 +508,13 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen>
     final configState = ref.watch(configProvider(tenantId));
     final quotaState = ref.watch(quotaProvider(tenantId));
     final licenseState = ref.watch(licenseProvider);
+    final authState = ref.watch(authProvider);
 
     return SingleChildScrollView(
       child: Column(
         children: [
-          // Admin-Only: Quotas section (Professional+ Yaimbo license)
-          if (licenseState.hasTenantLicensing) ...[
+          // Admin-Only: Quotas section (Professional+ Yaimbo license, super-admin only)
+          if (licenseState.hasTenantLicensing && authState.isSuperAdmin) ...[
             _buildAdminQuotaCard(tenantId, quotaState, isDark),
             const SizedBox(height: 16),
           ],
@@ -873,7 +869,7 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen>
           }),
           const SizedBox(height: 4),
           Text(
-            'Auto-upgrade will occur if limits are exceeded.',
+            'You will be notified and charged overage fees if limits are exceeded.',
             style: TextStyle(
               fontSize: 12,
               fontStyle: FontStyle.italic,
@@ -988,6 +984,10 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen>
                   _CurrentPlanCard(tenantId: tenantId, isDark: isDark),
                   const SizedBox(height: 16),
 
+                  // Usage Trends Chart (helps tenant see usage history)
+                  _UsageTrendsCard(tenantId: tenantId, isDark: isDark),
+                  const SizedBox(height: 16),
+
                   // API Keys Card (Professional+ only)
                   if (hasWriteAccess && licenseState.hasApiAccess) ...[
                     ApiKeysCard(tenantId: tenantId, readOnly: !hasWriteAccess),
@@ -1079,6 +1079,12 @@ class _CurrentPlanCardState extends ConsumerState<_CurrentPlanCard> {
   @override
   Widget build(BuildContext context) {
     final quotaState = ref.watch(quotaProvider(widget.tenantId));
+
+    // Parse quota values from tenant's quota data
+    final maxDomains = int.tryParse(quotaState.quota['max_domains'] ?? '0') ?? 0;
+    final maxRps = int.tryParse(quotaState.quota['max_rps'] ?? '0') ?? 0;
+    final maxBandwidth = int.tryParse(quotaState.quota['max_bandwidth'] ?? '0') ?? 0;
+    final maxBandwidthGb = maxBandwidth / (1024 * 1024 * 1024);
 
     return Card(
       child: Padding(
@@ -1198,6 +1204,59 @@ class _CurrentPlanCardState extends ConsumerState<_CurrentPlanCard> {
                 ),
               ),
 
+              // Quota limits (from tenant's quota data)
+              const SizedBox(height: 16),
+              Container(
+                padding: const EdgeInsets.all(16),
+                decoration: BoxDecoration(
+                  color: widget.isDark
+                      ? Colors.white.withAlpha(5)
+                      : Colors.black.withAlpha(5),
+                  borderRadius: BorderRadius.circular(8),
+                  border: Border.all(
+                    color: widget.isDark
+                        ? AppTheme.darkBorder
+                        : AppTheme.lightBorder,
+                  ),
+                ),
+                child: Row(
+                  children: [
+                    Expanded(
+                      child: _QuotaLimitItem(
+                        icon: Icons.dns,
+                        label: 'Domains',
+                        value: maxDomains == 0
+                            ? 'Unlimited'
+                            : '$maxDomains',
+                        isDark: widget.isDark,
+                      ),
+                    ),
+                    _buildVerticalDivider(),
+                    Expanded(
+                      child: _QuotaLimitItem(
+                        icon: Icons.speed,
+                        label: 'RPS Limit',
+                        value: maxRps == 0
+                            ? 'Unlimited'
+                            : '$maxRps',
+                        isDark: widget.isDark,
+                      ),
+                    ),
+                    _buildVerticalDivider(),
+                    Expanded(
+                      child: _QuotaLimitItem(
+                        icon: Icons.cloud_upload,
+                        label: 'Bandwidth',
+                        value: maxBandwidth == 0
+                            ? 'Unlimited'
+                            : '${maxBandwidthGb.toStringAsFixed(0)} GB',
+                        isDark: widget.isDark,
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+
               // Pricing (only shown if preset has pricing)
               if (quotaState.priceMonthly != null || quotaState.priceYearly != null) ...[
                 const SizedBox(height: 16),
@@ -1228,28 +1287,11 @@ class _CurrentPlanCardState extends ConsumerState<_CurrentPlanCard> {
               ],
 
               const SizedBox(height: 16),
-              // Info message
-              Container(
-                padding: const EdgeInsets.all(12),
-                decoration: BoxDecoration(
-                  color: AppTheme.info.withAlpha(15),
-                  borderRadius: BorderRadius.circular(8),
-                  border: Border.all(color: AppTheme.info.withAlpha(50)),
-                ),
-                child: Row(
-                  children: [
-                    Icon(Icons.info_outline, color: AppTheme.info, size: 18),
-                    const SizedBox(width: 12),
-                    Expanded(
-                      child: Text(
-                        'Contact your administrator to change your quota preset.',
-                        style: Theme.of(context).textTheme.bodySmall?.copyWith(
-                              color: AppTheme.info,
-                            ),
-                      ),
-                    ),
-                  ],
-                ),
+              // Change Plan button (for tenant admins)
+              _ChangePlanButton(
+                tenantId: widget.tenantId,
+                isDark: widget.isDark,
+                currentPreset: quotaState.preset,
               ),
             ],
           ],
@@ -1272,7 +1314,373 @@ class _CurrentPlanCardState extends ConsumerState<_CurrentPlanCard> {
         return AppTheme.darkTextSecondary;
     }
   }
+
+  Widget _buildVerticalDivider() {
+    return Container(
+      width: 1,
+      height: 40,
+      margin: const EdgeInsets.symmetric(horizontal: 8),
+      color: widget.isDark ? AppTheme.darkBorder : AppTheme.lightBorder,
+    );
+  }
 }
+
+/// Change Plan button - allows tenant admins to change their quota preset
+class _ChangePlanButton extends ConsumerStatefulWidget {
+  final String tenantId;
+  final bool isDark;
+  final String currentPreset;
+
+  const _ChangePlanButton({
+    required this.tenantId,
+    required this.isDark,
+    required this.currentPreset,
+  });
+
+  @override
+  ConsumerState<_ChangePlanButton> createState() => _ChangePlanButtonState();
+}
+
+class _ChangePlanButtonState extends ConsumerState<_ChangePlanButton> {
+  bool _isLoading = false;
+
+  @override
+  void initState() {
+    super.initState();
+    // Load presets for the dialog
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      final presetsState = ref.read(quotaPresetsProvider);
+      if (!presetsState.hasAttemptedLoad) {
+        ref.read(quotaPresetsProvider.notifier).loadPresets();
+      }
+    });
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final authState = ref.watch(authProvider);
+    final hasWriteAccess = authState.hasWriteAccess;
+    final isOperator = authState.isOperator;
+
+    // Operators can't change plans
+    if (isOperator || !hasWriteAccess) {
+      return Container(
+        padding: const EdgeInsets.all(12),
+        decoration: BoxDecoration(
+          color: AppTheme.info.withAlpha(15),
+          borderRadius: BorderRadius.circular(8),
+          border: Border.all(color: AppTheme.info.withAlpha(50)),
+        ),
+        child: Row(
+          children: [
+            Icon(Icons.info_outline, color: AppTheme.info, size: 18),
+            const SizedBox(width: 12),
+            Expanded(
+              child: Text(
+                'Contact your administrator to change your quota preset.',
+                style: Theme.of(context).textTheme.bodySmall?.copyWith(
+                      color: AppTheme.info,
+                    ),
+              ),
+            ),
+          ],
+        ),
+      );
+    }
+
+    // Show change plan button for admins
+    return FilledButton.icon(
+      onPressed: _isLoading ? null : () => _showChangePlanDialog(context),
+      icon: _isLoading
+          ? const SizedBox(
+              width: 16,
+              height: 16,
+              child: CircularProgressIndicator(strokeWidth: 2, color: Colors.white),
+            )
+          : const Icon(Icons.swap_horiz, size: 18),
+      label: const Text('Change Plan'),
+    );
+  }
+
+  Future<void> _showChangePlanDialog(BuildContext context) async {
+    final presetsState = ref.read(quotaPresetsProvider);
+    final apiClient = ref.read(apiClientProvider);
+
+    // Get current domain count for validation
+    int currentDomainCount = 0;
+    try {
+      final tenantResult = await apiClient.getTenant(widget.tenantId);
+      final domainsList = tenantResult['domains'] as List<dynamic>? ?? [];
+      currentDomainCount = domainsList.length;
+    } catch (_) {
+      // If we can't get domain count, allow all selections
+    }
+
+    if (!mounted) return;
+
+    String? selectedPreset = widget.currentPreset;
+
+    final result = await showDialog<String>(
+      context: context,
+      builder: (context) => StatefulBuilder(
+        builder: (context, setDialogState) {
+          return AlertDialog(
+            title: const Text('Change Plan'),
+            content: SizedBox(
+              width: 400,
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Text(
+                    'Select a new plan for your account. Overage fees apply if you exceed your plan limits.',
+                    style: Theme.of(context).textTheme.bodyMedium?.copyWith(
+                          color: widget.isDark
+                              ? AppTheme.darkTextSecondary
+                              : AppTheme.lightTextSecondary,
+                        ),
+                  ),
+                  const SizedBox(height: 16),
+                  if (currentDomainCount > 0)
+                    Container(
+                      padding: const EdgeInsets.all(8),
+                      margin: const EdgeInsets.only(bottom: 16),
+                      decoration: BoxDecoration(
+                        color: AppTheme.info.withAlpha(15),
+                        borderRadius: BorderRadius.circular(8),
+                      ),
+                      child: Row(
+                        children: [
+                          Icon(Icons.dns, size: 16, color: AppTheme.info),
+                          const SizedBox(width: 8),
+                          Text(
+                            'You currently have $currentDomainCount domain(s)',
+                            style: TextStyle(fontSize: 13, color: AppTheme.info),
+                          ),
+                        ],
+                      ),
+                    ),
+                  // Plan options
+                  ...['1', '2', '3', '4'].map((level) {
+                    final preset = presetsState.presets[level];
+                    if (preset == null) return const SizedBox.shrink();
+
+                    final isSelected = selectedPreset == level;
+                    final isCurrent = widget.currentPreset == level;
+                    final maxDomains = preset.maxDomains;
+                    final canSelect = maxDomains == 0 || currentDomainCount <= maxDomains;
+
+                    return Padding(
+                      padding: const EdgeInsets.only(bottom: 8),
+                      child: InkWell(
+                        onTap: canSelect
+                            ? () => setDialogState(() => selectedPreset = level)
+                            : null,
+                        borderRadius: BorderRadius.circular(8),
+                        child: Container(
+                          padding: const EdgeInsets.all(12),
+                          decoration: BoxDecoration(
+                            color: isSelected
+                                ? AppTheme.primary.withAlpha(15)
+                                : (canSelect ? null : Colors.grey.withAlpha(10)),
+                            borderRadius: BorderRadius.circular(8),
+                            border: Border.all(
+                              color: isSelected
+                                  ? AppTheme.primary
+                                  : (canSelect
+                                      ? (widget.isDark ? AppTheme.darkBorder : AppTheme.lightBorder)
+                                      : Colors.grey.withAlpha(50)),
+                              width: isSelected ? 2 : 1,
+                            ),
+                          ),
+                          child: Row(
+                            children: [
+                              Radio<String>(
+                                value: level,
+                                groupValue: selectedPreset,
+                                onChanged: canSelect
+                                    ? (v) => setDialogState(() => selectedPreset = v)
+                                    : null,
+                              ),
+                              Expanded(
+                                child: Column(
+                                  crossAxisAlignment: CrossAxisAlignment.start,
+                                  children: [
+                                    Row(
+                                      children: [
+                                        Text(
+                                          preset.name,
+                                          style: TextStyle(
+                                            fontWeight: FontWeight.w600,
+                                            color: canSelect ? null : Colors.grey,
+                                          ),
+                                        ),
+                                        if (isCurrent) ...[
+                                          const SizedBox(width: 8),
+                                          Container(
+                                            padding: const EdgeInsets.symmetric(
+                                              horizontal: 6,
+                                              vertical: 2,
+                                            ),
+                                            decoration: BoxDecoration(
+                                              color: AppTheme.success.withAlpha(25),
+                                              borderRadius: BorderRadius.circular(4),
+                                            ),
+                                            child: const Text(
+                                              'Current',
+                                              style: TextStyle(
+                                                fontSize: 11,
+                                                color: AppTheme.success,
+                                                fontWeight: FontWeight.w500,
+                                              ),
+                                            ),
+                                          ),
+                                        ],
+                                      ],
+                                    ),
+                                    const SizedBox(height: 4),
+                                    Text(
+                                      '${maxDomains == 0 ? "Unlimited" : maxDomains} domains, '
+                                      '${preset.maxRps == 0 ? "Unlimited" : preset.maxRps} RPS, '
+                                      '${preset.maxBandwidth == 0 ? "Unlimited" : "${(preset.maxBandwidth / (1024 * 1024 * 1024)).round()} GB"} bandwidth',
+                                      style: TextStyle(
+                                        fontSize: 12,
+                                        color: canSelect
+                                            ? (widget.isDark
+                                                ? AppTheme.darkTextSecondary
+                                                : AppTheme.lightTextSecondary)
+                                            : Colors.grey,
+                                      ),
+                                    ),
+                                    if (!canSelect) ...[
+                                      const SizedBox(height: 4),
+                                      Text(
+                                        'Requires $maxDomains or fewer domains',
+                                        style: TextStyle(
+                                          fontSize: 11,
+                                          color: AppTheme.error,
+                                          fontStyle: FontStyle.italic,
+                                        ),
+                                      ),
+                                    ],
+                                  ],
+                                ),
+                              ),
+                            ],
+                          ),
+                        ),
+                      ),
+                    );
+                  }),
+                ],
+              ),
+            ),
+            actions: [
+              TextButton(
+                onPressed: () => Navigator.of(context).pop(),
+                child: const Text('Cancel'),
+              ),
+              FilledButton(
+                onPressed: selectedPreset == widget.currentPreset
+                    ? null
+                    : () => Navigator.of(context).pop(selectedPreset),
+                child: const Text('Change Plan'),
+              ),
+            ],
+          );
+        },
+      ),
+    );
+
+    if (result != null && result != widget.currentPreset) {
+      await _changePlan(result);
+    }
+  }
+
+  Future<void> _changePlan(String newPreset) async {
+    setState(() => _isLoading = true);
+
+    try {
+      // Apply the preset locally first
+      final presetsState = ref.read(quotaPresetsProvider);
+      final preset = presetsState.presets[newPreset];
+      if (preset != null) {
+        ref.read(quotaProvider(widget.tenantId).notifier).applyPreset(preset);
+      }
+
+      // Save using self-service endpoint
+      final error = await ref.read(quotaProvider(widget.tenantId).notifier).saveQuotaSelfService();
+
+      if (mounted) {
+        if (error != null) {
+          ScaffoldMessenger.of(context).showSnackBar(
+            SnackBar(
+              content: Text('Failed to change plan: $error'),
+              backgroundColor: AppTheme.error,
+            ),
+          );
+        } else {
+          ScaffoldMessenger.of(context).showSnackBar(
+            const SnackBar(
+              content: Text('Plan changed successfully'),
+              backgroundColor: AppTheme.success,
+            ),
+          );
+          // Reload quota to reflect changes
+          ref.read(quotaProvider(widget.tenantId).notifier).loadQuota();
+        }
+      }
+    } finally {
+      if (mounted) {
+        setState(() => _isLoading = false);
+      }
+    }
+  }
+}
+
+/// Individual quota limit item for the current plan card
+class _QuotaLimitItem extends StatelessWidget {
+  final IconData icon;
+  final String label;
+  final String value;
+  final bool isDark;
+
+  const _QuotaLimitItem({
+    required this.icon,
+    required this.label,
+    required this.value,
+    required this.isDark,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    return Column(
+      children: [
+        Icon(
+          icon,
+          size: 20,
+          color: isDark ? AppTheme.darkTextSecondary : AppTheme.lightTextSecondary,
+        ),
+        const SizedBox(height: 8),
+        Text(
+          value,
+          style: Theme.of(context).textTheme.titleMedium?.copyWith(
+                fontWeight: FontWeight.bold,
+              ),
+        ),
+        const SizedBox(height: 4),
+        Text(
+          label,
+          style: TextStyle(
+            fontSize: 12,
+            color: isDark ? AppTheme.darkTextSecondary : AppTheme.lightTextSecondary,
+          ),
+        ),
+      ],
+    );
+  }
+}
+
 // ============================================================
 // USER MANAGEMENT CARD
 // ============================================================
@@ -1711,8 +2119,9 @@ class _PricingTile extends StatelessWidget {
                   color: AppTheme.success,
                 ),
           ),
-          if (subtitle != null) ...[
-            const SizedBox(height: 4),
+          // Always reserve space for subtitle to ensure consistent height
+          const SizedBox(height: 4),
+          if (subtitle != null)
             Container(
               padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
               decoration: BoxDecoration(
@@ -1727,8 +2136,10 @@ class _PricingTile extends StatelessWidget {
                   color: AppTheme.success,
                 ),
               ),
-            ),
-          ],
+            )
+          else
+            // Empty placeholder with same height as subtitle badge
+            const SizedBox(height: 17),
         ],
       ),
     );
@@ -4722,454 +5133,80 @@ class _LicensePickerDialogState extends State<_LicensePickerDialog> {
 }
 
 // ============================================================
-// Quota Presets Card (Global Settings, Professional+ only)
+// USAGE TRENDS CARD
 // ============================================================
 
-class _QuotaPresetsCard extends ConsumerStatefulWidget {
+/// Card showing 3-month usage trends for RPS and bandwidth
+class _UsageTrendsCard extends ConsumerStatefulWidget {
+  final String tenantId;
   final bool isDark;
 
-  const _QuotaPresetsCard({required this.isDark});
+  const _UsageTrendsCard({
+    required this.tenantId,
+    required this.isDark,
+  });
 
   @override
-  ConsumerState<_QuotaPresetsCard> createState() => _QuotaPresetsCardState();
+  ConsumerState<_UsageTrendsCard> createState() => _UsageTrendsCardState();
 }
 
-class _QuotaPresetsCardState extends ConsumerState<_QuotaPresetsCard> {
-  // Controllers for each preset level (1-4)
-  final Map<String, _PresetControllers> _controllers = {};
-  bool _hasLoadedOnce = false;
+class _UsageTrendsCardState extends ConsumerState<_UsageTrendsCard> {
+  bool _isLoading = true;
+  String? _error;
+  List<MonthlyUsageData> _months = [];
+  int _rpsLimit = 0;
+  int _bandwidthLimitGb = 0;
 
   @override
   void initState() {
     super.initState();
-    // Initialize controllers for levels 1-4
-    for (final level in ['1', '2', '3', '4']) {
-      _controllers[level] = _PresetControllers();
-    }
-    // Load presets on first build
-    Future.microtask(() {
-      ref.read(quotaPresetsProvider.notifier).loadPresets();
+    _loadTrends();
+  }
+
+  Future<void> _loadTrends() async {
+    setState(() {
+      _isLoading = true;
+      _error = null;
     });
-  }
 
-  @override
-  void dispose() {
-    for (final c in _controllers.values) {
-      c.dispose();
-    }
-    super.dispose();
-  }
+    try {
+      final apiClient = ref.read(apiClientProvider);
+      final data = await apiClient.getUsageTrends(widget.tenantId, months: 3);
 
-  void _updateControllersFromState(QuotaPresetsState state) {
-    for (final preset in state.presets.values) {
-      final c = _controllers[preset.level];
-      if (c != null) {
-        c.nameController.text = preset.name;
-        c.domainsController.text = preset.maxDomains.toString();
-        c.rpsController.text = preset.maxRps.toString();
-        c.bandwidthController.text = preset.maxBandwidthGb.toStringAsFixed(0);
-        c.priceMonthlyController.text = preset.priceMonthlyDollars.toStringAsFixed(
-          preset.priceMonthlyDollars == preset.priceMonthlyDollars.truncate() ? 0 : 2
-        );
-        c.priceYearlyController.text = preset.priceYearlyDollars.toStringAsFixed(
-          preset.priceYearlyDollars == preset.priceYearlyDollars.truncate() ? 0 : 2
-        );
+      if (mounted) {
+        final monthsList = (data['months'] as List<dynamic>?) ?? [];
+        setState(() {
+          _months = monthsList
+              .map((m) => MonthlyUsageData.fromJson(m as Map<String, dynamic>))
+              .toList();
+          _rpsLimit = data['rps_limit'] as int? ?? 0;
+          _bandwidthLimitGb = data['bandwidth_limit_gb'] as int? ?? 0;
+          _isLoading = false;
+        });
+      }
+    } catch (e) {
+      if (mounted) {
+        setState(() {
+          _error = e.toString();
+          _isLoading = false;
+        });
       }
     }
   }
 
   @override
   Widget build(BuildContext context) {
-    final state = ref.watch(quotaPresetsProvider);
-    final isDark = widget.isDark;
-
-    // Update controllers when data loads
-    if (!_hasLoadedOnce && state.presets.isNotEmpty) {
-      _hasLoadedOnce = true;
-      _updateControllersFromState(state);
+    if (_error != null) {
+      // Don't show error card, just hide the widget if there's no data
+      return const SizedBox.shrink();
     }
 
-    return Card(
-      child: Padding(
-        padding: const EdgeInsets.all(20),
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            // Header
-            Row(
-              children: [
-                Container(
-                  padding: const EdgeInsets.all(8),
-                  decoration: BoxDecoration(
-                    color: AppTheme.primary.withAlpha(25),
-                    borderRadius: BorderRadius.circular(8),
-                  ),
-                  child: const Icon(Icons.tune, color: AppTheme.primary, size: 20),
-                ),
-                const SizedBox(width: 12),
-                Expanded(
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      Text(
-                        'Quota Presets',
-                        style: Theme.of(context).textTheme.titleMedium?.copyWith(
-                              fontWeight: FontWeight.bold,
-                            ),
-                      ),
-                      Text(
-                        'Define quota levels and pricing for tenant billing',
-                        style: TextStyle(
-                          fontSize: 12,
-                          color: isDark ? AppTheme.darkTextSecondary : AppTheme.lightTextSecondary,
-                        ),
-                      ),
-                    ],
-                  ),
-                ),
-                if (state.isDirty)
-                  Container(
-                    padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
-                    decoration: BoxDecoration(
-                      color: Colors.orange.withAlpha(25),
-                      borderRadius: BorderRadius.circular(4),
-                    ),
-                    child: const Text(
-                      'Unsaved',
-                      style: TextStyle(fontSize: 11, color: Colors.orange),
-                    ),
-                  ),
-              ],
-            ),
-            const Divider(height: 32),
-
-            // Error display
-            if (state.error != null)
-              Padding(
-                padding: const EdgeInsets.only(bottom: 16),
-                child: Container(
-                  padding: const EdgeInsets.all(12),
-                  decoration: BoxDecoration(
-                    color: AppTheme.error.withAlpha(25),
-                    borderRadius: BorderRadius.circular(8),
-                  ),
-                  child: Row(
-                    children: [
-                      const Icon(Icons.error_outline, color: AppTheme.error, size: 20),
-                      const SizedBox(width: 8),
-                      Expanded(child: Text(state.error!)),
-                    ],
-                  ),
-                ),
-              ),
-
-            // Loading state
-            if (state.isLoading && state.presets.isEmpty)
-              const Center(child: CircularProgressIndicator())
-            else ...[
-              // Header row
-              Padding(
-                padding: const EdgeInsets.only(bottom: 8),
-                child: Row(
-                  children: [
-                    const SizedBox(width: 60), // Level column
-                    Expanded(
-                      flex: 2,
-                      child: Text(
-                        'Name',
-                        style: TextStyle(
-                          fontWeight: FontWeight.w600,
-                          fontSize: 12,
-                          color: isDark ? AppTheme.darkTextSecondary : AppTheme.lightTextSecondary,
-                        ),
-                      ),
-                    ),
-                    const SizedBox(width: 8),
-                    Expanded(
-                      child: Text(
-                        'Domains',
-                        style: TextStyle(
-                          fontWeight: FontWeight.w600,
-                          fontSize: 12,
-                          color: isDark ? AppTheme.darkTextSecondary : AppTheme.lightTextSecondary,
-                        ),
-                      ),
-                    ),
-                    const SizedBox(width: 8),
-                    Expanded(
-                      child: Text(
-                        'RPS',
-                        style: TextStyle(
-                          fontWeight: FontWeight.w600,
-                          fontSize: 12,
-                          color: isDark ? AppTheme.darkTextSecondary : AppTheme.lightTextSecondary,
-                        ),
-                      ),
-                    ),
-                    const SizedBox(width: 8),
-                    Expanded(
-                      child: Text(
-                        'Bandwidth (GB)',
-                        style: TextStyle(
-                          fontWeight: FontWeight.w600,
-                          fontSize: 12,
-                          color: isDark ? AppTheme.darkTextSecondary : AppTheme.lightTextSecondary,
-                        ),
-                      ),
-                    ),
-                    const SizedBox(width: 8),
-                    Expanded(
-                      child: Text(
-                        'Monthly (\$)',
-                        style: TextStyle(
-                          fontWeight: FontWeight.w600,
-                          fontSize: 12,
-                          color: isDark ? AppTheme.darkTextSecondary : AppTheme.lightTextSecondary,
-                        ),
-                      ),
-                    ),
-                    const SizedBox(width: 8),
-                    Expanded(
-                      child: Text(
-                        'Yearly (\$)',
-                        style: TextStyle(
-                          fontWeight: FontWeight.w600,
-                          fontSize: 12,
-                          color: isDark ? AppTheme.darkTextSecondary : AppTheme.lightTextSecondary,
-                        ),
-                      ),
-                    ),
-                  ],
-                ),
-              ),
-
-              // Preset rows
-              for (final level in ['1', '2', '3', '4'])
-                _buildPresetRow(context, level, state, isDark),
-
-              const SizedBox(height: 8),
-              Text(
-                '0 = unlimited (no limit enforced)',
-                style: TextStyle(
-                  fontSize: 12,
-                  fontStyle: FontStyle.italic,
-                  color: isDark ? AppTheme.darkTextSecondary : AppTheme.lightTextSecondary,
-                ),
-              ),
-
-              const SizedBox(height: 16),
-
-              // Save button
-              Row(
-                mainAxisAlignment: MainAxisAlignment.end,
-                children: [
-                  FilledButton.icon(
-                    onPressed: state.isLoading || !state.isDirty
-                        ? null
-                        : () async {
-                            final success = await ref
-                                .read(quotaPresetsProvider.notifier)
-                                .savePresets();
-                            if (mounted && success) {
-                              ScaffoldMessenger.of(context).showSnackBar(
-                                const SnackBar(
-                                  content: Text('Quota presets saved'),
-                                  backgroundColor: AppTheme.success,
-                                ),
-                              );
-                            }
-                          },
-                    icon: state.isLoading
-                        ? const SizedBox(
-                            width: 16,
-                            height: 16,
-                            child: CircularProgressIndicator(strokeWidth: 2),
-                          )
-                        : const Icon(Icons.save, size: 18),
-                    label: const Text('Save Presets'),
-                  ),
-                ],
-              ),
-            ],
-          ],
-        ),
-      ),
+    return UsageTrendsChart(
+      title: 'Usage History (Last 3 Months)',
+      months: _months,
+      rpsLimit: _rpsLimit,
+      bandwidthLimitGb: _bandwidthLimitGb,
+      isLoading: _isLoading,
     );
-  }
-
-  Widget _buildPresetRow(
-    BuildContext context,
-    String level,
-    QuotaPresetsState state,
-    bool isDark,
-  ) {
-    final controllers = _controllers[level]!;
-
-    return Padding(
-      padding: const EdgeInsets.only(bottom: 12),
-      child: Row(
-        children: [
-          // Level badge
-          Container(
-            width: 50,
-            padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
-            decoration: BoxDecoration(
-              color: _getLevelColor(level).withAlpha(25),
-              borderRadius: BorderRadius.circular(4),
-              border: Border.all(color: _getLevelColor(level).withAlpha(50)),
-            ),
-            child: Text(
-              'L$level',
-              textAlign: TextAlign.center,
-              style: TextStyle(
-                fontSize: 12,
-                fontWeight: FontWeight.bold,
-                color: _getLevelColor(level),
-              ),
-            ),
-          ),
-          const SizedBox(width: 8),
-          // Name field
-          Expanded(
-            flex: 2,
-            child: TextField(
-              controller: controllers.nameController,
-              decoration: const InputDecoration(
-                isDense: true,
-                contentPadding: EdgeInsets.symmetric(horizontal: 12, vertical: 10),
-              ),
-              style: const TextStyle(fontSize: 14),
-              onChanged: (value) {
-                ref.read(quotaPresetsProvider.notifier).updatePreset(level, name: value);
-              },
-            ),
-          ),
-          const SizedBox(width: 8),
-          // Domains field
-          Expanded(
-            child: TextField(
-              controller: controllers.domainsController,
-              decoration: const InputDecoration(
-                isDense: true,
-                contentPadding: EdgeInsets.symmetric(horizontal: 12, vertical: 10),
-              ),
-              style: const TextStyle(fontSize: 14),
-              keyboardType: TextInputType.number,
-              onChanged: (value) {
-                final intVal = int.tryParse(value) ?? 0;
-                ref.read(quotaPresetsProvider.notifier).updatePreset(level, maxDomains: intVal);
-              },
-            ),
-          ),
-          const SizedBox(width: 8),
-          // RPS field
-          Expanded(
-            child: TextField(
-              controller: controllers.rpsController,
-              decoration: const InputDecoration(
-                isDense: true,
-                contentPadding: EdgeInsets.symmetric(horizontal: 12, vertical: 10),
-              ),
-              style: const TextStyle(fontSize: 14),
-              keyboardType: TextInputType.number,
-              onChanged: (value) {
-                final intVal = int.tryParse(value) ?? 0;
-                ref.read(quotaPresetsProvider.notifier).updatePreset(level, maxRps: intVal);
-              },
-            ),
-          ),
-          const SizedBox(width: 8),
-          // Bandwidth field (in GB)
-          Expanded(
-            child: TextField(
-              controller: controllers.bandwidthController,
-              decoration: const InputDecoration(
-                isDense: true,
-                contentPadding: EdgeInsets.symmetric(horizontal: 12, vertical: 10),
-              ),
-              style: const TextStyle(fontSize: 14),
-              keyboardType: TextInputType.number,
-              onChanged: (value) {
-                final gbVal = double.tryParse(value) ?? 0;
-                final bytesVal = (gbVal * 1024 * 1024 * 1024).round();
-                ref.read(quotaPresetsProvider.notifier).updatePreset(level, maxBandwidth: bytesVal);
-              },
-            ),
-          ),
-          const SizedBox(width: 8),
-          // Monthly price field (in dollars, stored as cents)
-          Expanded(
-            child: TextField(
-              controller: controllers.priceMonthlyController,
-              decoration: const InputDecoration(
-                isDense: true,
-                contentPadding: EdgeInsets.symmetric(horizontal: 12, vertical: 10),
-                prefixText: '\$ ',
-              ),
-              style: const TextStyle(fontSize: 14),
-              keyboardType: const TextInputType.numberWithOptions(decimal: true),
-              onChanged: (value) {
-                final dollars = double.tryParse(value) ?? 0;
-                final cents = (dollars * 100).round();
-                ref.read(quotaPresetsProvider.notifier).updatePreset(level, priceMonthly: cents);
-              },
-            ),
-          ),
-          const SizedBox(width: 8),
-          // Yearly price field (in dollars, stored as cents)
-          Expanded(
-            child: TextField(
-              controller: controllers.priceYearlyController,
-              decoration: const InputDecoration(
-                isDense: true,
-                contentPadding: EdgeInsets.symmetric(horizontal: 12, vertical: 10),
-                prefixText: '\$ ',
-              ),
-              style: const TextStyle(fontSize: 14),
-              keyboardType: const TextInputType.numberWithOptions(decimal: true),
-              onChanged: (value) {
-                final dollars = double.tryParse(value) ?? 0;
-                final cents = (dollars * 100).round();
-                ref.read(quotaPresetsProvider.notifier).updatePreset(level, priceYearly: cents);
-              },
-            ),
-          ),
-        ],
-      ),
-    );
-  }
-
-  Color _getLevelColor(String level) {
-    switch (level) {
-      case '1':
-        return Colors.grey;
-      case '2':
-        return Colors.blue;
-      case '3':
-        return Colors.purple;
-      case '4':
-        return AppTheme.success;
-      default:
-        return Colors.grey;
-    }
-  }
-}
-
-/// Helper class to hold controllers for each preset
-class _PresetControllers {
-  final nameController = TextEditingController();
-  final domainsController = TextEditingController();
-  final rpsController = TextEditingController();
-  final bandwidthController = TextEditingController();
-  final priceMonthlyController = TextEditingController();
-  final priceYearlyController = TextEditingController();
-
-  void dispose() {
-    nameController.dispose();
-    domainsController.dispose();
-    rpsController.dispose();
-    bandwidthController.dispose();
-    priceMonthlyController.dispose();
-    priceYearlyController.dispose();
   }
 }

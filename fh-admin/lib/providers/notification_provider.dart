@@ -12,6 +12,9 @@ class NotificationData {
   final String? oldPlan;
   final String? newPlan;
   final String? reason;
+  final String? quotaType; // 'rps' or 'bandwidth' for quota_breach
+  final String? currentValue; // Current usage value for quota_breach
+  final String? maxValue; // Max limit value for quota_breach
   final int timestamp;
   final bool read;
 
@@ -23,6 +26,9 @@ class NotificationData {
     this.oldPlan,
     this.newPlan,
     this.reason,
+    this.quotaType,
+    this.currentValue,
+    this.maxValue,
     required this.timestamp,
     required this.read,
   });
@@ -36,6 +42,9 @@ class NotificationData {
       oldPlan: json['old_plan'] as String?,
       newPlan: json['new_plan'] as String?,
       reason: json['reason'] as String?,
+      quotaType: json['quota_type'] as String?,
+      currentValue: json['current_value'] as String?,
+      maxValue: json['max_value'] as String?,
       timestamp: json['timestamp'] as int,
       read: json['read'] as bool,
     );
@@ -46,9 +55,13 @@ class NotificationData {
 
   /// Human-readable description of the notification
   String get description {
+    final name = tenantName ?? tenantId;
     switch (type) {
+      case 'quota_breach':
+        final quotaLabel = quotaType == 'bandwidth' ? 'bandwidth' : 'RPS';
+        return '$name exceeded $quotaLabel quota ($currentValue / $maxValue)';
       case 'auto_upgrade':
-        final name = tenantName ?? tenantId;
+        // Legacy support for old notifications
         return '$name was auto-upgraded from $oldPlan to $newPlan';
       default:
         return 'Unknown notification type: $type';
@@ -148,6 +161,9 @@ class NotificationNotifier extends StateNotifier<NotificationState> {
             oldPlan: n.oldPlan,
             newPlan: n.newPlan,
             reason: n.reason,
+            quotaType: n.quotaType,
+            currentValue: n.currentValue,
+            maxValue: n.maxValue,
             timestamp: n.timestamp,
             read: true,
           );
@@ -181,6 +197,9 @@ class NotificationNotifier extends StateNotifier<NotificationState> {
           oldPlan: n.oldPlan,
           newPlan: n.newPlan,
           reason: n.reason,
+          quotaType: n.quotaType,
+          currentValue: n.currentValue,
+          maxValue: n.maxValue,
           timestamp: n.timestamp,
           read: true,
         );
