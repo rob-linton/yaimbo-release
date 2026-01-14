@@ -8,17 +8,20 @@ import '../auth_service.dart';
 import '../redis_service.dart';
 import '../middleware/auth_middleware.dart';
 import '../services/quota_service.dart';
+import '../services/license_service.dart';
 
 class ConfigHandlers {
   final RedisService redisService;
   final AuthService authService;
   final QuotaService quotaService;
+  final LicenseService? licenseService;
   final _uuid = const Uuid();
 
   ConfigHandlers({
     required this.redisService,
     required this.authService,
     required this.quotaService,
+    this.licenseService,
   });
 
   /// GET `/api/tenants/{id}/config` - Get config overrides
@@ -117,9 +120,22 @@ class ConfigHandlers {
 
   /// GET `/api/tenants/{id}/quota` - Get quotas
   /// Returns quota values, current preset (1-4 or "custom"), pricing, and any warnings
+  /// AGENCY TIER ONLY - Non-Agency tiers use global license limits only
   Future<Response> getQuota(Request request, String id) async {
     final accessCheck = checkTenantAccess(request, id);
     if (accessCheck != null) return accessCheck;
+
+    // Per-tenant quota system is ONLY available for Agency tier
+    if (licenseService != null && !await licenseService!.isAgencyTier()) {
+      return Response(
+        403,
+        body: jsonEncode({
+          'error': 'quota_not_available',
+          'message': 'Per-tenant quota management is only available for Agency tier licenses.',
+        }),
+        headers: {'content-type': 'application/json'},
+      );
+    }
 
     final quota = await redisService.hgetall('fh:tenant:$id:quota');
     final preset = await redisService.hget('fh:tenant:$id:metadata', 'quota_preset');
@@ -179,9 +195,22 @@ class ConfigHandlers {
   /// Accepts either:
   /// - `preset`: "1"|"2"|"3"|"4" to apply a preset's values
   /// - Individual values: max_domains, max_rps, max_bandwidth (sets to "custom")
+  /// AGENCY TIER ONLY - Non-Agency tiers use global license limits only
   Future<Response> updateQuota(Request request, String id) async {
     final accessCheck = checkSuperAdmin(request);
     if (accessCheck != null) return accessCheck;
+
+    // Per-tenant quota system is ONLY available for Agency tier
+    if (licenseService != null && !await licenseService!.isAgencyTier()) {
+      return Response(
+        403,
+        body: jsonEncode({
+          'error': 'quota_not_available',
+          'message': 'Per-tenant quota management is only available for Agency tier licenses.',
+        }),
+        headers: {'content-type': 'application/json'},
+      );
+    }
 
     try {
       final body = await request.readAsString();
@@ -245,9 +274,22 @@ class ConfigHandlers {
   /// PUT `/api/tenants/{id}/quota/self-service` - Self-service plan change
   /// Allows tenants to change their own plan with domain count validation.
   /// Downgrades blocked if current domain count exceeds new plan's max_domains.
+  /// AGENCY TIER ONLY - Non-Agency tiers use global license limits only
   Future<Response> updateQuotaSelfService(Request request, String id) async {
     final accessCheck = checkTenantAccess(request, id);
     if (accessCheck != null) return accessCheck;
+
+    // Per-tenant quota system is ONLY available for Agency tier
+    if (licenseService != null && !await licenseService!.isAgencyTier()) {
+      return Response(
+        403,
+        body: jsonEncode({
+          'error': 'quota_not_available',
+          'message': 'Self-service plan changes are only available for Agency tier licenses.',
+        }),
+        headers: {'content-type': 'application/json'},
+      );
+    }
 
     try {
       final body = await request.readAsString();
@@ -392,9 +434,12 @@ class ConfigHandlers {
     final writeCheck = checkWriteAccess(request);
     if (writeCheck != null) return writeCheck;
 
-    // Check quota before creating
-    final quotaCheck = await quotaService.checkApiKeyQuota(id);
-    if (quotaCheck != null) return quotaCheck;
+    // Check per-tenant quota - ONLY for Agency tier licenses
+    // Non-Agency tiers have no per-tenant API key limits
+    if (licenseService != null && await licenseService!.isAgencyTier()) {
+      final quotaCheck = await quotaService.checkApiKeyQuota(id);
+      if (quotaCheck != null) return quotaCheck;
+    }
 
     try {
       final body = await request.readAsString();
@@ -580,15 +625,28 @@ class ConfigHandlers {
   }
 
   // ============================================================
-  // QUOTA PRESETS ENDPOINTS (Super-Admin Only)
+  // QUOTA PRESETS ENDPOINTS (Super-Admin Only, Agency Tier Only)
   // ============================================================
 
   /// GET /api/config/quota-presets - Get all quota presets
   /// Returns presets 1-4 with name, max_domains, max_rps, max_bandwidth
+  /// AGENCY TIER ONLY - Non-Agency tiers use global license limits only
   Future<Response> getQuotaPresets(Request request) async {
     // SECURITY: Super-admin only
     final accessCheck = checkSuperAdmin(request);
     if (accessCheck != null) return accessCheck;
+
+    // Per-tenant quota system is ONLY available for Agency tier
+    if (licenseService != null && !await licenseService!.isAgencyTier()) {
+      return Response(
+        403,
+        body: jsonEncode({
+          'error': 'quota_not_available',
+          'message': 'Quota presets are only available for Agency tier licenses.',
+        }),
+        headers: {'content-type': 'application/json'},
+      );
+    }
 
     final presetsRaw = await redisService.hgetall('fh:quota:presets');
 
@@ -611,10 +669,23 @@ class ConfigHandlers {
   /// PUT /api/config/quota-presets - Update quota presets
   /// Expects: {"1": {"name": "Starter", "max_domains": 1, ...}, "2": {...}, ...}
   /// Only levels 1-4 are accepted; other keys are ignored
+  /// AGENCY TIER ONLY - Non-Agency tiers use global license limits only
   Future<Response> updateQuotaPresets(Request request) async {
     // SECURITY: Super-admin only
     final accessCheck = checkSuperAdmin(request);
     if (accessCheck != null) return accessCheck;
+
+    // Per-tenant quota system is ONLY available for Agency tier
+    if (licenseService != null && !await licenseService!.isAgencyTier()) {
+      return Response(
+        403,
+        body: jsonEncode({
+          'error': 'quota_not_available',
+          'message': 'Quota presets are only available for Agency tier licenses.',
+        }),
+        headers: {'content-type': 'application/json'},
+      );
+    }
 
     try {
       final body = await request.readAsString();

@@ -4,12 +4,14 @@ import 'dart:convert';
 import '../redis_service.dart';
 import 'yaimbo_email_service.dart';
 import 'billing_service.dart';
+import 'license_service.dart';
 
 /// Background service that monitors tenant usage and sends email alerts
 /// when tenants approach or exceed their quota limits.
 ///
 /// Key behaviors:
 /// - Runs every 5 minutes
+/// - ONLY ACTIVE FOR AGENCY TIER LICENSES
 /// - Never blocks traffic (fh-client doesn't enforce RPS/bandwidth)
 /// - At 90%: Sends warning email
 /// - At 100%: Sends breach notification email (NO auto-upgrade)
@@ -19,6 +21,7 @@ class QuotaAlertService {
   final RedisService redisService;
   final YaimboEmailService emailService;
   final BillingService billingService;
+  final LicenseService? licenseService;
   Timer? _timer;
 
   // Track last request count to compute RPS delta
@@ -29,6 +32,7 @@ class QuotaAlertService {
     required this.redisService,
     required this.emailService,
     required this.billingService,
+    this.licenseService,
   });
 
   /// Start the background monitoring service
@@ -47,8 +51,15 @@ class QuotaAlertService {
   }
 
   /// Check all tenants for quota warnings/breaches
+  /// ONLY runs for Agency tier licenses - non-Agency tiers don't have per-tenant quotas
   Future<void> _checkAllTenants() async {
     try {
+      // Skip monitoring entirely for non-Agency tiers
+      // Per-tenant quota system is ONLY available for Agency tier
+      if (licenseService != null && !await licenseService!.isAgencyTier()) {
+        return;
+      }
+
       // Auto-archive previous month if needed (Part 3 requirement)
       await _maybeArchivePreviousMonth();
 

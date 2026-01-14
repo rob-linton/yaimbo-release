@@ -1330,6 +1330,8 @@ Update load balancer config.
 
 Get tenant quotas, preset level, pricing, and any quota warnings.
 
+> **Agency Tier Only**: Returns 403 for non-Agency tier licenses. Per-tenant quotas are only available for Agency tier.
+
 **Auth:** Tenant
 
 **Response:**
@@ -1366,6 +1368,8 @@ Get tenant quotas, preset level, pricing, and any quota warnings.
 ### PUT /api/tenants/:id/quota
 
 Update tenant quotas.
+
+> **Agency Tier Only**: Returns 403 for non-Agency tier licenses.
 
 **Auth:** Super-Admin
 

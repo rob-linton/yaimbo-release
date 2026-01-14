@@ -559,9 +559,11 @@ class _OverviewTabState extends ConsumerState<_OverviewTab> {
     final authState = ref.watch(authProvider);
     final licenseState = ref.watch(licenseProvider);
 
-    // Can edit preset if super-admin AND has Professional+ license tier
-    final canEditPreset =
-        authState.isSuperAdmin && licenseState.hasTenantLicensing;
+    // Per-tenant quotas are ONLY available for Agency tier
+    final hasQuotaSystem = licenseState.hasQuotaSystem;
+
+    // Can edit preset if super-admin AND has Agency tier license
+    final canEditPreset = authState.isSuperAdmin && hasQuotaSystem;
 
     return SingleChildScrollView(
       padding: const EdgeInsets.all(24),
@@ -595,16 +597,18 @@ class _OverviewTabState extends ConsumerState<_OverviewTab> {
           ),
           const SizedBox(height: 24),
 
-          // Featured Quota Plan Card
-          _QuotaPlanCard(
-            tenantId: widget.tenant.id,
-            quotaPreset: widget.tenant.quotaPreset,
-            canEdit: canEditPreset,
-            onChangePlan: _showPresetDialog,
-          ),
-          const SizedBox(height: 24),
+          // Featured Quota Plan Card - ONLY shown for Agency tier
+          if (hasQuotaSystem) ...[
+            _QuotaPlanCard(
+              tenantId: widget.tenant.id,
+              quotaPreset: widget.tenant.quotaPreset,
+              canEdit: canEditPreset,
+              onChangePlan: _showPresetDialog,
+            ),
+            const SizedBox(height: 24),
+          ],
 
-          // Usage Trends Chart (shows 3-month history)
+          // Usage Trends Chart (shows 3-month history) - ALWAYS visible for all tiers
           _UsageTrendsCard(tenantId: widget.tenant.id),
           const SizedBox(height: 24),
 
@@ -1506,7 +1510,10 @@ class _ConfigTabState extends ConsumerState<_ConfigTab> {
     super.initState();
     WidgetsBinding.instance.addPostFrameCallback((_) {
       ref.read(configProvider(widget.tenant.id).notifier).loadConfig();
-      ref.read(quotaProvider(widget.tenant.id).notifier).loadQuota();
+      // Only load quota for Agency tier licenses
+      if (ref.read(licenseProvider).hasQuotaSystem) {
+        ref.read(quotaProvider(widget.tenant.id).notifier).loadQuota();
+      }
       ref.read(apiKeysProvider(widget.tenant.id).notifier).loadApiKeys();
     });
   }
@@ -1514,6 +1521,8 @@ class _ConfigTabState extends ConsumerState<_ConfigTab> {
   @override
   Widget build(BuildContext context) {
     final isDark = Theme.of(context).brightness == Brightness.dark;
+    final licenseState = ref.watch(licenseProvider);
+    final hasQuotaSystem = licenseState.hasQuotaSystem;
     final configState = ref.watch(configProvider(widget.tenant.id));
     final quotaState = ref.watch(quotaProvider(widget.tenant.id));
     final apiKeysState = ref.watch(apiKeysProvider(widget.tenant.id));
@@ -1529,14 +1538,16 @@ class _ConfigTabState extends ConsumerState<_ConfigTab> {
             configState: configState,
             isDark: isDark,
           ),
-          const SizedBox(height: 16),
 
-          // Quota section
-          _QuotaSection(
-            tenantId: widget.tenant.id,
-            quotaState: quotaState,
-            isDark: isDark,
-          ),
+          // Quota section - ONLY shown for Agency tier
+          if (hasQuotaSystem) ...[
+            const SizedBox(height: 16),
+            _QuotaSection(
+              tenantId: widget.tenant.id,
+              quotaState: quotaState,
+              isDark: isDark,
+            ),
+          ],
           const SizedBox(height: 16),
 
           // API Keys section

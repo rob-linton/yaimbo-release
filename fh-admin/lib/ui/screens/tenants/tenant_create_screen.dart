@@ -3,6 +3,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 
 import '../../../providers/config_provider.dart';
+import '../../../providers/license_provider.dart';
 import '../../../providers/tenant_provider.dart';
 import '../../theme/app_theme.dart';
 
@@ -263,11 +264,15 @@ class _TenantCreateScreenState extends ConsumerState<TenantCreateScreen> {
   }
 
   Widget _buildStep2() {
-    // Get quota presets from provider
+    // Check if quota system is available (Agency tier only)
+    final licenseState = ref.watch(licenseProvider);
+    final hasQuotaSystem = licenseState.hasQuotaSystem;
+
+    // Get quota presets from provider (only for Agency tier)
     final presetsState = ref.watch(quotaPresetsProvider);
 
-    // Load presets if not already loaded
-    if (presetsState.presets.isEmpty && !presetsState.isLoading) {
+    // Load presets if not already loaded (only for Agency tier)
+    if (hasQuotaSystem && presetsState.presets.isEmpty && !presetsState.isLoading) {
       Future.microtask(() {
         ref.read(quotaPresetsProvider.notifier).loadPresets();
       });
@@ -314,27 +319,30 @@ class _TenantCreateScreenState extends ConsumerState<TenantCreateScreen> {
             return null;
           },
         ),
-        const SizedBox(height: 16),
-        DropdownButtonFormField<String>(
-          value: _selectedPreset,
-          decoration: const InputDecoration(
-            labelText: 'Quota Preset',
-            prefixIcon: Icon(Icons.tune),
+        // Quota Preset dropdown - ONLY shown for Agency tier licenses
+        if (hasQuotaSystem) ...[
+          const SizedBox(height: 16),
+          DropdownButtonFormField<String>(
+            value: _selectedPreset,
+            decoration: const InputDecoration(
+              labelText: 'Quota Preset',
+              prefixIcon: Icon(Icons.tune),
+            ),
+            items: presetsState.isLoading
+                ? [const DropdownMenuItem(value: '1', child: Text('Loading...'))]
+                : sortedPresets.map((preset) {
+                    return DropdownMenuItem(
+                      value: preset.level,
+                      child: Text(preset.name),
+                    );
+                  }).toList(),
+            onChanged: (value) {
+              if (value != null) {
+                setState(() => _selectedPreset = value);
+              }
+            },
           ),
-          items: presetsState.isLoading
-              ? [const DropdownMenuItem(value: '1', child: Text('Loading...'))]
-              : sortedPresets.map((preset) {
-                  return DropdownMenuItem(
-                    value: preset.level,
-                    child: Text(preset.name),
-                  );
-                }).toList(),
-          onChanged: (value) {
-            if (value != null) {
-              setState(() => _selectedPreset = value);
-            }
-          },
-        ),
+        ],
         const SizedBox(height: 24),
 
         // Invitation info
@@ -381,10 +389,12 @@ class _TenantCreateScreenState extends ConsumerState<TenantCreateScreen> {
                       label: 'Company', value: _companyNameController.text),
                 _SummaryRow(
                     label: 'Email', value: _contactEmailController.text),
-                _SummaryRow(
-                  label: 'Quota Preset',
-                  value: getPresetName(_selectedPreset),
-                ),
+                // Quota Preset - ONLY shown for Agency tier
+                if (hasQuotaSystem)
+                  _SummaryRow(
+                    label: 'Quota Preset',
+                    value: getPresetName(_selectedPreset),
+                  ),
               ],
             ),
           ),
@@ -442,9 +452,12 @@ class _TenantCreateScreenState extends ConsumerState<TenantCreateScreen> {
       metadata['company_name'] = _companyNameController.text;
     }
 
+    // Only pass quotaPreset for Agency tier licenses
+    final hasQuotaSystem = ref.read(licenseProvider).hasQuotaSystem;
+
     final success = await ref.read(tenantCreateProvider.notifier).createTenant(
           id: _idController.text,
-          quotaPreset: _selectedPreset,
+          quotaPreset: hasQuotaSystem ? _selectedPreset : null,
           metadata: metadata,
         );
 

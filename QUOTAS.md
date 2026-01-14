@@ -1,12 +1,24 @@
 # Quota System Documentation
 
-This document describes the tenant quota system in fh-admin, including assignment, viewing, editing, and automatic upgrades.
+This document describes the tenant quota system in fh-admin, including assignment, viewing, editing, and quota alerts.
+
+> **⚠️ Agency Tier Only**: Per-tenant quotas are **only available for Agency tier licenses**. Non-Agency tiers (Free, Personal, Professional, Business) use only global license limits (max_tenants, max_domains) shared across the entire instance.
 
 ## Overview
 
-The quota system enforces resource limits per tenant:
+The per-tenant quota system is exclusively for Agency tier licenses and provides resource limits per tenant:
 - **Hard limits** (402 error if exceeded): routes, domains, API keys
-- **Soft limits** (auto-upgrade if exceeded): RPS, bandwidth
+- **Soft limits** (monitored, overage charged): RPS, bandwidth
+
+### License Tier Behavior
+
+| Tier | Tenant Creation | Per-Tenant Quotas | Quota API | Quota UI |
+|------|-----------------|-------------------|-----------|----------|
+| Free | ❌ Default only | None | 403 | Hidden |
+| Personal | 1 tenant | None | 403 | Hidden |
+| Professional | Up to 2 | None | 403 | Hidden |
+| Business | Up to 5 | None | 403 | Hidden |
+| Agency | Unlimited | ✅ Full system | Available | Visible |
 
 ## Quota Fields
 
@@ -181,28 +193,34 @@ final response = await quotaService.checkApiKeyQuota(tenantId);
 
 **File:** `fh-admin/server/services/quota_service.dart`
 
-### Soft Limits (Auto-Upgrade)
+### Soft Limits (Quota Alert Service)
 
-RPS and bandwidth are NOT enforced - traffic flows normally. Instead, the AutoUpgradeService monitors usage and upgrades tenants automatically.
+RPS and bandwidth are NOT enforced - traffic flows normally. Instead, the QuotaAlertService monitors usage and sends alerts.
 
-## Auto-Upgrade Service
+> **Note:** QuotaAlertService only runs for Agency tier licenses.
 
-**File:** `fh-admin/server/services/auto_upgrade_service.dart`
+## Quota Alert Service
+
+**File:** `fh-admin/server/services/quota_alert_service.dart`
 
 ### Behavior
 
 - Runs every **5 minutes** as background task
+- **Only active for Agency tier** - skipped for other tiers
 - Checks all tenants for quota breaches
 - Never blocks traffic (monitoring only)
+- Auto-archives billing data at month boundary
 
 ### Threshold Actions
 
 | Usage | Action |
 |-------|--------|
-| < 70% | Clear any existing warning |
-| 70-79% | No action |
-| 80-99% | Record warning (Redis + audit log) |
-| >= 100% | Auto-upgrade to next plan |
+| < 80% | Clear any existing warning |
+| 80-89% | No action |
+| 90-99% | Send warning email, record in Redis + audit log |
+| >= 100% | Send breach notification email, create super-admin notification |
+
+**Note:** No automatic plan changes - tenants stay on their chosen plan and pay overage charges.
 
 ### RPS Calculation
 
@@ -222,21 +240,13 @@ Billing cycle resets on 1st of each month
 Baselines stored in billing_cycle_bytes_in/out keys
 ```
 
-### Auto-Upgrade Process
+### Email Notifications
 
-1. Get current plan from `fh:tenant:{id}:metadata:plan`
-2. Find next selectable plan by `display_order`
-3. Update plan in metadata
-4. Apply new plan's quotas to `fh:tenant:{id}:quota`
-5. Set `fh:tenant:{id}:last_quota_breach` timestamp
-6. Audit log: action=`auto_upgrade`
+The service sends quota warning and breach emails via YaimboEmailService:
+- **90% Warning**: "Your tenant is approaching its RPS/bandwidth limit"
+- **100% Breach**: "Your tenant has exceeded its RPS/bandwidth limit"
 
-### Downgrade Protection
-
-After a quota breach:
-- `last_quota_breach` timestamp recorded
-- Tenant users cannot downgrade for **30 days**
-- Super-admin can always override
+Email deduplication prevents repeated notifications within a billing cycle.
 
 ## UI Components
 
@@ -305,9 +315,10 @@ class QuotaWarning {
 |-----------|------|
 | Quota API handlers | `fh-admin/server/handlers/config_handlers.dart` |
 | Quota enforcement | `fh-admin/server/services/quota_service.dart` |
-| Auto-upgrade service | `fh-admin/server/services/auto_upgrade_service.dart` |
+| Quota alert service | `fh-admin/server/services/quota_alert_service.dart` |
+| License service (tier checks) | `fh-admin/server/services/license_service.dart` |
 | Frontend state | `fh-admin/lib/providers/config_provider.dart` |
-| Usage bar widget | `fh-admin/lib/ui/widgets/quota_usage_bar.dart` |
+| License provider (hasQuotaSystem) | `fh-admin/lib/providers/license_provider.dart` |
 | Settings screen | `fh-admin/lib/ui/screens/settings/settings_screen.dart` |
 | Preset seeding | `fh-admin/server/services/initialization_service.dart` |
 

@@ -58,9 +58,12 @@ class RouteHandlers {
       if (licenseCheck != null) return licenseCheck;
     }
 
-    // Check quota before creating
-    final quotaCheck = await quotaService.checkRouteQuota(id);
-    if (quotaCheck != null) return quotaCheck;
+    // Check per-tenant quota - ONLY for Agency tier licenses
+    // Non-Agency tiers have no per-tenant route limits
+    if (licenseService != null && await licenseService!.isAgencyTier()) {
+      final quotaCheck = await quotaService.checkRouteQuota(id);
+      if (quotaCheck != null) return quotaCheck;
+    }
 
     try {
       final body = await request.readAsString();

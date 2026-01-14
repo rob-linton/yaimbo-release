@@ -135,6 +135,18 @@ class LicenseService {
   LicenseService({required this.redisService});
 
   // ============================================
+  // Tier Helpers
+  // ============================================
+
+  /// Check if current license is Agency tier (per-tenant billing, unlimited tenants)
+  /// This checks the Redis key directly, which is set from the license payload.
+  /// For unlicensed instances, this returns false (unlicensed = free tier).
+  Future<bool> isAgencyTier() async {
+    final tier = await redisService.get('fh:license:tier');
+    return tier == 'agency';
+  }
+
+  // ============================================
   // License Key Validation
   // ============================================
 
@@ -640,7 +652,7 @@ class LicenseService {
   // ============================================
 
   /// Check global tenant quota against license
-  /// Unlicensed = free tier limit (1 tenant)
+  /// Unlicensed (Free tier) = cannot create any tenants (default only)
   /// Returns null if allowed, or error Response if not
   Future<Response?> checkGlobalTenantQuota() async {
     final status = await getLicenseStatus();
@@ -650,23 +662,17 @@ class LicenseService {
       return await checkLicenseForWrites();
     }
 
-    // Unlicensed = free tier limit (1 tenant)
+    // Unlicensed = Free tier: Cannot create ANY tenants (default only)
     if (status == LicenseStatus.unlicensed) {
-      final totalTenants = await _getTotalTenantCount();
-      if (totalTenants >= 1) {
-        return Response(
-          402,
-          body: jsonEncode({
-            'error': 'tenant_limit_exceeded',
-            'message':
-                'Free tier is limited to 1 tenant. Please upgrade to add more tenants.',
-            'current': totalTenants,
-            'limit': 1,
-          }),
-          headers: {'content-type': 'application/json'},
-        );
-      }
-      return null;
+      return Response(
+        403,
+        body: jsonEncode({
+          'error': 'free_tier_no_tenants',
+          'message':
+              'Free tier cannot create additional tenants. Upgrade to Personal or higher to add tenants.',
+        }),
+        headers: {'content-type': 'application/json'},
+      );
     }
 
     // Check against license limit

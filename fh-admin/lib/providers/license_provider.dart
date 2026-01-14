@@ -225,6 +225,10 @@ class LicenseState {
   bool get hasTenantLicensing =>
       tier != null && !['free', 'personal'].contains(tier);
 
+  /// Check if per-tenant quota system is available (Agency tier only)
+  /// Non-Agency tiers use only global license limits (max_tenants, max_domains)
+  bool get hasQuotaSystem => isAgencyTier;
+
   LicenseState copyWith({
     LicenseStatusType? status,
     bool? hasLicense,

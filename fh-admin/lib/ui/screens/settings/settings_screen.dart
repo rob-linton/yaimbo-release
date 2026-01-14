@@ -348,9 +348,12 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen>
                             onChanged: (value) {
                               setState(() => _selectedTenantId = value);
                               if (value != null && value != _defaultsSelection) {
-                                // Load tenant config and quota
+                                // Load tenant config
                                 ref.read(configProvider(value).notifier).loadConfig();
-                                ref.read(quotaProvider(value).notifier).loadQuota();
+                                // Only load quota for Agency tier
+                                if (ref.read(licenseProvider).hasQuotaSystem) {
+                                  ref.read(quotaProvider(value).notifier).loadQuota();
+                                }
                               }
                             },
                           ),
@@ -421,7 +424,12 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen>
 
   Future<void> _saveTenantSettings(String tenantId) async {
     final configSuccess = await ref.read(configProvider(tenantId).notifier).saveConfig();
-    final quotaSuccess = await ref.read(quotaProvider(tenantId).notifier).saveQuota();
+
+    // Only save quota for Agency tier
+    bool quotaSuccess = true;
+    if (ref.read(licenseProvider).hasQuotaSystem) {
+      quotaSuccess = await ref.read(quotaProvider(tenantId).notifier).saveQuota();
+    }
 
     if (mounted) {
       ScaffoldMessenger.of(context).showSnackBar(
@@ -513,8 +521,8 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen>
     return SingleChildScrollView(
       child: Column(
         children: [
-          // Admin-Only: Quotas section (Professional+ Yaimbo license, super-admin only)
-          if (licenseState.hasTenantLicensing && authState.isSuperAdmin) ...[
+          // Admin-Only: Quotas section (Agency tier only, super-admin only)
+          if (licenseState.hasQuotaSystem && authState.isSuperAdmin) ...[
             _buildAdminQuotaCard(tenantId, quotaState, isDark),
             const SizedBox(height: 16),
           ],
@@ -980,11 +988,13 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen>
             child: SingleChildScrollView(
               child: Column(
                 children: [
-                  // Current Plan & Pricing Card (read-only for all users)
-                  _CurrentPlanCard(tenantId: tenantId, isDark: isDark),
-                  const SizedBox(height: 16),
+                  // Current Plan & Pricing Card - ONLY shown for Agency tier
+                  if (licenseState.hasQuotaSystem) ...[
+                    _CurrentPlanCard(tenantId: tenantId, isDark: isDark),
+                    const SizedBox(height: 16),
+                  ],
 
-                  // Usage Trends Chart (helps tenant see usage history)
+                  // Usage Trends Chart - ALWAYS visible for all tiers
                   _UsageTrendsCard(tenantId: tenantId, isDark: isDark),
                   const SizedBox(height: 16),
 

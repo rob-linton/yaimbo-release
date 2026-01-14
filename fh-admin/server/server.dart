@@ -160,6 +160,7 @@ Future<void> startServer(ServerConfig config) async {
     redisService: redisService,
     authService: authService,
     quotaService: quotaService,
+    licenseService: licenseService,
   );
   final metricsHandlers = MetricsHandlers(
     redisService: redisService,
@@ -242,10 +243,12 @@ Future<void> startServer(ServerConfig config) async {
   );
 
   // Create quota alert service for usage monitoring and email alerts
+  // Note: Only active for Agency tier licenses
   final quotaAlertService = QuotaAlertService(
     redisService: redisService,
     emailService: yaimboEmailService,
     billingService: billingService,
+    licenseService: licenseService,
   );
 
   // Create rate limiter for public endpoints

@@ -152,15 +152,18 @@ class DomainHandlers {
         return Response(400, body: jsonEncode({'error': 'Tenant does not exist: $tenantId'}));
       }
 
-      // Check license global domain quota first
+      // Check license global domain quota first (all tiers)
       if (licenseService != null) {
         final licenseCheck = await licenseService!.checkGlobalDomainQuota();
         if (licenseCheck != null) return licenseCheck;
       }
 
-      // Check per-tenant quota before creating
-      final quotaCheck = await quotaService.checkDomainQuota(tenantId);
-      if (quotaCheck != null) return quotaCheck;
+      // Check per-tenant quota - ONLY for Agency tier licenses
+      // Non-Agency tiers use global license limits only
+      if (licenseService != null && await licenseService!.isAgencyTier()) {
+        final quotaCheck = await quotaService.checkDomainQuota(tenantId);
+        if (quotaCheck != null) return quotaCheck;
+      }
 
       // Check uniqueness - domain key contains tenant_id
       final existing = await redisService.get('fh:domain:$domain');

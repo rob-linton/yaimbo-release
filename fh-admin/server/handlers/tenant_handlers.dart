@@ -115,42 +115,47 @@ class TenantHandlers {
         );
       }
 
-      // Assign quota preset
-      // Accept quota_preset (1-4) or default to '1' (Starter)
-      final presetLevel = json['quota_preset'] as String? ?? '1';
+      // Assign quota preset - ONLY for Agency tier licenses
+      // Non-Agency tiers use global license limits only, no per-tenant quotas
+      final isAgency = licenseService != null && await licenseService!.isAgencyTier();
+      if (isAgency) {
+        // Accept quota_preset (1-4) or default to '1' (Starter)
+        final presetLevel = json['quota_preset'] as String? ?? '1';
 
-      // Store quota_preset in metadata
-      await redisService.hset('fh:tenant:$tenantId:metadata', 'quota_preset', presetLevel);
+        // Store quota_preset in metadata
+        await redisService.hset('fh:tenant:$tenantId:metadata', 'quota_preset', presetLevel);
 
-      Map<String, dynamic>? tenantQuotas;
-      if (json['quota'] != null) {
-        // Use explicitly provided quotas (custom)
-        tenantQuotas = json['quota'] as Map<String, dynamic>;
-        await redisService.hmset(
-          'fh:tenant:$tenantId:quota',
-          tenantQuotas.map((k, v) => MapEntry(k, v.toString())),
-        );
-        // Mark as custom if quotas don't match the preset
-        final matchedPreset = await _matchQuotaPreset(tenantQuotas);
-        if (matchedPreset != presetLevel) {
-          await redisService.hset('fh:tenant:$tenantId:metadata', 'quota_preset', matchedPreset);
-        }
-      } else {
-        // Get quotas from the quota preset
-        final presetJson = await redisService.hget('fh:quota:presets', presetLevel);
-        if (presetJson != null) {
-          final presetData = jsonDecode(presetJson) as Map<String, dynamic>;
-          tenantQuotas = {
-            'max_domains': presetData['max_domains'],
-            'max_rps': presetData['max_rps'],
-            'max_bandwidth': presetData['max_bandwidth'],
-          };
+        Map<String, dynamic>? tenantQuotas;
+        if (json['quota'] != null) {
+          // Use explicitly provided quotas (custom)
+          tenantQuotas = json['quota'] as Map<String, dynamic>;
           await redisService.hmset(
             'fh:tenant:$tenantId:quota',
             tenantQuotas.map((k, v) => MapEntry(k, v.toString())),
           );
+          // Mark as custom if quotas don't match the preset
+          final matchedPreset = await _matchQuotaPreset(tenantQuotas);
+          if (matchedPreset != presetLevel) {
+            await redisService.hset('fh:tenant:$tenantId:metadata', 'quota_preset', matchedPreset);
+          }
+        } else {
+          // Get quotas from the quota preset
+          final presetJson = await redisService.hget('fh:quota:presets', presetLevel);
+          if (presetJson != null) {
+            final presetData = jsonDecode(presetJson) as Map<String, dynamic>;
+            tenantQuotas = {
+              'max_domains': presetData['max_domains'],
+              'max_rps': presetData['max_rps'],
+              'max_bandwidth': presetData['max_bandwidth'],
+            };
+            await redisService.hmset(
+              'fh:tenant:$tenantId:quota',
+              tenantQuotas.map((k, v) => MapEntry(k, v.toString())),
+            );
+          }
         }
       }
+      // For non-Agency tiers: No quota keys created, no preset stored
 
       // Routes hash will be created when first route is added (no initialization needed)
 
