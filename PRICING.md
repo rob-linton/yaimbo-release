@@ -107,6 +107,8 @@ For web agencies, MSPs, and hosting companies. Pay only for what you use.
 | **WebSocket Support** | ✓ | ✓ | ✓ | ✓ | ✓ |
 | **RPS Management** | — | — | — | — | ✓ |
 
+> **Note**: Per-tenant quota management (RPS limits, bandwidth limits, quota presets) is only available for Agency tier. All other tiers use shared global license limits.
+
 ---
 
 ## FAQ
