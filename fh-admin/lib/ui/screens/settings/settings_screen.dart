@@ -10,9 +10,6 @@ import '../../theme/app_theme.dart';
 import '../../widgets/access_management_card.dart';
 import '../../widgets/api_keys_card.dart';
 import '../../widgets/confirmation_dialog.dart';
-import '../../widgets/quota_usage_bar.dart';
-import '../../../providers/route_provider.dart';
-import '../../../providers/domain_provider.dart';
 import '../../../providers/crs_provider.dart';
 
 // Define which fields belong to which section

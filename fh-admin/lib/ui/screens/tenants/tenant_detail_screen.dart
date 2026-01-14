@@ -6,6 +6,7 @@ import 'package:go_router/go_router.dart';
 import '../../../models/tenant.dart';
 import '../../../providers/auth_provider.dart';
 import '../../../providers/config_provider.dart';
+import '../../../providers/license_provider.dart';
 import '../../../providers/tenant_provider.dart';
 import '../../theme/app_theme.dart';
 import '../../widgets/status_badge.dart';
@@ -507,9 +508,59 @@ class _OverviewTabState extends ConsumerState<_OverviewTab> {
     return presetNames[level] ?? 'Level $level';
   }
 
+  Future<void> _showPresetDialog() async {
+    // Load presets if not already loaded
+    final presetsState = ref.read(quotaPresetsProvider);
+    if (presetsState.presets.isEmpty && !presetsState.isLoading) {
+      await ref.read(quotaPresetsProvider.notifier).loadPresets();
+    }
+
+    if (!mounted) return;
+
+    final result = await showDialog<String>(
+      context: context,
+      builder: (context) => _PresetSelectionDialog(
+        currentPreset: widget.tenant.quotaPreset,
+      ),
+    );
+
+    if (result != null && result != widget.tenant.quotaPreset && mounted) {
+      try {
+        final apiClient = ref.read(apiClientProvider);
+        await apiClient.updateQuota(widget.tenant.id, {'preset': result});
+
+        // Reload tenant to reflect the change
+        ref.read(tenantDetailProvider(widget.tenant.id).notifier).loadTenant();
+
+        if (mounted) {
+          ScaffoldMessenger.of(context).showSnackBar(
+            SnackBar(
+              content: Text('Quota preset updated to ${_getPresetName(result)}'),
+              backgroundColor: AppTheme.success,
+            ),
+          );
+        }
+      } catch (e) {
+        if (mounted) {
+          ScaffoldMessenger.of(context).showSnackBar(
+            SnackBar(
+              content: Text('Failed to update preset: $e'),
+              backgroundColor: AppTheme.error,
+            ),
+          );
+        }
+      }
+    }
+  }
+
   @override
   Widget build(BuildContext context) {
     final authState = ref.watch(authProvider);
+    final licenseState = ref.watch(licenseProvider);
+
+    // Can edit preset if super-admin AND has Professional+ license tier
+    final canEditPreset =
+        authState.isSuperAdmin && licenseState.hasTenantLicensing;
 
     return SingleChildScrollView(
       padding: const EdgeInsets.all(24),
@@ -538,6 +589,7 @@ class _OverviewTabState extends ConsumerState<_OverviewTab> {
                 value: _getPresetName(widget.tenant.quotaPreset),
                 icon: Icons.tune,
                 color: AppTheme.warning,
+                onTap: canEditPreset ? () => _showPresetDialog() : null,
               ),
               _StatCard(
                 title: 'Password',
@@ -2112,6 +2164,140 @@ class _MetadataRow extends StatelessWidget {
         ],
       ),
     );
+  }
+}
+
+/// Dialog for selecting a quota preset
+class _PresetSelectionDialog extends ConsumerWidget {
+  final String currentPreset;
+
+  const _PresetSelectionDialog({
+    required this.currentPreset,
+  });
+
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    final presetsState = ref.watch(quotaPresetsProvider);
+    final isDark = Theme.of(context).brightness == Brightness.dark;
+
+    return AlertDialog(
+      title: const Text('Change Quota Preset'),
+      content: SizedBox(
+        width: 400,
+        child: presetsState.isLoading
+            ? const Center(
+                child: Padding(
+                  padding: EdgeInsets.all(24),
+                  child: CircularProgressIndicator(),
+                ),
+              )
+            : Column(
+                mainAxisSize: MainAxisSize.min,
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Text(
+                    'Select a quota preset to apply to this tenant:',
+                    style: TextStyle(
+                      color: isDark
+                          ? AppTheme.darkTextSecondary
+                          : AppTheme.lightTextSecondary,
+                    ),
+                  ),
+                  const SizedBox(height: 16),
+                  ...presetsState.sortedPresets.map((preset) {
+                    final isSelected = preset.level == currentPreset;
+                    return InkWell(
+                      onTap: () => Navigator.pop(context, preset.level),
+                      borderRadius: BorderRadius.circular(8),
+                      child: Container(
+                        padding: const EdgeInsets.all(12),
+                        margin: const EdgeInsets.only(bottom: 8),
+                        decoration: BoxDecoration(
+                          color: isSelected
+                              ? AppTheme.primary.withAlpha(25)
+                              : null,
+                          border: Border.all(
+                            color: isSelected
+                                ? AppTheme.primary
+                                : (isDark
+                                    ? AppTheme.darkBorder
+                                    : AppTheme.lightBorder),
+                          ),
+                          borderRadius: BorderRadius.circular(8),
+                        ),
+                        child: Row(
+                          children: [
+                            Radio<String>(
+                              value: preset.level,
+                              groupValue: currentPreset,
+                              onChanged: (value) =>
+                                  Navigator.pop(context, value),
+                            ),
+                            const SizedBox(width: 8),
+                            Expanded(
+                              child: Column(
+                                crossAxisAlignment: CrossAxisAlignment.start,
+                                children: [
+                                  Text(
+                                    preset.name,
+                                    style: TextStyle(
+                                      fontWeight: FontWeight.w600,
+                                      color: isSelected
+                                          ? AppTheme.primary
+                                          : null,
+                                    ),
+                                  ),
+                                  const SizedBox(height: 4),
+                                  Text(
+                                    _formatPresetLimits(preset),
+                                    style: TextStyle(
+                                      fontSize: 12,
+                                      color: isDark
+                                          ? AppTheme.darkTextSecondary
+                                          : AppTheme.lightTextSecondary,
+                                    ),
+                                  ),
+                                ],
+                              ),
+                            ),
+                            if (isSelected)
+                              Icon(Icons.check, color: AppTheme.primary),
+                          ],
+                        ),
+                      ),
+                    );
+                  }),
+                ],
+              ),
+      ),
+      actions: [
+        TextButton(
+          onPressed: () => Navigator.pop(context),
+          child: const Text('Cancel'),
+        ),
+      ],
+    );
+  }
+
+  String _formatPresetLimits(QuotaPreset preset) {
+    final parts = <String>[];
+    if (preset.maxDomains == 0) {
+      parts.add('Unlimited domains');
+    } else {
+      parts.add('${preset.maxDomains} domains');
+    }
+    if (preset.maxRps == 0) {
+      parts.add('Unlimited RPS');
+    } else {
+      parts.add('${preset.maxRps} RPS');
+    }
+    if (preset.maxBandwidth == 0) {
+      parts.add('Unlimited bandwidth');
+    } else {
+      final gbValue = preset.maxBandwidth / (1024 * 1024 * 1024);
+      parts.add('${gbValue.toStringAsFixed(0)} GB bandwidth');
+    }
+    return parts.join(' • ');
   }
 }
 
