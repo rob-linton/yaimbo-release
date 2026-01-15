@@ -601,6 +601,7 @@ class _PricingScreenState extends ConsumerState<PricingScreen> {
               ),
             ),
           ),
+          const Spacer(),
           const SizedBox(height: 16),
           SizedBox(
             width: double.infinity,
