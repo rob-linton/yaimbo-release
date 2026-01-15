@@ -306,7 +306,7 @@ class HomeScreen extends StatelessWidget {
                     ),
                   ),
                   Text(
-                    'High-performance proxy engineered for extreme throughput',
+                    'High-performance WAF engineered for extreme throughput',
                     style: theme.textTheme.bodyLarge?.copyWith(
                       color: theme.colorScheme.onSurface.withAlpha(180),
                     ),
@@ -522,7 +522,7 @@ class HomeScreen extends StatelessWidget {
           ),
           const SizedBox(height: 16),
           Text(
-            'A complete reverse proxy solution built for modern infrastructure',
+            'A complete WAF solution built for modern infrastructure',
             style: theme.textTheme.titleMedium?.copyWith(
               color: theme.colorScheme.onSurface.withOpacity(0.7),
             ),
