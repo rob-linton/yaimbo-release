@@ -13,6 +13,7 @@ import '../../../providers/billing_provider.dart';
 import '../../../providers/config_provider.dart';
 import '../../../providers/license_provider.dart';
 import '../../theme/app_theme.dart';
+import 'invoice_dialog.dart';
 
 class BillingScreen extends ConsumerStatefulWidget {
   const BillingScreen({super.key});
@@ -461,12 +462,6 @@ class _BillingScreenState extends ConsumerState<BillingScreen>
                 onPressed: () => _recalculateBilling(),
                 icon: const Icon(Icons.calculate),
                 label: const Text('Recalculate Bills'),
-              ),
-              const SizedBox(width: 12),
-              OutlinedButton.icon(
-                onPressed: () => _archiveMonth(),
-                icon: const Icon(Icons.archive),
-                label: const Text('Archive Month'),
               ),
             ],
           ),
@@ -2096,6 +2091,15 @@ class _BillingScreenState extends ConsumerState<BillingScreen>
                         textStyle: const TextStyle(fontSize: 12),
                       ),
                     ),
+                    OutlinedButton.icon(
+                      onPressed: () => _showInvoice(tenant),
+                      icon: const Icon(Icons.receipt_long, size: 16),
+                      label: const Text('View Invoice'),
+                      style: OutlinedButton.styleFrom(
+                        padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+                        textStyle: const TextStyle(fontSize: 12),
+                      ),
+                    ),
                   ],
                 ),
               ],
@@ -2103,6 +2107,59 @@ class _BillingScreenState extends ConsumerState<BillingScreen>
           ),
         ],
       ),
+    );
+  }
+
+  void _showInvoice(TenantBilling tenant, {String period = 'current'}) {
+    final billingState = ref.read(billingProvider);
+    showInvoiceDialog(
+      context: context,
+      tenantBilling: tenant,
+      invoiceConfig: billingState.invoiceConfig,
+      period: period,
+      onSendEmail: () async {
+        // Show sending indicator
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(
+            content: Row(
+              children: [
+                SizedBox(
+                  width: 16,
+                  height: 16,
+                  child: CircularProgressIndicator(
+                    strokeWidth: 2,
+                    color: Colors.white,
+                  ),
+                ),
+                SizedBox(width: 12),
+                Text('Sending invoice...'),
+              ],
+            ),
+            duration: Duration(seconds: 10),
+          ),
+        );
+
+        // Send the invoice
+        final result = await ref
+            .read(billingProvider.notifier)
+            .sendInvoice(tenant.tenantId, period: period);
+
+        // Clear the sending indicator and show result
+        if (mounted) {
+          ScaffoldMessenger.of(context).hideCurrentSnackBar();
+          ScaffoldMessenger.of(context).showSnackBar(
+            SnackBar(
+              content: Text(
+                result['success'] == true
+                    ? 'Invoice sent to ${tenant.tenantId}'
+                    : 'Failed to send invoice: ${result['error']}',
+              ),
+              backgroundColor:
+                  result['success'] == true ? Colors.green : Colors.red,
+            ),
+          );
+        }
+      },
     );
   }
 
@@ -2228,6 +2285,14 @@ class _BillingScreenState extends ConsumerState<BillingScreen>
 
           // Bill Simulator card
           _buildBillSimulatorCard(state, isDark),
+          const SizedBox(height: 24),
+
+          // Invoice Configuration card
+          _InvoiceConfigCard(
+            config: state.invoiceConfig,
+            isDirty: state.invoiceConfigDirty,
+            isDark: isDark,
+          ),
         ],
       ),
     );
@@ -2595,38 +2660,6 @@ class _BillingScreenState extends ConsumerState<BillingScreen>
       ScaffoldMessenger.of(context).showSnackBar(
         const SnackBar(content: Text('Billing recalculated')),
       );
-    }
-  }
-
-  Future<void> _archiveMonth() async {
-    final confirmed = await showDialog<bool>(
-      context: context,
-      builder: (context) => AlertDialog(
-        title: const Text('Archive Current Month'),
-        content: const Text(
-          'This will create a snapshot of the current billing period. '
-          'Continue?',
-        ),
-        actions: [
-          TextButton(
-            onPressed: () => Navigator.of(context).pop(false),
-            child: const Text('Cancel'),
-          ),
-          ElevatedButton(
-            onPressed: () => Navigator.of(context).pop(true),
-            child: const Text('Archive'),
-          ),
-        ],
-      ),
-    );
-
-    if (confirmed == true) {
-      await ref.read(billingProvider.notifier).archiveMonth();
-      if (mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(
-          const SnackBar(content: Text('Month archived')),
-        );
-      }
     }
   }
 
@@ -3434,7 +3467,7 @@ class _OverageAlert {
 }
 
 /// Dialog for viewing historical billing details
-class _HistoricalDrillDownDialog extends StatelessWidget {
+class _HistoricalDrillDownDialog extends ConsumerWidget {
   final ArchivedMonth month;
   final List<TenantBilling> tenants;
   final bool isDark;
@@ -3448,7 +3481,7 @@ class _HistoricalDrillDownDialog extends StatelessWidget {
   });
 
   @override
-  Widget build(BuildContext context) {
+  Widget build(BuildContext context, WidgetRef ref) {
     // Sort tenants by total charge descending
     final sortedTenants = List<TenantBilling>.from(tenants)
       ..sort((a, b) => b.totalCharge.compareTo(a.totalCharge));
@@ -3526,6 +3559,7 @@ class _HistoricalDrillDownDialog extends StatelessWidget {
                             DataColumn(label: Text('RPS Peak')),
                             DataColumn(label: Text('RPS Overage'), numeric: true),
                             DataColumn(label: Text('Total'), numeric: true),
+                            DataColumn(label: Text('')), // Actions
                           ],
                           rows: sortedTenants.map((tenant) {
                             return DataRow(
@@ -3570,6 +3604,64 @@ class _HistoricalDrillDownDialog extends StatelessWidget {
                                   tenant.formattedTotal,
                                   style: const TextStyle(fontWeight: FontWeight.bold),
                                 )),
+                                DataCell(
+                                  IconButton(
+                                    onPressed: () {
+                                      final billingState = ref.read(billingProvider);
+                                      showInvoiceDialog(
+                                        context: context,
+                                        tenantBilling: tenant,
+                                        invoiceConfig: billingState.invoiceConfig,
+                                        period: month.period,
+                                        onSendEmail: () async {
+                                          // Show sending indicator
+                                          ScaffoldMessenger.of(context).showSnackBar(
+                                            const SnackBar(
+                                              content: Row(
+                                                children: [
+                                                  SizedBox(
+                                                    width: 16,
+                                                    height: 16,
+                                                    child: CircularProgressIndicator(
+                                                      strokeWidth: 2,
+                                                      color: Colors.white,
+                                                    ),
+                                                  ),
+                                                  SizedBox(width: 12),
+                                                  Text('Sending invoice...'),
+                                                ],
+                                              ),
+                                              duration: Duration(seconds: 10),
+                                            ),
+                                          );
+
+                                          // Send the invoice
+                                          final result = await ref
+                                              .read(billingProvider.notifier)
+                                              .sendInvoice(tenant.tenantId, period: month.period);
+
+                                          // Clear the sending indicator and show result
+                                          if (context.mounted) {
+                                            ScaffoldMessenger.of(context).hideCurrentSnackBar();
+                                            ScaffoldMessenger.of(context).showSnackBar(
+                                              SnackBar(
+                                                content: Text(
+                                                  result['success'] == true
+                                                      ? 'Invoice sent to ${tenant.tenantId}'
+                                                      : 'Failed to send invoice: ${result['error']}',
+                                                ),
+                                                backgroundColor:
+                                                    result['success'] == true ? Colors.green : Colors.red,
+                                              ),
+                                            );
+                                          }
+                                        },
+                                      );
+                                    },
+                                    icon: const Icon(Icons.receipt_long, size: 18),
+                                    tooltip: 'View Invoice',
+                                  ),
+                                ),
                               ],
                             );
                           }).toList(),
@@ -3579,6 +3671,415 @@ class _HistoricalDrillDownDialog extends StatelessWidget {
             ],
           ),
         ),
+      ),
+    );
+  }
+}
+
+// ============================================================
+// INVOICE CONFIGURATION CARD
+// ============================================================
+
+class _InvoiceConfigCard extends ConsumerStatefulWidget {
+  final InvoiceConfig config;
+  final bool isDirty;
+  final bool isDark;
+
+  const _InvoiceConfigCard({
+    required this.config,
+    required this.isDirty,
+    required this.isDark,
+  });
+
+  @override
+  ConsumerState<_InvoiceConfigCard> createState() => _InvoiceConfigCardState();
+}
+
+class _InvoiceConfigCardState extends ConsumerState<_InvoiceConfigCard> {
+  late TextEditingController _companyNameController;
+  late TextEditingController _companyAddressController;
+  late TextEditingController _companyEmailController;
+  late TextEditingController _companyPhoneController;
+  late TextEditingController _taxIdController;
+  late TextEditingController _invoicePrefixController;
+  late TextEditingController _paymentTermsController;
+  late TextEditingController _bankNameController;
+  late TextEditingController _bankAccountController;
+  late TextEditingController _bankRoutingController;
+  late TextEditingController _paymentInstructionsController;
+  late TextEditingController _footerNotesController;
+
+  @override
+  void initState() {
+    super.initState();
+    _initControllers();
+  }
+
+  void _initControllers() {
+    _companyNameController = TextEditingController(text: widget.config.companyName);
+    _companyAddressController = TextEditingController(text: widget.config.companyAddress);
+    _companyEmailController = TextEditingController(text: widget.config.companyEmail);
+    _companyPhoneController = TextEditingController(text: widget.config.companyPhone);
+    _taxIdController = TextEditingController(text: widget.config.taxId);
+    _invoicePrefixController = TextEditingController(text: widget.config.invoicePrefix);
+    _paymentTermsController = TextEditingController(text: widget.config.paymentTerms);
+    _bankNameController = TextEditingController(text: widget.config.bankName);
+    _bankAccountController = TextEditingController(text: widget.config.bankAccount);
+    _bankRoutingController = TextEditingController(text: widget.config.bankRouting);
+    _paymentInstructionsController = TextEditingController(text: widget.config.paymentInstructions);
+    _footerNotesController = TextEditingController(text: widget.config.footerNotes);
+  }
+
+  @override
+  void didUpdateWidget(covariant _InvoiceConfigCard oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    // Only update if config changed from external source (e.g., reload)
+    if (!widget.isDirty && oldWidget.config != widget.config) {
+      _companyNameController.text = widget.config.companyName;
+      _companyAddressController.text = widget.config.companyAddress;
+      _companyEmailController.text = widget.config.companyEmail;
+      _companyPhoneController.text = widget.config.companyPhone;
+      _taxIdController.text = widget.config.taxId;
+      _invoicePrefixController.text = widget.config.invoicePrefix;
+      _paymentTermsController.text = widget.config.paymentTerms;
+      _bankNameController.text = widget.config.bankName;
+      _bankAccountController.text = widget.config.bankAccount;
+      _bankRoutingController.text = widget.config.bankRouting;
+      _paymentInstructionsController.text = widget.config.paymentInstructions;
+      _footerNotesController.text = widget.config.footerNotes;
+    }
+  }
+
+  @override
+  void dispose() {
+    _companyNameController.dispose();
+    _companyAddressController.dispose();
+    _companyEmailController.dispose();
+    _companyPhoneController.dispose();
+    _taxIdController.dispose();
+    _invoicePrefixController.dispose();
+    _paymentTermsController.dispose();
+    _bankNameController.dispose();
+    _bankAccountController.dispose();
+    _bankRoutingController.dispose();
+    _paymentInstructionsController.dispose();
+    _footerNotesController.dispose();
+    super.dispose();
+  }
+
+  void _updateConfig() {
+    ref.read(billingProvider.notifier).updateInvoiceConfig(
+          widget.config.copyWith(
+            companyName: _companyNameController.text,
+            companyAddress: _companyAddressController.text,
+            companyEmail: _companyEmailController.text,
+            companyPhone: _companyPhoneController.text,
+            taxId: _taxIdController.text,
+            invoicePrefix: _invoicePrefixController.text,
+            paymentTerms: _paymentTermsController.text,
+            bankName: _bankNameController.text,
+            bankAccount: _bankAccountController.text,
+            bankRouting: _bankRoutingController.text,
+            paymentInstructions: _paymentInstructionsController.text,
+            footerNotes: _footerNotesController.text,
+          ),
+        );
+  }
+
+  Future<void> _saveConfig() async {
+    await ref.read(billingProvider.notifier).saveInvoiceConfig();
+    if (mounted) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(content: Text('Invoice configuration saved')),
+      );
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final isDark = widget.isDark;
+
+    return Container(
+      padding: const EdgeInsets.all(20),
+      decoration: BoxDecoration(
+        color: isDark ? AppTheme.darkSurface : AppTheme.lightSurface,
+        borderRadius: BorderRadius.circular(12),
+        border: Border.all(
+          color: isDark ? AppTheme.darkBorder : AppTheme.lightBorder,
+        ),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          // Header
+          Row(
+            children: [
+              const Icon(Icons.receipt_long, size: 24),
+              const SizedBox(width: 12),
+              Text(
+                'Invoice Configuration',
+                style: Theme.of(context).textTheme.titleLarge?.copyWith(
+                      fontWeight: FontWeight.bold,
+                    ),
+              ),
+              const Spacer(),
+              if (widget.isDirty)
+                ElevatedButton(
+                  onPressed: _saveConfig,
+                  child: const Text('Save'),
+                ),
+            ],
+          ),
+          const SizedBox(height: 8),
+          Text(
+            'Configure your company details and payment information for invoices',
+            style: Theme.of(context).textTheme.bodyMedium?.copyWith(
+                  color: isDark ? AppTheme.darkTextSecondary : AppTheme.lightTextSecondary,
+                ),
+          ),
+          const SizedBox(height: 24),
+
+          // Company Details Section
+          Text(
+            'COMPANY DETAILS',
+            style: Theme.of(context).textTheme.labelMedium?.copyWith(
+                  color: isDark ? AppTheme.darkTextSecondary : AppTheme.lightTextSecondary,
+                  fontWeight: FontWeight.bold,
+                  letterSpacing: 1.2,
+                ),
+          ),
+          const SizedBox(height: 12),
+          Row(
+            children: [
+              Expanded(
+                child: TextFormField(
+                  controller: _companyNameController,
+                  decoration: const InputDecoration(
+                    labelText: 'Company Name',
+                    hintText: 'Your company name',
+                    prefixIcon: Icon(Icons.business),
+                  ),
+                  onChanged: (_) => _updateConfig(),
+                ),
+              ),
+              const SizedBox(width: 16),
+              Expanded(
+                child: TextFormField(
+                  controller: _taxIdController,
+                  decoration: const InputDecoration(
+                    labelText: 'Tax ID / VAT',
+                    hintText: 'Tax identification number',
+                    prefixIcon: Icon(Icons.tag),
+                  ),
+                  onChanged: (_) => _updateConfig(),
+                ),
+              ),
+            ],
+          ),
+          const SizedBox(height: 16),
+          TextFormField(
+            controller: _companyAddressController,
+            decoration: const InputDecoration(
+              labelText: 'Company Address',
+              hintText: 'Full business address',
+              prefixIcon: Icon(Icons.location_on),
+            ),
+            maxLines: 2,
+            onChanged: (_) => _updateConfig(),
+          ),
+          const SizedBox(height: 16),
+          Row(
+            children: [
+              Expanded(
+                child: TextFormField(
+                  controller: _companyEmailController,
+                  decoration: const InputDecoration(
+                    labelText: 'Contact Email',
+                    hintText: 'billing@company.com',
+                    prefixIcon: Icon(Icons.email),
+                  ),
+                  onChanged: (_) => _updateConfig(),
+                ),
+              ),
+              const SizedBox(width: 16),
+              Expanded(
+                child: TextFormField(
+                  controller: _companyPhoneController,
+                  decoration: const InputDecoration(
+                    labelText: 'Contact Phone',
+                    hintText: '+1 555 123 4567',
+                    prefixIcon: Icon(Icons.phone),
+                  ),
+                  onChanged: (_) => _updateConfig(),
+                ),
+              ),
+            ],
+          ),
+          const SizedBox(height: 32),
+
+          // Payment Details Section
+          Text(
+            'PAYMENT DETAILS',
+            style: Theme.of(context).textTheme.labelMedium?.copyWith(
+                  color: isDark ? AppTheme.darkTextSecondary : AppTheme.lightTextSecondary,
+                  fontWeight: FontWeight.bold,
+                  letterSpacing: 1.2,
+                ),
+          ),
+          const SizedBox(height: 12),
+          Row(
+            children: [
+              Expanded(
+                child: TextFormField(
+                  controller: _bankNameController,
+                  decoration: const InputDecoration(
+                    labelText: 'Bank Name',
+                    hintText: 'Bank or payment provider',
+                    prefixIcon: Icon(Icons.account_balance),
+                  ),
+                  onChanged: (_) => _updateConfig(),
+                ),
+              ),
+              const SizedBox(width: 16),
+              Expanded(
+                child: TextFormField(
+                  controller: _paymentTermsController,
+                  decoration: const InputDecoration(
+                    labelText: 'Payment Terms',
+                    hintText: 'Net 30, Due on receipt, etc.',
+                    prefixIcon: Icon(Icons.schedule),
+                  ),
+                  onChanged: (_) => _updateConfig(),
+                ),
+              ),
+            ],
+          ),
+          const SizedBox(height: 16),
+          Row(
+            children: [
+              Expanded(
+                child: TextFormField(
+                  controller: _bankAccountController,
+                  decoration: const InputDecoration(
+                    labelText: 'Account Number',
+                    hintText: 'Bank account number',
+                    prefixIcon: Icon(Icons.numbers),
+                  ),
+                  onChanged: (_) => _updateConfig(),
+                ),
+              ),
+              const SizedBox(width: 16),
+              Expanded(
+                child: TextFormField(
+                  controller: _bankRoutingController,
+                  decoration: const InputDecoration(
+                    labelText: 'Routing / SWIFT',
+                    hintText: 'Routing or SWIFT code',
+                    prefixIcon: Icon(Icons.swap_horiz),
+                  ),
+                  onChanged: (_) => _updateConfig(),
+                ),
+              ),
+            ],
+          ),
+          const SizedBox(height: 16),
+          TextFormField(
+            controller: _paymentInstructionsController,
+            decoration: const InputDecoration(
+              labelText: 'Payment Instructions',
+              hintText: 'Additional payment instructions or notes',
+              prefixIcon: Icon(Icons.info_outline),
+            ),
+            maxLines: 2,
+            onChanged: (_) => _updateConfig(),
+          ),
+          const SizedBox(height: 32),
+
+          // Invoice Settings Section
+          Text(
+            'INVOICE SETTINGS',
+            style: Theme.of(context).textTheme.labelMedium?.copyWith(
+                  color: isDark ? AppTheme.darkTextSecondary : AppTheme.lightTextSecondary,
+                  fontWeight: FontWeight.bold,
+                  letterSpacing: 1.2,
+                ),
+          ),
+          const SizedBox(height: 12),
+          Row(
+            children: [
+              SizedBox(
+                width: 200,
+                child: TextFormField(
+                  controller: _invoicePrefixController,
+                  decoration: const InputDecoration(
+                    labelText: 'Invoice # Prefix',
+                    hintText: 'INV-',
+                    prefixIcon: Icon(Icons.tag),
+                  ),
+                  onChanged: (_) => _updateConfig(),
+                ),
+              ),
+              const SizedBox(width: 16),
+              Text(
+                'Example: ${_invoicePrefixController.text}2026-01-acme',
+                style: Theme.of(context).textTheme.bodySmall?.copyWith(
+                      color: isDark ? AppTheme.darkTextSecondary : AppTheme.lightTextSecondary,
+                    ),
+              ),
+            ],
+          ),
+          const SizedBox(height: 16),
+          TextFormField(
+            controller: _footerNotesController,
+            decoration: const InputDecoration(
+              labelText: 'Footer Notes',
+              hintText: 'Text that appears at the bottom of all invoices',
+              prefixIcon: Icon(Icons.notes),
+            ),
+            maxLines: 2,
+            onChanged: (_) => _updateConfig(),
+          ),
+          const SizedBox(height: 24),
+
+          // Auto-send checkbox
+          Container(
+            decoration: BoxDecoration(
+              color: isDark
+                  ? AppTheme.darkBg
+                  : AppTheme.lightBg,
+              borderRadius: BorderRadius.circular(8),
+              border: Border.all(
+                color: isDark ? AppTheme.darkBorder : AppTheme.lightBorder,
+              ),
+            ),
+            child: CheckboxListTile(
+              value: widget.config.autoSendEmails,
+              onChanged: (value) {
+                ref.read(billingProvider.notifier).updateInvoiceConfig(
+                      widget.config.copyWith(autoSendEmails: value ?? false),
+                    );
+              },
+              title: const Text('Auto-send invoices'),
+              subtitle: Text(
+                'Automatically email invoices to tenants when billing period ends',
+                style: Theme.of(context).textTheme.bodySmall?.copyWith(
+                      color: isDark
+                          ? AppTheme.darkTextSecondary
+                          : AppTheme.lightTextSecondary,
+                    ),
+              ),
+              secondary: Icon(
+                Icons.send,
+                color: widget.config.autoSendEmails
+                    ? AppTheme.primary
+                    : (isDark
+                        ? AppTheme.darkTextSecondary
+                        : AppTheme.lightTextSecondary),
+              ),
+              controlAffinity: ListTileControlAffinity.leading,
+            ),
+          ),
+        ],
       ),
     );
   }

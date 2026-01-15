@@ -4,6 +4,7 @@ import 'package:shelf/shelf.dart';
 
 import '../redis_service.dart';
 import '../services/billing_service.dart';
+import '../services/yaimbo_email_service.dart';
 import '../middleware/auth_middleware.dart';
 
 /// Billing API handlers for Agency tier customers.
@@ -11,10 +12,12 @@ import '../middleware/auth_middleware.dart';
 class BillingHandlers {
   final RedisService redisService;
   final BillingService billingService;
+  final YaimboEmailService? emailService;
 
   BillingHandlers({
     required this.redisService,
     required this.billingService,
+    this.emailService,
   });
 
   /// Check if Agency tier - returns error Response or null if OK
@@ -78,6 +81,92 @@ class BillingHandlers {
       );
 
       await billingService.updateConfig(config);
+
+      return Response.ok(
+        jsonEncode({'updated': true}),
+        headers: {'content-type': 'application/json'},
+      );
+    } catch (e) {
+      return Response(400, body: jsonEncode({'error': 'Invalid request: $e'}));
+    }
+  }
+
+  // ============================================================
+  // INVOICE CONFIG ENDPOINTS
+  // ============================================================
+
+  /// GET /api/billing/invoice-config - Get invoice configuration
+  Future<Response> getInvoiceConfig(Request request) async {
+    final adminCheck = checkSuperAdmin(request);
+    if (adminCheck != null) return adminCheck;
+
+    final tierCheck = await _checkAgencyTier();
+    if (tierCheck != null) return tierCheck;
+
+    final config = await redisService.hgetall('fh:billing:invoice_config');
+
+    return Response.ok(
+      jsonEncode({
+        'config': {
+          'company_name': config['company_name'] ?? '',
+          'company_address': config['company_address'] ?? '',
+          'company_email': config['company_email'] ?? '',
+          'company_phone': config['company_phone'] ?? '',
+          'tax_id': config['tax_id'] ?? '',
+          'logo_url': config['logo_url'] ?? '',
+          'invoice_prefix': config['invoice_prefix'] ?? 'INV-',
+          'payment_terms': config['payment_terms'] ?? 'Due on receipt',
+          'bank_name': config['bank_name'] ?? '',
+          'bank_account': config['bank_account'] ?? '',
+          'bank_routing': config['bank_routing'] ?? '',
+          'payment_instructions': config['payment_instructions'] ?? '',
+          'footer_notes': config['footer_notes'] ?? '',
+          'auto_send_emails': config['auto_send_emails'] == 'true',
+        },
+      }),
+      headers: {'content-type': 'application/json'},
+    );
+  }
+
+  /// PUT /api/billing/invoice-config - Update invoice configuration
+  Future<Response> updateInvoiceConfig(Request request) async {
+    final adminCheck = checkSuperAdmin(request);
+    if (adminCheck != null) return adminCheck;
+
+    final tierCheck = await _checkAgencyTier();
+    if (tierCheck != null) return tierCheck;
+
+    try {
+      final body = await request.readAsString();
+      final json = jsonDecode(body) as Map<String, dynamic>;
+
+      // Build the config map from request
+      final configMap = <String, String>{};
+
+      // String fields
+      final stringFields = [
+        'company_name', 'company_address', 'company_email', 'company_phone',
+        'tax_id', 'logo_url', 'invoice_prefix', 'payment_terms',
+        'bank_name', 'bank_account', 'bank_routing',
+        'payment_instructions', 'footer_notes',
+      ];
+      for (final field in stringFields) {
+        if (json.containsKey(field)) {
+          configMap[field] = (json[field] as String?) ?? '';
+        }
+      }
+
+      // Boolean fields (store as string)
+      if (json.containsKey('auto_send_emails')) {
+        configMap['auto_send_emails'] = (json['auto_send_emails'] == true).toString();
+      }
+
+      // Update Redis
+      if (configMap.isNotEmpty) {
+        for (final entry in configMap.entries) {
+          await redisService.hset('fh:billing:invoice_config', entry.key, entry.value);
+        }
+      }
 
       return Response.ok(
         jsonEncode({'updated': true}),
@@ -411,5 +500,338 @@ class BillingHandlers {
       jsonEncode(trends.toJson()),
       headers: {'content-type': 'application/json'},
     );
+  }
+
+  // ============================================================
+  // INVOICE EMAIL ENDPOINTS
+  // ============================================================
+
+  /// POST /api/billing/tenants/:id/send-invoice - Send invoice email to tenant
+  /// Query params: period=current|YYYY-MM (default: current)
+  Future<Response> sendInvoice(Request request, String tenantId) async {
+    final adminCheck = checkSuperAdmin(request);
+    if (adminCheck != null) return adminCheck;
+
+    final tierCheck = await _checkAgencyTier();
+    if (tierCheck != null) return tierCheck;
+
+    if (emailService == null) {
+      return Response(503, body: jsonEncode({
+        'error': 'Email service not available. Please link your Yaimbo account.',
+      }), headers: {'content-type': 'application/json'});
+    }
+
+    // Check if email relay is available
+    if (!await emailService!.isAvailable()) {
+      return Response(503, body: jsonEncode({
+        'error': 'Email relay not available. Please link your Yaimbo account.',
+      }), headers: {'content-type': 'application/json'});
+    }
+
+    // Check tenant exists
+    final exists = await redisService.sismember('fh:tenants', tenantId);
+    if (!exists) {
+      return Response(404, body: jsonEncode({'error': 'Tenant not found'}),
+          headers: {'content-type': 'application/json'});
+    }
+
+    // Get tenant email
+    final tenantEmail = await redisService.hget('fh:tenant:$tenantId:metadata', 'contact_email');
+    if (tenantEmail == null || tenantEmail.isEmpty) {
+      return Response(400, body: jsonEncode({
+        'error': 'Tenant does not have a contact email configured.',
+      }), headers: {'content-type': 'application/json'});
+    }
+
+    // Get billing data
+    final period = request.url.queryParameters['period'] ?? 'current';
+    TenantBill? bill;
+    String billingPeriod;
+
+    if (period == 'current') {
+      bill = await billingService.calculateTenantBill(tenantId);
+      final now = DateTime.now();
+      billingPeriod = '${now.year}-${now.month.toString().padLeft(2, '0')}';
+    } else {
+      // Parse YYYY-MM format
+      final parts = period.split('-');
+      if (parts.length != 2) {
+        return Response(400, body: jsonEncode({
+          'error': 'Invalid period format. Use YYYY-MM or "current"'
+        }), headers: {'content-type': 'application/json'});
+      }
+      final year = int.tryParse(parts[0]);
+      final month = int.tryParse(parts[1]);
+      if (year == null || month == null || month < 1 || month > 12) {
+        return Response(400, body: jsonEncode({
+          'error': 'Invalid period format. Use YYYY-MM or "current"'
+        }), headers: {'content-type': 'application/json'});
+      }
+      final archived = await billingService.getArchivedMonth(year, month);
+      if (archived == null) {
+        return Response(404, body: jsonEncode({
+          'error': 'No billing data found for period: $period'
+        }), headers: {'content-type': 'application/json'});
+      }
+      bill = archived.bills.where((b) => b.tenantId == tenantId).firstOrNull;
+      billingPeriod = period;
+    }
+
+    if (bill == null) {
+      return Response(404, body: jsonEncode({
+        'error': 'No billing data found for tenant in period: $period'
+      }), headers: {'content-type': 'application/json'});
+    }
+
+    // Get invoice config
+    final invoiceConfig = await redisService.hgetall('fh:billing:invoice_config');
+    final companyName = invoiceConfig['company_name'] ?? 'Your Company';
+    final invoicePrefix = invoiceConfig['invoice_prefix'] ?? 'INV-';
+
+    // Build invoice number
+    final invoiceNumber = '$invoicePrefix$billingPeriod-$tenantId';
+
+    // Build period display
+    final periodParts = billingPeriod.split('-');
+    final periodDisplay = _formatPeriodDisplay(
+      int.parse(periodParts[0]),
+      int.parse(periodParts[1]),
+    );
+
+    // Get billing config for currency and overage rates
+    final billingConfig = await billingService.getConfig();
+    final currency = billingConfig.currency;
+
+    // Build line items
+    final lineItems = _buildLineItems(bill, billingConfig);
+
+    // Send email
+    final result = await emailService!.sendBillingInvoice(
+      toEmail: tenantEmail,
+      tenantId: tenantId,
+      invoiceNumber: invoiceNumber,
+      period: billingPeriod,
+      periodDisplay: periodDisplay,
+      totalAmountCents: bill.totalCharge,
+      currency: currency,
+      lineItems: lineItems,
+      companyName: companyName,
+      companyAddress: invoiceConfig['company_address'],
+      companyEmail: invoiceConfig['company_email'],
+      paymentTerms: invoiceConfig['payment_terms'],
+      paymentInstructions: invoiceConfig['payment_instructions'],
+      footerNotes: invoiceConfig['footer_notes'],
+    );
+
+    if (!result.success) {
+      return Response(500, body: jsonEncode({
+        'error': result.error ?? 'Failed to send invoice email',
+      }), headers: {'content-type': 'application/json'});
+    }
+
+    return Response.ok(
+      jsonEncode({
+        'sent': true,
+        'tenant_id': tenantId,
+        'email': tenantEmail,
+        'invoice_number': invoiceNumber,
+        'period': billingPeriod,
+      }),
+      headers: {'content-type': 'application/json'},
+    );
+  }
+
+  /// POST /api/billing/send-all-invoices - Send invoices to all tenants
+  /// Query params: period=current|YYYY-MM (default: current)
+  Future<Response> sendAllInvoices(Request request) async {
+    final adminCheck = checkSuperAdmin(request);
+    if (adminCheck != null) return adminCheck;
+
+    final tierCheck = await _checkAgencyTier();
+    if (tierCheck != null) return tierCheck;
+
+    if (emailService == null) {
+      return Response(503, body: jsonEncode({
+        'error': 'Email service not available. Please link your Yaimbo account.',
+      }), headers: {'content-type': 'application/json'});
+    }
+
+    if (!await emailService!.isAvailable()) {
+      return Response(503, body: jsonEncode({
+        'error': 'Email relay not available. Please link your Yaimbo account.',
+      }), headers: {'content-type': 'application/json'});
+    }
+
+    final period = request.url.queryParameters['period'] ?? 'current';
+    BillingSummary? summary;
+    String billingPeriod;
+
+    if (period == 'current') {
+      summary = await billingService.getBillingSummary();
+      final now = DateTime.now();
+      billingPeriod = '${now.year}-${now.month.toString().padLeft(2, '0')}';
+    } else {
+      final parts = period.split('-');
+      if (parts.length != 2) {
+        return Response(400, body: jsonEncode({
+          'error': 'Invalid period format. Use YYYY-MM or "current"'
+        }), headers: {'content-type': 'application/json'});
+      }
+      final year = int.tryParse(parts[0]);
+      final month = int.tryParse(parts[1]);
+      if (year == null || month == null || month < 1 || month > 12) {
+        return Response(400, body: jsonEncode({
+          'error': 'Invalid period format. Use YYYY-MM or "current"'
+        }), headers: {'content-type': 'application/json'});
+      }
+      summary = await billingService.getArchivedMonth(year, month);
+      billingPeriod = period;
+    }
+
+    if (summary == null) {
+      return Response(404, body: jsonEncode({
+        'error': 'No billing data found for period: $period'
+      }), headers: {'content-type': 'application/json'});
+    }
+
+    // Get invoice config
+    final invoiceConfig = await redisService.hgetall('fh:billing:invoice_config');
+    final companyName = invoiceConfig['company_name'] ?? 'Your Company';
+    final invoicePrefix = invoiceConfig['invoice_prefix'] ?? 'INV-';
+
+    // Get billing config for currency and rates
+    final billingConfig = await billingService.getConfig();
+
+    // Build period display
+    final periodParts = billingPeriod.split('-');
+    final periodDisplay = _formatPeriodDisplay(
+      int.parse(periodParts[0]),
+      int.parse(periodParts[1]),
+    );
+
+    int sent = 0;
+    int failed = 0;
+    int skipped = 0;
+    final failures = <Map<String, String>>[];
+
+    for (final bill in summary.bills) {
+      // Skip default tenant
+      if (bill.tenantId == 'default') {
+        skipped++;
+        continue;
+      }
+
+      // Get tenant email
+      final tenantEmail = await redisService.hget(
+        'fh:tenant:${bill.tenantId}:metadata',
+        'contact_email',
+      );
+
+      if (tenantEmail == null || tenantEmail.isEmpty) {
+        skipped++;
+        continue;
+      }
+
+      final invoiceNumber = '$invoicePrefix$billingPeriod-${bill.tenantId}';
+      final lineItems = _buildLineItems(bill, billingConfig);
+
+      final result = await emailService!.sendBillingInvoice(
+        toEmail: tenantEmail,
+        tenantId: bill.tenantId,
+        invoiceNumber: invoiceNumber,
+        period: billingPeriod,
+        periodDisplay: periodDisplay,
+        totalAmountCents: bill.totalCharge,
+        currency: billingConfig.currency,
+        lineItems: lineItems,
+        companyName: companyName,
+        companyAddress: invoiceConfig['company_address'],
+        companyEmail: invoiceConfig['company_email'],
+        paymentTerms: invoiceConfig['payment_terms'],
+        paymentInstructions: invoiceConfig['payment_instructions'],
+        footerNotes: invoiceConfig['footer_notes'],
+      );
+
+      if (result.success) {
+        sent++;
+      } else {
+        failed++;
+        failures.add({
+          'tenant_id': bill.tenantId,
+          'error': result.error ?? 'Unknown error',
+        });
+      }
+    }
+
+    return Response.ok(
+      jsonEncode({
+        'sent': sent,
+        'failed': failed,
+        'skipped': skipped,
+        'period': billingPeriod,
+        if (failures.isNotEmpty) 'failures': failures,
+      }),
+      headers: {'content-type': 'application/json'},
+    );
+  }
+
+  // Helper to format period display
+  String _formatPeriodDisplay(int year, int month) {
+    const months = [
+      'January', 'February', 'March', 'April', 'May', 'June',
+      'July', 'August', 'September', 'October', 'November', 'December',
+    ];
+    return '${months[month - 1]} $year';
+  }
+
+  // Helper to build line items for invoice
+  List<Map<String, dynamic>> _buildLineItems(TenantBill bill, BillingConfig config) {
+    final items = <Map<String, dynamic>>[];
+    final currency = config.currency;
+
+    // Base plan
+    items.add({
+      'description': '${bill.presetName} Plan',
+      'quantity': '1',
+      'rate': _formatCents(bill.presetPrice, currency),
+      'amount': _formatCents(bill.presetPrice, currency),
+    });
+
+    // Bandwidth overage
+    if (bill.bandwidthOverageCharge > 0) {
+      items.add({
+        'description': 'Bandwidth Overage',
+        'quantity': '${bill.bandwidthOverageGb} GB',
+        'rate': '${_formatCents(config.bandwidthOveragePricePerGb, currency)}/GB',
+        'amount': _formatCents(bill.bandwidthOverageCharge, currency),
+      });
+    }
+
+    // RPS overage
+    if (bill.rpsOverageCharge > 0) {
+      items.add({
+        'description': 'RPS Overage',
+        'quantity': '${bill.rpsOverage} RPS',
+        'rate': '${_formatCents(config.rpsOveragePricePer100Rps, currency)}/100 RPS',
+        'amount': _formatCents(bill.rpsOverageCharge, currency),
+      });
+    }
+
+    return items;
+  }
+
+  // Helper to format cents as currency
+  String _formatCents(int cents, String currency) {
+    final amount = (cents / 100).toStringAsFixed(2);
+    switch (currency.toUpperCase()) {
+      case 'USD':
+        return '\$$amount';
+      case 'EUR':
+        return '\u20AC$amount';
+      case 'GBP':
+        return '\u00A3$amount';
+      default:
+        return '$amount $currency';
+    }
   }
 }

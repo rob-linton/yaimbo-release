@@ -1067,6 +1067,40 @@ redis-cli HGETALL fh:billing:history:2026:01:tenant:acme
 redis-cli KEYS "fh:billing:history:*" | grep -v tenant
 ```
 
+#### `fh:billing:invoice_config` (Hash)
+
+Invoice configuration for Agency tier customers.
+
+```
+Fields:
+  company_name          # Company/agency name on invoices
+  company_address       # Full business address
+  company_email         # Contact email
+  company_phone         # Contact phone
+  tax_id                # Tax ID / VAT number
+  logo_url              # Logo URL (optional)
+  invoice_prefix        # Invoice number prefix (default: "INV-")
+  payment_terms         # Payment terms (e.g., "Net 30")
+  bank_name             # Bank name
+  bank_account          # Account number
+  bank_routing          # Routing/SWIFT code
+  payment_instructions  # Custom payment notes
+  footer_notes          # Default invoice footer text
+  auto_send_emails      # "true" | "false" - auto-send on month end
+```
+
+**Operations:**
+```bash
+# Get invoice config
+redis-cli HGETALL fh:billing:invoice_config
+
+# Update invoice config
+redis-cli HSET fh:billing:invoice_config company_name "Acme Corp"
+
+# Enable auto-send
+redis-cli HSET fh:billing:invoice_config auto_send_emails "true"
+```
+
 ---
 
 ### Phone-Home Analytics

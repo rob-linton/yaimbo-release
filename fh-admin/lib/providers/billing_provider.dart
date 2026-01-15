@@ -151,6 +151,115 @@ class TenantBilling {
   String get formattedTotal => formatPrice(totalCharge);
 }
 
+/// Invoice configuration for generating tenant invoices
+class InvoiceConfig {
+  final String companyName;
+  final String companyAddress;
+  final String companyEmail;
+  final String companyPhone;
+  final String taxId;
+  final String logoUrl;
+  final String invoicePrefix;
+  final String paymentTerms;
+  final String bankName;
+  final String bankAccount;
+  final String bankRouting;
+  final String paymentInstructions;
+  final String footerNotes;
+  final bool autoSendEmails;
+
+  const InvoiceConfig({
+    this.companyName = '',
+    this.companyAddress = '',
+    this.companyEmail = '',
+    this.companyPhone = '',
+    this.taxId = '',
+    this.logoUrl = '',
+    this.invoicePrefix = 'INV-',
+    this.paymentTerms = 'Due on receipt',
+    this.bankName = '',
+    this.bankAccount = '',
+    this.bankRouting = '',
+    this.paymentInstructions = '',
+    this.footerNotes = '',
+    this.autoSendEmails = false,
+  });
+
+  InvoiceConfig copyWith({
+    String? companyName,
+    String? companyAddress,
+    String? companyEmail,
+    String? companyPhone,
+    String? taxId,
+    String? logoUrl,
+    String? invoicePrefix,
+    String? paymentTerms,
+    String? bankName,
+    String? bankAccount,
+    String? bankRouting,
+    String? paymentInstructions,
+    String? footerNotes,
+    bool? autoSendEmails,
+  }) {
+    return InvoiceConfig(
+      companyName: companyName ?? this.companyName,
+      companyAddress: companyAddress ?? this.companyAddress,
+      companyEmail: companyEmail ?? this.companyEmail,
+      companyPhone: companyPhone ?? this.companyPhone,
+      taxId: taxId ?? this.taxId,
+      logoUrl: logoUrl ?? this.logoUrl,
+      invoicePrefix: invoicePrefix ?? this.invoicePrefix,
+      paymentTerms: paymentTerms ?? this.paymentTerms,
+      bankName: bankName ?? this.bankName,
+      bankAccount: bankAccount ?? this.bankAccount,
+      bankRouting: bankRouting ?? this.bankRouting,
+      paymentInstructions: paymentInstructions ?? this.paymentInstructions,
+      footerNotes: footerNotes ?? this.footerNotes,
+      autoSendEmails: autoSendEmails ?? this.autoSendEmails,
+    );
+  }
+
+  factory InvoiceConfig.fromJson(Map<String, dynamic> json) {
+    return InvoiceConfig(
+      companyName: json['company_name'] as String? ?? '',
+      companyAddress: json['company_address'] as String? ?? '',
+      companyEmail: json['company_email'] as String? ?? '',
+      companyPhone: json['company_phone'] as String? ?? '',
+      taxId: json['tax_id'] as String? ?? '',
+      logoUrl: json['logo_url'] as String? ?? '',
+      invoicePrefix: json['invoice_prefix'] as String? ?? 'INV-',
+      paymentTerms: json['payment_terms'] as String? ?? 'Due on receipt',
+      bankName: json['bank_name'] as String? ?? '',
+      bankAccount: json['bank_account'] as String? ?? '',
+      bankRouting: json['bank_routing'] as String? ?? '',
+      paymentInstructions: json['payment_instructions'] as String? ?? '',
+      footerNotes: json['footer_notes'] as String? ?? '',
+      autoSendEmails: json['auto_send_emails'] as bool? ?? false,
+    );
+  }
+
+  Map<String, dynamic> toJson() => {
+        'company_name': companyName,
+        'company_address': companyAddress,
+        'company_email': companyEmail,
+        'company_phone': companyPhone,
+        'tax_id': taxId,
+        'logo_url': logoUrl,
+        'invoice_prefix': invoicePrefix,
+        'payment_terms': paymentTerms,
+        'bank_name': bankName,
+        'bank_account': bankAccount,
+        'bank_routing': bankRouting,
+        'payment_instructions': paymentInstructions,
+        'footer_notes': footerNotes,
+        'auto_send_emails': autoSendEmails,
+      };
+
+  /// Check if all required fields are filled
+  bool get isConfigured =>
+      companyName.isNotEmpty && companyEmail.isNotEmpty;
+}
+
 /// Archived month summary
 class ArchivedMonth {
   final int year;
@@ -191,6 +300,7 @@ class BillingState {
   final bool isLoading;
   final String? error;
   final BillingConfig config;
+  final InvoiceConfig invoiceConfig;
   final Map<String, BillingPreset> presets; // level -> preset
   final List<TenantBilling> tenants;
   final int totalRevenue; // cents
@@ -200,11 +310,13 @@ class BillingState {
   final List<ArchivedMonth> history;
   final bool configDirty;
   final bool presetsDirty;
+  final bool invoiceConfigDirty;
 
   const BillingState({
     this.isLoading = false,
     this.error,
     this.config = const BillingConfig(),
+    this.invoiceConfig = const InvoiceConfig(),
     this.presets = const {},
     this.tenants = const [],
     this.totalRevenue = 0,
@@ -214,12 +326,14 @@ class BillingState {
     this.history = const [],
     this.configDirty = false,
     this.presetsDirty = false,
+    this.invoiceConfigDirty = false,
   });
 
   BillingState copyWith({
     bool? isLoading,
     String? error,
     BillingConfig? config,
+    InvoiceConfig? invoiceConfig,
     Map<String, BillingPreset>? presets,
     List<TenantBilling>? tenants,
     int? totalRevenue,
@@ -229,11 +343,13 @@ class BillingState {
     List<ArchivedMonth>? history,
     bool? configDirty,
     bool? presetsDirty,
+    bool? invoiceConfigDirty,
   }) {
     return BillingState(
       isLoading: isLoading ?? this.isLoading,
       error: error,
       config: config ?? this.config,
+      invoiceConfig: invoiceConfig ?? this.invoiceConfig,
       presets: presets ?? this.presets,
       tenants: tenants ?? this.tenants,
       totalRevenue: totalRevenue ?? this.totalRevenue,
@@ -243,6 +359,7 @@ class BillingState {
       history: history ?? this.history,
       configDirty: configDirty ?? this.configDirty,
       presetsDirty: presetsDirty ?? this.presetsDirty,
+      invoiceConfigDirty: invoiceConfigDirty ?? this.invoiceConfigDirty,
     );
   }
 
@@ -263,23 +380,30 @@ class BillingNotifier extends StateNotifier<BillingState> {
     state = state.copyWith(isLoading: true, error: null);
 
     try {
-      // Load config, presets, tenants, and history in parallel
+      // Load config, presets, tenants, history, and invoice config in parallel
       final results = await Future.wait([
         _apiClient.getBillingConfig(),
         _apiClient.getBillingPresets(),
         _apiClient.getBillingTenants(),
         _apiClient.getBillingHistory(),
+        _apiClient.getInvoiceConfig(),
       ]);
 
       final configResult = results[0];
       final presetsResult = results[1];
       final tenantsResult = results[2];
       final historyResult = results[3];
+      final invoiceConfigResult = results[4];
 
       // Parse config
       final configJson =
           configResult['config'] as Map<String, dynamic>? ?? {};
       final config = BillingConfig.fromJson(configJson);
+
+      // Parse invoice config
+      final invoiceConfigJson =
+          invoiceConfigResult['config'] as Map<String, dynamic>? ?? {};
+      final invoiceConfig = InvoiceConfig.fromJson(invoiceConfigJson);
 
       // Parse presets
       final presetsJson =
@@ -307,6 +431,7 @@ class BillingNotifier extends StateNotifier<BillingState> {
       state = state.copyWith(
         isLoading: false,
         config: config,
+        invoiceConfig: invoiceConfig,
         presets: presets,
         tenants: tenants,
         totalRevenue: tenantsResult['total_revenue'] as int? ?? 0,
@@ -316,6 +441,7 @@ class BillingNotifier extends StateNotifier<BillingState> {
         history: history,
         configDirty: false,
         presetsDirty: false,
+        invoiceConfigDirty: false,
       );
     } catch (e) {
       state = state.copyWith(
@@ -364,6 +490,21 @@ class BillingNotifier extends StateNotifier<BillingState> {
       }
       await _apiClient.updateBillingPresets(prices);
       state = state.copyWith(presetsDirty: false);
+    } catch (e) {
+      state = state.copyWith(error: e.toString());
+    }
+  }
+
+  /// Update invoice config locally (marks dirty)
+  void updateInvoiceConfig(InvoiceConfig config) {
+    state = state.copyWith(invoiceConfig: config, invoiceConfigDirty: true);
+  }
+
+  /// Save invoice config to server
+  Future<void> saveInvoiceConfig() async {
+    try {
+      await _apiClient.updateInvoiceConfig(state.invoiceConfig.toJson());
+      state = state.copyWith(invoiceConfigDirty: false);
     } catch (e) {
       state = state.copyWith(error: e.toString());
     }
@@ -430,6 +571,36 @@ class BillingNotifier extends StateNotifier<BillingState> {
   /// Clear error
   void clearError() {
     state = state.copyWith(error: null);
+  }
+
+  /// Send invoice email to a specific tenant
+  ///
+  /// Returns a result map with 'success' and optional 'error' message.
+  Future<Map<String, dynamic>> sendInvoice(String tenantId,
+      {String period = 'current'}) async {
+    try {
+      final result = await _apiClient.sendInvoice(tenantId, period: period);
+      return {'success': true, 'message': result['message'] ?? 'Invoice sent'};
+    } catch (e) {
+      return {'success': false, 'error': e.toString()};
+    }
+  }
+
+  /// Send invoices to all tenants with configured email
+  ///
+  /// Returns a result map with counts of sent, failed, and skipped.
+  Future<Map<String, dynamic>> sendAllInvoices({String period = 'current'}) async {
+    try {
+      final result = await _apiClient.sendAllInvoices(period: period);
+      return {
+        'success': true,
+        'sent': result['sent'] ?? 0,
+        'failed': result['failed'] ?? 0,
+        'skipped': result['skipped'] ?? 0,
+      };
+    } catch (e) {
+      return {'success': false, 'error': e.toString()};
+    }
   }
 }
 

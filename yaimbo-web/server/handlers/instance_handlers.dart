@@ -92,6 +92,27 @@ class InstanceHandlers {
           );
           break;
 
+        case 'billing_invoice':
+          emailSent = await _sendBillingInvoice(
+            toEmail: toEmail,
+            tenantId: emailData['tenant_id'] as String?,
+            invoiceNumber: emailData['invoice_number'] as String?,
+            period: emailData['period'] as String?,
+            periodDisplay: emailData['period_display'] as String?,
+            totalAmountCents: emailData['total_amount_cents'] as int?,
+            currency: emailData['currency'] as String?,
+            lineItems: (emailData['line_items'] as List<dynamic>?)
+                ?.cast<Map<String, dynamic>>(),
+            companyName: emailData['company_name'] as String?,
+            companyAddress: emailData['company_address'] as String?,
+            companyEmail: emailData['company_email'] as String?,
+            paymentTerms: emailData['payment_terms'] as String?,
+            paymentInstructions: emailData['payment_instructions'] as String?,
+            footerNotes: emailData['footer_notes'] as String?,
+            dashboardUrl: emailData['dashboard_url'] as String?,
+          );
+          break;
+
         default:
           return _errorResponse(400, 'Unknown email type: $emailType');
       }
@@ -169,6 +190,54 @@ class InstanceHandlers {
       toEmail: toEmail,
       resetUrl: resetUrl,
       tenantId: tenantId,
+    );
+  }
+
+  /// Send billing invoice email
+  Future<bool> _sendBillingInvoice({
+    required String toEmail,
+    required String? tenantId,
+    required String? invoiceNumber,
+    required String? period,
+    required String? periodDisplay,
+    required int? totalAmountCents,
+    required String? currency,
+    required List<Map<String, dynamic>>? lineItems,
+    required String? companyName,
+    String? companyAddress,
+    String? companyEmail,
+    String? paymentTerms,
+    String? paymentInstructions,
+    String? footerNotes,
+    String? dashboardUrl,
+  }) async {
+    if (tenantId == null ||
+        invoiceNumber == null ||
+        period == null ||
+        periodDisplay == null ||
+        totalAmountCents == null ||
+        currency == null ||
+        lineItems == null ||
+        companyName == null) {
+      return false;
+    }
+
+    return await emailService.sendBillingInvoice(
+      toEmail: toEmail,
+      tenantId: tenantId,
+      invoiceNumber: invoiceNumber,
+      period: period,
+      periodDisplay: periodDisplay,
+      totalAmountCents: totalAmountCents,
+      currency: currency,
+      lineItems: lineItems,
+      companyName: companyName,
+      companyAddress: companyAddress,
+      companyEmail: companyEmail,
+      paymentTerms: paymentTerms,
+      paymentInstructions: paymentInstructions,
+      footerNotes: footerNotes,
+      dashboardUrl: dashboardUrl,
     );
   }
 

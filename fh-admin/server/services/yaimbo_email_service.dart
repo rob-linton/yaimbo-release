@@ -297,6 +297,48 @@ class YaimboEmailService {
     return result;
   }
 
+  /// Send billing invoice email to tenant
+  ///
+  /// Used by Agency tier customers to email invoices to their tenants.
+  Future<EmailSendResult> sendBillingInvoice({
+    required String toEmail,
+    required String tenantId,
+    required String invoiceNumber,
+    required String period,
+    required String periodDisplay,
+    required int totalAmountCents,
+    required String currency,
+    required List<Map<String, dynamic>> lineItems,
+    required String companyName,
+    String? companyAddress,
+    String? companyEmail,
+    String? paymentTerms,
+    String? paymentInstructions,
+    String? footerNotes,
+    String? dashboardUrl,
+  }) async {
+    return await _sendEmail(
+      type: 'billing_invoice',
+      to: toEmail,
+      data: {
+        'tenant_id': tenantId,
+        'invoice_number': invoiceNumber,
+        'period': period,
+        'period_display': periodDisplay,
+        'total_amount_cents': totalAmountCents,
+        'currency': currency,
+        'line_items': lineItems,
+        'company_name': companyName,
+        'company_address': companyAddress,
+        'company_email': companyEmail,
+        'payment_terms': paymentTerms,
+        'payment_instructions': paymentInstructions,
+        'footer_notes': footerNotes,
+        'dashboard_url': dashboardUrl,
+      },
+    );
+  }
+
   /// Clear quota email sent flags for a tenant
   ///
   /// Call when quota warning is cleared (usage drops below threshold)

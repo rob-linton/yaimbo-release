@@ -92,7 +92,8 @@ class QuotaAlertService {
       // Archive previous month
       final previousMonth = DateTime(now.year, now.month - 1, 1);
 
-      print('[QuotaAlertService] Auto-archiving billing for ${previousMonth.year}-${previousMonth.month.toString().padLeft(2, '0')}');
+      final period = '${previousMonth.year}-${previousMonth.month.toString().padLeft(2, '0')}';
+      print('[QuotaAlertService] Auto-archiving billing for $period');
       await billingService.archiveMonth(previousMonth.year, previousMonth.month);
 
       // Mark this month as archived
@@ -105,9 +106,132 @@ class QuotaAlertService {
         await emailService.clearQuotaEmailFlags(tenantId);
       }
 
+      // Check if auto-send invoices is enabled
+      final invoiceConfig = await redisService.hgetall('fh:billing:invoice_config');
+      if (invoiceConfig['auto_send_emails'] == 'true') {
+        print('[QuotaAlertService] Auto-sending invoices for $period');
+        await _sendAllInvoices(period, invoiceConfig);
+      }
+
       print('[QuotaAlertService] Auto-archive complete');
     } catch (e) {
       print('[QuotaAlertService] Error auto-archiving: $e');
+    }
+  }
+
+  /// Send invoices to all tenants with email addresses
+  Future<void> _sendAllInvoices(
+      String period, Map<String, String> invoiceConfig) async {
+    try {
+      final billingConfig = await billingService.getConfig();
+      final tenants = await redisService.smembers('fh:tenants');
+
+      int sent = 0;
+      int failed = 0;
+      int skipped = 0;
+
+      for (final tenantId in tenants) {
+        // Skip default tenant
+        if (tenantId == 'default') {
+          skipped++;
+          continue;
+        }
+
+        // Get tenant email
+        final tenantEmail = await _getTenantEmail(tenantId);
+        if (tenantEmail == null) {
+          skipped++;
+          continue;
+        }
+
+        // Get tenant billing data
+        final TenantBill bill;
+        try {
+          bill = await billingService.calculateTenantBill(tenantId);
+        } catch (e) {
+          skipped++;
+          continue;
+        }
+
+        // Build invoice number
+        final invoicePrefix = invoiceConfig['invoice_prefix'] ?? 'INV-';
+        final invoiceNumber = '$invoicePrefix$period-$tenantId';
+
+        // Format period display
+        final parts = period.split('-');
+        final year = int.parse(parts[0]);
+        final month = int.parse(parts[1]);
+        final monthNames = [
+          'January', 'February', 'March', 'April', 'May', 'June',
+          'July', 'August', 'September', 'October', 'November', 'December'
+        ];
+        final periodDisplay = '${monthNames[month - 1]} $year';
+
+        // Build line items
+        final lineItems = <Map<String, dynamic>>[];
+
+        // Base plan
+        lineItems.add({
+          'description': '${bill.presetName} Plan',
+          'quantity': 1,
+          'unit_price': bill.presetPrice,
+          'amount': bill.presetPrice,
+        });
+
+        // Bandwidth overage
+        if (billingConfig.bandwidthOverageEnabled &&
+            bill.bandwidthOverageGb > 0) {
+          lineItems.add({
+            'description': 'Bandwidth Overage',
+            'quantity': bill.bandwidthOverageGb,
+            'unit': 'GB',
+            'unit_price': billingConfig.bandwidthOveragePricePerGb,
+            'amount': bill.bandwidthOverageCharge,
+          });
+        }
+
+        // RPS overage
+        if (billingConfig.rpsOverageEnabled && bill.rpsOverage > 0) {
+          lineItems.add({
+            'description': 'RPS Overage',
+            'quantity': bill.rpsOverage,
+            'unit': 'RPS',
+            'unit_price': billingConfig.rpsOveragePricePer100Rps,
+            'amount': bill.rpsOverageCharge,
+          });
+        }
+
+        // Send invoice email
+        final result = await emailService.sendBillingInvoice(
+          toEmail: tenantEmail,
+          tenantId: tenantId,
+          invoiceNumber: invoiceNumber,
+          period: period,
+          periodDisplay: periodDisplay,
+          totalAmountCents: bill.totalCharge,
+          currency: billingConfig.currency,
+          lineItems: lineItems,
+          companyName: invoiceConfig['company_name'] ?? 'Your Company',
+          companyAddress: invoiceConfig['company_address'],
+          companyEmail: invoiceConfig['company_email'],
+          paymentTerms: invoiceConfig['payment_terms'],
+          paymentInstructions: invoiceConfig['payment_instructions'],
+          footerNotes: invoiceConfig['footer_notes'],
+        );
+
+        if (result.success) {
+          sent++;
+        } else {
+          failed++;
+          print(
+              '[QuotaAlertService] Failed to send invoice to $tenantEmail: ${result.error}');
+        }
+      }
+
+      print(
+          '[QuotaAlertService] Invoice sending complete: sent=$sent, failed=$failed, skipped=$skipped');
+    } catch (e) {
+      print('[QuotaAlertService] Error sending invoices: $e');
     }
   }
 

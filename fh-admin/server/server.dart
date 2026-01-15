@@ -225,6 +225,7 @@ Future<void> startServer(ServerConfig config) async {
   final billingHandlers = BillingHandlers(
     redisService: redisService,
     billingService: billingService,
+    emailService: yaimboEmailService,
   );
   final notificationHandlers = NotificationHandlers(
     redisService: redisService,
@@ -532,6 +533,8 @@ Future<void> startServer(ServerConfig config) async {
   // Billing routes (super-admin + Agency tier only)
   protectedRouter.get('/api/billing/config', billingHandlers.getConfig);
   protectedRouter.put('/api/billing/config', billingHandlers.updateConfig);
+  protectedRouter.get('/api/billing/invoice-config', billingHandlers.getInvoiceConfig);
+  protectedRouter.put('/api/billing/invoice-config', billingHandlers.updateInvoiceConfig);
   protectedRouter.get('/api/billing/presets', billingHandlers.getPresets);
   protectedRouter.put('/api/billing/presets', billingHandlers.updatePresets);
   protectedRouter.get('/api/billing/tenants', billingHandlers.listTenants);
@@ -542,6 +545,8 @@ Future<void> startServer(ServerConfig config) async {
   protectedRouter.post('/api/billing/archive', billingHandlers.archiveMonth);
   protectedRouter.get('/api/billing/history/<period>', billingHandlers.getArchivedMonth);
   protectedRouter.get('/api/billing/trends/<tenantId>', billingHandlers.getUsageTrends);
+  protectedRouter.post('/api/billing/tenants/<id>/send-invoice', billingHandlers.sendInvoice);
+  protectedRouter.post('/api/billing/send-all-invoices', billingHandlers.sendAllInvoices);
 
   // Raw access routes (super-admin only)
   protectedRouter.get('/api/raw/keys', rawHandlers.scanKeys);

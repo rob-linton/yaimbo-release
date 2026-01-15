@@ -365,6 +365,14 @@ class ApiClient {
     return put('/api/billing/config', config);
   }
 
+  Future<Map<String, dynamic>> getInvoiceConfig() async {
+    return get('/api/billing/invoice-config');
+  }
+
+  Future<Map<String, dynamic>> updateInvoiceConfig(Map<String, dynamic> config) async {
+    return put('/api/billing/invoice-config', config);
+  }
+
   Future<Map<String, dynamic>> getBillingPresets() async {
     return get('/api/billing/presets');
   }
@@ -415,6 +423,16 @@ class ApiClient {
   /// Get usage trends for a tenant (accessible by tenant and super-admin)
   Future<Map<String, dynamic>> getUsageTrends(String tenantId, {int months = 3}) async {
     return get('/api/billing/trends/$tenantId', queryParams: {'months': months.toString()});
+  }
+
+  /// Send invoice email to a specific tenant
+  Future<Map<String, dynamic>> sendInvoice(String tenantId, {String period = 'current'}) async {
+    return post('/api/billing/tenants/$tenantId/send-invoice?period=$period');
+  }
+
+  /// Send invoices to all tenants with contact emails
+  Future<Map<String, dynamic>> sendAllInvoices({String period = 'current'}) async {
+    return post('/api/billing/send-all-invoices?period=$period');
   }
 
   // GeoIP Database (Super-Admin, Global Settings)

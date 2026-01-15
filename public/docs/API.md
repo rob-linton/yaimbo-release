@@ -2337,6 +2337,94 @@ Get archived billing data for a specific month.
 }
 ```
 
+### GET /api/billing/invoice-config
+
+Get invoice configuration for generating tenant invoices.
+
+**Auth:** Super-Admin (Agency tier)
+
+**Response:**
+```json
+{
+  "config": {
+    "company_name": "Acme Corp",
+    "company_address": "123 Main St, City, State 12345",
+    "company_email": "billing@acme.com",
+    "company_phone": "+1 555-123-4567",
+    "tax_id": "XX-1234567",
+    "logo_url": "",
+    "invoice_prefix": "INV-",
+    "payment_terms": "Net 30",
+    "bank_name": "First National Bank",
+    "bank_account": "****1234",
+    "bank_routing": "****5678",
+    "payment_instructions": "Please reference invoice number in payment",
+    "footer_notes": "Thank you for your business",
+    "auto_send_emails": false
+  }
+}
+```
+
+### PUT /api/billing/invoice-config
+
+Update invoice configuration.
+
+**Auth:** Super-Admin (Agency tier)
+
+**Request:**
+```json
+{
+  "company_name": "Acme Corp",
+  "company_email": "billing@acme.com",
+  "payment_terms": "Due on receipt",
+  "auto_send_emails": true
+}
+```
+
+**Response:** Same as GET
+
+### POST /api/billing/tenants/:id/send-invoice
+
+Send invoice email to a specific tenant.
+
+**Auth:** Super-Admin (Agency tier)
+
+**Query Params:**
+- `period` - Billing period: "current" (default) or "YYYY-MM"
+
+**Response:**
+```json
+{
+  "sent": true,
+  "tenant_id": "acme",
+  "email": "billing@acme.com",
+  "invoice_number": "INV-2026-01-acme",
+  "period": "2026-01"
+}
+```
+
+### POST /api/billing/send-all-invoices
+
+Send invoices to all tenants with configured contact email.
+
+**Auth:** Super-Admin (Agency tier)
+
+**Query Params:**
+- `period` - Billing period: "current" (default) or "YYYY-MM"
+
+**Response:**
+```json
+{
+  "sent": 8,
+  "failed": 1,
+  "skipped": 2,
+  "period": "2026-01",
+  "failures": [
+    {"tenant_id": "bad-tenant", "error": "SMTP error"}
+  ]
+}
+```
+
 ---
 
 ## Metrics

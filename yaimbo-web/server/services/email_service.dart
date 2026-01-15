@@ -482,6 +482,253 @@ Renew now to restore full functionality.
     );
   }
 
+  /// Send billing invoice email (relay from fh-admin)
+  /// Used by Agency tier customers to email invoices to their tenants
+  Future<bool> sendBillingInvoice({
+    required String toEmail,
+    required String tenantId,
+    required String invoiceNumber,
+    required String period,
+    required String periodDisplay, // e.g., "January 2026"
+    required int totalAmountCents,
+    required String currency,
+    required List<Map<String, dynamic>> lineItems,
+    required String companyName,
+    String? companyAddress,
+    String? companyEmail,
+    String? paymentTerms,
+    String? paymentInstructions,
+    String? footerNotes,
+    String? dashboardUrl,
+  }) async {
+    final subject = 'Invoice $invoiceNumber for $periodDisplay - $companyName';
+
+    final htmlBody = _buildBillingInvoiceHtml(
+      tenantId: tenantId,
+      invoiceNumber: invoiceNumber,
+      period: period,
+      periodDisplay: periodDisplay,
+      totalAmountCents: totalAmountCents,
+      currency: currency,
+      lineItems: lineItems,
+      companyName: companyName,
+      companyAddress: companyAddress,
+      companyEmail: companyEmail,
+      paymentTerms: paymentTerms,
+      paymentInstructions: paymentInstructions,
+      footerNotes: footerNotes,
+      dashboardUrl: dashboardUrl,
+    );
+
+    final textBody = _buildBillingInvoiceText(
+      tenantId: tenantId,
+      invoiceNumber: invoiceNumber,
+      periodDisplay: periodDisplay,
+      totalAmountCents: totalAmountCents,
+      currency: currency,
+      lineItems: lineItems,
+      companyName: companyName,
+      companyAddress: companyAddress,
+      paymentTerms: paymentTerms,
+      paymentInstructions: paymentInstructions,
+      footerNotes: footerNotes,
+    );
+
+    return _sendEmail(
+      to: toEmail,
+      subject: subject,
+      htmlBody: htmlBody,
+      textBody: textBody,
+    );
+  }
+
+  String _buildBillingInvoiceHtml({
+    required String tenantId,
+    required String invoiceNumber,
+    required String period,
+    required String periodDisplay,
+    required int totalAmountCents,
+    required String currency,
+    required List<Map<String, dynamic>> lineItems,
+    required String companyName,
+    String? companyAddress,
+    String? companyEmail,
+    String? paymentTerms,
+    String? paymentInstructions,
+    String? footerNotes,
+    String? dashboardUrl,
+  }) {
+    final formattedTotal = _formatCurrency(totalAmountCents, currency);
+    final now = DateTime.now();
+    final invoiceDate = _formatDate(now);
+
+    // Build line items HTML
+    final lineItemsHtml = lineItems.map((item) {
+      final description = item['description'] as String? ?? '';
+      final quantity = item['quantity'] as String? ?? '';
+      final rate = item['rate'] as String? ?? '';
+      final amount = item['amount'] as String? ?? '';
+      return '''
+        <tr>
+          <td style="padding: 12px; border-bottom: 1px solid #eee;">$description</td>
+          <td style="padding: 12px; border-bottom: 1px solid #eee; text-align: center;">$quantity</td>
+          <td style="padding: 12px; border-bottom: 1px solid #eee; text-align: right;">$rate</td>
+          <td style="padding: 12px; border-bottom: 1px solid #eee; text-align: right;">$amount</td>
+        </tr>''';
+    }).join('\n');
+
+    final paymentSection = (paymentTerms != null && paymentTerms.isNotEmpty) ||
+            (paymentInstructions != null && paymentInstructions.isNotEmpty)
+        ? '''
+    <div style="background: #f0f7ff; padding: 20px; border-radius: 8px; margin: 20px 0;">
+      <h3 style="margin: 0 0 10px 0; font-size: 14px; color: #333;">PAYMENT DETAILS</h3>
+      ${paymentTerms != null && paymentTerms.isNotEmpty ? '<p style="margin: 5px 0; color: #666;"><strong>Terms:</strong> $paymentTerms</p>' : ''}
+      ${paymentInstructions != null && paymentInstructions.isNotEmpty ? '<p style="margin: 5px 0; color: #666;">${paymentInstructions.replaceAll('\n', '<br>')}</p>' : ''}
+    </div>'''
+        : '';
+
+    final footerSection = footerNotes != null && footerNotes.isNotEmpty
+        ? '''
+    <div style="margin-top: 20px; padding-top: 20px; border-top: 1px solid #eee; font-size: 12px; color: #666;">
+      ${footerNotes.replaceAll('\n', '<br>')}
+    </div>'''
+        : '';
+
+    final viewInvoiceButton = dashboardUrl != null && dashboardUrl.isNotEmpty
+        ? '''
+    <p style="text-align: center; margin: 25px 0;">
+      <a href="$dashboardUrl" style="display: inline-block; background: #667eea; color: white; padding: 12px 24px; text-decoration: none; border-radius: 6px; font-weight: 600;">View Full Invoice</a>
+    </p>'''
+        : '';
+
+    return '''
+<!DOCTYPE html>
+<html>
+<head>
+  <meta charset="UTF-8">
+</head>
+<body style="font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif; line-height: 1.6; color: #333; max-width: 600px; margin: 0 auto; padding: 20px;">
+  <div style="background: linear-gradient(135deg, #667eea 0%, #764ba2 100%); color: white; padding: 30px; border-radius: 8px 8px 0 0;">
+    <table style="width: 100%;">
+      <tr>
+        <td>
+          <h1 style="margin: 0; font-size: 24px;">INVOICE</h1>
+          <p style="margin: 5px 0 0 0; opacity: 0.9;">$companyName</p>
+        </td>
+        <td style="text-align: right;">
+          <p style="margin: 0; font-size: 14px; opacity: 0.9;">$invoiceNumber</p>
+          <p style="margin: 5px 0 0 0; font-size: 14px; opacity: 0.9;">$invoiceDate</p>
+        </td>
+      </tr>
+    </table>
+  </div>
+
+  <div style="background: #f9f9f9; padding: 30px; border-radius: 0 0 8px 8px;">
+    <!-- Bill To -->
+    <div style="margin-bottom: 20px;">
+      <p style="margin: 0; font-size: 12px; color: #666; text-transform: uppercase;">Bill To</p>
+      <p style="margin: 5px 0 0 0; font-weight: bold;">$tenantId</p>
+      <p style="margin: 5px 0 0 0; color: #666;">Period: $periodDisplay</p>
+    </div>
+
+    <!-- Line Items Table -->
+    <div style="background: white; border-radius: 8px; overflow: hidden; margin: 20px 0;">
+      <table style="width: 100%; border-collapse: collapse;">
+        <thead>
+          <tr style="background: #f5f5f5;">
+            <th style="padding: 12px; text-align: left; font-size: 12px; color: #666; text-transform: uppercase;">Description</th>
+            <th style="padding: 12px; text-align: center; font-size: 12px; color: #666; text-transform: uppercase;">Qty</th>
+            <th style="padding: 12px; text-align: right; font-size: 12px; color: #666; text-transform: uppercase;">Rate</th>
+            <th style="padding: 12px; text-align: right; font-size: 12px; color: #666; text-transform: uppercase;">Amount</th>
+          </tr>
+        </thead>
+        <tbody>
+$lineItemsHtml
+        </tbody>
+        <tfoot>
+          <tr style="background: #f5f5f5;">
+            <td colspan="3" style="padding: 12px; text-align: right; font-weight: bold;">TOTAL</td>
+            <td style="padding: 12px; text-align: right; font-weight: bold; font-size: 18px; color: #667eea;">$formattedTotal</td>
+          </tr>
+        </tfoot>
+      </table>
+    </div>
+
+$paymentSection
+$viewInvoiceButton
+$footerSection
+  </div>
+
+  <div style="text-align: center; margin-top: 20px; color: #666; font-size: 12px;">
+    <p style="margin: 0;">This invoice was sent by $companyName via Yaimbo.</p>
+  </div>
+</body>
+</html>
+''';
+  }
+
+  String _buildBillingInvoiceText({
+    required String tenantId,
+    required String invoiceNumber,
+    required String periodDisplay,
+    required int totalAmountCents,
+    required String currency,
+    required List<Map<String, dynamic>> lineItems,
+    required String companyName,
+    String? companyAddress,
+    String? paymentTerms,
+    String? paymentInstructions,
+    String? footerNotes,
+  }) {
+    final formattedTotal = _formatCurrency(totalAmountCents, currency);
+    final now = DateTime.now();
+    final invoiceDate = _formatDate(now);
+
+    final lineItemsText = lineItems.map((item) {
+      final description = item['description'] as String? ?? '';
+      final amount = item['amount'] as String? ?? '';
+      return '  - $description: $amount';
+    }).join('\n');
+
+    return '''
+INVOICE
+$companyName
+${companyAddress ?? ''}
+
+Invoice #: $invoiceNumber
+Date: $invoiceDate
+
+BILL TO
+$tenantId
+Period: $periodDisplay
+
+LINE ITEMS
+$lineItemsText
+
+TOTAL: $formattedTotal
+
+${paymentTerms != null && paymentTerms.isNotEmpty ? 'Payment Terms: $paymentTerms\n' : ''}
+${paymentInstructions != null && paymentInstructions.isNotEmpty ? '\n$paymentInstructions\n' : ''}
+${footerNotes != null && footerNotes.isNotEmpty ? '\n$footerNotes\n' : ''}
+
+This invoice was sent by $companyName via Yaimbo.
+''';
+  }
+
+  String _formatCurrency(int cents, String currency) {
+    final amount = (cents / 100).toStringAsFixed(2);
+    switch (currency.toUpperCase()) {
+      case 'USD':
+        return '\$$amount';
+      case 'EUR':
+        return '\u20AC$amount';
+      case 'GBP':
+        return '\u00A3$amount';
+      default:
+        return '$amount $currency';
+    }
+  }
+
   /// Send password reset email (relay from fh-admin)
   Future<bool> sendPasswordReset({
     required String toEmail,
