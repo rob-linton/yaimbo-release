@@ -1568,48 +1568,39 @@ class _ServerSimulatorWidgetState extends State<_ServerSimulatorWidget>
 
                 const Spacer(),
 
-                // Load balancer
+                // Load balancer - Yaimbo logo
                 AnimatedBuilder(
                   animation: _pulseController,
                   builder: (context, child) {
                     return Container(
-                      padding: const EdgeInsets.symmetric(
-                        horizontal: 16,
-                        vertical: 8,
-                      ),
+                      width: 50,
+                      height: 50,
                       decoration: BoxDecoration(
-                        gradient: LinearGradient(
-                          colors: [lbBlue, lbBlue.withAlpha(180)],
+                        borderRadius: BorderRadius.circular(12),
+                        gradient: const LinearGradient(
+                          begin: Alignment.topLeft,
+                          end: Alignment.bottomRight,
+                          colors: [Color(0xFF8B5CF6), Color(0xFF7C3AED)],
                         ),
-                        borderRadius: BorderRadius.circular(10),
                         boxShadow: [
                           BoxShadow(
-                            color: lbBlue.withAlpha(
-                              40 + (_pulseController.value * 30).toInt(),
+                            color: const Color(0xFF8B5CF6).withAlpha(
+                              60 + (_pulseController.value * 40).toInt(),
                             ),
-                            blurRadius: 12,
-                            spreadRadius: 1,
+                            blurRadius: 15 + _pulseController.value * 10,
+                            spreadRadius: 2,
                           ),
                         ],
                       ),
-                      child: Row(
-                        mainAxisSize: MainAxisSize.min,
-                        children: [
-                          const Icon(
-                            Icons.swap_horiz_rounded,
+                      child: const Center(
+                        child: Text(
+                          'Y',
+                          style: TextStyle(
                             color: Colors.white,
-                            size: 18,
+                            fontSize: 28,
+                            fontWeight: FontWeight.bold,
                           ),
-                          const SizedBox(width: 6),
-                          const Text(
-                            'Yaimbo',
-                            style: TextStyle(
-                              color: Colors.white,
-                              fontWeight: FontWeight.w700,
-                              fontSize: 12,
-                            ),
-                          ),
-                        ],
+                        ),
                       ),
                     );
                   },
@@ -1617,10 +1608,26 @@ class _ServerSimulatorWidgetState extends State<_ServerSimulatorWidget>
 
                 const Spacer(),
 
-                // Server boxes
-                Row(
-                  mainAxisAlignment: MainAxisAlignment.spaceEvenly,
-                  children: List.generate(3, (i) => _buildServerBox(i, isDark)),
+                // Server boxes - positioned to match traffic flow lines
+                LayoutBuilder(
+                  builder: (context, constraints) {
+                    final serverXs = [0.1, 0.5, 0.9];
+                    const boxWidth = 75.0;
+                    return SizedBox(
+                      height: 80,
+                      child: Stack(
+                        clipBehavior: Clip.none,
+                        children: List.generate(3, (i) {
+                          final x =
+                              constraints.maxWidth * serverXs[i] - boxWidth / 2;
+                          return Positioned(
+                            left: x,
+                            child: _buildServerBox(i, isDark),
+                          );
+                        }),
+                      ),
+                    );
+                  },
                 ),
 
                 const SizedBox(height: 8),
@@ -1715,7 +1722,7 @@ class _TrafficFlowPainter extends CustomPainter {
     final topY = 50.0;
     final lbY = size.height * 0.45;
     final serverY = size.height * 0.78;
-    final serverXs = [size.width * 0.2, size.width * 0.5, size.width * 0.8];
+    final serverXs = [size.width * 0.1, size.width * 0.5, size.width * 0.9];
 
     // Draw flow lines
     final linePaint = Paint()
@@ -1736,7 +1743,7 @@ class _TrafficFlowPainter extends CustomPainter {
       if (servers[i].isOnline) {
         canvas.drawLine(
           Offset(centerX, lbY + 20),
-          Offset(serverXs[i], serverY - 30),
+          Offset(serverXs[i], serverY - 55),
           linePaint,
         );
       }
@@ -1757,7 +1764,7 @@ class _TrafficFlowPainter extends CustomPainter {
         final t = (dot.progress - 0.35) / 0.65;
         final targetX = serverXs[dot.targetServer];
         x = centerX + (targetX - centerX) * t;
-        y = (lbY + 20) + (serverY - 30 - lbY - 20) * t;
+        y = (lbY + 20) + (serverY - 55 - lbY - 20) * t;
       }
 
       final dotPaint = Paint()..color = color;
@@ -1785,7 +1792,7 @@ class _TrafficClickerWidgetState extends State<_TrafficClickerWidget>
   int _totalRequests = 0;
   int _currentRps = 0;
   int _requestsThisSecond = 0;
-  final List<int> _chartData = List.filled(30, 0, growable: true);
+  final List<int> _chartData = List.filled(60, 0, growable: true);
   Timer? _rpsTimer;
   Timer? _chartTimer;
   Timer? _burstTimer;
@@ -1807,8 +1814,8 @@ class _TrafficClickerWidgetState extends State<_TrafficClickerWidget>
       });
     });
 
-    // Shift chart data
-    _chartTimer = Timer.periodic(const Duration(milliseconds: 200), (_) {
+    // Shift chart data - faster updates for smoother animation
+    _chartTimer = Timer.periodic(const Duration(milliseconds: 100), (_) {
       setState(() {
         _chartData.removeAt(0);
         _chartData.add(_currentRps);
@@ -1889,22 +1896,27 @@ class _TrafficClickerWidgetState extends State<_TrafficClickerWidget>
                   ),
                 ),
 
-                // Ripple effect
-                Center(
-                  child: AnimatedBuilder(
-                    animation: _rippleController,
-                    builder: (context, child) {
-                      return Container(
-                        width: 100 + _rippleController.value * 50,
-                        height: 100 + _rippleController.value * 50,
-                        decoration: BoxDecoration(
-                          shape: BoxShape.circle,
-                          color: metricBlue.withAlpha(
-                            (30 * (1 - _rippleController.value)).toInt(),
+                // Ripple effect - positioned above the chart baseline
+                Positioned(
+                  top: 60,
+                  left: 0,
+                  right: 0,
+                  child: Center(
+                    child: AnimatedBuilder(
+                      animation: _rippleController,
+                      builder: (context, child) {
+                        return Container(
+                          width: 100 + _rippleController.value * 50,
+                          height: 100 + _rippleController.value * 50,
+                          decoration: BoxDecoration(
+                            shape: BoxShape.circle,
+                            color: metricBlue.withAlpha(
+                              (30 * (1 - _rippleController.value)).toInt(),
+                            ),
                           ),
-                        ),
-                      );
-                    },
+                        );
+                      },
+                    ),
                   ),
                 ),
 
@@ -2036,18 +2048,19 @@ class _LiveChartPainter extends CustomPainter {
       final x = i * size.width / (data.length - 1);
       final y =
           size.height -
-          (data[i] / maxVal) * size.height * 0.6 -
-          size.height * 0.2;
+          (data[i] / maxVal) * size.height * 0.45 -
+          size.height * 0.38;
       points.add(Offset(x, y));
     }
 
-    // Fill
+    // Fill - end at baseline level, not bottom
+    final baselineY = size.height * 0.62;
     final fillPath = Path();
-    fillPath.moveTo(0, size.height);
+    fillPath.moveTo(0, baselineY);
     for (final p in points) {
       fillPath.lineTo(p.dx, p.dy);
     }
-    fillPath.lineTo(size.width, size.height);
+    fillPath.lineTo(size.width, baselineY);
     fillPath.close();
 
     final fillPaint = Paint()
@@ -2458,107 +2471,138 @@ class _ShieldDefenseWidget extends StatefulWidget {
   State<_ShieldDefenseWidget> createState() => _ShieldDefenseWidgetState();
 }
 
-class _AttackParticle {
-  double x;
+// Simple particle for DoS attack visualization
+class _DosParticle {
+  double x; // 0-1 normalized position
   double y;
-  final String type;
-  final int id;
-  bool blocked = false;
+  double vx; // velocity toward center
+  double vy;
+  double alpha; // 1.0 = visible, fades on explosion
+  bool exploding;
 
-  _AttackParticle({
+  _DosParticle({
     required this.x,
     required this.y,
-    required this.type,
-    required this.id,
-  });
+    required this.vx,
+    required this.vy,
+  })  : alpha = 1.0,
+        exploding = false;
 }
 
 class _ShieldDefenseWidgetState extends State<_ShieldDefenseWidget>
     with SingleTickerProviderStateMixin {
-  final List<_AttackParticle> _attacks = [];
+  final List<_DosParticle> _particles = [];
   int _blockedCount = 0;
-  bool _boostMode = false;
-  Timer? _spawnTimer;
-  Timer? _moveTimer;
-  Timer? _boostTimer;
-  int _nextId = 0;
-  late AnimationController _shieldController;
+  Timer? _updateTimer;
+  late AnimationController _pulseController;
+  final math.Random _random = math.Random();
 
-  static const _attackTypes = ['Flood', 'Slowloris', 'Bot', 'Burst'];
+  // Logo collision radius (normalized, center is 0.5, 0.5)
+  static const _logoRadius = 0.08;
+  static const _maxParticles = 200;
 
   @override
   void initState() {
     super.initState();
-    _shieldController = AnimationController(
+    _pulseController = AnimationController(
       vsync: this,
       duration: const Duration(milliseconds: 1500),
     )..repeat(reverse: true);
 
-    _startSimulation();
+    // Pre-spawn some particles
+    for (var i = 0; i < 50; i++) {
+      _spawnParticle();
+    }
+
+    // Update at 60fps
+    _updateTimer = Timer.periodic(const Duration(milliseconds: 16), (_) {
+      _updateParticles();
+    });
   }
 
-  void _startSimulation() {
-    _spawnTimer = Timer.periodic(const Duration(milliseconds: 400), (_) {
-      if (_attacks.length < 12) {
-        _spawnAttack();
+  void _spawnParticle() {
+    if (_particles.length >= _maxParticles) return;
+
+    // Spawn from random edge
+    double x, y, vx, vy;
+    final edge = _random.nextInt(4);
+    const speed = 0.008; // Base speed toward center
+
+    switch (edge) {
+      case 0: // Top
+        x = _random.nextDouble();
+        y = -0.05;
+        vx = (0.5 - x) * speed * 2;
+        vy = speed + _random.nextDouble() * speed * 0.5;
+        break;
+      case 1: // Bottom
+        x = _random.nextDouble();
+        y = 1.05;
+        vx = (0.5 - x) * speed * 2;
+        vy = -speed - _random.nextDouble() * speed * 0.5;
+        break;
+      case 2: // Left
+        x = -0.05;
+        y = _random.nextDouble();
+        vx = speed + _random.nextDouble() * speed * 0.5;
+        vy = (0.5 - y) * speed * 2;
+        break;
+      default: // Right
+        x = 1.05;
+        y = _random.nextDouble();
+        vx = -speed - _random.nextDouble() * speed * 0.5;
+        vy = (0.5 - y) * speed * 2;
+    }
+
+    _particles.add(_DosParticle(x: x, y: y, vx: vx, vy: vy));
+  }
+
+  void _updateParticles() {
+    setState(() {
+      // Spawn new particles to keep the count up
+      final toSpawn = (_maxParticles - _particles.length).clamp(0, 8);
+      for (var i = 0; i < toSpawn; i++) {
+        _spawnParticle();
       }
-    });
 
-    _moveTimer = Timer.periodic(const Duration(milliseconds: 16), (_) {
-      setState(() {
-        final speed = _boostMode ? 4.0 : 2.0;
-        for (final attack in _attacks) {
-          attack.x += speed;
+      // Update particles
+      for (final p in _particles) {
+        if (p.exploding) {
+          // Fade out quickly
+          p.alpha -= 0.15;
+        } else {
+          // Move toward center
+          p.x += p.vx;
+          p.y += p.vy;
 
-          // Check if hit shield (at ~50% width)
-          if (!attack.blocked && attack.x >= 45 && attack.x <= 55) {
-            attack.blocked = true;
+          // Check collision with logo
+          final dx = p.x - 0.5;
+          final dy = p.y - 0.5;
+          final dist = math.sqrt(dx * dx + dy * dy);
+
+          if (dist < _logoRadius) {
+            p.exploding = true;
             _blockedCount++;
           }
         }
+      }
 
-        _attacks.removeWhere((a) => a.x > 100);
-      });
-    });
-  }
-
-  void _spawnAttack() {
-    final random = math.Random();
-    _attacks.add(
-      _AttackParticle(
-        x: -10,
-        y: 20 + random.nextDouble() * 60,
-        type: _attackTypes[random.nextInt(_attackTypes.length)],
-        id: _nextId++,
-      ),
-    );
-  }
-
-  void _activateBoost() {
-    if (_boostMode) return;
-
-    setState(() => _boostMode = true);
-    _boostTimer?.cancel();
-    _boostTimer = Timer(const Duration(seconds: 3), () {
-      if (mounted) setState(() => _boostMode = false);
+      // Remove dead particles
+      _particles.removeWhere((p) => p.alpha <= 0);
     });
   }
 
   @override
   void dispose() {
-    _spawnTimer?.cancel();
-    _moveTimer?.cancel();
-    _boostTimer?.cancel();
-    _shieldController.dispose();
+    _updateTimer?.cancel();
+    _pulseController.dispose();
     super.dispose();
   }
 
   @override
   Widget build(BuildContext context) {
     final isDark = Theme.of(context).brightness == Brightness.dark;
-    const shieldBlue = Color(0xFF3B82F6);
     const attackRed = Color(0xFFEF4444);
-    const safeGreen = Color(0xFF10B981);
 
     return Container(
       decoration: BoxDecoration(
@@ -2580,122 +2624,55 @@ class _ShieldDefenseWidgetState extends State<_ShieldDefenseWidget>
         borderRadius: BorderRadius.circular(16),
         child: Stack(
           children: [
-            // Attack particles
-            ..._attacks.map(
-              (attack) => Positioned(
-                left: attack.x * MediaQuery.of(context).size.width / 200,
-                top: attack.y * 3,
-                child: Opacity(
-                  opacity: attack.blocked ? 0.3 : 1.0,
-                  child: Container(
-                    padding: const EdgeInsets.symmetric(
-                      horizontal: 6,
-                      vertical: 3,
-                    ),
-                    decoration: BoxDecoration(
-                      color: attack.blocked
-                          ? attackRed.withAlpha(20)
-                          : attackRed.withAlpha(isDark ? 30 : 20),
-                      borderRadius: BorderRadius.circular(8),
-                      border: Border.all(
-                        color: attackRed.withAlpha(attack.blocked ? 30 : 60),
-                      ),
-                    ),
-                    child: Text(
-                      attack.type,
-                      style: TextStyle(
-                        fontSize: 8,
-                        fontWeight: FontWeight.w600,
-                        color: attackRed.withAlpha(attack.blocked ? 100 : 255),
-                      ),
-                    ),
-                  ),
+            // Particle layer - use CustomPaint for efficiency
+            Positioned.fill(
+              child: CustomPaint(
+                painter: _DosParticlePainter(
+                  particles: _particles,
+                  color: attackRed,
                 ),
               ),
             ),
 
-            // Shield in center
+            // Yaimbo logo in center
             Center(
-              child: MouseRegion(
-                cursor: SystemMouseCursors.click,
-                child: GestureDetector(
-                  onTap: _activateBoost,
-                  child: AnimatedBuilder(
-                    animation: _shieldController,
-                    builder: (context, child) {
-                      final scale = 1.0 + _shieldController.value * 0.08;
-                      final glowIntensity = _boostMode ? 100 : 40;
-
-                      return Transform.scale(
-                        scale: scale,
-                        child: Container(
-                          width: 70,
-                          height: 70,
-                          decoration: BoxDecoration(
-                            shape: BoxShape.circle,
-                            gradient: LinearGradient(
-                              begin: Alignment.topLeft,
-                              end: Alignment.bottomRight,
-                              colors: _boostMode
-                                  ? [safeGreen, safeGreen.withAlpha(180)]
-                                  : [shieldBlue, shieldBlue.withAlpha(180)],
-                            ),
-                            boxShadow: [
-                              BoxShadow(
-                                color: (_boostMode ? safeGreen : shieldBlue)
-                                    .withAlpha(
-                                      glowIntensity +
-                                          (_shieldController.value * 30)
-                                              .toInt(),
-                                    ),
-                                blurRadius: 25,
-                                spreadRadius: 5,
-                              ),
-                            ],
-                          ),
-                          child: Icon(
-                            _boostMode
-                                ? Icons.flash_on_rounded
-                                : Icons.shield_rounded,
-                            color: Colors.white,
-                            size: 32,
-                          ),
-                        ),
-                      );
-                    },
-                  ),
-                ),
-              ),
-            ),
-
-            // Boost indicator
-            if (_boostMode)
-              Positioned(
-                top: 12,
-                left: 0,
-                right: 0,
-                child: Center(
-                  child: Container(
-                    padding: const EdgeInsets.symmetric(
-                      horizontal: 12,
-                      vertical: 4,
-                    ),
+              child: AnimatedBuilder(
+                animation: _pulseController,
+                builder: (context, child) {
+                  return Container(
+                    width: 60,
+                    height: 60,
                     decoration: BoxDecoration(
-                      color: safeGreen.withAlpha(isDark ? 40 : 30),
-                      borderRadius: BorderRadius.circular(12),
+                      borderRadius: BorderRadius.circular(14),
+                      gradient: const LinearGradient(
+                        begin: Alignment.topLeft,
+                        end: Alignment.bottomRight,
+                        colors: [Color(0xFF8B5CF6), Color(0xFF7C3AED)],
+                      ),
+                      boxShadow: [
+                        BoxShadow(
+                          color: const Color(0xFF8B5CF6).withAlpha(
+                            80 + (_pulseController.value * 60).toInt(),
+                          ),
+                          blurRadius: 20 + _pulseController.value * 15,
+                          spreadRadius: 3,
+                        ),
+                      ],
                     ),
-                    child: Text(
-                      'BOOST ACTIVE',
-                      style: TextStyle(
-                        fontSize: 10,
-                        fontWeight: FontWeight.w700,
-                        color: safeGreen,
-                        letterSpacing: 0.5,
+                    child: const Center(
+                      child: Text(
+                        'Y',
+                        style: TextStyle(
+                          color: Colors.white,
+                          fontSize: 32,
+                          fontWeight: FontWeight.bold,
+                        ),
                       ),
                     ),
-                  ),
-                ),
+                  );
+                },
               ),
+            ),
 
             // Blocked counter
             Positioned(
@@ -2728,22 +2705,38 @@ class _ShieldDefenseWidgetState extends State<_ShieldDefenseWidget>
                 ),
               ),
             ),
-
-            // Tap hint
-            Positioned(
-              bottom: 12,
-              right: 12,
-              child: Text(
-                'Tap shield for boost',
-                style: TextStyle(
-                  fontSize: 9,
-                  color: isDark ? Colors.white38 : Colors.black26,
-                ),
-              ),
-            ),
           ],
         ),
       ),
     );
   }
+}
+
+// Efficient CustomPainter for rendering many dots
+class _DosParticlePainter extends CustomPainter {
+  final List<_DosParticle> particles;
+  final Color color;
+
+  _DosParticlePainter({required this.particles, required this.color});
+
+  @override
+  void paint(Canvas canvas, Size size) {
+    for (final p in particles) {
+      final paint = Paint()
+        ..color = color.withAlpha((p.alpha * 255).toInt())
+        ..style = PaintingStyle.fill;
+
+      // Scale radius up when exploding for simple explosion effect
+      final radius = p.exploding ? 4.0 + (1.0 - p.alpha) * 6.0 : 3.0;
+
+      canvas.drawCircle(
+        Offset(p.x * size.width, p.y * size.height),
+        radius,
+        paint,
+      );
+    }
+  }
+
+  @override
+  bool shouldRepaint(_DosParticlePainter oldDelegate) => true;
 }
