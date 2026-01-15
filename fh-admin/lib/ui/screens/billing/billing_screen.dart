@@ -2088,7 +2088,7 @@ class _BillingScreenState extends ConsumerState<BillingScreen>
                       ),
                     ),
                     OutlinedButton.icon(
-                      onPressed: () => context.go('/tenants/${tenant.tenantId}/metrics'),
+                      onPressed: () => context.go('/metrics/wall/${tenant.tenantId}'),
                       icon: const Icon(Icons.show_chart, size: 16),
                       label: const Text('View Metrics'),
                       style: OutlinedButton.styleFrom(
