@@ -3555,7 +3555,9 @@ class _HistoricalDrillDownDialog extends ConsumerWidget {
                         ),
                       )
                     : SingleChildScrollView(
-                        child: DataTable(
+                        child: SizedBox(
+                          width: double.infinity,
+                          child: DataTable(
                           columnSpacing: 24,
                           columns: const [
                             DataColumn(label: Text('Tenant')),
@@ -3674,6 +3676,7 @@ class _HistoricalDrillDownDialog extends ConsumerWidget {
                           }).toList(),
                         ),
                       ),
+                    ),
               ),
             ],
           ),
