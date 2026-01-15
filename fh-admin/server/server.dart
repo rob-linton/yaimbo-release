@@ -465,6 +465,7 @@ Future<void> startServer(ServerConfig config) async {
 
   protectedRouter.delete('/api/tenants/<id>/metrics', metricsHandlers.deleteMetrics);
   protectedRouter.get('/api/metrics/global', metricsHandlers.getGlobalSummary);
+  protectedRouter.get('/api/metrics/instances', metricsHandlers.getInstances);
 
   // Bot protection routes
   protectedRouter.get('/api/bot-signatures', botProtectionHandlers.getSignatures);

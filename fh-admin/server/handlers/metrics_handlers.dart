@@ -973,6 +973,84 @@ class MetricsHandlers {
     return int.tryParse(count) ?? 0;
   }
 
+  /// GET /api/metrics/instances - Get active fh-client instances (super-admin only)
+  ///
+  /// Returns all active fh-client instances with their connection counts and heartbeat status.
+  /// Instances are detected via their heartbeat keys (30s TTL, auto-expire when instance stops).
+  Future<Response> getInstances(Request request) async {
+    final accessCheck = checkSuperAdmin(request);
+    if (accessCheck != null) return accessCheck;
+
+    // Scan for all instance heartbeat keys
+    // Pattern: fh:metrics:instance:*:heartbeat
+    final heartbeatKeys = await redisService.scan('fh:metrics:instance:*:heartbeat');
+
+    final instances = <Map<String, dynamic>>[];
+    int totalConnections = 0;
+    int totalWebsockets = 0;
+
+    for (final heartbeatKey in heartbeatKeys) {
+      // Extract instance UUID from key: fh:metrics:instance:{uuid}:heartbeat
+      final parts = heartbeatKey.split(':');
+      if (parts.length < 4) continue;
+      final instanceId = parts[3];
+
+      // Get heartbeat timestamp
+      final heartbeatStr = await redisService.get(heartbeatKey);
+      final heartbeat = int.tryParse(heartbeatStr ?? '0') ?? 0;
+
+      // Get connection and websocket counts for this instance
+      final connectionsStr = await redisService.get('fh:metrics:instance:$instanceId:connections');
+      final websocketsStr = await redisService.get('fh:metrics:instance:$instanceId:websockets');
+      final connections = int.tryParse(connectionsStr ?? '0') ?? 0;
+      final websockets = int.tryParse(websocketsStr ?? '0') ?? 0;
+
+      totalConnections += connections;
+      totalWebsockets += websockets;
+
+      // Calculate time since last heartbeat
+      final now = DateTime.now().millisecondsSinceEpoch ~/ 1000;
+      final secondsSinceHeartbeat = heartbeat > 0 ? now - heartbeat : -1;
+
+      // Determine instance status based on heartbeat age
+      // Heartbeats are sent every 100ms with 30s TTL
+      // If heartbeat > 5s old, instance may be struggling
+      // If heartbeat > 15s old, instance is likely unhealthy
+      String status;
+      if (secondsSinceHeartbeat < 0) {
+        status = 'unknown';
+      } else if (secondsSinceHeartbeat <= 5) {
+        status = 'healthy';
+      } else if (secondsSinceHeartbeat <= 15) {
+        status = 'degraded';
+      } else {
+        status = 'unhealthy';
+      }
+
+      instances.add({
+        'instance_id': instanceId,
+        'connections': connections,
+        'websockets': websockets,
+        'last_heartbeat': heartbeat,
+        'seconds_since_heartbeat': secondsSinceHeartbeat,
+        'status': status,
+      });
+    }
+
+    // Sort by connections descending (busiest instances first)
+    instances.sort((a, b) => (b['connections'] as int).compareTo(a['connections'] as int));
+
+    return Response.ok(
+      jsonEncode({
+        'instances': instances,
+        'count': instances.length,
+        'total_connections': totalConnections,
+        'total_websockets': totalWebsockets,
+      }),
+      headers: {'content-type': 'application/json'},
+    );
+  }
+
   /// Aggregate connection/websocket gauges from per-instance keys
   /// fh-client writes per-instance gauges with 30s TTL, we need to sum all instances
   Future<Map<String, int>> _aggregateInstanceGauges(String pattern) async {

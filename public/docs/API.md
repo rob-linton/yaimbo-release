@@ -2645,6 +2645,45 @@ Get global metrics across all tenants.
 }
 ```
 
+### GET /api/metrics/instances
+
+Get active fh-client proxy instances with connection counts and health status.
+
+**Auth:** Super-Admin
+
+**Response:**
+```json
+{
+  "instances": [
+    {
+      "instance_id": "a1b2c3d4-e5f6-7890-abcd-ef1234567890",
+      "connections": 150,
+      "websockets": 25,
+      "last_heartbeat": 1705123456,
+      "seconds_since_heartbeat": 2,
+      "status": "healthy"
+    },
+    {
+      "instance_id": "b2c3d4e5-f6a7-8901-bcde-f12345678901",
+      "connections": 75,
+      "websockets": 10,
+      "last_heartbeat": 1705123450,
+      "seconds_since_heartbeat": 8,
+      "status": "degraded"
+    }
+  ],
+  "count": 2,
+  "total_connections": 225,
+  "total_websockets": 35
+}
+```
+
+**Instance Status Values:**
+- `healthy` - Heartbeat received within last 5 seconds
+- `degraded` - Heartbeat 5-15 seconds old (instance may be under load)
+- `unhealthy` - Heartbeat >15 seconds old (instance may be failing)
+- `unknown` - No heartbeat timestamp available
+
 ### DELETE /api/tenants/:id/metrics
 
 Reset/clear all metrics.

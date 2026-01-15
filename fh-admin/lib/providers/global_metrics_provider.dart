@@ -4,6 +4,86 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import '../services/api_client.dart';
 import 'auth_provider.dart';
 
+// Instance status data
+class InstanceStatus {
+  final String instanceId;
+  final int connections;
+  final int websockets;
+  final int lastHeartbeat;
+  final int secondsSinceHeartbeat;
+  final String status;
+
+  const InstanceStatus({
+    required this.instanceId,
+    this.connections = 0,
+    this.websockets = 0,
+    this.lastHeartbeat = 0,
+    this.secondsSinceHeartbeat = -1,
+    this.status = 'unknown',
+  });
+
+  factory InstanceStatus.fromJson(Map<String, dynamic> json) {
+    return InstanceStatus(
+      instanceId: json['instance_id'] as String? ?? '',
+      connections: _toInt(json['connections']),
+      websockets: _toInt(json['websockets']),
+      lastHeartbeat: _toInt(json['last_heartbeat']),
+      secondsSinceHeartbeat: _toInt(json['seconds_since_heartbeat']),
+      status: json['status'] as String? ?? 'unknown',
+    );
+  }
+
+  static int _toInt(dynamic value) {
+    if (value == null) return 0;
+    if (value is int) return value;
+    if (value is double) return value.toInt();
+    if (value is String) return int.tryParse(value) ?? 0;
+    return 0;
+  }
+
+  /// Returns a shortened instance ID (first 8 characters) for display
+  String get shortId => instanceId.length > 8 ? instanceId.substring(0, 8) : instanceId;
+}
+
+// Instances summary data
+class InstancesSummary {
+  final List<InstanceStatus> instances;
+  final int count;
+  final int totalConnections;
+  final int totalWebsockets;
+
+  const InstancesSummary({
+    this.instances = const [],
+    this.count = 0,
+    this.totalConnections = 0,
+    this.totalWebsockets = 0,
+  });
+
+  factory InstancesSummary.fromJson(Map<String, dynamic> json) {
+    final instances = <InstanceStatus>[];
+    if (json['instances'] != null) {
+      for (final item in json['instances'] as List) {
+        instances.add(InstanceStatus.fromJson(item as Map<String, dynamic>));
+      }
+    }
+
+    return InstancesSummary(
+      instances: instances,
+      count: _toInt(json['count']),
+      totalConnections: _toInt(json['total_connections']),
+      totalWebsockets: _toInt(json['total_websockets']),
+    );
+  }
+
+  static int _toInt(dynamic value) {
+    if (value == null) return 0;
+    if (value is int) return value;
+    if (value is double) return value.toInt();
+    if (value is String) return int.tryParse(value) ?? 0;
+    return 0;
+  }
+}
+
 // Global metrics summary data (super-admin only)
 class GlobalMetricsSummary {
   final int totalRequests;
@@ -136,12 +216,14 @@ class TenantMetricsSummary {
 // Global metrics state
 class GlobalMetricsState {
   final GlobalMetricsSummary? summary;
+  final InstancesSummary? instances;
   final bool isLoading;
   final String? error;
   final DateTime? lastUpdated;
 
   const GlobalMetricsState({
     this.summary,
+    this.instances,
     this.isLoading = false,
     this.error,
     this.lastUpdated,
@@ -149,12 +231,14 @@ class GlobalMetricsState {
 
   GlobalMetricsState copyWith({
     GlobalMetricsSummary? summary,
+    InstancesSummary? instances,
     bool? isLoading,
     String? error,
     DateTime? lastUpdated,
   }) {
     return GlobalMetricsState(
       summary: summary ?? this.summary,
+      instances: instances ?? this.instances,
       isLoading: isLoading ?? this.isLoading,
       error: error,
       lastUpdated: lastUpdated ?? this.lastUpdated,
@@ -174,11 +258,18 @@ class GlobalMetricsNotifier extends StateNotifier<GlobalMetricsState> {
     }
 
     try {
-      final result = await apiClient.getGlobalMetrics();
-      final summary = GlobalMetricsSummary.fromJson(result);
+      // Load metrics and instances in parallel
+      final results = await Future.wait([
+        apiClient.getGlobalMetrics(),
+        apiClient.getInstances(),
+      ]);
+
+      final summary = GlobalMetricsSummary.fromJson(results[0]);
+      final instances = InstancesSummary.fromJson(results[1]);
 
       state = state.copyWith(
         summary: summary,
+        instances: instances,
         isLoading: false,
         lastUpdated: DateTime.now(),
       );

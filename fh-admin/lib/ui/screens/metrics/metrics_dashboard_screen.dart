@@ -488,6 +488,192 @@ class _MetricsDashboardScreenState
               ],
             ),
           ),
+          const SizedBox(height: 24),
+
+          // Instances row
+          _buildInstancesCard(metricsState, isDark),
+        ],
+      ),
+    );
+  }
+
+  Widget _buildInstancesCard(GlobalMetricsState metricsState, bool isDark) {
+    final instances = metricsState.instances;
+    final isLoading = metricsState.isLoading;
+
+    return Card(
+      child: Padding(
+        padding: const EdgeInsets.all(20),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Row(
+              children: [
+                Container(
+                  padding: const EdgeInsets.all(8),
+                  decoration: BoxDecoration(
+                    color: AppTheme.primary.withAlpha(25),
+                    borderRadius: BorderRadius.circular(8),
+                  ),
+                  child: Icon(Icons.dns, color: AppTheme.primary, size: 20),
+                ),
+                const SizedBox(width: 12),
+                Text(
+                  'Proxy Instances',
+                  style: Theme.of(context).textTheme.titleMedium?.copyWith(
+                        fontWeight: FontWeight.bold,
+                      ),
+                ),
+                const SizedBox(width: 12),
+                if (instances != null && instances.count > 0)
+                  Container(
+                    padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
+                    decoration: BoxDecoration(
+                      color: AppTheme.success.withAlpha(25),
+                      borderRadius: BorderRadius.circular(12),
+                    ),
+                    child: Text(
+                      '${instances.count} active',
+                      style: TextStyle(
+                        color: AppTheme.success,
+                        fontWeight: FontWeight.w600,
+                        fontSize: 12,
+                      ),
+                    ),
+                  ),
+                const Spacer(),
+                if (instances != null && instances.count > 0) ...[
+                  Text(
+                    '${instances.totalConnections} connections',
+                    style: TextStyle(
+                      color: isDark ? AppTheme.darkTextSecondary : AppTheme.lightTextSecondary,
+                      fontSize: 12,
+                    ),
+                  ),
+                  const SizedBox(width: 16),
+                  Text(
+                    '${instances.totalWebsockets} websockets',
+                    style: TextStyle(
+                      color: isDark ? AppTheme.darkTextSecondary : AppTheme.lightTextSecondary,
+                      fontSize: 12,
+                    ),
+                  ),
+                ],
+              ],
+            ),
+            const SizedBox(height: 16),
+            if (isLoading)
+              const Center(child: CircularProgressIndicator())
+            else if (instances == null || instances.count == 0)
+              Text(
+                'No active proxy instances',
+                style: TextStyle(
+                  color: isDark ? AppTheme.darkTextSecondary : AppTheme.lightTextSecondary,
+                  fontStyle: FontStyle.italic,
+                ),
+              )
+            else
+              SingleChildScrollView(
+                scrollDirection: Axis.horizontal,
+                child: DataTable(
+                  headingTextStyle: TextStyle(
+                    fontWeight: FontWeight.bold,
+                    color: isDark ? Colors.white : Colors.black87,
+                  ),
+                  columns: const [
+                    DataColumn(label: Text('Instance ID')),
+                    DataColumn(label: Text('Status')),
+                    DataColumn(label: Text('Connections'), numeric: true),
+                    DataColumn(label: Text('WebSockets'), numeric: true),
+                    DataColumn(label: Text('Last Heartbeat')),
+                  ],
+                  rows: instances.instances.map((instance) {
+                    return DataRow(
+                      cells: [
+                        DataCell(
+                          Tooltip(
+                            message: instance.instanceId,
+                            child: Text(
+                              instance.shortId,
+                              style: const TextStyle(
+                                fontFamily: 'monospace',
+                                fontWeight: FontWeight.w500,
+                              ),
+                            ),
+                          ),
+                        ),
+                        DataCell(_buildInstanceStatusBadge(instance.status)),
+                        DataCell(
+                          Text(
+                            '${instance.connections}',
+                            style: TextStyle(color: AppTheme.primary),
+                          ),
+                        ),
+                        DataCell(Text('${instance.websockets}')),
+                        DataCell(
+                          Text(
+                            instance.secondsSinceHeartbeat >= 0
+                                ? '${instance.secondsSinceHeartbeat}s ago'
+                                : 'Unknown',
+                            style: TextStyle(
+                              color: isDark
+                                  ? AppTheme.darkTextSecondary
+                                  : AppTheme.lightTextSecondary,
+                              fontSize: 12,
+                            ),
+                          ),
+                        ),
+                      ],
+                    );
+                  }).toList(),
+                ),
+              ),
+          ],
+        ),
+      ),
+    );
+  }
+
+  Widget _buildInstanceStatusBadge(String status) {
+    final color = switch (status) {
+      'healthy' => AppTheme.success,
+      'degraded' => AppTheme.warning,
+      'unhealthy' => AppTheme.error,
+      _ => AppTheme.darkTextSecondary,
+    };
+
+    // Capitalize first letter safely
+    final label = status.isNotEmpty
+        ? status[0].toUpperCase() + status.substring(1)
+        : 'Unknown';
+
+    return Container(
+      padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
+      decoration: BoxDecoration(
+        color: color.withAlpha(25),
+        borderRadius: BorderRadius.circular(4),
+        border: Border.all(color: color.withAlpha(100)),
+      ),
+      child: Row(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          Container(
+            width: 6,
+            height: 6,
+            decoration: BoxDecoration(
+              color: color,
+              shape: BoxShape.circle,
+            ),
+          ),
+          const SizedBox(width: 6),
+          Text(
+            label,
+            style: TextStyle(
+              color: color,
+              fontSize: 12,
+              fontWeight: FontWeight.w500,
+            ),
+          ),
         ],
       ),
     );

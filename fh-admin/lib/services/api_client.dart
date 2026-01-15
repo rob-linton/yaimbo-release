@@ -666,6 +666,11 @@ class ApiClient {
     return get('/api/metrics/global');
   }
 
+  // Proxy Instances (Super-Admin)
+  Future<Map<String, dynamic>> getInstances() async {
+    return get('/api/metrics/instances');
+  }
+
   // Audit Log
   Future<Map<String, dynamic>> getAuditLog(String tenantId) async {
     return get('/api/tenants/$tenantId/audit');

@@ -1003,18 +1003,35 @@ redis-cli DEL fh:access:user:uuid-456-def
 
 Billing features for Agency tier customers to assign pricing and calculate monthly bills.
 
-#### `fh:billing:config` (Hash)
+#### Billing Configuration Keys (Strings)
 
-Billing configuration settings.
+Billing configuration is stored as individual STRING keys rather than a single HASH.
 
-```
-Fields:
-  enabled                      # "true" | "false"
-  currency                     # Currency code (USD, EUR, GBP)
-  bandwidth_overage_enabled    # "true" | "false"
-  bandwidth_overage_price_per_gb  # Price per GB in cents
-  rps_overage_enabled          # "true" | "false"
-  rps_overage_price_per_100_rps   # Price per 100 RPS in cents
+| Key | Type | Description |
+|-----|------|-------------|
+| `fh:billing:enabled` | STRING | "true" \| "false" - Master billing toggle |
+| `fh:billing:currency` | STRING | Currency code (USD, EUR, GBP) |
+| `fh:billing:overage:bandwidth:enabled` | STRING | "true" \| "false" - Enable bandwidth overage billing |
+| `fh:billing:overage:bandwidth:price` | STRING | Price per GB in cents |
+| `fh:billing:overage:rps:enabled` | STRING | "true" \| "false" - Enable RPS overage billing |
+| `fh:billing:overage:rps:price` | STRING | Price per 100 RPS in cents |
+| `fh:billing:last_auto_archive` | STRING | Unix timestamp of last monthly auto-archive |
+
+**Operations:**
+```bash
+# Check if billing is enabled
+redis-cli GET fh:billing:enabled
+
+# Set billing configuration
+redis-cli SET fh:billing:enabled "true"
+redis-cli SET fh:billing:currency "USD"
+redis-cli SET fh:billing:overage:bandwidth:enabled "true"
+redis-cli SET fh:billing:overage:bandwidth:price "10"  # 10 cents per GB
+
+# Get all billing config
+redis-cli MGET fh:billing:enabled fh:billing:currency \
+  fh:billing:overage:bandwidth:enabled fh:billing:overage:bandwidth:price \
+  fh:billing:overage:rps:enabled fh:billing:overage:rps:price
 ```
 
 #### Billing Preset Pricing
@@ -1051,9 +1068,6 @@ Fields:
 
 **Operations:**
 ```bash
-# Get billing config
-redis-cli HGETALL fh:billing:config
-
 # Get preset prices (from quota presets)
 redis-cli HGETALL fh:quota:presets
 
