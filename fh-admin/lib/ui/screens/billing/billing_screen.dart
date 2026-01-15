@@ -2455,6 +2455,7 @@ class _BillingScreenState extends ConsumerState<BillingScreen>
 
     showDialog(
       context: context,
+      useRootNavigator: true,
       builder: (context) => StatefulBuilder(
         builder: (context, setDialogState) => AlertDialog(
           title: const Text('Export Billing Data'),
@@ -2664,40 +2665,45 @@ class _BillingScreenState extends ConsumerState<BillingScreen>
   }
 
   Future<void> _showHistoricalDrillDown(ArchivedMonth month, bool isDark) async {
-    // Show loading dialog
+    // Show loading dialog on root navigator for go_router compatibility
     showDialog(
       context: context,
       barrierDismissible: false,
+      useRootNavigator: true,
       builder: (context) => const Center(child: CircularProgressIndicator()),
     );
 
+    Map<String, dynamic>? data;
     try {
       // Fetch detailed billing data for this period
-      final data = await ref.read(billingProvider.notifier).exportJson(period: month.period);
-      if (!mounted) return;
-      Navigator.of(context).pop(); // Close loading dialog
-
-      final tenants = (data['tenants'] as List<dynamic>? ?? [])
-          .map((t) => TenantBilling.fromJson(t as Map<String, dynamic>))
-          .toList();
-
-      // Show drill-down dialog
-      await showDialog(
-        context: context,
-        builder: (context) => _HistoricalDrillDownDialog(
-          month: month,
-          tenants: tenants,
-          isDark: isDark,
-          onExport: () => _exportBilling('csv', period: month.period),
-        ),
-      );
+      data = await ref.read(billingProvider.notifier).exportJson(period: month.period);
     } catch (e) {
       if (!mounted) return;
-      Navigator.of(context).pop(); // Close loading dialog
+      Navigator.of(context, rootNavigator: true).pop(); // Close loading dialog
       ScaffoldMessenger.of(context).showSnackBar(
         SnackBar(content: Text('Failed to load details: $e')),
       );
+      return;
     }
+
+    if (!mounted) return;
+    Navigator.of(context, rootNavigator: true).pop(); // Close loading dialog
+
+    final tenants = (data['tenants'] as List<dynamic>? ?? [])
+        .map((t) => TenantBilling.fromJson(t as Map<String, dynamic>))
+        .toList();
+
+    // Show drill-down dialog
+    await showDialog(
+      context: context,
+      useRootNavigator: true,
+      builder: (context) => _HistoricalDrillDownDialog(
+        month: month,
+        tenants: tenants,
+        isDark: isDark,
+        onExport: () => _exportBilling('csv', period: month.period),
+      ),
+    );
   }
 
   Future<void> _saveConfig() async {
