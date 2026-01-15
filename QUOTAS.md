@@ -374,9 +374,10 @@ Where:
 | Key | Type | Description |
 |-----|------|-------------|
 | `fh:billing:config` | HASH | Billing settings (enabled, currency, overage config) |
-| `fh:billing:presets` | HASH | Preset pricing (level → cents) |
 | `fh:billing:history:{year}:{month}` | HASH | Archived monthly summary |
 | `fh:billing:history:{year}:{month}:tenant:{id}` | HASH | Per-tenant archived bill |
+
+> **Note**: Billing prices come from quota presets (`fh:quota:presets`) via the `price_monthly` field.
 
 ### UI Components
 

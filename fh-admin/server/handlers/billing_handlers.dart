@@ -124,6 +124,7 @@ class BillingHandlers {
   }
 
   /// PUT /api/billing/presets - Update preset pricing
+  /// Updates price_monthly in quota presets (fh:quota:presets)
   Future<Response> updatePresets(Request request) async {
     final adminCheck = checkSuperAdmin(request);
     if (adminCheck != null) return adminCheck;
@@ -135,17 +136,22 @@ class BillingHandlers {
       final body = await request.readAsString();
       final json = jsonDecode(body) as Map<String, dynamic>;
 
-      final prices = <String, int>{};
       for (final level in ['1', '2', '3', '4']) {
         if (json.containsKey(level)) {
           final price = json[level] as int?;
           if (price != null && price >= 0) {
-            prices[level] = price;
+            // Get existing preset data
+            final presetJson = await redisService.hget('fh:quota:presets', level);
+            if (presetJson != null) {
+              final presetData = jsonDecode(presetJson) as Map<String, dynamic>;
+              // Update only the price_monthly field
+              presetData['price_monthly'] = price;
+              await redisService.hset(
+                  'fh:quota:presets', level, jsonEncode(presetData));
+            }
           }
         }
       }
-
-      await billingService.updatePresetPrices(prices);
 
       return Response.ok(
         jsonEncode({'updated': true}),

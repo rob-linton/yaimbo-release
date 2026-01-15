@@ -1017,26 +1017,9 @@ Fields:
   rps_overage_price_per_100_rps   # Price per 100 RPS in cents
 ```
 
-#### `fh:billing:presets` (Hash)
+#### Billing Preset Pricing
 
-Preset pricing (level → price in cents).
-
-```
-Fields:
-  1    # Price for preset level 1 (cents)
-  2    # Price for preset level 2 (cents)
-  3    # Price for preset level 3 (cents)
-  4    # Price for preset level 4 (cents)
-```
-
-**Example:**
-```bash
-# Set preset pricing
-redis-cli HMSET fh:billing:presets 1 2500 2 7500 3 15000 4 30000
-
-# Get all preset prices
-redis-cli HGETALL fh:billing:presets
-```
+Billing prices are stored in the quota presets (`fh:quota:presets`) via the `price_monthly` and `price_yearly` fields. See the [Quota Presets](#fhquotapresets-hash) section above for details.
 
 #### `fh:billing:history:{year}:{month}` (Hash)
 
@@ -1071,8 +1054,8 @@ Fields:
 # Get billing config
 redis-cli HGETALL fh:billing:config
 
-# Get preset prices
-redis-cli HGETALL fh:billing:presets
+# Get preset prices (from quota presets)
+redis-cli HGETALL fh:quota:presets
 
 # Get archived month summary
 redis-cli HGETALL fh:billing:history:2026:01

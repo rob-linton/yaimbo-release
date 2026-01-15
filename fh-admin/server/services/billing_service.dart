@@ -56,26 +56,20 @@ class BillingService {
         'fh:billing:overage:rps:price', config.rpsOveragePricePer100Rps.toString());
   }
 
-  /// Get preset prices (levels 1-4)
+  /// Get preset prices from quota presets (levels 1-4)
+  /// Reads price_monthly from fh:quota:presets
   Future<Map<String, int>> getPresetPrices() async {
     final prices = <String, int>{};
     for (final level in ['1', '2', '3', '4']) {
-      final price = int.tryParse(
-              await redisService.get('fh:billing:preset:$level:price') ?? '0') ??
-          0;
-      prices[level] = price;
-    }
-    return prices;
-  }
-
-  /// Update preset prices
-  Future<void> updatePresetPrices(Map<String, int> prices) async {
-    for (final entry in prices.entries) {
-      if (['1', '2', '3', '4'].contains(entry.key)) {
-        await redisService.set(
-            'fh:billing:preset:${entry.key}:price', entry.value.toString());
+      final presetJson = await redisService.hget('fh:quota:presets', level);
+      if (presetJson != null) {
+        final presetData = jsonDecode(presetJson) as Map<String, dynamic>;
+        prices[level] = (presetData['price_monthly'] as num?)?.toInt() ?? 0;
+      } else {
+        prices[level] = 0;
       }
     }
+    return prices;
   }
 
   /// Calculate billing for a single tenant
