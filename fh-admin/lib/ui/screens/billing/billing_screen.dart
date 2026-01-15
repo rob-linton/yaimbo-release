@@ -977,6 +977,7 @@ class _BillingScreenState extends ConsumerState<BillingScreen>
                     sideTitles: SideTitles(
                       showTitles: true,
                       reservedSize: 30,
+                      interval: 1,
                       getTitlesWidget: (value, meta) {
                         final index = value.toInt();
                         if (index < 0 || index >= dataPoints.length) {
