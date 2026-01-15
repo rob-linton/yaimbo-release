@@ -2139,8 +2139,14 @@ class _BillingScreenState extends ConsumerState<BillingScreen>
             ),
           ),
         ),
-        // Expanded content
-        if (isExpanded) _buildExpandedContent(tenant, isDark),
+        // Expanded content with separator
+        if (isExpanded) ...[
+          _buildExpandedContent(tenant, isDark),
+          Container(
+            height: 8,
+            color: isDark ? AppTheme.darkBorder : AppTheme.lightBorder,
+          ),
+        ],
       ],
     );
   }
