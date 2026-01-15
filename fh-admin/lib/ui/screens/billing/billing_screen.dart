@@ -3494,7 +3494,7 @@ class _HistoricalDrillDownDialog extends ConsumerWidget {
 
     return Dialog(
       child: ConstrainedBox(
-        constraints: const BoxConstraints(maxWidth: 900, maxHeight: 700),
+        constraints: const BoxConstraints(maxWidth: 1100, maxHeight: 700),
         child: Padding(
           padding: const EdgeInsets.all(24),
           child: Column(
@@ -3555,7 +3555,12 @@ class _HistoricalDrillDownDialog extends ConsumerWidget {
                         ),
                       )
                     : SingleChildScrollView(
-                        child: DataTable(
+                        scrollDirection: Axis.horizontal,
+                        child: SingleChildScrollView(
+                          child: Padding(
+                            padding: const EdgeInsets.only(right: 16),
+                            child: DataTable(
+                          columnSpacing: 24,
                           columns: const [
                             DataColumn(label: Text('Tenant')),
                             DataColumn(label: Text('Preset')),
@@ -3565,7 +3570,7 @@ class _HistoricalDrillDownDialog extends ConsumerWidget {
                             DataColumn(label: Text('RPS Peak')),
                             DataColumn(label: Text('RPS Overage'), numeric: true),
                             DataColumn(label: Text('Total'), numeric: true),
-                            DataColumn(label: Text('')), // Actions
+                            DataColumn(label: Text('Invoice')),
                           ],
                           rows: sortedTenants.map((tenant) {
                             return DataRow(
@@ -3673,6 +3678,8 @@ class _HistoricalDrillDownDialog extends ConsumerWidget {
                           }).toList(),
                         ),
                       ),
+                    ),
+                  ),
               ),
             ],
           ),

@@ -122,9 +122,38 @@ class TenantBilling {
   });
 
   factory TenantBilling.fromJson(Map<String, dynamic> json) {
+    // Check if this is the export format (nested objects) or tenants format (flat)
+    final preset = json['preset'];
+    final isExportFormat = preset is Map;
+
+    if (isExportFormat) {
+      // Export format: nested objects with dollar amounts
+      final presetMap = preset as Map<String, dynamic>;
+      final bandwidth = json['bandwidth'] as Map<String, dynamic>? ?? {};
+      final rps = json['rps'] as Map<String, dynamic>? ?? {};
+
+      return TenantBilling(
+        tenantId: json['tenant_id'] as String? ?? '',
+        preset: presetMap['level'] as String? ?? 'custom',
+        presetName: presetMap['name'] as String? ?? 'Custom',
+        presetPrice: _dollarsToCents(presetMap['price']),
+        bandwidthUsedGb: (bandwidth['used_gb'] as num?)?.toInt() ?? 0,
+        bandwidthLimitGb: (bandwidth['limit_gb'] as num?)?.toInt() ?? 0,
+        bandwidthOverageGb: (bandwidth['overage_gb'] as num?)?.toInt() ?? 0,
+        bandwidthOverageCharge: _dollarsToCents(bandwidth['overage_charge']),
+        peakRps: (rps['peak'] as num?)?.toInt() ?? 0,
+        rpsLimit: (rps['limit'] as num?)?.toInt() ?? 0,
+        rpsOverage: (rps['overage'] as num?)?.toInt() ?? 0,
+        rpsOverageCharge: _dollarsToCents(rps['overage_charge']),
+        totalCharge: _dollarsToCents(json['total']),
+        calculatedAt: json['calculated_at'] as int? ?? 0,
+      );
+    }
+
+    // Tenants format: flat keys with cent amounts
     return TenantBilling(
       tenantId: json['tenant_id'] as String? ?? '',
-      preset: json['preset'] as String? ?? 'custom',
+      preset: preset as String? ?? 'custom',
       presetName: json['preset_name'] as String? ?? 'Custom',
       presetPrice: json['preset_price'] as int? ?? 0,
       bandwidthUsedGb: json['bandwidth_used_gb'] as int? ?? 0,
@@ -138,6 +167,13 @@ class TenantBilling {
       totalCharge: json['total_charge'] as int? ?? 0,
       calculatedAt: json['calculated_at'] as int? ?? 0,
     );
+  }
+
+  static int _dollarsToCents(dynamic value) {
+    if (value == null) return 0;
+    if (value is int) return value * 100;
+    if (value is double) return (value * 100).round();
+    return 0;
   }
 
   /// Format price in dollars
