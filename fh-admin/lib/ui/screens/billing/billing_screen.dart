@@ -1,5 +1,10 @@
+import 'dart:async';
+import 'dart:convert';
+// ignore: avoid_web_libraries_in_flutter
+import 'dart:html' as html;
+
+import 'package:fl_chart/fl_chart.dart';
 import 'package:flutter/material.dart';
-import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 
@@ -20,6 +25,19 @@ class _BillingScreenState extends ConsumerState<BillingScreen>
     with SingleTickerProviderStateMixin {
   TabController? _tabController;
 
+  // Search and filter state for Tenants tab
+  String _searchQuery = '';
+  String? _presetFilter; // null = all presets
+  bool _showOveragesOnly = false;
+
+  // Sort state for Tenants tab
+  String _sortColumn = 'tenantId';
+  bool _sortAscending = true;
+
+  // Auto-refresh state
+  bool _autoRefreshEnabled = false;
+  Timer? _refreshTimer;
+
   @override
   void initState() {
     super.initState();
@@ -36,7 +54,26 @@ class _BillingScreenState extends ConsumerState<BillingScreen>
   @override
   void dispose() {
     _tabController?.dispose();
+    _refreshTimer?.cancel();
     super.dispose();
+  }
+
+  void _toggleAutoRefresh(bool enabled) {
+    setState(() {
+      _autoRefreshEnabled = enabled;
+      if (enabled) {
+        // Refresh immediately, then every 60 seconds
+        ref.read(billingProvider.notifier).loadAll();
+        _refreshTimer = Timer.periodic(const Duration(seconds: 60), (_) {
+          if (mounted) {
+            ref.read(billingProvider.notifier).loadAll();
+          }
+        });
+      } else {
+        _refreshTimer?.cancel();
+        _refreshTimer = null;
+      }
+    });
   }
 
   @override
@@ -257,6 +294,35 @@ class _BillingScreenState extends ConsumerState<BillingScreen>
                   ],
                 ),
               ),
+              // Auto-refresh toggle
+              Row(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  Icon(
+                    _autoRefreshEnabled ? Icons.sync : Icons.sync_disabled,
+                    size: 18,
+                    color: _autoRefreshEnabled
+                        ? AppTheme.success
+                        : (isDark ? AppTheme.darkTextSecondary : AppTheme.lightTextSecondary),
+                  ),
+                  const SizedBox(width: 4),
+                  Text(
+                    'Auto-refresh',
+                    style: Theme.of(context).textTheme.bodySmall?.copyWith(
+                          color: isDark
+                              ? AppTheme.darkTextSecondary
+                              : AppTheme.lightTextSecondary,
+                        ),
+                  ),
+                  Switch(
+                    value: _autoRefreshEnabled,
+                    onChanged: _toggleAutoRefresh,
+                    activeTrackColor: AppTheme.success.withValues(alpha: 0.5),
+                    activeThumbColor: AppTheme.success,
+                  ),
+                ],
+              ),
+              const SizedBox(width: 16),
               // Export buttons
               PopupMenuButton<String>(
                 onSelected: (format) => _exportBilling(format),
@@ -326,6 +392,38 @@ class _BillingScreenState extends ConsumerState<BillingScreen>
             ],
           ),
           const SizedBox(height: 24),
+
+          // Charts row
+          if (state.tenants.isNotEmpty) ...[
+            Row(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Expanded(
+                  child: _buildRevenueBreakdownChart(state, isDark),
+                ),
+                const SizedBox(width: 16),
+                Expanded(
+                  child: _buildTenantDistributionChart(state, isDark),
+                ),
+              ],
+            ),
+            const SizedBox(height: 24),
+
+            // Analytics cards row
+            Row(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Expanded(
+                  child: _buildTopTenantsCard(state, isDark),
+                ),
+                const SizedBox(width: 16),
+                Expanded(
+                  child: _buildOverageAlertsCard(state, isDark),
+                ),
+              ],
+            ),
+            const SizedBox(height: 24),
+          ],
 
           // Actions row
           Row(
@@ -420,6 +518,556 @@ class _BillingScreenState extends ConsumerState<BillingScreen>
     );
   }
 
+  /// Revenue breakdown pie chart: Base vs BW Overage vs RPS Overage
+  Widget _buildRevenueBreakdownChart(BillingState state, bool isDark) {
+    // Calculate totals
+    int totalBase = 0;
+    int totalBwOverage = 0;
+    int totalRpsOverage = 0;
+
+    for (final tenant in state.tenants) {
+      totalBase += tenant.presetPrice;
+      totalBwOverage += tenant.bandwidthOverageCharge;
+      totalRpsOverage += tenant.rpsOverageCharge;
+    }
+
+    final total = totalBase + totalBwOverage + totalRpsOverage;
+    if (total == 0) {
+      return _buildEmptyChartCard('Revenue Breakdown', 'No revenue data', isDark);
+    }
+
+    final basePercent = (totalBase / total * 100).round();
+    final bwPercent = (totalBwOverage / total * 100).round();
+    final rpsPercent = (totalRpsOverage / total * 100).round();
+
+    final sections = <PieChartSectionData>[];
+    final legendItems = <_LegendItem>[];
+
+    if (totalBase > 0) {
+      sections.add(PieChartSectionData(
+        value: totalBase.toDouble(),
+        title: '$basePercent%',
+        color: AppTheme.primary,
+        radius: 60,
+        titleStyle: const TextStyle(
+          fontSize: 12,
+          fontWeight: FontWeight.bold,
+          color: Colors.white,
+        ),
+      ));
+      legendItems.add(_LegendItem(
+        color: AppTheme.primary,
+        label: 'Base Price',
+        value: '\$${(totalBase / 100).toStringAsFixed(0)}',
+      ));
+    }
+
+    if (totalBwOverage > 0) {
+      sections.add(PieChartSectionData(
+        value: totalBwOverage.toDouble(),
+        title: '$bwPercent%',
+        color: Colors.orange,
+        radius: 60,
+        titleStyle: const TextStyle(
+          fontSize: 12,
+          fontWeight: FontWeight.bold,
+          color: Colors.white,
+        ),
+      ));
+      legendItems.add(_LegendItem(
+        color: Colors.orange,
+        label: 'BW Overage',
+        value: '\$${(totalBwOverage / 100).toStringAsFixed(0)}',
+      ));
+    }
+
+    if (totalRpsOverage > 0) {
+      sections.add(PieChartSectionData(
+        value: totalRpsOverage.toDouble(),
+        title: '$rpsPercent%',
+        color: Colors.red,
+        radius: 60,
+        titleStyle: const TextStyle(
+          fontSize: 12,
+          fontWeight: FontWeight.bold,
+          color: Colors.white,
+        ),
+      ));
+      legendItems.add(_LegendItem(
+        color: Colors.red,
+        label: 'RPS Overage',
+        value: '\$${(totalRpsOverage / 100).toStringAsFixed(0)}',
+      ));
+    }
+
+    return _buildChartCard(
+      title: 'Revenue Breakdown',
+      isDark: isDark,
+      chart: PieChart(
+        PieChartData(
+          sections: sections,
+          centerSpaceRadius: 40,
+          sectionsSpace: 2,
+        ),
+      ),
+      legend: legendItems,
+    );
+  }
+
+  /// Tenant distribution pie chart by preset level
+  Widget _buildTenantDistributionChart(BillingState state, bool isDark) {
+    // Count tenants per preset
+    final presetCounts = <String, int>{};
+    for (final tenant in state.tenants) {
+      presetCounts[tenant.presetName] = (presetCounts[tenant.presetName] ?? 0) + 1;
+    }
+
+    if (presetCounts.isEmpty) {
+      return _buildEmptyChartCard('Tenant Distribution', 'No tenant data', isDark);
+    }
+
+    // Preset colors
+    final presetColors = {
+      'Starter': Colors.grey,
+      'Growth': Colors.blue,
+      'Business': Colors.purple,
+      'Unlimited': Colors.green,
+    };
+
+    final sections = <PieChartSectionData>[];
+    final legendItems = <_LegendItem>[];
+    final total = state.tenants.length;
+
+    var colorIndex = 0;
+    final defaultColors = [
+      Colors.teal,
+      Colors.indigo,
+      Colors.pink,
+      Colors.amber,
+    ];
+
+    for (final entry in presetCounts.entries) {
+      final percent = (entry.value / total * 100).round();
+      final color = presetColors[entry.key] ?? defaultColors[colorIndex++ % defaultColors.length];
+
+      sections.add(PieChartSectionData(
+        value: entry.value.toDouble(),
+        title: '$percent%',
+        color: color,
+        radius: 60,
+        titleStyle: const TextStyle(
+          fontSize: 12,
+          fontWeight: FontWeight.bold,
+          color: Colors.white,
+        ),
+      ));
+
+      legendItems.add(_LegendItem(
+        color: color,
+        label: entry.key,
+        value: '${entry.value} tenant${entry.value == 1 ? '' : 's'}',
+      ));
+    }
+
+    return _buildChartCard(
+      title: 'Tenant Distribution',
+      isDark: isDark,
+      chart: PieChart(
+        PieChartData(
+          sections: sections,
+          centerSpaceRadius: 40,
+          sectionsSpace: 2,
+        ),
+      ),
+      legend: legendItems,
+    );
+  }
+
+  Widget _buildChartCard({
+    required String title,
+    required bool isDark,
+    required Widget chart,
+    required List<_LegendItem> legend,
+  }) {
+    return Container(
+      padding: const EdgeInsets.all(20),
+      decoration: BoxDecoration(
+        color: isDark ? AppTheme.darkSurface : AppTheme.lightSurface,
+        borderRadius: BorderRadius.circular(12),
+        border: Border.all(
+          color: isDark ? AppTheme.darkBorder : AppTheme.lightBorder,
+        ),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Text(
+            title,
+            style: Theme.of(context).textTheme.titleMedium?.copyWith(
+                  fontWeight: FontWeight.bold,
+                ),
+          ),
+          const SizedBox(height: 16),
+          SizedBox(
+            height: 180,
+            child: Row(
+              children: [
+                Expanded(child: chart),
+                const SizedBox(width: 16),
+                Column(
+                  mainAxisAlignment: MainAxisAlignment.center,
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: legend.map((item) => Padding(
+                    padding: const EdgeInsets.symmetric(vertical: 4),
+                    child: Row(
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        Container(
+                          width: 12,
+                          height: 12,
+                          decoration: BoxDecoration(
+                            color: item.color,
+                            borderRadius: BorderRadius.circular(2),
+                          ),
+                        ),
+                        const SizedBox(width: 8),
+                        Text(
+                          item.label,
+                          style: Theme.of(context).textTheme.bodySmall,
+                        ),
+                        const SizedBox(width: 8),
+                        Text(
+                          item.value,
+                          style: Theme.of(context).textTheme.bodySmall?.copyWith(
+                                fontWeight: FontWeight.bold,
+                              ),
+                        ),
+                      ],
+                    ),
+                  )).toList(),
+                ),
+              ],
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+
+  Widget _buildEmptyChartCard(String title, String message, bool isDark) {
+    return Container(
+      padding: const EdgeInsets.all(20),
+      decoration: BoxDecoration(
+        color: isDark ? AppTheme.darkSurface : AppTheme.lightSurface,
+        borderRadius: BorderRadius.circular(12),
+        border: Border.all(
+          color: isDark ? AppTheme.darkBorder : AppTheme.lightBorder,
+        ),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Text(
+            title,
+            style: Theme.of(context).textTheme.titleMedium?.copyWith(
+                  fontWeight: FontWeight.bold,
+                ),
+          ),
+          const SizedBox(height: 16),
+          SizedBox(
+            height: 180,
+            child: Center(
+              child: Text(
+                message,
+                style: Theme.of(context).textTheme.bodyMedium?.copyWith(
+                      color: isDark ? AppTheme.darkTextSecondary : AppTheme.lightTextSecondary,
+                    ),
+              ),
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+
+  /// Top 5 highest-billing tenants card
+  Widget _buildTopTenantsCard(BillingState state, bool isDark) {
+    // Sort tenants by total charge descending and take top 5
+    final sortedTenants = List<TenantBilling>.from(state.tenants)
+      ..sort((a, b) => b.totalCharge.compareTo(a.totalCharge));
+    final topTenants = sortedTenants.take(5).toList();
+
+    return Container(
+      padding: const EdgeInsets.all(20),
+      decoration: BoxDecoration(
+        color: isDark ? AppTheme.darkSurface : AppTheme.lightSurface,
+        borderRadius: BorderRadius.circular(12),
+        border: Border.all(
+          color: isDark ? AppTheme.darkBorder : AppTheme.lightBorder,
+        ),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Row(
+            children: [
+              Container(
+                padding: const EdgeInsets.all(8),
+                decoration: BoxDecoration(
+                  color: AppTheme.success.withAlpha(25),
+                  borderRadius: BorderRadius.circular(8),
+                ),
+                child: const Icon(Icons.emoji_events, color: AppTheme.success, size: 20),
+              ),
+              const SizedBox(width: 12),
+              Text(
+                'Top 5 Tenants',
+                style: Theme.of(context).textTheme.titleMedium?.copyWith(
+                      fontWeight: FontWeight.bold,
+                    ),
+              ),
+            ],
+          ),
+          const SizedBox(height: 16),
+          if (topTenants.isEmpty)
+            Center(
+              child: Padding(
+                padding: const EdgeInsets.all(20),
+                child: Text(
+                  'No billing data',
+                  style: Theme.of(context).textTheme.bodyMedium?.copyWith(
+                        color: isDark ? AppTheme.darkTextSecondary : AppTheme.lightTextSecondary,
+                      ),
+                ),
+              ),
+            )
+          else
+            ...topTenants.asMap().entries.map((entry) {
+              final index = entry.key;
+              final tenant = entry.value;
+              final isFirst = index == 0;
+              return Padding(
+                padding: const EdgeInsets.symmetric(vertical: 6),
+                child: Row(
+                  children: [
+                    Container(
+                      width: 24,
+                      height: 24,
+                      decoration: BoxDecoration(
+                        color: isFirst ? Colors.amber : Colors.grey.withAlpha(50),
+                        shape: BoxShape.circle,
+                      ),
+                      child: Center(
+                        child: Text(
+                          '${index + 1}',
+                          style: TextStyle(
+                            fontSize: 12,
+                            fontWeight: FontWeight.bold,
+                            color: isFirst ? Colors.white : null,
+                          ),
+                        ),
+                      ),
+                    ),
+                    const SizedBox(width: 12),
+                    Expanded(
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          Text(
+                            tenant.tenantId,
+                            style: Theme.of(context).textTheme.bodyMedium?.copyWith(
+                                  fontWeight: FontWeight.w500,
+                                ),
+                            overflow: TextOverflow.ellipsis,
+                          ),
+                          Text(
+                            tenant.presetName,
+                            style: Theme.of(context).textTheme.bodySmall?.copyWith(
+                                  color: isDark ? AppTheme.darkTextSecondary : AppTheme.lightTextSecondary,
+                                ),
+                          ),
+                        ],
+                      ),
+                    ),
+                    Text(
+                      tenant.formattedTotal,
+                      style: Theme.of(context).textTheme.bodyMedium?.copyWith(
+                            fontWeight: FontWeight.bold,
+                            color: AppTheme.success,
+                          ),
+                    ),
+                  ],
+                ),
+              );
+            }),
+        ],
+      ),
+    );
+  }
+
+  /// Overage alerts card - tenants approaching or exceeding limits
+  Widget _buildOverageAlertsCard(BillingState state, bool isDark) {
+    // Find tenants with overages or approaching limits (>80%)
+    final alerts = <_OverageAlert>[];
+
+    for (final tenant in state.tenants) {
+      // Check bandwidth
+      if (tenant.bandwidthLimitGb > 0) {
+        final bwPercent = tenant.bandwidthUsedGb / tenant.bandwidthLimitGb * 100;
+        if (bwPercent >= 80) {
+          alerts.add(_OverageAlert(
+            tenantId: tenant.tenantId,
+            resource: 'Bandwidth',
+            percent: bwPercent,
+            isOverage: tenant.bandwidthOverageGb > 0,
+          ));
+        }
+      }
+
+      // Check RPS
+      if (tenant.rpsLimit > 0) {
+        final rpsPercent = tenant.peakRps / tenant.rpsLimit * 100;
+        if (rpsPercent >= 80) {
+          alerts.add(_OverageAlert(
+            tenantId: tenant.tenantId,
+            resource: 'RPS',
+            percent: rpsPercent,
+            isOverage: tenant.rpsOverage > 0,
+          ));
+        }
+      }
+    }
+
+    // Sort by percent descending (highest usage first)
+    alerts.sort((a, b) => b.percent.compareTo(a.percent));
+
+    return Container(
+      padding: const EdgeInsets.all(20),
+      decoration: BoxDecoration(
+        color: isDark ? AppTheme.darkSurface : AppTheme.lightSurface,
+        borderRadius: BorderRadius.circular(12),
+        border: Border.all(
+          color: isDark ? AppTheme.darkBorder : AppTheme.lightBorder,
+        ),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Row(
+            children: [
+              Container(
+                padding: const EdgeInsets.all(8),
+                decoration: BoxDecoration(
+                  color: (alerts.any((a) => a.isOverage) ? Colors.red : Colors.orange).withAlpha(25),
+                  borderRadius: BorderRadius.circular(8),
+                ),
+                child: Icon(
+                  alerts.any((a) => a.isOverage) ? Icons.warning : Icons.warning_amber,
+                  color: alerts.any((a) => a.isOverage) ? Colors.red : Colors.orange,
+                  size: 20,
+                ),
+              ),
+              const SizedBox(width: 12),
+              Text(
+                'Overage Alerts',
+                style: Theme.of(context).textTheme.titleMedium?.copyWith(
+                      fontWeight: FontWeight.bold,
+                    ),
+              ),
+              const Spacer(),
+              if (alerts.isNotEmpty)
+                Container(
+                  padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
+                  decoration: BoxDecoration(
+                    color: (alerts.any((a) => a.isOverage) ? Colors.red : Colors.orange).withAlpha(25),
+                    borderRadius: BorderRadius.circular(12),
+                  ),
+                  child: Text(
+                    '${alerts.length}',
+                    style: TextStyle(
+                      fontSize: 12,
+                      fontWeight: FontWeight.bold,
+                      color: alerts.any((a) => a.isOverage) ? Colors.red : Colors.orange,
+                    ),
+                  ),
+                ),
+            ],
+          ),
+          const SizedBox(height: 16),
+          if (alerts.isEmpty)
+            Center(
+              child: Padding(
+                padding: const EdgeInsets.all(20),
+                child: Column(
+                  children: [
+                    Icon(
+                      Icons.check_circle_outline,
+                      size: 32,
+                      color: AppTheme.success,
+                    ),
+                    const SizedBox(height: 8),
+                    Text(
+                      'All tenants within limits',
+                      style: Theme.of(context).textTheme.bodyMedium?.copyWith(
+                            color: isDark ? AppTheme.darkTextSecondary : AppTheme.lightTextSecondary,
+                          ),
+                    ),
+                  ],
+                ),
+              ),
+            )
+          else
+            ...alerts.take(5).map((alert) {
+              final color = alert.isOverage ? Colors.red : Colors.orange;
+              return Padding(
+                padding: const EdgeInsets.symmetric(vertical: 6),
+                child: Row(
+                  children: [
+                    Icon(
+                      alert.isOverage ? Icons.error : Icons.warning_amber,
+                      size: 18,
+                      color: color,
+                    ),
+                    const SizedBox(width: 8),
+                    Expanded(
+                      child: Text(
+                        alert.tenantId,
+                        style: Theme.of(context).textTheme.bodyMedium,
+                        overflow: TextOverflow.ellipsis,
+                      ),
+                    ),
+                    Container(
+                      padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
+                      decoration: BoxDecoration(
+                        color: color.withAlpha(25),
+                        borderRadius: BorderRadius.circular(4),
+                      ),
+                      child: Text(
+                        alert.resource,
+                        style: TextStyle(
+                          fontSize: 10,
+                          fontWeight: FontWeight.w500,
+                          color: color,
+                        ),
+                      ),
+                    ),
+                    const SizedBox(width: 8),
+                    Text(
+                      '${alert.percent.toStringAsFixed(0)}%',
+                      style: Theme.of(context).textTheme.bodyMedium?.copyWith(
+                            fontWeight: FontWeight.bold,
+                            color: color,
+                          ),
+                    ),
+                  ],
+                ),
+              );
+            }),
+        ],
+      ),
+    );
+  }
+
   Widget _buildEmptyHistory(bool isDark) {
     return Container(
       padding: const EdgeInsets.all(32),
@@ -480,10 +1128,20 @@ class _BillingScreenState extends ConsumerState<BillingScreen>
               DataCell(Text(month.tenantCount.toString())),
               DataCell(Text(month.formattedRevenue)),
               DataCell(
-                IconButton(
-                  icon: const Icon(Icons.download, size: 20),
-                  onPressed: () => _exportBilling('csv', period: month.period),
-                  tooltip: 'Export',
+                Row(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    IconButton(
+                      icon: const Icon(Icons.visibility, size: 20),
+                      onPressed: () => _showHistoricalDrillDown(month, isDark),
+                      tooltip: 'View Details',
+                    ),
+                    IconButton(
+                      icon: const Icon(Icons.download, size: 20),
+                      onPressed: () => _exportBilling('csv', period: month.period),
+                      tooltip: 'Export',
+                    ),
+                  ],
                 ),
               ),
             ],
@@ -498,6 +1156,58 @@ class _BillingScreenState extends ConsumerState<BillingScreen>
   // ============================================================
 
   Widget _buildTenantsTab(BillingState state, bool isDark) {
+    // Get unique preset names for filter dropdown
+    final presetNames = state.tenants.map((t) => t.presetName).toSet().toList()
+      ..sort();
+
+    // Apply filters
+    var filteredTenants = state.tenants.where((tenant) {
+      // Search filter (tenant ID)
+      if (_searchQuery.isNotEmpty &&
+          !tenant.tenantId.toLowerCase().contains(_searchQuery.toLowerCase())) {
+        return false;
+      }
+      // Preset filter
+      if (_presetFilter != null && tenant.presetName != _presetFilter) {
+        return false;
+      }
+      // Overage filter
+      if (_showOveragesOnly &&
+          tenant.bandwidthOverageCharge == 0 &&
+          tenant.rpsOverageCharge == 0) {
+        return false;
+      }
+      return true;
+    }).toList();
+
+    // Apply sorting
+    filteredTenants.sort((a, b) {
+      int compare;
+      switch (_sortColumn) {
+        case 'tenantId':
+          compare = a.tenantId.compareTo(b.tenantId);
+          break;
+        case 'preset':
+          compare = a.presetName.compareTo(b.presetName);
+          break;
+        case 'base':
+          compare = a.presetPrice.compareTo(b.presetPrice);
+          break;
+        case 'bwOverage':
+          compare = a.bandwidthOverageCharge.compareTo(b.bandwidthOverageCharge);
+          break;
+        case 'rpsOverage':
+          compare = a.rpsOverageCharge.compareTo(b.rpsOverageCharge);
+          break;
+        case 'total':
+          compare = a.totalCharge.compareTo(b.totalCharge);
+          break;
+        default:
+          compare = 0;
+      }
+      return _sortAscending ? compare : -compare;
+    });
+
     return SingleChildScrollView(
       padding: const EdgeInsets.all(24),
       child: Column(
@@ -517,11 +1227,155 @@ class _BillingScreenState extends ConsumerState<BillingScreen>
                 ),
           ),
           const SizedBox(height: 24),
+          // Search and filter bar
+          _buildSearchFilterBar(isDark, presetNames, filteredTenants.length, state.tenants.length),
+          const SizedBox(height: 16),
           if (state.tenants.isEmpty)
             _buildEmptyTenants(isDark)
+          else if (filteredTenants.isEmpty)
+            _buildNoResults(isDark)
           else
-            _buildTenantsTable(state, isDark),
+            _buildTenantsTable(filteredTenants, isDark),
         ],
+      ),
+    );
+  }
+
+  Widget _buildSearchFilterBar(
+    bool isDark,
+    List<String> presetNames,
+    int filteredCount,
+    int totalCount,
+  ) {
+    return Container(
+      padding: const EdgeInsets.all(16),
+      decoration: BoxDecoration(
+        color: isDark ? AppTheme.darkSurface : AppTheme.lightSurface,
+        borderRadius: BorderRadius.circular(12),
+        border: Border.all(
+          color: isDark ? AppTheme.darkBorder : AppTheme.lightBorder,
+        ),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Row(
+            children: [
+              // Search field
+              Expanded(
+                flex: 2,
+                child: TextField(
+                  decoration: InputDecoration(
+                    labelText: 'Search tenants',
+                    hintText: 'Filter by tenant ID...',
+                    prefixIcon: const Icon(Icons.search),
+                    suffixIcon: _searchQuery.isNotEmpty
+                        ? IconButton(
+                            icon: const Icon(Icons.clear),
+                            onPressed: () => setState(() => _searchQuery = ''),
+                          )
+                        : null,
+                  ),
+                  onChanged: (value) => setState(() => _searchQuery = value),
+                ),
+              ),
+              const SizedBox(width: 16),
+              // Preset filter dropdown
+              Expanded(
+                child: DropdownButtonFormField<String?>(
+                  value: _presetFilter,
+                  decoration: const InputDecoration(
+                    labelText: 'Preset',
+                    prefixIcon: Icon(Icons.filter_list),
+                  ),
+                  items: [
+                    const DropdownMenuItem<String?>(
+                      value: null,
+                      child: Text('All Presets'),
+                    ),
+                    ...presetNames.map((name) => DropdownMenuItem<String?>(
+                          value: name,
+                          child: Text(name),
+                        )),
+                  ],
+                  onChanged: (value) => setState(() => _presetFilter = value),
+                ),
+              ),
+              const SizedBox(width: 16),
+              // Overage filter checkbox
+              Row(
+                children: [
+                  Checkbox(
+                    value: _showOveragesOnly,
+                    onChanged: (value) =>
+                        setState(() => _showOveragesOnly = value ?? false),
+                  ),
+                  Text(
+                    'Overages only',
+                    style: Theme.of(context).textTheme.bodyMedium,
+                  ),
+                ],
+              ),
+            ],
+          ),
+          const SizedBox(height: 12),
+          // Results count
+          Text(
+            filteredCount == totalCount
+                ? '$totalCount tenant${totalCount == 1 ? '' : 's'}'
+                : '$filteredCount of $totalCount tenant${totalCount == 1 ? '' : 's'}',
+            style: Theme.of(context).textTheme.bodySmall?.copyWith(
+                  color: isDark ? AppTheme.darkTextSecondary : AppTheme.lightTextSecondary,
+                ),
+          ),
+        ],
+      ),
+    );
+  }
+
+  Widget _buildNoResults(bool isDark) {
+    return Container(
+      padding: const EdgeInsets.all(32),
+      decoration: BoxDecoration(
+        color: isDark ? AppTheme.darkSurface : AppTheme.lightSurface,
+        borderRadius: BorderRadius.circular(12),
+        border: Border.all(
+          color: isDark ? AppTheme.darkBorder : AppTheme.lightBorder,
+        ),
+      ),
+      child: Center(
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            Icon(
+              Icons.search_off,
+              size: 48,
+              color: isDark ? AppTheme.darkTextSecondary : AppTheme.lightTextSecondary,
+            ),
+            const SizedBox(height: 16),
+            Text(
+              'No matching tenants',
+              style: Theme.of(context).textTheme.titleMedium,
+            ),
+            const SizedBox(height: 8),
+            Text(
+              'Try adjusting your search or filter criteria.',
+              style: Theme.of(context).textTheme.bodyMedium?.copyWith(
+                    color: isDark ? AppTheme.darkTextSecondary : AppTheme.lightTextSecondary,
+                  ),
+            ),
+            const SizedBox(height: 16),
+            TextButton.icon(
+              onPressed: () => setState(() {
+                _searchQuery = '';
+                _presetFilter = null;
+                _showOveragesOnly = false;
+              }),
+              icon: const Icon(Icons.clear_all),
+              label: const Text('Clear filters'),
+            ),
+          ],
+        ),
       ),
     );
   }
@@ -563,7 +1417,148 @@ class _BillingScreenState extends ConsumerState<BillingScreen>
     );
   }
 
-  Widget _buildTenantsTable(BillingState state, bool isDark) {
+  void _onSort(String column) {
+    setState(() {
+      if (_sortColumn == column) {
+        _sortAscending = !_sortAscending;
+      } else {
+        _sortColumn = column;
+        _sortAscending = true;
+      }
+    });
+  }
+
+  int? _getSortColumnIndex() {
+    const columns = ['tenantId', 'preset', 'base', 'bwOverage', 'rpsOverage', 'total'];
+    final index = columns.indexOf(_sortColumn);
+    return index >= 0 ? index : null;
+  }
+
+  Widget _buildSortableHeader(String label, String column, {bool numeric = false}) {
+    final isActive = _sortColumn == column;
+    return InkWell(
+      onTap: () => _onSort(column),
+      child: Row(
+        mainAxisSize: MainAxisSize.min,
+        mainAxisAlignment: numeric ? MainAxisAlignment.end : MainAxisAlignment.start,
+        children: [
+          Text(
+            label,
+            style: TextStyle(
+              fontWeight: isActive ? FontWeight.bold : FontWeight.normal,
+            ),
+          ),
+          if (isActive) ...[
+            const SizedBox(width: 4),
+            Icon(
+              _sortAscending ? Icons.arrow_upward : Icons.arrow_downward,
+              size: 16,
+            ),
+          ],
+        ],
+      ),
+    );
+  }
+
+  /// Build tenant ID cell with warning/overage badge
+  Widget _buildTenantIdWithBadge(TenantBilling tenant) {
+    // Calculate usage percentages (0 limit means unlimited)
+    final bwPercent = tenant.bandwidthLimitGb > 0
+        ? (tenant.bandwidthUsedGb / tenant.bandwidthLimitGb * 100)
+        : 0.0;
+    final rpsPercent = tenant.rpsLimit > 0
+        ? (tenant.peakRps / tenant.rpsLimit * 100)
+        : 0.0;
+
+    // Determine status
+    final hasBwOverage = tenant.bandwidthOverageGb > 0;
+    final hasRpsOverage = tenant.rpsOverage > 0;
+    final hasBwWarning = !hasBwOverage && bwPercent >= 80;
+    final hasRpsWarning = !hasRpsOverage && rpsPercent >= 80;
+
+    // Build tooltip text
+    final tooltipParts = <String>[];
+    if (hasBwOverage) {
+      tooltipParts.add('Bandwidth: ${bwPercent.toStringAsFixed(0)}% (${tenant.bandwidthOverageGb} GB over)');
+    } else if (hasBwWarning) {
+      tooltipParts.add('Bandwidth: ${bwPercent.toStringAsFixed(0)}%');
+    }
+    if (hasRpsOverage) {
+      tooltipParts.add('RPS: ${rpsPercent.toStringAsFixed(0)}% (${tenant.rpsOverage} over limit)');
+    } else if (hasRpsWarning) {
+      tooltipParts.add('RPS: ${rpsPercent.toStringAsFixed(0)}%');
+    }
+
+    // Determine badge
+    Widget? badge;
+    if (hasBwOverage || hasRpsOverage) {
+      badge = Tooltip(
+        message: tooltipParts.join('\n'),
+        child: Container(
+          margin: const EdgeInsets.only(left: 8),
+          padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
+          decoration: BoxDecoration(
+            color: Colors.red.withAlpha(25),
+            borderRadius: BorderRadius.circular(4),
+            border: Border.all(color: Colors.red.withAlpha(100)),
+          ),
+          child: const Row(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              Icon(Icons.warning, size: 14, color: Colors.red),
+              SizedBox(width: 4),
+              Text(
+                'OVERAGE',
+                style: TextStyle(
+                  fontSize: 10,
+                  fontWeight: FontWeight.bold,
+                  color: Colors.red,
+                ),
+              ),
+            ],
+          ),
+        ),
+      );
+    } else if (hasBwWarning || hasRpsWarning) {
+      badge = Tooltip(
+        message: tooltipParts.join('\n'),
+        child: Container(
+          margin: const EdgeInsets.only(left: 8),
+          padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
+          decoration: BoxDecoration(
+            color: Colors.orange.withAlpha(25),
+            borderRadius: BorderRadius.circular(4),
+            border: Border.all(color: Colors.orange.withAlpha(100)),
+          ),
+          child: Row(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              Icon(Icons.warning_amber, size: 14, color: Colors.orange.shade700),
+              const SizedBox(width: 4),
+              Text(
+                '${(hasBwWarning ? bwPercent : rpsPercent).toStringAsFixed(0)}%',
+                style: TextStyle(
+                  fontSize: 10,
+                  fontWeight: FontWeight.bold,
+                  color: Colors.orange.shade700,
+                ),
+              ),
+            ],
+          ),
+        ),
+      );
+    }
+
+    return Row(
+      mainAxisSize: MainAxisSize.min,
+      children: [
+        Text(tenant.tenantId),
+        if (badge != null) badge,
+      ],
+    );
+  }
+
+  Widget _buildTenantsTable(List<TenantBilling> tenants, bool isDark) {
     return Container(
       decoration: BoxDecoration(
         color: isDark ? AppTheme.darkSurface : AppTheme.lightSurface,
@@ -575,18 +1570,42 @@ class _BillingScreenState extends ConsumerState<BillingScreen>
       child: SingleChildScrollView(
         scrollDirection: Axis.horizontal,
         child: DataTable(
-          columns: const [
-            DataColumn(label: Text('Tenant')),
-            DataColumn(label: Text('Preset')),
-            DataColumn(label: Text('Base'), numeric: true),
-            DataColumn(label: Text('BW Overage'), numeric: true),
-            DataColumn(label: Text('RPS Overage'), numeric: true),
-            DataColumn(label: Text('Total'), numeric: true),
+          sortColumnIndex: _getSortColumnIndex(),
+          sortAscending: _sortAscending,
+          columns: [
+            DataColumn(
+              label: _buildSortableHeader('Tenant', 'tenantId'),
+              onSort: (_, __) => _onSort('tenantId'),
+            ),
+            DataColumn(
+              label: _buildSortableHeader('Preset', 'preset'),
+              onSort: (_, __) => _onSort('preset'),
+            ),
+            DataColumn(
+              label: _buildSortableHeader('Base', 'base', numeric: true),
+              numeric: true,
+              onSort: (_, __) => _onSort('base'),
+            ),
+            DataColumn(
+              label: _buildSortableHeader('BW Overage', 'bwOverage', numeric: true),
+              numeric: true,
+              onSort: (_, __) => _onSort('bwOverage'),
+            ),
+            DataColumn(
+              label: _buildSortableHeader('RPS Overage', 'rpsOverage', numeric: true),
+              numeric: true,
+              onSort: (_, __) => _onSort('rpsOverage'),
+            ),
+            DataColumn(
+              label: _buildSortableHeader('Total', 'total', numeric: true),
+              numeric: true,
+              onSort: (_, __) => _onSort('total'),
+            ),
           ],
-          rows: state.tenants.map((tenant) {
+          rows: tenants.map((tenant) {
             return DataRow(
               cells: [
-                DataCell(Text(tenant.tenantId)),
+                DataCell(_buildTenantIdWithBadge(tenant)),
                 DataCell(
                   Container(
                     padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
@@ -657,8 +1676,21 @@ class _BillingScreenState extends ConsumerState<BillingScreen>
 
           // Overage settings card
           _buildOverageSettingsCard(state, isDark),
+          const SizedBox(height: 24),
+
+          // Bill Simulator card
+          _buildBillSimulatorCard(state, isDark),
         ],
       ),
+    );
+  }
+
+  Widget _buildBillSimulatorCard(BillingState state, bool isDark) {
+    final quotaPresetsState = ref.watch(quotaPresetsProvider);
+    return _BillSimulatorCard(
+      billingConfig: state.config,
+      quotaPresets: quotaPresetsState.presets,
+      isDark: isDark,
     );
   }
 
@@ -796,22 +1828,24 @@ class _BillingScreenState extends ConsumerState<BillingScreen>
 
   Future<void> _exportBilling(String format, {String period = 'current'}) async {
     try {
+      final filename = 'billing-$period.${format == 'csv' ? 'csv' : 'json'}';
+      final mimeType = format == 'csv' ? 'text/csv' : 'application/json';
+
+      String content;
       if (format == 'csv') {
-        final csv = await ref.read(billingProvider.notifier).exportCsv(period: period);
-        await Clipboard.setData(ClipboardData(text: csv));
-        if (mounted) {
-          ScaffoldMessenger.of(context).showSnackBar(
-            const SnackBar(content: Text('CSV data copied to clipboard')),
-          );
-        }
+        content = await ref.read(billingProvider.notifier).exportCsv(period: period);
       } else {
         final json = await ref.read(billingProvider.notifier).exportJson(period: period);
-        await Clipboard.setData(ClipboardData(text: json.toString()));
-        if (mounted) {
-          ScaffoldMessenger.of(context).showSnackBar(
-            const SnackBar(content: Text('JSON data copied to clipboard')),
-          );
-        }
+        content = const JsonEncoder.withIndent('  ').convert(json);
+      }
+
+      // Trigger file download
+      _downloadFile(content, filename, mimeType);
+
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(content: Text('Downloaded $filename')),
+        );
       }
     } catch (e) {
       if (mounted) {
@@ -820,6 +1854,16 @@ class _BillingScreenState extends ConsumerState<BillingScreen>
         );
       }
     }
+  }
+
+  void _downloadFile(String content, String filename, String mimeType) {
+    final bytes = utf8.encode(content);
+    final blob = html.Blob([bytes], mimeType);
+    final url = html.Url.createObjectUrlFromBlob(blob);
+    html.AnchorElement(href: url)
+      ..setAttribute('download', filename)
+      ..click();
+    html.Url.revokeObjectUrl(url);
   }
 
   Future<void> _recalculateBilling() async {
@@ -860,6 +1904,43 @@ class _BillingScreenState extends ConsumerState<BillingScreen>
           const SnackBar(content: Text('Month archived')),
         );
       }
+    }
+  }
+
+  Future<void> _showHistoricalDrillDown(ArchivedMonth month, bool isDark) async {
+    // Show loading dialog
+    showDialog(
+      context: context,
+      barrierDismissible: false,
+      builder: (context) => const Center(child: CircularProgressIndicator()),
+    );
+
+    try {
+      // Fetch detailed billing data for this period
+      final data = await ref.read(billingProvider.notifier).exportJson(period: month.period);
+      if (!mounted) return;
+      Navigator.of(context).pop(); // Close loading dialog
+
+      final tenants = (data['tenants'] as List<dynamic>? ?? [])
+          .map((t) => TenantBilling.fromJson(t as Map<String, dynamic>))
+          .toList();
+
+      // Show drill-down dialog
+      await showDialog(
+        context: context,
+        builder: (context) => _HistoricalDrillDownDialog(
+          month: month,
+          tenants: tenants,
+          isDark: isDark,
+          onExport: () => _exportBilling('csv', period: month.period),
+        ),
+      );
+    } catch (e) {
+      if (!mounted) return;
+      Navigator.of(context).pop(); // Close loading dialog
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(content: Text('Failed to load details: $e')),
+      );
     }
   }
 
@@ -1303,6 +2384,268 @@ class _QuotaPresetsCardState extends ConsumerState<_QuotaPresetsCard> {
   }
 }
 
+/// Bill simulator card - "What would tenant X pay?" calculator
+class _BillSimulatorCard extends StatefulWidget {
+  final BillingConfig billingConfig;
+  final Map<String, QuotaPreset> quotaPresets;
+  final bool isDark;
+
+  const _BillSimulatorCard({
+    required this.billingConfig,
+    required this.quotaPresets,
+    required this.isDark,
+  });
+
+  @override
+  State<_BillSimulatorCard> createState() => _BillSimulatorCardState();
+}
+
+class _BillSimulatorCardState extends State<_BillSimulatorCard> {
+  String _selectedPreset = '1';
+  final _bandwidthController = TextEditingController(text: '0');
+  final _rpsController = TextEditingController(text: '0');
+
+  @override
+  void dispose() {
+    _bandwidthController.dispose();
+    _rpsController.dispose();
+    super.dispose();
+  }
+
+  QuotaPreset? _getSelectedPreset() {
+    return widget.quotaPresets[_selectedPreset];
+  }
+
+  int _bytesToGb(int bytes) => (bytes / (1024 * 1024 * 1024)).round();
+
+  int _calculateBill() {
+    final preset = _getSelectedPreset();
+    if (preset == null) return 0;
+
+    // Base price
+    int total = preset.priceMonthly;
+
+    // Bandwidth overage (preset.maxBandwidth is in bytes)
+    final bandwidthUsedGb = int.tryParse(_bandwidthController.text) ?? 0;
+    final bandwidthLimitGb = _bytesToGb(preset.maxBandwidth);
+    if (widget.billingConfig.bandwidthOverageEnabled && bandwidthLimitGb > 0 && bandwidthUsedGb > bandwidthLimitGb) {
+      final overageGb = bandwidthUsedGb - bandwidthLimitGb;
+      total += overageGb * widget.billingConfig.bandwidthOveragePricePerGb;
+    }
+
+    // RPS overage
+    final peakRps = int.tryParse(_rpsController.text) ?? 0;
+    if (widget.billingConfig.rpsOverageEnabled && preset.maxRps > 0 && peakRps > preset.maxRps) {
+      final overageRps = peakRps - preset.maxRps;
+      final overage100s = (overageRps / 100).ceil();
+      total += overage100s * widget.billingConfig.rpsOveragePricePer100Rps;
+    }
+
+    return total;
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final isDark = widget.isDark;
+    final calculatedBill = _calculateBill();
+    final presetsList = widget.quotaPresets.values.toList()
+      ..sort((a, b) => a.level.compareTo(b.level));
+
+    if (presetsList.isEmpty) {
+      return Container(
+        padding: const EdgeInsets.all(20),
+        decoration: BoxDecoration(
+          color: isDark ? AppTheme.darkSurface : AppTheme.lightSurface,
+          borderRadius: BorderRadius.circular(12),
+          border: Border.all(
+            color: isDark ? AppTheme.darkBorder : AppTheme.lightBorder,
+          ),
+        ),
+        child: Center(
+          child: Text(
+            'Loading presets...',
+            style: Theme.of(context).textTheme.bodyMedium?.copyWith(
+                  color: isDark ? AppTheme.darkTextSecondary : AppTheme.lightTextSecondary,
+                ),
+          ),
+        ),
+      );
+    }
+
+    return Container(
+      padding: const EdgeInsets.all(20),
+      decoration: BoxDecoration(
+        color: isDark ? AppTheme.darkSurface : AppTheme.lightSurface,
+        borderRadius: BorderRadius.circular(12),
+        border: Border.all(
+          color: isDark ? AppTheme.darkBorder : AppTheme.lightBorder,
+        ),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Row(
+            children: [
+              Container(
+                padding: const EdgeInsets.all(8),
+                decoration: BoxDecoration(
+                  color: AppTheme.primary.withAlpha(25),
+                  borderRadius: BorderRadius.circular(8),
+                ),
+                child: const Icon(Icons.calculate, color: AppTheme.primary, size: 20),
+              ),
+              const SizedBox(width: 12),
+              Text(
+                'Bill Simulator',
+                style: Theme.of(context).textTheme.titleLarge?.copyWith(
+                      fontWeight: FontWeight.bold,
+                    ),
+              ),
+            ],
+          ),
+          const SizedBox(height: 8),
+          Text(
+            'Calculate estimated monthly bill based on usage',
+            style: Theme.of(context).textTheme.bodyMedium?.copyWith(
+                  color: isDark ? AppTheme.darkTextSecondary : AppTheme.lightTextSecondary,
+                ),
+          ),
+          const SizedBox(height: 24),
+
+          // Input row
+          Row(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              // Preset selector
+              Expanded(
+                child: DropdownButtonFormField<String>(
+                  value: _selectedPreset,
+                  decoration: const InputDecoration(
+                    labelText: 'Quota Preset',
+                    prefixIcon: Icon(Icons.layers),
+                  ),
+                  items: presetsList.map((preset) => DropdownMenuItem(
+                    value: preset.level,
+                    child: Text(preset.name),
+                  )).toList(),
+                  onChanged: (value) => setState(() => _selectedPreset = value ?? '1'),
+                ),
+              ),
+              const SizedBox(width: 16),
+              // Bandwidth input
+              Expanded(
+                child: TextField(
+                  controller: _bandwidthController,
+                  decoration: const InputDecoration(
+                    labelText: 'Bandwidth Used (GB)',
+                    prefixIcon: Icon(Icons.cloud_upload),
+                  ),
+                  keyboardType: TextInputType.number,
+                  onChanged: (_) => setState(() {}),
+                ),
+              ),
+              const SizedBox(width: 16),
+              // RPS input
+              Expanded(
+                child: TextField(
+                  controller: _rpsController,
+                  decoration: const InputDecoration(
+                    labelText: 'Peak RPS',
+                    prefixIcon: Icon(Icons.speed),
+                  ),
+                  keyboardType: TextInputType.number,
+                  onChanged: (_) => setState(() {}),
+                ),
+              ),
+            ],
+          ),
+          const SizedBox(height: 24),
+
+          // Result
+          Container(
+            padding: const EdgeInsets.all(16),
+            decoration: BoxDecoration(
+              color: AppTheme.success.withAlpha(15),
+              borderRadius: BorderRadius.circular(8),
+              border: Border.all(color: AppTheme.success.withAlpha(50)),
+            ),
+            child: Row(
+              children: [
+                const Icon(Icons.receipt_long, color: AppTheme.success),
+                const SizedBox(width: 12),
+                Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text(
+                      'Estimated Monthly Bill',
+                      style: Theme.of(context).textTheme.bodySmall?.copyWith(
+                            color: isDark ? AppTheme.darkTextSecondary : AppTheme.lightTextSecondary,
+                          ),
+                    ),
+                    Text(
+                      '\$${(calculatedBill / 100).toStringAsFixed(2)}',
+                      style: Theme.of(context).textTheme.headlineSmall?.copyWith(
+                            fontWeight: FontWeight.bold,
+                            color: AppTheme.success,
+                          ),
+                    ),
+                  ],
+                ),
+                const Spacer(),
+                // Breakdown
+                _buildBreakdownColumn(context, isDark),
+              ],
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+
+  Widget _buildBreakdownColumn(BuildContext context, bool isDark) {
+    final preset = _getSelectedPreset();
+    if (preset == null) return const SizedBox.shrink();
+
+    final bandwidthUsedGb = int.tryParse(_bandwidthController.text) ?? 0;
+    final bandwidthLimitGb = _bytesToGb(preset.maxBandwidth);
+    final peakRps = int.tryParse(_rpsController.text) ?? 0;
+
+    int bwOverageCharge = 0;
+    int rpsOverageCharge = 0;
+
+    if (widget.billingConfig.bandwidthOverageEnabled && bandwidthLimitGb > 0 && bandwidthUsedGb > bandwidthLimitGb) {
+      final overageGb = bandwidthUsedGb - bandwidthLimitGb;
+      bwOverageCharge = overageGb * widget.billingConfig.bandwidthOveragePricePerGb;
+    }
+
+    if (widget.billingConfig.rpsOverageEnabled && preset.maxRps > 0 && peakRps > preset.maxRps) {
+      final overageRps = peakRps - preset.maxRps;
+      final overage100s = (overageRps / 100).ceil();
+      rpsOverageCharge = overage100s * widget.billingConfig.rpsOveragePricePer100Rps;
+    }
+
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.end,
+      children: [
+        Text(
+          'Base: \$${(preset.priceMonthly / 100).toStringAsFixed(2)}',
+          style: Theme.of(context).textTheme.bodySmall,
+        ),
+        if (bwOverageCharge > 0)
+          Text(
+            'BW Overage: \$${(bwOverageCharge / 100).toStringAsFixed(2)}',
+            style: Theme.of(context).textTheme.bodySmall?.copyWith(color: Colors.orange),
+          ),
+        if (rpsOverageCharge > 0)
+          Text(
+            'RPS Overage: \$${(rpsOverageCharge / 100).toStringAsFixed(2)}',
+            style: Theme.of(context).textTheme.bodySmall?.copyWith(color: Colors.orange),
+          ),
+      ],
+    );
+  }
+}
+
 /// Helper class to hold controllers for each preset
 class _PresetControllers {
   final nameController = TextEditingController();
@@ -1319,5 +2662,184 @@ class _PresetControllers {
     bandwidthController.dispose();
     priceMonthlyController.dispose();
     priceYearlyController.dispose();
+  }
+}
+
+/// Helper class for chart legend items
+class _LegendItem {
+  final Color color;
+  final String label;
+  final String value;
+
+  const _LegendItem({
+    required this.color,
+    required this.label,
+    required this.value,
+  });
+}
+
+/// Helper class for overage alerts
+class _OverageAlert {
+  final String tenantId;
+  final String resource;
+  final double percent;
+  final bool isOverage;
+
+  const _OverageAlert({
+    required this.tenantId,
+    required this.resource,
+    required this.percent,
+    required this.isOverage,
+  });
+}
+
+/// Dialog for viewing historical billing details
+class _HistoricalDrillDownDialog extends StatelessWidget {
+  final ArchivedMonth month;
+  final List<TenantBilling> tenants;
+  final bool isDark;
+  final VoidCallback onExport;
+
+  const _HistoricalDrillDownDialog({
+    required this.month,
+    required this.tenants,
+    required this.isDark,
+    required this.onExport,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    // Sort tenants by total charge descending
+    final sortedTenants = List<TenantBilling>.from(tenants)
+      ..sort((a, b) => b.totalCharge.compareTo(a.totalCharge));
+
+    return Dialog(
+      child: ConstrainedBox(
+        constraints: const BoxConstraints(maxWidth: 900, maxHeight: 700),
+        child: Padding(
+          padding: const EdgeInsets.all(24),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              // Header
+              Row(
+                children: [
+                  Expanded(
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Text(
+                          'Billing Details - ${month.period}',
+                          style: Theme.of(context).textTheme.headlineSmall?.copyWith(
+                                fontWeight: FontWeight.bold,
+                              ),
+                        ),
+                        const SizedBox(height: 4),
+                        Text(
+                          '${month.tenantCount} tenants • ${month.formattedRevenue} total revenue',
+                          style: Theme.of(context).textTheme.bodyMedium?.copyWith(
+                                color: isDark
+                                    ? AppTheme.darkTextSecondary
+                                    : AppTheme.lightTextSecondary,
+                              ),
+                        ),
+                      ],
+                    ),
+                  ),
+                  OutlinedButton.icon(
+                    onPressed: onExport,
+                    icon: const Icon(Icons.download, size: 18),
+                    label: const Text('Export'),
+                  ),
+                  const SizedBox(width: 8),
+                  IconButton(
+                    onPressed: () => Navigator.of(context).pop(),
+                    icon: const Icon(Icons.close),
+                  ),
+                ],
+              ),
+              const SizedBox(height: 16),
+              const Divider(),
+              const SizedBox(height: 16),
+
+              // Tenants table
+              Expanded(
+                child: sortedTenants.isEmpty
+                    ? Center(
+                        child: Text(
+                          'No tenant data available',
+                          style: Theme.of(context).textTheme.bodyMedium?.copyWith(
+                                color: isDark
+                                    ? AppTheme.darkTextSecondary
+                                    : AppTheme.lightTextSecondary,
+                              ),
+                        ),
+                      )
+                    : SingleChildScrollView(
+                        child: DataTable(
+                          columns: const [
+                            DataColumn(label: Text('Tenant')),
+                            DataColumn(label: Text('Preset')),
+                            DataColumn(label: Text('Base'), numeric: true),
+                            DataColumn(label: Text('BW Usage')),
+                            DataColumn(label: Text('BW Overage'), numeric: true),
+                            DataColumn(label: Text('RPS Peak')),
+                            DataColumn(label: Text('RPS Overage'), numeric: true),
+                            DataColumn(label: Text('Total'), numeric: true),
+                          ],
+                          rows: sortedTenants.map((tenant) {
+                            return DataRow(
+                              cells: [
+                                DataCell(Text(
+                                  tenant.tenantId,
+                                  style: const TextStyle(fontWeight: FontWeight.w500),
+                                )),
+                                DataCell(Text(tenant.presetName)),
+                                DataCell(Text(tenant.formattedPresetPrice)),
+                                DataCell(Text(
+                                  '${tenant.bandwidthUsedGb}/${tenant.bandwidthLimitGb} GB',
+                                  style: TextStyle(
+                                    color: tenant.bandwidthOverageGb > 0
+                                        ? Colors.orange
+                                        : null,
+                                  ),
+                                )),
+                                DataCell(Text(
+                                  tenant.formattedBandwidthOverage,
+                                  style: TextStyle(
+                                    color: tenant.bandwidthOverageCharge > 0
+                                        ? Colors.orange
+                                        : null,
+                                  ),
+                                )),
+                                DataCell(Text(
+                                  '${tenant.peakRps}/${tenant.rpsLimit}',
+                                  style: TextStyle(
+                                    color: tenant.rpsOverage > 0 ? Colors.orange : null,
+                                  ),
+                                )),
+                                DataCell(Text(
+                                  tenant.formattedRpsOverage,
+                                  style: TextStyle(
+                                    color: tenant.rpsOverageCharge > 0
+                                        ? Colors.orange
+                                        : null,
+                                  ),
+                                )),
+                                DataCell(Text(
+                                  tenant.formattedTotal,
+                                  style: const TextStyle(fontWeight: FontWeight.bold),
+                                )),
+                              ],
+                            );
+                          }).toList(),
+                        ),
+                      ),
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
   }
 }
