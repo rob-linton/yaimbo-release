@@ -1085,7 +1085,7 @@ class _BillingScreenState extends ConsumerState<BillingScreen>
     final topTenants = sortedTenants.take(5).toList();
 
     return Container(
-      height: 280,
+      height: 340,
       padding: const EdgeInsets.all(20),
       decoration: BoxDecoration(
         color: isDark ? AppTheme.darkSurface : AppTheme.lightSurface,
@@ -1192,26 +1192,15 @@ class _BillingScreenState extends ConsumerState<BillingScreen>
   Widget _buildUsageSummaryCard(BillingState state, bool isDark) {
     // Calculate aggregate stats
     int totalBandwidthUsed = 0;
-    int totalBandwidthLimit = 0;
     int peakRps = 0;
-    int totalRpsLimit = 0;
 
     for (final tenant in state.tenants) {
       totalBandwidthUsed += tenant.bandwidthUsedGb;
-      totalBandwidthLimit += tenant.bandwidthLimitGb;
       if (tenant.peakRps > peakRps) peakRps = tenant.peakRps;
-      totalRpsLimit += tenant.rpsLimit;
     }
 
-    final bwPercent = totalBandwidthLimit > 0
-        ? (totalBandwidthUsed / totalBandwidthLimit * 100).clamp(0.0, 100.0)
-        : 0.0;
-    final rpsPercent = totalRpsLimit > 0
-        ? (peakRps / totalRpsLimit * 100).clamp(0.0, 100.0)
-        : 0.0;
-
     return Container(
-      height: 280,
+      height: 340,
       padding: const EdgeInsets.all(20),
       decoration: BoxDecoration(
         color: isDark ? AppTheme.darkSurface : AppTheme.lightSurface,
@@ -1223,6 +1212,7 @@ class _BillingScreenState extends ConsumerState<BillingScreen>
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
+          // Header
           Row(
             children: [
               Container(
@@ -1242,28 +1232,28 @@ class _BillingScreenState extends ConsumerState<BillingScreen>
               ),
             ],
           ),
-          const SizedBox(height: 20),
-          // Bandwidth usage
-          _buildUsageRow(
-            label: 'Bandwidth',
-            used: '$totalBandwidthUsed GB',
-            limit: '$totalBandwidthLimit GB',
-            percent: bwPercent,
-            color: bwPercent > 90 ? AppTheme.error : (bwPercent > 70 ? AppTheme.warning : AppTheme.primary),
+          const SizedBox(height: 24),
+          // Bandwidth section - running total
+          _buildStatSection(
+            icon: Icons.cloud_download,
+            iconColor: AppTheme.info,
+            label: 'BANDWIDTH THIS MONTH',
+            value: _formatBandwidth(totalBandwidthUsed),
+            subtitle: 'total used across all tenants',
             isDark: isDark,
           ),
-          const SizedBox(height: 16),
-          // RPS usage
-          _buildUsageRow(
-            label: 'Peak RPS',
-            used: peakRps.toString(),
-            limit: totalRpsLimit.toString(),
-            percent: rpsPercent,
-            color: rpsPercent > 90 ? AppTheme.error : (rpsPercent > 70 ? AppTheme.warning : AppTheme.primary),
+          const SizedBox(height: 24),
+          // RPS section - peak value
+          _buildStatSection(
+            icon: Icons.speed,
+            iconColor: AppTheme.warning,
+            label: 'PEAK RPS THIS MONTH',
+            value: _formatNumber(peakRps),
+            subtitle: 'highest requests per second',
             isDark: isDark,
           ),
           const Spacer(),
-          // Summary text
+          // Footer
           Text(
             state.tenants.isEmpty
                 ? 'No tenant data'
@@ -1277,69 +1267,77 @@ class _BillingScreenState extends ConsumerState<BillingScreen>
     );
   }
 
-  Widget _buildUsageRow({
+  /// Build a stat section with icon, label, large value, and subtitle
+  Widget _buildStatSection({
+    required IconData icon,
+    required Color iconColor,
     required String label,
-    required String used,
-    required String limit,
-    required double percent,
-    required Color color,
+    required String value,
+    required String subtitle,
     required bool isDark,
   }) {
-    return Column(
+    return Row(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
-        Row(
-          mainAxisAlignment: MainAxisAlignment.spaceBetween,
-          children: [
-            Text(
-              label,
-              style: Theme.of(context).textTheme.bodyMedium?.copyWith(
-                    fontWeight: FontWeight.w500,
-                  ),
-            ),
-            Text(
-              '$used / $limit',
-              style: Theme.of(context).textTheme.bodySmall?.copyWith(
-                    color: isDark ? AppTheme.darkTextSecondary : AppTheme.lightTextSecondary,
-                  ),
-            ),
-          ],
+        Container(
+          padding: const EdgeInsets.all(10),
+          decoration: BoxDecoration(
+            color: iconColor.withAlpha(20),
+            borderRadius: BorderRadius.circular(8),
+          ),
+          child: Icon(icon, color: iconColor, size: 24),
         ),
-        const SizedBox(height: 8),
-        Stack(
-          children: [
-            Container(
-              height: 8,
-              decoration: BoxDecoration(
-                color: isDark ? Colors.white.withAlpha(25) : Colors.black.withAlpha(25),
-                borderRadius: BorderRadius.circular(4),
+        const SizedBox(width: 16),
+        Expanded(
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Text(
+                label,
+                style: Theme.of(context).textTheme.bodySmall?.copyWith(
+                      color: isDark ? AppTheme.darkTextSecondary : AppTheme.lightTextSecondary,
+                      fontWeight: FontWeight.w500,
+                      letterSpacing: 0.5,
+                    ),
               ),
-            ),
-            FractionallySizedBox(
-              widthFactor: percent / 100,
-              child: Container(
-                height: 8,
-                decoration: BoxDecoration(
-                  color: color,
-                  borderRadius: BorderRadius.circular(4),
-                ),
+              const SizedBox(height: 4),
+              Text(
+                value,
+                style: Theme.of(context).textTheme.headlineMedium?.copyWith(
+                      fontWeight: FontWeight.bold,
+                      color: isDark ? Colors.white : Colors.black87,
+                    ),
               ),
-            ),
-          ],
-        ),
-        const SizedBox(height: 4),
-        Align(
-          alignment: Alignment.centerRight,
-          child: Text(
-            '${percent.toStringAsFixed(0)}%',
-            style: Theme.of(context).textTheme.bodySmall?.copyWith(
-                  color: color,
-                  fontWeight: FontWeight.bold,
-                ),
+              const SizedBox(height: 2),
+              Text(
+                subtitle,
+                style: Theme.of(context).textTheme.bodySmall?.copyWith(
+                      color: isDark ? AppTheme.darkTextSecondary : AppTheme.lightTextSecondary,
+                    ),
+              ),
+            ],
           ),
         ),
       ],
     );
+  }
+
+  /// Format bandwidth value with appropriate unit
+  String _formatBandwidth(int gb) {
+    if (gb >= 1000) {
+      return '${(gb / 1000).toStringAsFixed(1)} TB';
+    }
+    return '$gb GB';
+  }
+
+  /// Format number with K/M suffix for large values
+  String _formatNumber(int value) {
+    if (value >= 1000000) {
+      return '${(value / 1000000).toStringAsFixed(1)}M';
+    } else if (value >= 1000) {
+      return '${(value / 1000).toStringAsFixed(1)}K';
+    }
+    return value.toString();
   }
 
   /// Overage alerts card - tenants approaching or exceeding limits
