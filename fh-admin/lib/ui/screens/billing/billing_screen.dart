@@ -961,6 +961,7 @@ class _BillingScreenState extends ConsumerState<BillingScreen>
                     sideTitles: SideTitles(
                       showTitles: true,
                       reservedSize: 60,
+                      interval: (yMax - yMin) / 4,
                       getTitlesWidget: (value, meta) {
                         return Text(
                           '\$${(value / 100).toStringAsFixed(0)}',
