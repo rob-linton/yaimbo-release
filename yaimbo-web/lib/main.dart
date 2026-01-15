@@ -82,7 +82,7 @@ class _YaimboWebAppState extends ConsumerState<YaimboWebApp> {
     // Always use MaterialApp.router to preserve URL during initialization
     // Show splash overlay while auth is initializing
     return MaterialApp.router(
-      title: 'Yaimbo - Intelligent Reverse Proxy',
+      title: 'Yaimbo - Intelligent Web Application Firewall',
       debugShowCheckedModeBanner: false,
       theme: _buildLightTheme(),
       darkTheme: _buildDarkTheme(),

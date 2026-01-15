@@ -52,7 +52,7 @@ class HomeScreen extends StatelessWidget {
       child: Column(
         children: [
           Text(
-            'Intelligent Reverse Proxy',
+            'Intelligent Web Application Firewall',
             style: theme.textTheme.displaySmall?.copyWith(
               color: Colors.white,
               fontWeight: FontWeight.bold,
@@ -61,7 +61,7 @@ class HomeScreen extends StatelessWidget {
           ),
           const SizedBox(height: 24),
           Text(
-            'Multi-tenant load balancing, WAF protection, and real-time metrics.\nAll in one powerful platform.',
+            'WAF protection, multi-tenant load balancing, and real-time metrics.\nAll in one powerful platform.',
             style: theme.textTheme.titleLarge?.copyWith(
               color: Colors.white.withOpacity(0.9),
             ),
