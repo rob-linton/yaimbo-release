@@ -22,6 +22,8 @@ import 'ui/public/docs/routes_docs_screen.dart';
 import 'ui/public/docs/domains_docs_screen.dart';
 import 'ui/public/docs/metrics_docs_screen.dart';
 import 'ui/public/docs/connections_docs_screen.dart';
+import 'ui/public/docs/blocklists_docs_screen.dart';
+import 'ui/public/docs/audit_docs_screen.dart';
 import 'ui/auth/login_screen.dart';
 import 'ui/auth/register_screen.dart';
 import 'ui/auth/verification_pending_screen.dart';
@@ -207,6 +209,16 @@ final routerProvider = Provider<GoRouter>((ref) {
             path: 'connections',
             name: 'docs-connections',
             builder: (context, state) => const ConnectionsDocsScreen(),
+          ),
+          GoRoute(
+            path: 'blocklists',
+            name: 'docs-blocklists',
+            builder: (context, state) => const BlocklistsDocsScreen(),
+          ),
+          GoRoute(
+            path: 'audit',
+            name: 'docs-audit',
+            builder: (context, state) => const AuditDocsScreen(),
           ),
         ],
       ),
