@@ -2350,14 +2350,14 @@ class _BillingScreenState extends ConsumerState<BillingScreen>
     required double percent,
     required bool isDark,
   }) {
-    // Color gradient based on usage
+    // Color gradient based on usage (orange for overage, not red - less alarming)
     Color progressColor;
     if (percent >= 1.0) {
-      progressColor = AppTheme.error;
-    } else if (percent >= 0.8) {
       progressColor = Colors.orange;
-    } else if (percent >= 0.6) {
+    } else if (percent >= 0.8) {
       progressColor = AppTheme.warning;
+    } else if (percent >= 0.6) {
+      progressColor = AppTheme.warning.withAlpha(180);
     } else {
       progressColor = AppTheme.success;
     }
@@ -2396,7 +2396,7 @@ class _BillingScreenState extends ConsumerState<BillingScreen>
             child: Text(
               '${((percent - 1) * 100).toStringAsFixed(0)}% over limit',
               style: Theme.of(context).textTheme.bodySmall?.copyWith(
-                    color: AppTheme.error,
+                    color: Colors.orange,
                     fontWeight: FontWeight.w500,
                   ),
             ),
