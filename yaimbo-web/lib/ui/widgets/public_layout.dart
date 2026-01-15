@@ -82,7 +82,7 @@ class PublicLayout extends StatelessWidget {
             _NavLink(label: 'Pricing', path: '/pricing'),
             _NavLink(label: 'Agencies', path: '/agencies'),
             _NavLink(label: 'Install', path: '/install'),
-            _NavLink(label: 'Docs', path: '/docs'),
+            _NavLink(label: 'Documentation', path: '/docs'),
             const SizedBox(width: 24),
             TextButton(
               onPressed: () => context.go('/login'),
@@ -145,7 +145,7 @@ class PublicLayout extends StatelessWidget {
             ),
             ListTile(
               leading: const Icon(Icons.book),
-              title: const Text('Docs'),
+              title: const Text('Documentation'),
               onTap: () {
                 Navigator.pop(context);
                 context.go('/docs');
