@@ -713,38 +713,6 @@ class ApiClient {
     return put('/api/tenants/$tenantId/users/$userId/enabled', {'enabled': enabled});
   }
 
-  // Raw Key Access (Super-Admin)
-  Future<Map<String, dynamic>> scanKeys({String pattern = '*'}) async {
-    return get('/api/raw/keys', queryParams: {'pattern': pattern});
-  }
-
-  Future<Map<String, dynamic>> getKey(String key) async {
-    return get('/api/raw/key/${Uri.encodeComponent(key)}');
-  }
-
-  Future<Map<String, dynamic>> setKey(String key, dynamic value, {String type = 'string'}) async {
-    return put('/api/raw/key/${Uri.encodeComponent(key)}', {
-      'value': value,
-      'type': type,
-    });
-  }
-
-  Future<Map<String, dynamic>> deleteKey(String key) async {
-    return delete('/api/raw/key/${Uri.encodeComponent(key)}');
-  }
-
-  Future<Map<String, dynamic>> executeCommand(String command) async {
-    return post('/api/raw/command', {'command': command});
-  }
-
-  // Pub/Sub
-  Future<Map<String, dynamic>> publishMessage(String channel, Map<String, dynamic> message) async {
-    return post('/api/pubsub/publish', {
-      'channel': channel,
-      'message': message,
-    });
-  }
-
   // TLS Management
   Future<Map<String, dynamic>> getTlsConfig(String domain) async {
     final encodedDomain = Uri.encodeComponent(domain);

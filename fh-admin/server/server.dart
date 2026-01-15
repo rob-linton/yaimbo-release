@@ -12,7 +12,6 @@ import 'handlers/domain_handlers.dart';
 import 'handlers/route_handlers.dart';
 import 'handlers/config_handlers.dart';
 import 'handlers/metrics_handlers.dart';
-import 'handlers/raw_handlers.dart';
 import 'handlers/websocket_handlers.dart';
 import 'handlers/geoip_handlers.dart';
 import 'handlers/user_handlers.dart';
@@ -163,10 +162,6 @@ Future<void> startServer(ServerConfig config) async {
     licenseService: licenseService,
   );
   final metricsHandlers = MetricsHandlers(
-    redisService: redisService,
-    authService: authService,
-  );
-  final rawHandlers = RawHandlers(
     redisService: redisService,
     authService: authService,
   );
@@ -548,16 +543,6 @@ Future<void> startServer(ServerConfig config) async {
   protectedRouter.get('/api/billing/trends/<tenantId>', billingHandlers.getUsageTrends);
   protectedRouter.post('/api/billing/tenants/<id>/send-invoice', billingHandlers.sendInvoice);
   protectedRouter.post('/api/billing/send-all-invoices', billingHandlers.sendAllInvoices);
-
-  // Raw access routes (super-admin only)
-  protectedRouter.get('/api/raw/keys', rawHandlers.scanKeys);
-  protectedRouter.get('/api/raw/key/<key|.*>', rawHandlers.getKey);
-  protectedRouter.put('/api/raw/key/<key|.*>', rawHandlers.setKey);
-  protectedRouter.delete('/api/raw/key/<key|.*>', rawHandlers.deleteKey);
-  protectedRouter.post('/api/raw/command', rawHandlers.executeCommand);
-
-  // Pub/sub
-  protectedRouter.post('/api/pubsub/publish', rawHandlers.publish);
 
   // Create auth middleware
   final authMiddleware = createAuthMiddleware(authService, licenseService: licenseService);

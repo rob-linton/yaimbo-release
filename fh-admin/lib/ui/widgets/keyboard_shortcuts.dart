@@ -154,7 +154,6 @@ class _CommandPaletteDialogState extends State<CommandPaletteDialog> {
     _CommandItem('Go to Domains', Icons.dns, '/domains'),
     _CommandItem('Go to Routes', Icons.alt_route, '/routes'),
     _CommandItem('Go to Metrics', Icons.analytics, '/metrics'),
-    _CommandItem('Go to Raw Browser', Icons.storage, '/admin/raw'),
     _CommandItem('Create Tenant', Icons.add_business, '/tenants/create'),
   ];
 

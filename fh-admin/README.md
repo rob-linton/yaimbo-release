@@ -106,8 +106,7 @@ fh-admin/
 │   │   ├── domain_handlers.dart
 │   │   ├── route_handlers.dart
 │   │   ├── config_handlers.dart
-│   │   ├── metrics_handlers.dart
-│   │   └── raw_handlers.dart
+│   │   └── metrics_handlers.dart
 │   └── middleware/              # Auth, CORS middleware
 ├── lib/
 │   ├── main.dart                # Flutter entry
@@ -121,8 +120,7 @@ fh-admin/
 │   │   ├── domain_provider.dart # Domain CRUD & verification
 │   │   ├── route_provider.dart  # Route CRUD & editing
 │   │   ├── config_provider.dart # Config, Quota & API Keys state
-│   │   ├── metrics_provider.dart # Metrics state & auto-refresh
-│   │   └── raw_browser_provider.dart # Raw key browser state
+│   │   └── metrics_provider.dart # Metrics state & auto-refresh
 │   ├── services/
 │   │   ├── api_client.dart      # REST API client
 │   │   └── api_error_handler.dart # Error mapping & retry logic
@@ -301,13 +299,6 @@ The app includes comprehensive error handling:
 - `GET /api/tenants/:id/metrics/timeseries` - Time-series data (requests, latency)
 - `GET /api/tenants/:id/metrics/routes` - Per-route metrics
 - `GET /api/tenants/:id/metrics/errors` - Recent errors with details
-
-### Raw Key Access (Super-Admin Only)
-- `GET /api/raw/keys?pattern=*` - Scan for keys matching pattern
-- `GET /api/raw/key/:key` - Get key value (auto-detects type)
-- `PUT /api/raw/key/:key` - Set key value
-- `DELETE /api/raw/key/:key` - Delete key
-- `POST /api/raw/command` - Execute raw Redis command
 
 ## License
 
