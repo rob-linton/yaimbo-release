@@ -446,7 +446,7 @@ class _BillingScreenState extends ConsumerState<BillingScreen>
             ),
             const SizedBox(height: 24),
 
-            // Analytics cards row
+            // Fixed-height cards row (Top 5 Tenants + Usage Summary)
             Row(
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
@@ -455,25 +455,26 @@ class _BillingScreenState extends ConsumerState<BillingScreen>
                 ),
                 const SizedBox(width: 16),
                 Expanded(
-                  child: _buildOverageAlertsCard(state, isDark),
+                  child: _buildUsageSummaryCard(state, isDark),
                 ),
               ],
             ),
             const SizedBox(height: 24),
           ],
 
-          // Billing history
-          Text(
-            'Billing History',
-            style: Theme.of(context).textTheme.titleLarge?.copyWith(
-                  fontWeight: FontWeight.bold,
-                ),
+          // Growing cards row (Overage Alerts + Billing History)
+          Row(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Expanded(
+                child: _buildOverageAlertsCard(state, isDark),
+              ),
+              const SizedBox(width: 16),
+              Expanded(
+                child: _buildHistoryCard(state, isDark),
+              ),
+            ],
           ),
-          const SizedBox(height: 16),
-          if (state.history.isEmpty)
-            _buildEmptyHistory(isDark)
-          else
-            _buildHistoryTable(state, isDark),
         ],
       ),
     );
@@ -1084,6 +1085,7 @@ class _BillingScreenState extends ConsumerState<BillingScreen>
     final topTenants = sortedTenants.take(5).toList();
 
     return Container(
+      height: 280,
       padding: const EdgeInsets.all(20),
       decoration: BoxDecoration(
         color: isDark ? AppTheme.darkSurface : AppTheme.lightSurface,
@@ -1115,79 +1117,228 @@ class _BillingScreenState extends ConsumerState<BillingScreen>
             ],
           ),
           const SizedBox(height: 16),
-          if (topTenants.isEmpty)
-            Center(
-              child: Padding(
-                padding: const EdgeInsets.all(20),
-                child: Text(
-                  'No billing data',
-                  style: Theme.of(context).textTheme.bodyMedium?.copyWith(
-                        color: isDark ? AppTheme.darkTextSecondary : AppTheme.lightTextSecondary,
-                      ),
-                ),
-              ),
-            )
-          else
-            ...topTenants.asMap().entries.map((entry) {
-              final index = entry.key;
-              final tenant = entry.value;
-              final isFirst = index == 0;
-              return Padding(
-                padding: const EdgeInsets.symmetric(vertical: 6),
-                child: Row(
-                  children: [
-                    Container(
-                      width: 24,
-                      height: 24,
-                      decoration: BoxDecoration(
-                        color: isFirst ? Colors.amber : Colors.grey.withAlpha(50),
-                        shape: BoxShape.circle,
-                      ),
-                      child: Center(
-                        child: Text(
-                          '${index + 1}',
-                          style: TextStyle(
-                            fontSize: 12,
-                            fontWeight: FontWeight.bold,
-                            color: isFirst ? Colors.white : null,
-                          ),
+          // Always show 5 rows (with placeholders if needed)
+          ...List.generate(5, (index) {
+            final hasTenant = index < topTenants.length;
+            final tenant = hasTenant ? topTenants[index] : null;
+            final isFirst = index == 0 && hasTenant;
+            return Padding(
+              padding: const EdgeInsets.symmetric(vertical: 6),
+              child: Row(
+                children: [
+                  Container(
+                    width: 24,
+                    height: 24,
+                    decoration: BoxDecoration(
+                      color: isFirst
+                          ? Colors.amber
+                          : (hasTenant ? Colors.grey.withAlpha(50) : Colors.grey.withAlpha(20)),
+                      shape: BoxShape.circle,
+                    ),
+                    child: Center(
+                      child: Text(
+                        '${index + 1}',
+                        style: TextStyle(
+                          fontSize: 12,
+                          fontWeight: FontWeight.bold,
+                          color: isFirst
+                              ? Colors.white
+                              : (hasTenant ? null : Colors.grey.withAlpha(100)),
                         ),
                       ),
                     ),
-                    const SizedBox(width: 12),
-                    Expanded(
-                      child: Column(
-                        crossAxisAlignment: CrossAxisAlignment.start,
-                        children: [
-                          Text(
-                            tenant.tenantId,
-                            style: Theme.of(context).textTheme.bodyMedium?.copyWith(
-                                  fontWeight: FontWeight.w500,
-                                ),
-                            overflow: TextOverflow.ellipsis,
-                          ),
-                          Text(
-                            tenant.presetName,
-                            style: Theme.of(context).textTheme.bodySmall?.copyWith(
-                                  color: isDark ? AppTheme.darkTextSecondary : AppTheme.lightTextSecondary,
-                                ),
-                          ),
-                        ],
-                      ),
+                  ),
+                  const SizedBox(width: 12),
+                  Expanded(
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Text(
+                          hasTenant ? tenant!.tenantId : '—',
+                          style: Theme.of(context).textTheme.bodyMedium?.copyWith(
+                                fontWeight: FontWeight.w500,
+                                color: hasTenant
+                                    ? null
+                                    : (isDark ? AppTheme.darkTextSecondary : AppTheme.lightTextSecondary),
+                              ),
+                          overflow: TextOverflow.ellipsis,
+                        ),
+                        Text(
+                          hasTenant ? tenant!.presetName : '',
+                          style: Theme.of(context).textTheme.bodySmall?.copyWith(
+                                color: isDark ? AppTheme.darkTextSecondary : AppTheme.lightTextSecondary,
+                              ),
+                        ),
+                      ],
                     ),
-                    Text(
-                      tenant.formattedTotal,
-                      style: Theme.of(context).textTheme.bodyMedium?.copyWith(
-                            fontWeight: FontWeight.bold,
-                            color: AppTheme.success,
-                          ),
-                    ),
-                  ],
-                ),
-              );
-            }),
+                  ),
+                  Text(
+                    hasTenant ? tenant!.formattedTotal : '',
+                    style: Theme.of(context).textTheme.bodyMedium?.copyWith(
+                          fontWeight: FontWeight.bold,
+                          color: AppTheme.success,
+                        ),
+                  ),
+                ],
+              ),
+            );
+          }),
         ],
       ),
+    );
+  }
+
+  /// Usage summary card - aggregate stats across all tenants
+  Widget _buildUsageSummaryCard(BillingState state, bool isDark) {
+    // Calculate aggregate stats
+    int totalBandwidthUsed = 0;
+    int totalBandwidthLimit = 0;
+    int peakRps = 0;
+    int totalRpsLimit = 0;
+
+    for (final tenant in state.tenants) {
+      totalBandwidthUsed += tenant.bandwidthUsedGb;
+      totalBandwidthLimit += tenant.bandwidthLimitGb;
+      if (tenant.peakRps > peakRps) peakRps = tenant.peakRps;
+      totalRpsLimit += tenant.rpsLimit;
+    }
+
+    final bwPercent = totalBandwidthLimit > 0
+        ? (totalBandwidthUsed / totalBandwidthLimit * 100).clamp(0.0, 100.0)
+        : 0.0;
+    final rpsPercent = totalRpsLimit > 0
+        ? (peakRps / totalRpsLimit * 100).clamp(0.0, 100.0)
+        : 0.0;
+
+    return Container(
+      height: 280,
+      padding: const EdgeInsets.all(20),
+      decoration: BoxDecoration(
+        color: isDark ? AppTheme.darkSurface : AppTheme.lightSurface,
+        borderRadius: BorderRadius.circular(12),
+        border: Border.all(
+          color: isDark ? AppTheme.darkBorder : AppTheme.lightBorder,
+        ),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Row(
+            children: [
+              Container(
+                padding: const EdgeInsets.all(8),
+                decoration: BoxDecoration(
+                  color: AppTheme.primary.withAlpha(25),
+                  borderRadius: BorderRadius.circular(8),
+                ),
+                child: const Icon(Icons.analytics, color: AppTheme.primary, size: 20),
+              ),
+              const SizedBox(width: 12),
+              Text(
+                'Usage Summary',
+                style: Theme.of(context).textTheme.titleMedium?.copyWith(
+                      fontWeight: FontWeight.bold,
+                    ),
+              ),
+            ],
+          ),
+          const SizedBox(height: 20),
+          // Bandwidth usage
+          _buildUsageRow(
+            label: 'Bandwidth',
+            used: '$totalBandwidthUsed GB',
+            limit: '$totalBandwidthLimit GB',
+            percent: bwPercent,
+            color: bwPercent > 90 ? AppTheme.error : (bwPercent > 70 ? AppTheme.warning : AppTheme.primary),
+            isDark: isDark,
+          ),
+          const SizedBox(height: 16),
+          // RPS usage
+          _buildUsageRow(
+            label: 'Peak RPS',
+            used: peakRps.toString(),
+            limit: totalRpsLimit.toString(),
+            percent: rpsPercent,
+            color: rpsPercent > 90 ? AppTheme.error : (rpsPercent > 70 ? AppTheme.warning : AppTheme.primary),
+            isDark: isDark,
+          ),
+          const Spacer(),
+          // Summary text
+          Text(
+            state.tenants.isEmpty
+                ? 'No tenant data'
+                : '${state.tenants.length} tenant${state.tenants.length == 1 ? '' : 's'} tracked',
+            style: Theme.of(context).textTheme.bodySmall?.copyWith(
+                  color: isDark ? AppTheme.darkTextSecondary : AppTheme.lightTextSecondary,
+                ),
+          ),
+        ],
+      ),
+    );
+  }
+
+  Widget _buildUsageRow({
+    required String label,
+    required String used,
+    required String limit,
+    required double percent,
+    required Color color,
+    required bool isDark,
+  }) {
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        Row(
+          mainAxisAlignment: MainAxisAlignment.spaceBetween,
+          children: [
+            Text(
+              label,
+              style: Theme.of(context).textTheme.bodyMedium?.copyWith(
+                    fontWeight: FontWeight.w500,
+                  ),
+            ),
+            Text(
+              '$used / $limit',
+              style: Theme.of(context).textTheme.bodySmall?.copyWith(
+                    color: isDark ? AppTheme.darkTextSecondary : AppTheme.lightTextSecondary,
+                  ),
+            ),
+          ],
+        ),
+        const SizedBox(height: 8),
+        Stack(
+          children: [
+            Container(
+              height: 8,
+              decoration: BoxDecoration(
+                color: isDark ? Colors.white.withAlpha(25) : Colors.black.withAlpha(25),
+                borderRadius: BorderRadius.circular(4),
+              ),
+            ),
+            FractionallySizedBox(
+              widthFactor: percent / 100,
+              child: Container(
+                height: 8,
+                decoration: BoxDecoration(
+                  color: color,
+                  borderRadius: BorderRadius.circular(4),
+                ),
+              ),
+            ),
+          ],
+        ),
+        const SizedBox(height: 4),
+        Align(
+          alignment: Alignment.centerRight,
+          child: Text(
+            '${percent.toStringAsFixed(0)}%',
+            style: Theme.of(context).textTheme.bodySmall?.copyWith(
+                  color: color,
+                  fontWeight: FontWeight.bold,
+                ),
+          ),
+        ),
+      ],
     );
   }
 
@@ -1354,9 +1505,10 @@ class _BillingScreenState extends ConsumerState<BillingScreen>
     );
   }
 
-  Widget _buildEmptyHistory(bool isDark) {
+  /// Billing history card with header (for side-by-side layout)
+  Widget _buildHistoryCard(BillingState state, bool isDark) {
     return Container(
-      padding: const EdgeInsets.all(32),
+      padding: const EdgeInsets.all(20),
       decoration: BoxDecoration(
         color: isDark ? AppTheme.darkSurface : AppTheme.lightSurface,
         borderRadius: BorderRadius.circular(12),
@@ -1364,79 +1516,108 @@ class _BillingScreenState extends ConsumerState<BillingScreen>
           color: isDark ? AppTheme.darkBorder : AppTheme.lightBorder,
         ),
       ),
-      child: Center(
-        child: Column(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            Icon(
-              Icons.history,
-              size: 48,
-              color: isDark ? AppTheme.darkTextSecondary : AppTheme.lightTextSecondary,
-            ),
-            const SizedBox(height: 16),
-            Text(
-              'No billing history yet',
-              style: Theme.of(context).textTheme.titleMedium,
-            ),
-            const SizedBox(height: 8),
-            Text(
-              'Archive the current month to create billing history.',
-              style: Theme.of(context).textTheme.bodyMedium?.copyWith(
-                    color: isDark ? AppTheme.darkTextSecondary : AppTheme.lightTextSecondary,
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Row(
+            children: [
+              Container(
+                padding: const EdgeInsets.all(8),
+                decoration: BoxDecoration(
+                  color: AppTheme.primary.withAlpha(25),
+                  borderRadius: BorderRadius.circular(8),
+                ),
+                child: const Icon(Icons.history, color: AppTheme.primary, size: 20),
+              ),
+              const SizedBox(width: 12),
+              Text(
+                'Billing History',
+                style: Theme.of(context).textTheme.titleMedium?.copyWith(
+                      fontWeight: FontWeight.bold,
+                    ),
+              ),
+              const Spacer(),
+              if (state.history.isNotEmpty)
+                Container(
+                  padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 2),
+                  decoration: BoxDecoration(
+                    color: AppTheme.primary.withAlpha(25),
+                    borderRadius: BorderRadius.circular(12),
                   ),
-            ),
-          ],
-        ),
-      ),
-    );
-  }
-
-  Widget _buildHistoryTable(BillingState state, bool isDark) {
-    return SizedBox(
-      width: double.infinity,
-      child: Container(
-        decoration: BoxDecoration(
-          color: isDark ? AppTheme.darkSurface : AppTheme.lightSurface,
-          borderRadius: BorderRadius.circular(12),
-          border: Border.all(
-            color: isDark ? AppTheme.darkBorder : AppTheme.lightBorder,
+                  child: Text(
+                    '${state.history.length}',
+                    style: const TextStyle(
+                      fontSize: 12,
+                      fontWeight: FontWeight.bold,
+                      color: AppTheme.primary,
+                    ),
+                  ),
+                ),
+            ],
           ),
-        ),
-        child: DataTable(
-          columnSpacing: 48,
-          columns: const [
-            DataColumn(label: Text('Period')),
-            DataColumn(label: Text('Tenants'), numeric: true),
-            DataColumn(label: Text('Revenue'), numeric: true),
-            DataColumn(label: Text('Actions')),
-          ],
-        rows: state.history.map((month) {
-          return DataRow(
-            cells: [
-              DataCell(Text(month.period)),
-              DataCell(Text(month.tenantCount.toString())),
-              DataCell(Text(month.formattedRevenue)),
-              DataCell(
-                Row(
-                  mainAxisSize: MainAxisSize.min,
+          const SizedBox(height: 16),
+          if (state.history.isEmpty)
+            Padding(
+              padding: const EdgeInsets.symmetric(vertical: 20),
+              child: Center(
+                child: Text(
+                  'No billing history yet',
+                  style: Theme.of(context).textTheme.bodyMedium?.copyWith(
+                        color: isDark ? AppTheme.darkTextSecondary : AppTheme.lightTextSecondary,
+                      ),
+                ),
+              ),
+            )
+          else
+            ...state.history.map((month) {
+              return Padding(
+                padding: const EdgeInsets.symmetric(vertical: 6),
+                child: Row(
                   children: [
+                    Expanded(
+                      flex: 2,
+                      child: Text(
+                        month.period,
+                        style: Theme.of(context).textTheme.bodyMedium?.copyWith(
+                              fontWeight: FontWeight.w500,
+                            ),
+                      ),
+                    ),
+                    Expanded(
+                      child: Text(
+                        '${month.tenantCount} tenant${month.tenantCount == 1 ? '' : 's'}',
+                        style: Theme.of(context).textTheme.bodySmall?.copyWith(
+                              color: isDark ? AppTheme.darkTextSecondary : AppTheme.lightTextSecondary,
+                            ),
+                      ),
+                    ),
+                    Text(
+                      month.formattedRevenue,
+                      style: Theme.of(context).textTheme.bodyMedium?.copyWith(
+                            fontWeight: FontWeight.bold,
+                            color: AppTheme.success,
+                          ),
+                    ),
+                    const SizedBox(width: 8),
                     IconButton(
-                      icon: const Icon(Icons.visibility, size: 20),
+                      icon: const Icon(Icons.visibility, size: 18),
                       onPressed: () => _showHistoricalDrillDown(month, isDark),
                       tooltip: 'View Details',
+                      padding: EdgeInsets.zero,
+                      constraints: const BoxConstraints(minWidth: 32, minHeight: 32),
                     ),
                     IconButton(
-                      icon: const Icon(Icons.download, size: 20),
+                      icon: const Icon(Icons.download, size: 18),
                       onPressed: () => _exportBilling('csv', period: month.period),
                       tooltip: 'Export',
+                      padding: EdgeInsets.zero,
+                      constraints: const BoxConstraints(minWidth: 32, minHeight: 32),
                     ),
                   ],
                 ),
-              ),
-            ],
-          );
-        }).toList(),
-        ),
+              );
+            }),
+        ],
       ),
     );
   }
