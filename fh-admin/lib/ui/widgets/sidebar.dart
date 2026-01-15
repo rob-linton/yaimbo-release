@@ -41,7 +41,6 @@ const sidebarItems = [
   SidebarItem(title: 'Billing', icon: Icons.receipt_long, route: '/billing', superAdminOnly: true),
   SidebarItem(title: 'Notifications', icon: Icons.notifications, route: '/notifications', superAdminOnly: true),
   SidebarItem(title: 'Settings', icon: Icons.settings, route: '/settings'),
-  SidebarItem(title: 'Billing', icon: Icons.receipt_long, route: '/billing', superAdminOnly: true),
   SidebarItem(title: 'Raw Keys', icon: Icons.key, route: '/admin/raw', superAdminOnly: true),
 ];
 
