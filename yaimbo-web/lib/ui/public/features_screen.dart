@@ -1796,7 +1796,9 @@ class _TrafficClickerWidgetState extends State<_TrafficClickerWidget>
   Timer? _rpsTimer;
   Timer? _chartTimer;
   Timer? _burstTimer;
+  Timer? _autoTrafficTimer;
   late AnimationController _rippleController;
+  final math.Random _random = math.Random();
 
   @override
   void initState() {
@@ -1821,6 +1823,16 @@ class _TrafficClickerWidgetState extends State<_TrafficClickerWidget>
         _chartData.add(_currentRps);
       });
     });
+
+    // Auto-generate background traffic for visual interest
+    _autoTrafficTimer = Timer.periodic(const Duration(milliseconds: 300), (_) {
+      if (!mounted) return;
+      // Random small bursts: 0-3 requests at varying intervals
+      final count = _random.nextInt(4);
+      if (count > 0) {
+        _addRequestsSilent(count);
+      }
+    });
   }
 
   void _addRequests(int count) {
@@ -1831,11 +1843,20 @@ class _TrafficClickerWidgetState extends State<_TrafficClickerWidget>
     _rippleController.forward(from: 0);
   }
 
+  // Silent version for auto-traffic (no ripple animation)
+  void _addRequestsSilent(int count) {
+    setState(() {
+      _totalRequests += count;
+      _requestsThisSecond += count;
+    });
+  }
+
   @override
   void dispose() {
     _rpsTimer?.cancel();
     _chartTimer?.cancel();
     _burstTimer?.cancel();
+    _autoTrafficTimer?.cancel();
     _rippleController.dispose();
     super.dispose();
   }
@@ -2497,8 +2518,10 @@ class _ShieldDefenseWidgetState extends State<_ShieldDefenseWidget>
   late AnimationController _pulseController;
   final math.Random _random = math.Random();
 
-  // Logo collision radius (normalized, center is 0.5, 0.5)
-  static const _logoRadius = 0.08;
+  // Logo collision bounds (normalized, center is 0.5, 0.5)
+  // Logo is 60x60 px, widget height is 300px, width ~500px
+  static const _logoHalfWidth = 0.055;
+  static const _logoHalfHeight = 0.11;
   static const _maxParticles = 200;
 
   @override
@@ -2575,12 +2598,11 @@ class _ShieldDefenseWidgetState extends State<_ShieldDefenseWidget>
           p.x += p.vx;
           p.y += p.vy;
 
-          // Check collision with logo
-          final dx = p.x - 0.5;
-          final dy = p.y - 0.5;
-          final dist = math.sqrt(dx * dx + dy * dy);
+          // Check collision with logo rectangle (at edges)
+          final dx = (p.x - 0.5).abs();
+          final dy = (p.y - 0.5).abs();
 
-          if (dist < _logoRadius) {
+          if (dx < _logoHalfWidth && dy < _logoHalfHeight) {
             p.exploding = true;
             _blockedCount++;
           }
@@ -2727,7 +2749,7 @@ class _DosParticlePainter extends CustomPainter {
         ..style = PaintingStyle.fill;
 
       // Scale radius up when exploding for simple explosion effect
-      final radius = p.exploding ? 4.0 + (1.0 - p.alpha) * 6.0 : 3.0;
+      final radius = p.exploding ? 2.5 + (1.0 - p.alpha) * 4.0 : 2.0;
 
       canvas.drawCircle(
         Offset(p.x * size.width, p.y * size.height),
