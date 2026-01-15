@@ -38,6 +38,9 @@ class _BillingScreenState extends ConsumerState<BillingScreen>
   bool _autoRefreshEnabled = false;
   Timer? _refreshTimer;
 
+  // Expanded rows state for Tenants tab
+  final Set<String> _expandedTenants = {};
+
   @override
   void initState() {
     super.initState();
@@ -264,6 +267,44 @@ class _BillingScreenState extends ConsumerState<BillingScreen>
   // ============================================================
 
   Widget _buildOverviewTab(BillingState state, bool isDark) {
+    // Calculate month-over-month deltas from history
+    double? revenueDelta;
+    double? tenantDelta;
+    double? avgBillDelta;
+    if (state.history.isNotEmpty) {
+      // Get most recent archived month
+      final sortedHistory = List<ArchivedMonth>.from(state.history)
+        ..sort((a, b) {
+          final aDate = DateTime(a.year, a.month);
+          final bDate = DateTime(b.year, b.month);
+          return bDate.compareTo(aDate); // Descending (most recent first)
+        });
+      final prevMonth = sortedHistory.first;
+
+      // Calculate revenue delta
+      if (prevMonth.totalRevenue > 0) {
+        revenueDelta = ((state.totalRevenue - prevMonth.totalRevenue) /
+            prevMonth.totalRevenue * 100);
+      }
+
+      // Calculate tenant count delta
+      if (prevMonth.tenantCount > 0) {
+        tenantDelta = ((state.tenantCount - prevMonth.tenantCount) /
+            prevMonth.tenantCount * 100);
+      }
+
+      // Calculate average bill delta
+      final prevAvgBill = prevMonth.tenantCount > 0
+          ? prevMonth.totalRevenue / prevMonth.tenantCount
+          : 0.0;
+      final currAvgBill = state.tenantCount > 0
+          ? state.totalRevenue / state.tenantCount
+          : 0.0;
+      if (prevAvgBill > 0) {
+        avgBillDelta = ((currAvgBill - prevAvgBill) / prevAvgBill * 100);
+      }
+    }
+
     return SingleChildScrollView(
       padding: const EdgeInsets.all(24),
       child: Column(
@@ -323,32 +364,11 @@ class _BillingScreenState extends ConsumerState<BillingScreen>
                 ],
               ),
               const SizedBox(width: 16),
-              // Export buttons
-              PopupMenuButton<String>(
-                onSelected: (format) => _exportBilling(format),
-                itemBuilder: (context) => [
-                  const PopupMenuItem(
-                    value: 'csv',
-                    child: ListTile(
-                      leading: Icon(Icons.table_chart),
-                      title: Text('Export CSV'),
-                      contentPadding: EdgeInsets.zero,
-                    ),
-                  ),
-                  const PopupMenuItem(
-                    value: 'json',
-                    child: ListTile(
-                      leading: Icon(Icons.code),
-                      title: Text('Export JSON'),
-                      contentPadding: EdgeInsets.zero,
-                    ),
-                  ),
-                ],
-                child: OutlinedButton.icon(
-                  onPressed: null,
-                  icon: const Icon(Icons.download),
-                  label: const Text('Export'),
-                ),
+              // Export button with date range dialog
+              OutlinedButton.icon(
+                onPressed: () => _showExportDialog(isDark),
+                icon: const Icon(Icons.download),
+                label: const Text('Export'),
               ),
             ],
           ),
@@ -365,6 +385,7 @@ class _BillingScreenState extends ConsumerState<BillingScreen>
                   icon: Icons.attach_money,
                   color: AppTheme.success,
                   isDark: isDark,
+                  deltaPercent: revenueDelta,
                 ),
               ),
               const SizedBox(width: 16),
@@ -376,6 +397,7 @@ class _BillingScreenState extends ConsumerState<BillingScreen>
                   icon: Icons.business,
                   color: AppTheme.primary,
                   isDark: isDark,
+                  deltaPercent: tenantDelta,
                 ),
               ),
               const SizedBox(width: 16),
@@ -387,11 +409,18 @@ class _BillingScreenState extends ConsumerState<BillingScreen>
                   icon: Icons.trending_up,
                   color: AppTheme.warning,
                   isDark: isDark,
+                  deltaPercent: avgBillDelta,
                 ),
               ),
             ],
           ),
           const SizedBox(height: 24),
+
+          // Revenue trend chart (full width)
+          if (state.history.isNotEmpty) ...[
+            _buildRevenueTrendChart(state, isDark),
+            const SizedBox(height: 24),
+          ],
 
           // Charts row
           if (state.tenants.isNotEmpty) ...[
@@ -467,7 +496,43 @@ class _BillingScreenState extends ConsumerState<BillingScreen>
     required IconData icon,
     required Color color,
     required bool isDark,
+    double? deltaPercent, // Optional month-over-month change
+    bool deltaPositiveIsGood = true, // Green for positive, red for negative
   }) {
+    // Determine delta display
+    Widget? deltaWidget;
+    if (deltaPercent != null) {
+      final isPositive = deltaPercent >= 0;
+      final deltaColor = (isPositive == deltaPositiveIsGood)
+          ? AppTheme.success
+          : AppTheme.error;
+      final deltaIcon = isPositive ? Icons.arrow_upward : Icons.arrow_downward;
+      final deltaText = '${isPositive ? '+' : ''}${deltaPercent.toStringAsFixed(0)}%';
+
+      deltaWidget = Container(
+        padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
+        decoration: BoxDecoration(
+          color: deltaColor.withAlpha(20),
+          borderRadius: BorderRadius.circular(4),
+        ),
+        child: Row(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            Icon(deltaIcon, size: 12, color: deltaColor),
+            const SizedBox(width: 2),
+            Text(
+              deltaText,
+              style: TextStyle(
+                fontSize: 11,
+                fontWeight: FontWeight.bold,
+                color: deltaColor,
+              ),
+            ),
+          ],
+        ),
+      );
+    }
+
     return Container(
       padding: const EdgeInsets.all(20),
       decoration: BoxDecoration(
@@ -491,6 +556,7 @@ class _BillingScreenState extends ConsumerState<BillingScreen>
                 child: Icon(icon, color: color, size: 20),
               ),
               const Spacer(),
+              if (deltaWidget != null) deltaWidget,
             ],
           ),
           const SizedBox(height: 16),
@@ -782,6 +848,236 @@ class _BillingScreenState extends ConsumerState<BillingScreen>
                 style: Theme.of(context).textTheme.bodyMedium?.copyWith(
                       color: isDark ? AppTheme.darkTextSecondary : AppTheme.lightTextSecondary,
                     ),
+              ),
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+
+  /// Revenue trend line chart showing monthly revenue over time
+  Widget _buildRevenueTrendChart(BillingState state, bool isDark) {
+    // Combine history with current month data
+    final dataPoints = <_RevenueTrendPoint>[];
+
+    // Add historical months (sorted by date ascending)
+    final sortedHistory = List<ArchivedMonth>.from(state.history)
+      ..sort((a, b) {
+        final aDate = DateTime(a.year, a.month);
+        final bDate = DateTime(b.year, b.month);
+        return aDate.compareTo(bDate);
+      });
+
+    // Take last 12 months of history
+    final recentHistory = sortedHistory.length > 12
+        ? sortedHistory.sublist(sortedHistory.length - 12)
+        : sortedHistory;
+
+    for (final month in recentHistory) {
+      dataPoints.add(_RevenueTrendPoint(
+        year: month.year,
+        month: month.month,
+        revenue: month.totalRevenue,
+        tenantCount: month.tenantCount,
+      ));
+    }
+
+    // Add current month if we have tenant data
+    if (state.tenants.isNotEmpty) {
+      final now = DateTime.now();
+      // Check if current month isn't already in history
+      final hasCurrentMonth = dataPoints.any(
+        (p) => p.year == now.year && p.month == now.month,
+      );
+      if (!hasCurrentMonth) {
+        dataPoints.add(_RevenueTrendPoint(
+          year: now.year,
+          month: now.month,
+          revenue: state.totalRevenue,
+          tenantCount: state.tenantCount,
+          isCurrent: true,
+        ));
+      }
+    }
+
+    if (dataPoints.isEmpty) {
+      return _buildEmptyChartCard('Revenue Trend', 'No historical data', isDark);
+    }
+
+    // Calculate min/max for Y axis
+    final revenues = dataPoints.map((p) => p.revenue).toList();
+    final maxRevenue = revenues.reduce((a, b) => a > b ? a : b);
+    final minRevenue = revenues.reduce((a, b) => a < b ? a : b);
+
+    // Add padding to Y axis
+    final yMax = maxRevenue * 1.1;
+    final yMin = minRevenue > 0 ? minRevenue * 0.9 : 0;
+
+    // Build line chart spots
+    final spots = <FlSpot>[];
+    for (var i = 0; i < dataPoints.length; i++) {
+      spots.add(FlSpot(i.toDouble(), dataPoints[i].revenue.toDouble()));
+    }
+
+    return Container(
+      padding: const EdgeInsets.all(20),
+      decoration: BoxDecoration(
+        color: isDark ? AppTheme.darkSurface : AppTheme.lightSurface,
+        borderRadius: BorderRadius.circular(12),
+        border: Border.all(
+          color: isDark ? AppTheme.darkBorder : AppTheme.lightBorder,
+        ),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Row(
+            children: [
+              Text(
+                'Revenue Trend',
+                style: Theme.of(context).textTheme.titleMedium?.copyWith(
+                      fontWeight: FontWeight.bold,
+                    ),
+              ),
+              const Spacer(),
+              Text(
+                'Last ${dataPoints.length} months',
+                style: Theme.of(context).textTheme.bodySmall?.copyWith(
+                      color: isDark ? AppTheme.darkTextSecondary : AppTheme.lightTextSecondary,
+                    ),
+              ),
+            ],
+          ),
+          const SizedBox(height: 24),
+          SizedBox(
+            height: 200,
+            child: LineChart(
+              LineChartData(
+                gridData: FlGridData(
+                  show: true,
+                  drawVerticalLine: false,
+                  horizontalInterval: (yMax - yMin) / 4,
+                  getDrawingHorizontalLine: (value) => FlLine(
+                    color: isDark
+                        ? AppTheme.darkBorder.withAlpha(100)
+                        : AppTheme.lightBorder.withAlpha(100),
+                    strokeWidth: 1,
+                  ),
+                ),
+                titlesData: FlTitlesData(
+                  leftTitles: AxisTitles(
+                    sideTitles: SideTitles(
+                      showTitles: true,
+                      reservedSize: 60,
+                      getTitlesWidget: (value, meta) {
+                        return Text(
+                          '\$${(value / 100).toStringAsFixed(0)}',
+                          style: Theme.of(context).textTheme.bodySmall?.copyWith(
+                                color: isDark
+                                    ? AppTheme.darkTextSecondary
+                                    : AppTheme.lightTextSecondary,
+                              ),
+                        );
+                      },
+                    ),
+                  ),
+                  bottomTitles: AxisTitles(
+                    sideTitles: SideTitles(
+                      showTitles: true,
+                      reservedSize: 30,
+                      getTitlesWidget: (value, meta) {
+                        final index = value.toInt();
+                        if (index < 0 || index >= dataPoints.length) {
+                          return const SizedBox.shrink();
+                        }
+                        final point = dataPoints[index];
+                        final monthNames = [
+                          'Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun',
+                          'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'
+                        ];
+                        return Padding(
+                          padding: const EdgeInsets.only(top: 8),
+                          child: Text(
+                            monthNames[point.month - 1],
+                            style: Theme.of(context).textTheme.bodySmall?.copyWith(
+                                  color: isDark
+                                      ? AppTheme.darkTextSecondary
+                                      : AppTheme.lightTextSecondary,
+                                ),
+                          ),
+                        );
+                      },
+                    ),
+                  ),
+                  topTitles: const AxisTitles(sideTitles: SideTitles(showTitles: false)),
+                  rightTitles: const AxisTitles(sideTitles: SideTitles(showTitles: false)),
+                ),
+                borderData: FlBorderData(show: false),
+                minX: 0,
+                maxX: (dataPoints.length - 1).toDouble(),
+                minY: yMin.toDouble(),
+                maxY: yMax.toDouble(),
+                lineBarsData: [
+                  LineChartBarData(
+                    spots: spots,
+                    isCurved: true,
+                    curveSmoothness: 0.3,
+                    color: AppTheme.success,
+                    barWidth: 3,
+                    isStrokeCapRound: true,
+                    dotData: FlDotData(
+                      show: true,
+                      getDotPainter: (spot, percent, bar, index) {
+                        final isCurrent = index == dataPoints.length - 1 &&
+                            dataPoints[index].isCurrent;
+                        return FlDotCirclePainter(
+                          radius: isCurrent ? 6 : 4,
+                          color: isCurrent ? AppTheme.primary : AppTheme.success,
+                          strokeWidth: 2,
+                          strokeColor: Colors.white,
+                        );
+                      },
+                    ),
+                    belowBarData: BarAreaData(
+                      show: true,
+                      color: AppTheme.success.withAlpha(30),
+                    ),
+                  ),
+                ],
+                lineTouchData: LineTouchData(
+                  touchTooltipData: LineTouchTooltipData(
+                    getTooltipColor: (_) => isDark
+                        ? AppTheme.darkSurface
+                        : AppTheme.lightSurface,
+                    tooltipBorder: BorderSide(
+                      color: isDark ? AppTheme.darkBorder : AppTheme.lightBorder,
+                    ),
+                    getTooltipItems: (touchedSpots) {
+                      return touchedSpots.map((spot) {
+                        final index = spot.spotIndex;
+                        if (index < 0 || index >= dataPoints.length) {
+                          return null;
+                        }
+                        final point = dataPoints[index];
+                        final monthNames = [
+                          'January', 'February', 'March', 'April', 'May', 'June',
+                          'July', 'August', 'September', 'October', 'November', 'December'
+                        ];
+                        return LineTooltipItem(
+                          '${monthNames[point.month - 1]} ${point.year}\n'
+                          '\$${(point.revenue / 100).toStringAsFixed(2)}\n'
+                          '${point.tenantCount} tenant${point.tenantCount == 1 ? '' : 's'}'
+                          '${point.isCurrent ? ' (current)' : ''}',
+                          TextStyle(
+                            color: isDark ? Colors.white : Colors.black87,
+                            fontWeight: FontWeight.w500,
+                          ),
+                        );
+                      }).toList();
+                    },
+                  ),
+                ),
               ),
             ),
           ),
@@ -1428,12 +1724,6 @@ class _BillingScreenState extends ConsumerState<BillingScreen>
     });
   }
 
-  int? _getSortColumnIndex() {
-    const columns = ['tenantId', 'preset', 'base', 'bwOverage', 'rpsOverage', 'total'];
-    final index = columns.indexOf(_sortColumn);
-    return index >= 0 ? index : null;
-  }
-
   Widget _buildSortableHeader(String label, String column, {bool numeric = false}) {
     final isActive = _sortColumn == column;
     return InkWell(
@@ -1567,47 +1857,68 @@ class _BillingScreenState extends ConsumerState<BillingScreen>
           color: isDark ? AppTheme.darkBorder : AppTheme.lightBorder,
         ),
       ),
-      child: SingleChildScrollView(
-        scrollDirection: Axis.horizontal,
-        child: DataTable(
-          sortColumnIndex: _getSortColumnIndex(),
-          sortAscending: _sortAscending,
-          columns: [
-            DataColumn(
-              label: _buildSortableHeader('Tenant', 'tenantId'),
-              onSort: (_, __) => _onSort('tenantId'),
+      child: Column(
+        children: [
+          // Header row with sortable columns
+          Container(
+            padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
+            decoration: BoxDecoration(
+              color: isDark
+                  ? AppTheme.darkBorder.withAlpha(50)
+                  : AppTheme.lightBorder.withAlpha(50),
+              borderRadius: const BorderRadius.vertical(top: Radius.circular(11)),
             ),
-            DataColumn(
-              label: _buildSortableHeader('Preset', 'preset'),
-              onSort: (_, __) => _onSort('preset'),
+            child: Row(
+              children: [
+                Expanded(flex: 3, child: _buildSortableHeader('Tenant', 'tenantId')),
+                Expanded(flex: 2, child: _buildSortableHeader('Preset', 'preset')),
+                Expanded(flex: 2, child: _buildSortableHeader('Base', 'base', numeric: true)),
+                Expanded(flex: 2, child: _buildSortableHeader('BW Overage', 'bwOverage', numeric: true)),
+                Expanded(flex: 2, child: _buildSortableHeader('RPS Overage', 'rpsOverage', numeric: true)),
+                Expanded(flex: 2, child: _buildSortableHeader('Total', 'total', numeric: true)),
+                const SizedBox(width: 48), // Space for expand icon
+              ],
             ),
-            DataColumn(
-              label: _buildSortableHeader('Base', 'base', numeric: true),
-              numeric: true,
-              onSort: (_, __) => _onSort('base'),
+          ),
+          // Expandable tenant rows
+          ...tenants.map((tenant) => _buildExpandableTenantRow(tenant, isDark)),
+        ],
+      ),
+    );
+  }
+
+  Widget _buildExpandableTenantRow(TenantBilling tenant, bool isDark) {
+    final isExpanded = _expandedTenants.contains(tenant.tenantId);
+
+    return Column(
+      children: [
+        // Main row (clickable to expand)
+        InkWell(
+          onTap: () {
+            setState(() {
+              if (isExpanded) {
+                _expandedTenants.remove(tenant.tenantId);
+              } else {
+                _expandedTenants.add(tenant.tenantId);
+              }
+            });
+          },
+          child: Container(
+            padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
+            decoration: BoxDecoration(
+              border: Border(
+                bottom: BorderSide(
+                  color: isDark ? AppTheme.darkBorder : AppTheme.lightBorder,
+                  width: 0.5,
+                ),
+              ),
             ),
-            DataColumn(
-              label: _buildSortableHeader('BW Overage', 'bwOverage', numeric: true),
-              numeric: true,
-              onSort: (_, __) => _onSort('bwOverage'),
-            ),
-            DataColumn(
-              label: _buildSortableHeader('RPS Overage', 'rpsOverage', numeric: true),
-              numeric: true,
-              onSort: (_, __) => _onSort('rpsOverage'),
-            ),
-            DataColumn(
-              label: _buildSortableHeader('Total', 'total', numeric: true),
-              numeric: true,
-              onSort: (_, __) => _onSort('total'),
-            ),
-          ],
-          rows: tenants.map((tenant) {
-            return DataRow(
-              cells: [
-                DataCell(_buildTenantIdWithBadge(tenant)),
-                DataCell(
-                  Container(
+            child: Row(
+              children: [
+                Expanded(flex: 3, child: _buildTenantIdWithBadge(tenant)),
+                Expanded(
+                  flex: 2,
+                  child: Container(
                     padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
                     decoration: BoxDecoration(
                       color: AppTheme.primary.withAlpha(25),
@@ -1615,32 +1926,269 @@ class _BillingScreenState extends ConsumerState<BillingScreen>
                     ),
                     child: Text(
                       tenant.presetName,
-                      style: const TextStyle(
-                        fontSize: 12,
-                        fontWeight: FontWeight.w500,
-                      ),
+                      style: const TextStyle(fontSize: 12, fontWeight: FontWeight.w500),
                     ),
                   ),
                 ),
-                DataCell(Text(tenant.formattedPresetPrice)),
-                DataCell(Text(
-                  tenant.bandwidthOverageCharge > 0
-                      ? tenant.formattedBandwidthOverage
-                      : '-',
-                )),
-                DataCell(Text(
-                  tenant.rpsOverageCharge > 0 ? tenant.formattedRpsOverage : '-',
-                )),
-                DataCell(
-                  Text(
+                Expanded(flex: 2, child: Text(tenant.formattedPresetPrice, textAlign: TextAlign.right)),
+                Expanded(
+                  flex: 2,
+                  child: Text(
+                    tenant.bandwidthOverageCharge > 0 ? tenant.formattedBandwidthOverage : '-',
+                    textAlign: TextAlign.right,
+                  ),
+                ),
+                Expanded(
+                  flex: 2,
+                  child: Text(
+                    tenant.rpsOverageCharge > 0 ? tenant.formattedRpsOverage : '-',
+                    textAlign: TextAlign.right,
+                  ),
+                ),
+                Expanded(
+                  flex: 2,
+                  child: Text(
                     tenant.formattedTotal,
+                    textAlign: TextAlign.right,
                     style: const TextStyle(fontWeight: FontWeight.bold),
                   ),
                 ),
+                SizedBox(
+                  width: 48,
+                  child: Icon(
+                    isExpanded ? Icons.expand_less : Icons.expand_more,
+                    color: isDark ? AppTheme.darkTextSecondary : AppTheme.lightTextSecondary,
+                  ),
+                ),
               ],
-            );
-          }).toList(),
+            ),
+          ),
         ),
+        // Expanded content
+        if (isExpanded) _buildExpandedContent(tenant, isDark),
+      ],
+    );
+  }
+
+  Widget _buildExpandedContent(TenantBilling tenant, bool isDark) {
+    // Calculate usage percentages
+    final bwPercent = tenant.bandwidthLimitGb > 0
+        ? (tenant.bandwidthUsedGb / tenant.bandwidthLimitGb).clamp(0.0, 1.5)
+        : 0.0;
+    final rpsPercent = tenant.rpsLimit > 0
+        ? (tenant.peakRps / tenant.rpsLimit).clamp(0.0, 1.5)
+        : 0.0;
+
+    return Container(
+      padding: const EdgeInsets.all(16),
+      margin: const EdgeInsets.only(bottom: 8),
+      decoration: BoxDecoration(
+        color: isDark
+            ? AppTheme.darkBg.withAlpha(100)
+            : AppTheme.lightBg.withAlpha(100),
+        border: Border(
+          bottom: BorderSide(
+            color: isDark ? AppTheme.darkBorder : AppTheme.lightBorder,
+          ),
+        ),
+      ),
+      child: Row(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          // Usage progress bars
+          Expanded(
+            flex: 2,
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text(
+                  'Usage',
+                  style: Theme.of(context).textTheme.titleSmall?.copyWith(
+                        fontWeight: FontWeight.bold,
+                      ),
+                ),
+                const SizedBox(height: 12),
+                // Bandwidth usage
+                _buildUsageProgressBar(
+                  label: 'Bandwidth',
+                  used: '${tenant.bandwidthUsedGb} GB',
+                  limit: tenant.bandwidthLimitGb > 0 ? '${tenant.bandwidthLimitGb} GB' : 'Unlimited',
+                  percent: bwPercent,
+                  isDark: isDark,
+                ),
+                const SizedBox(height: 12),
+                // RPS usage
+                _buildUsageProgressBar(
+                  label: 'Peak RPS',
+                  used: '${tenant.peakRps}',
+                  limit: tenant.rpsLimit > 0 ? '${tenant.rpsLimit}' : 'Unlimited',
+                  percent: rpsPercent,
+                  isDark: isDark,
+                ),
+              ],
+            ),
+          ),
+          const SizedBox(width: 24),
+          // Billing breakdown
+          Expanded(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text(
+                  'Billing Breakdown',
+                  style: Theme.of(context).textTheme.titleSmall?.copyWith(
+                        fontWeight: FontWeight.bold,
+                      ),
+                ),
+                const SizedBox(height: 12),
+                _buildBreakdownRow('Base Price', tenant.formattedPresetPrice, isDark),
+                if (tenant.bandwidthOverageCharge > 0)
+                  _buildBreakdownRow(
+                    'BW Overage (${tenant.bandwidthOverageGb} GB)',
+                    tenant.formattedBandwidthOverage,
+                    isDark,
+                    isOverage: true,
+                  ),
+                if (tenant.rpsOverageCharge > 0)
+                  _buildBreakdownRow(
+                    'RPS Overage (${tenant.rpsOverage})',
+                    tenant.formattedRpsOverage,
+                    isDark,
+                    isOverage: true,
+                  ),
+                const Divider(height: 16),
+                _buildBreakdownRow('Total', tenant.formattedTotal, isDark, isBold: true),
+              ],
+            ),
+          ),
+          const SizedBox(width: 24),
+          // Quick actions
+          Expanded(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text(
+                  'Actions',
+                  style: Theme.of(context).textTheme.titleSmall?.copyWith(
+                        fontWeight: FontWeight.bold,
+                      ),
+                ),
+                const SizedBox(height: 12),
+                Wrap(
+                  spacing: 8,
+                  runSpacing: 8,
+                  children: [
+                    OutlinedButton.icon(
+                      onPressed: () => context.go('/tenants/${tenant.tenantId}'),
+                      icon: const Icon(Icons.visibility, size: 16),
+                      label: const Text('View Tenant'),
+                      style: OutlinedButton.styleFrom(
+                        padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+                        textStyle: const TextStyle(fontSize: 12),
+                      ),
+                    ),
+                    OutlinedButton.icon(
+                      onPressed: () => context.go('/tenants/${tenant.tenantId}/metrics'),
+                      icon: const Icon(Icons.show_chart, size: 16),
+                      label: const Text('View Metrics'),
+                      style: OutlinedButton.styleFrom(
+                        padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+                        textStyle: const TextStyle(fontSize: 12),
+                      ),
+                    ),
+                  ],
+                ),
+              ],
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+
+  Widget _buildUsageProgressBar({
+    required String label,
+    required String used,
+    required String limit,
+    required double percent,
+    required bool isDark,
+  }) {
+    // Color gradient based on usage
+    Color progressColor;
+    if (percent >= 1.0) {
+      progressColor = AppTheme.error;
+    } else if (percent >= 0.8) {
+      progressColor = Colors.orange;
+    } else if (percent >= 0.6) {
+      progressColor = AppTheme.warning;
+    } else {
+      progressColor = AppTheme.success;
+    }
+
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        Row(
+          mainAxisAlignment: MainAxisAlignment.spaceBetween,
+          children: [
+            Text(
+              label,
+              style: Theme.of(context).textTheme.bodySmall,
+            ),
+            Text(
+              '$used / $limit',
+              style: Theme.of(context).textTheme.bodySmall?.copyWith(
+                    fontWeight: FontWeight.w500,
+                  ),
+            ),
+          ],
+        ),
+        const SizedBox(height: 4),
+        ClipRRect(
+          borderRadius: BorderRadius.circular(4),
+          child: LinearProgressIndicator(
+            value: percent.clamp(0.0, 1.0),
+            backgroundColor: isDark ? AppTheme.darkBorder : AppTheme.lightBorder,
+            valueColor: AlwaysStoppedAnimation(progressColor),
+            minHeight: 8,
+          ),
+        ),
+        if (percent > 1.0)
+          Padding(
+            padding: const EdgeInsets.only(top: 4),
+            child: Text(
+              '${((percent - 1) * 100).toStringAsFixed(0)}% over limit',
+              style: Theme.of(context).textTheme.bodySmall?.copyWith(
+                    color: AppTheme.error,
+                    fontWeight: FontWeight.w500,
+                  ),
+            ),
+          ),
+      ],
+    );
+  }
+
+  Widget _buildBreakdownRow(String label, String value, bool isDark, {bool isOverage = false, bool isBold = false}) {
+    return Padding(
+      padding: const EdgeInsets.symmetric(vertical: 2),
+      child: Row(
+        mainAxisAlignment: MainAxisAlignment.spaceBetween,
+        children: [
+          Text(
+            label,
+            style: Theme.of(context).textTheme.bodySmall?.copyWith(
+                  color: isOverage ? Colors.orange : null,
+                  fontWeight: isBold ? FontWeight.bold : null,
+                ),
+          ),
+          Text(
+            value,
+            style: Theme.of(context).textTheme.bodySmall?.copyWith(
+                  color: isOverage ? Colors.orange : null,
+                  fontWeight: isBold ? FontWeight.bold : null,
+                ),
+          ),
+        ],
       ),
     );
   }
@@ -1825,6 +2373,181 @@ class _BillingScreenState extends ConsumerState<BillingScreen>
   // ============================================================
   // ACTIONS
   // ============================================================
+
+  void _showExportDialog(bool isDark) {
+    String selectedOption = 'current'; // Radio selection: current, lastMonth, last3, custom
+    String selectedCustomPeriod = ''; // For custom dropdown selection
+    String selectedFormat = 'csv';
+
+    // Generate period options based on billing history
+    final billingState = ref.read(billingProvider);
+    final history = billingState.history;
+
+    // Initialize custom period to first history item if available
+    if (history.isNotEmpty) {
+      selectedCustomPeriod = history.first.period;
+    }
+
+    showDialog(
+      context: context,
+      builder: (context) => StatefulBuilder(
+        builder: (context, setDialogState) => AlertDialog(
+          title: const Text('Export Billing Data'),
+          content: SizedBox(
+            width: 350,
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                // Period selection
+                const Text(
+                  'Date Range',
+                  style: TextStyle(fontWeight: FontWeight.bold),
+                ),
+                const SizedBox(height: 8),
+                // Current month
+                RadioListTile<String>(
+                  title: const Text('Current Month'),
+                  value: 'current',
+                  groupValue: selectedOption,
+                  onChanged: (value) {
+                    setDialogState(() => selectedOption = value!);
+                  },
+                  contentPadding: EdgeInsets.zero,
+                  dense: true,
+                ),
+                // Last month (if history exists)
+                if (history.isNotEmpty)
+                  RadioListTile<String>(
+                    title: Text('Last Month (${history.first.period})'),
+                    value: 'lastMonth',
+                    groupValue: selectedOption,
+                    onChanged: (value) {
+                      setDialogState(() => selectedOption = value!);
+                    },
+                    contentPadding: EdgeInsets.zero,
+                    dense: true,
+                  ),
+                // Last 3 months (if enough history)
+                if (history.length >= 3)
+                  RadioListTile<String>(
+                    title: const Text('Last 3 Months'),
+                    value: 'last3',
+                    groupValue: selectedOption,
+                    onChanged: (value) {
+                      setDialogState(() => selectedOption = value!);
+                    },
+                    contentPadding: EdgeInsets.zero,
+                    dense: true,
+                  ),
+                // Custom period from history
+                if (history.length > 1) ...[
+                  RadioListTile<String>(
+                    title: const Text('Select from history...'),
+                    value: 'custom',
+                    groupValue: selectedOption,
+                    onChanged: (value) {
+                      setDialogState(() => selectedOption = value!);
+                    },
+                    contentPadding: EdgeInsets.zero,
+                    dense: true,
+                  ),
+                  if (selectedOption == 'custom')
+                    Padding(
+                      padding: const EdgeInsets.only(left: 16),
+                      child: DropdownButton<String>(
+                        value: selectedCustomPeriod.isNotEmpty ? selectedCustomPeriod : null,
+                        hint: const Text('Select month'),
+                        isExpanded: true,
+                        items: history.map((m) => DropdownMenuItem(
+                          value: m.period,
+                          child: Text('${m.period} (${m.tenantCount} tenants)'),
+                        )).toList(),
+                        onChanged: (value) {
+                          if (value != null) {
+                            setDialogState(() => selectedCustomPeriod = value);
+                          }
+                        },
+                      ),
+                    ),
+                ],
+                const SizedBox(height: 16),
+                // Format selection
+                const Text(
+                  'Format',
+                  style: TextStyle(fontWeight: FontWeight.bold),
+                ),
+                const SizedBox(height: 8),
+                Row(
+                  children: [
+                    Expanded(
+                      child: RadioListTile<String>(
+                        title: const Text('CSV'),
+                        value: 'csv',
+                        groupValue: selectedFormat,
+                        onChanged: (value) {
+                          setDialogState(() => selectedFormat = value!);
+                        },
+                        contentPadding: EdgeInsets.zero,
+                        dense: true,
+                      ),
+                    ),
+                    Expanded(
+                      child: RadioListTile<String>(
+                        title: const Text('JSON'),
+                        value: 'json',
+                        groupValue: selectedFormat,
+                        onChanged: (value) {
+                          setDialogState(() => selectedFormat = value!);
+                        },
+                        contentPadding: EdgeInsets.zero,
+                        dense: true,
+                      ),
+                    ),
+                  ],
+                ),
+              ],
+            ),
+          ),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.of(context).pop(),
+              child: const Text('Cancel'),
+            ),
+            ElevatedButton.icon(
+              onPressed: () {
+                Navigator.of(context).pop();
+                switch (selectedOption) {
+                  case 'current':
+                    _exportBilling(selectedFormat, period: 'current');
+                    break;
+                  case 'lastMonth':
+                    if (history.isNotEmpty) {
+                      _exportBilling(selectedFormat, period: history.first.period);
+                    }
+                    break;
+                  case 'last3':
+                    if (history.length >= 3) {
+                      for (int i = 0; i < 3; i++) {
+                        _exportBilling(selectedFormat, period: history[i].period);
+                      }
+                    }
+                    break;
+                  case 'custom':
+                    if (selectedCustomPeriod.isNotEmpty) {
+                      _exportBilling(selectedFormat, period: selectedCustomPeriod);
+                    }
+                    break;
+                }
+              },
+              icon: const Icon(Icons.download),
+              label: const Text('Export'),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
 
   Future<void> _exportBilling(String format, {String period = 'current'}) async {
     try {
@@ -2675,6 +3398,23 @@ class _LegendItem {
     required this.color,
     required this.label,
     required this.value,
+  });
+}
+
+/// Helper class for revenue trend chart data points
+class _RevenueTrendPoint {
+  final int year;
+  final int month;
+  final int revenue; // cents
+  final int tenantCount;
+  final bool isCurrent;
+
+  const _RevenueTrendPoint({
+    required this.year,
+    required this.month,
+    required this.revenue,
+    required this.tenantCount,
+    this.isCurrent = false,
   });
 }
 
