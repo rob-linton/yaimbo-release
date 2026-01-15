@@ -211,36 +211,25 @@ class HomeScreen extends StatelessWidget {
             ],
           ),
           const SizedBox(height: 32),
-          // Screenshot placeholder
+          // Dashboard screenshot
           Container(
             constraints: BoxConstraints(maxWidth: isWide ? 900 : double.infinity),
-            height: isWide ? 400 : 200,
             decoration: BoxDecoration(
-              color: Colors.white.withAlpha(15),
               borderRadius: BorderRadius.circular(12),
               border: Border.all(color: Colors.white.withAlpha(30), width: 2),
+              boxShadow: [
+                BoxShadow(
+                  color: Colors.black.withAlpha(50),
+                  blurRadius: 20,
+                  offset: const Offset(0, 10),
+                ),
+              ],
             ),
-            child: Center(
-              child: Column(
-                mainAxisAlignment: MainAxisAlignment.center,
-                children: [
-                  Icon(Icons.image, color: Colors.white.withAlpha(100), size: 48),
-                  const SizedBox(height: 12),
-                  Text(
-                    'Dashboard Screenshot',
-                    style: theme.textTheme.titleMedium?.copyWith(
-                      color: Colors.white.withAlpha(150),
-                    ),
-                  ),
-                  const SizedBox(height: 4),
-                  Text(
-                    'Monitor RPS, latency, and errors across all tenants',
-                    style: theme.textTheme.bodySmall?.copyWith(
-                      color: Colors.white.withAlpha(100),
-                    ),
-                    textAlign: TextAlign.center,
-                  ),
-                ],
+            child: ClipRRect(
+              borderRadius: BorderRadius.circular(10),
+              child: Image.asset(
+                'assets/images/Dashboard.png',
+                fit: BoxFit.contain,
               ),
             ),
           ),
