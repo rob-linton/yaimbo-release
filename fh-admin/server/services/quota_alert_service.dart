@@ -167,37 +167,36 @@ class QuotaAlertService {
         ];
         final periodDisplay = '${monthNames[month - 1]} $year';
 
-        // Build line items
+        // Build line items (must use string format for email template)
         final lineItems = <Map<String, dynamic>>[];
+        final currency = billingConfig.currency;
 
         // Base plan
         lineItems.add({
           'description': '${bill.presetName} Plan',
-          'quantity': 1,
-          'unit_price': bill.presetPrice,
-          'amount': bill.presetPrice,
+          'quantity': '1',
+          'rate': _formatCents(bill.presetPrice, currency),
+          'amount': _formatCents(bill.presetPrice, currency),
         });
 
         // Bandwidth overage
         if (billingConfig.bandwidthOverageEnabled &&
-            bill.bandwidthOverageGb > 0) {
+            bill.bandwidthOverageCharge > 0) {
           lineItems.add({
             'description': 'Bandwidth Overage',
-            'quantity': bill.bandwidthOverageGb,
-            'unit': 'GB',
-            'unit_price': billingConfig.bandwidthOveragePricePerGb,
-            'amount': bill.bandwidthOverageCharge,
+            'quantity': '${bill.bandwidthOverageGb} GB',
+            'rate': '${_formatCents(billingConfig.bandwidthOveragePricePerGb, currency)}/GB',
+            'amount': _formatCents(bill.bandwidthOverageCharge, currency),
           });
         }
 
         // RPS overage
-        if (billingConfig.rpsOverageEnabled && bill.rpsOverage > 0) {
+        if (billingConfig.rpsOverageEnabled && bill.rpsOverageCharge > 0) {
           lineItems.add({
             'description': 'RPS Overage',
-            'quantity': bill.rpsOverage,
-            'unit': 'RPS',
-            'unit_price': billingConfig.rpsOveragePricePer100Rps,
-            'amount': bill.rpsOverageCharge,
+            'quantity': '${bill.rpsOverage} RPS',
+            'rate': '${_formatCents(billingConfig.rpsOveragePricePer100Rps, currency)}/100 RPS',
+            'amount': _formatCents(bill.rpsOverageCharge, currency),
           });
         }
 
@@ -582,6 +581,21 @@ class QuotaAlertService {
       print('[QuotaAlertService] Created notification $notificationId for tenant quota breach');
     } catch (e) {
       print('[QuotaAlertService] Error creating breach notification: $e');
+    }
+  }
+
+  /// Format cents as currency string
+  String _formatCents(int cents, String currency) {
+    final amount = (cents / 100).toStringAsFixed(2);
+    switch (currency.toUpperCase()) {
+      case 'USD':
+        return '\$$amount';
+      case 'EUR':
+        return '\u20AC$amount';
+      case 'GBP':
+        return '\u00A3$amount';
+      default:
+        return '$amount $currency';
     }
   }
 }
