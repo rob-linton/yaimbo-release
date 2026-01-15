@@ -554,13 +554,13 @@ class InvoiceDialog extends ConsumerWidget {
     String value,
     double percent,
   ) {
+    // Use softer colors for invoice (historical data, not a live warning)
+    // Primary color for normal usage, amber for overage
     Color barColor;
-    if (percent <= 0.5) {
-      barColor = AppTheme.success;
-    } else if (percent <= 0.8) {
-      barColor = Colors.orange;
+    if (percent <= 1.0) {
+      barColor = AppTheme.primary;
     } else {
-      barColor = AppTheme.error;
+      barColor = Colors.amber;
     }
 
     return Column(

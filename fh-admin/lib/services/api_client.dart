@@ -427,12 +427,12 @@ class ApiClient {
 
   /// Send invoice email to a specific tenant
   Future<Map<String, dynamic>> sendInvoice(String tenantId, {String period = 'current'}) async {
-    return post('/api/billing/tenants/$tenantId/send-invoice?period=$period');
+    return post('/api/billing/tenants/$tenantId/send-invoice?period=$period', {});
   }
 
   /// Send invoices to all tenants with contact emails
   Future<Map<String, dynamic>> sendAllInvoices({String period = 'current'}) async {
-    return post('/api/billing/send-all-invoices?period=$period');
+    return post('/api/billing/send-all-invoices?period=$period', {});
   }
 
   // GeoIP Database (Super-Admin, Global Settings)
