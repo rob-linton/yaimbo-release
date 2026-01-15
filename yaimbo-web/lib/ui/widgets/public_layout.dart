@@ -80,6 +80,7 @@ class PublicLayout extends StatelessWidget {
           if (isWide) ...[
             _NavLink(label: 'Features', path: '/features'),
             _NavLink(label: 'Pricing', path: '/pricing'),
+            _NavLink(label: 'Agencies', path: '/agencies'),
             _NavLink(label: 'Install', path: '/install'),
             _NavLink(label: 'Docs', path: '/docs'),
             const SizedBox(width: 24),
@@ -124,6 +125,14 @@ class PublicLayout extends StatelessWidget {
               onTap: () {
                 Navigator.pop(context);
                 context.go('/pricing');
+              },
+            ),
+            ListTile(
+              leading: const Icon(Icons.business),
+              title: const Text('Agencies'),
+              onTap: () {
+                Navigator.pop(context);
+                context.go('/agencies');
               },
             ),
             ListTile(

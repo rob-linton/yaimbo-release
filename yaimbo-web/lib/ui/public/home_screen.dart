@@ -103,6 +103,21 @@ class HomeScreen extends StatelessWidget {
                   style: TextStyle(fontSize: 18),
                 ),
               ),
+              OutlinedButton(
+                onPressed: () => context.go('/agencies'),
+                style: OutlinedButton.styleFrom(
+                  foregroundColor: Colors.white,
+                  side: const BorderSide(color: Colors.white),
+                  padding: const EdgeInsets.symmetric(
+                    horizontal: 32,
+                    vertical: 20,
+                  ),
+                ),
+                child: const Text(
+                  'Agencies',
+                  style: TextStyle(fontSize: 18),
+                ),
+              ),
             ],
           ),
         ],
@@ -213,7 +228,7 @@ class HomeScreen extends StatelessWidget {
           const SizedBox(height: 32),
           // Dashboard screenshot
           Container(
-            constraints: BoxConstraints(maxWidth: isWide ? 900 : double.infinity),
+            constraints: BoxConstraints(maxWidth: isWide ? 1200 : double.infinity),
             decoration: BoxDecoration(
               borderRadius: BorderRadius.circular(12),
               border: Border.all(color: Colors.white.withAlpha(30), width: 2),
