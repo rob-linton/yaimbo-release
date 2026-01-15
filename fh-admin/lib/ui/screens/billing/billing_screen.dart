@@ -2156,14 +2156,19 @@ class _BillingScreenState extends ConsumerState<BillingScreen>
 
     return Container(
       padding: const EdgeInsets.all(16),
-      margin: const EdgeInsets.only(bottom: 8),
+      margin: const EdgeInsets.only(bottom: 4),
       decoration: BoxDecoration(
         color: isDark
-            ? AppTheme.darkBg.withAlpha(100)
-            : AppTheme.lightBg.withAlpha(100),
+            ? Colors.black.withAlpha(40)
+            : Colors.grey.withAlpha(25),
         border: Border(
+          left: BorderSide(
+            color: AppTheme.primary,
+            width: 3,
+          ),
           bottom: BorderSide(
             color: isDark ? AppTheme.darkBorder : AppTheme.lightBorder,
+            width: 2,
           ),
         ),
       ),
