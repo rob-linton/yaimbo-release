@@ -364,7 +364,14 @@ class _BillingScreenState extends ConsumerState<BillingScreen>
                   ),
                 ],
               ),
-              const SizedBox(width: 16),
+              const SizedBox(width: 8),
+              // Refresh button
+              IconButton(
+                onPressed: () => _recalculateBilling(),
+                icon: const Icon(Icons.refresh),
+                tooltip: 'Recalculate Bills',
+              ),
+              const SizedBox(width: 8),
               // Export button with date range dialog
               OutlinedButton.icon(
                 onPressed: () => _showExportDialog(isDark),
@@ -454,18 +461,6 @@ class _BillingScreenState extends ConsumerState<BillingScreen>
             ),
             const SizedBox(height: 24),
           ],
-
-          // Actions row
-          Row(
-            children: [
-              ElevatedButton.icon(
-                onPressed: () => _recalculateBilling(),
-                icon: const Icon(Icons.calculate),
-                label: const Text('Recalculate Bills'),
-              ),
-            ],
-          ),
-          const SizedBox(height: 32),
 
           // Billing history
           Text(
@@ -1397,21 +1392,24 @@ class _BillingScreenState extends ConsumerState<BillingScreen>
   }
 
   Widget _buildHistoryTable(BillingState state, bool isDark) {
-    return Container(
-      decoration: BoxDecoration(
-        color: isDark ? AppTheme.darkSurface : AppTheme.lightSurface,
-        borderRadius: BorderRadius.circular(12),
-        border: Border.all(
-          color: isDark ? AppTheme.darkBorder : AppTheme.lightBorder,
+    return SizedBox(
+      width: double.infinity,
+      child: Container(
+        decoration: BoxDecoration(
+          color: isDark ? AppTheme.darkSurface : AppTheme.lightSurface,
+          borderRadius: BorderRadius.circular(12),
+          border: Border.all(
+            color: isDark ? AppTheme.darkBorder : AppTheme.lightBorder,
+          ),
         ),
-      ),
-      child: DataTable(
-        columns: const [
-          DataColumn(label: Text('Period')),
-          DataColumn(label: Text('Tenants'), numeric: true),
-          DataColumn(label: Text('Revenue'), numeric: true),
-          DataColumn(label: Text('Actions')),
-        ],
+        child: DataTable(
+          columnSpacing: 48,
+          columns: const [
+            DataColumn(label: Text('Period')),
+            DataColumn(label: Text('Tenants'), numeric: true),
+            DataColumn(label: Text('Revenue'), numeric: true),
+            DataColumn(label: Text('Actions')),
+          ],
         rows: state.history.map((month) {
           return DataRow(
             cells: [
@@ -1438,6 +1436,7 @@ class _BillingScreenState extends ConsumerState<BillingScreen>
             ],
           );
         }).toList(),
+        ),
       ),
     );
   }
