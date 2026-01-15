@@ -3,8 +3,24 @@ import 'package:go_router/go_router.dart';
 
 import '../widgets/public_layout.dart';
 
-class AgenciesScreen extends StatelessWidget {
+class AgenciesScreen extends StatefulWidget {
   const AgenciesScreen({super.key});
+
+  @override
+  State<AgenciesScreen> createState() => _AgenciesScreenState();
+}
+
+class _AgenciesScreenState extends State<AgenciesScreen> {
+  // Profit calculator state
+  int _clientCount = 25;
+  int _pricePerClient = 100;
+
+  // Computed values
+  int get _annualRevenue => _clientCount * _pricePerClient * 12;
+  int get _annualCost => _clientCount * 1000; // $1,000/year per tenant
+  int get _annualProfit => _annualRevenue - _annualCost;
+  double get _profitMargin =>
+      _annualRevenue > 0 ? (_annualProfit / _annualRevenue) * 100 : 0;
 
   @override
   Widget build(BuildContext context) {
@@ -17,6 +33,7 @@ class AgenciesScreen extends StatelessWidget {
             _buildFeaturesSection(context),
             _buildHowItWorksSection(context),
             _buildPricingTiersSection(context),
+            _buildProfitCalculatorSection(context),
             _buildRoiSection(context),
             _buildCtaSection(context),
           ],
@@ -581,6 +598,356 @@ class AgenciesScreen extends StatelessWidget {
     );
   }
 
+  Widget _buildProfitCalculatorSection(BuildContext context) {
+    final theme = Theme.of(context);
+    final screenWidth = MediaQuery.of(context).size.width;
+    final isWide = screenWidth > 800;
+
+    return Container(
+      width: double.infinity,
+      padding: EdgeInsets.symmetric(
+        horizontal: isWide ? 80 : 24,
+        vertical: 80,
+      ),
+      decoration: BoxDecoration(
+        gradient: LinearGradient(
+          begin: Alignment.topLeft,
+          end: Alignment.bottomRight,
+          colors: [
+            theme.colorScheme.primary.withAlpha(20),
+            theme.colorScheme.secondary.withAlpha(15),
+          ],
+        ),
+      ),
+      child: Column(
+        children: [
+          Text(
+            'Calculate Your Profit',
+            style: theme.textTheme.headlineMedium?.copyWith(
+              fontWeight: FontWeight.bold,
+            ),
+            textAlign: TextAlign.center,
+          ),
+          const SizedBox(height: 16),
+          Text(
+            'See your potential earnings based on your pricing',
+            style: theme.textTheme.titleMedium?.copyWith(
+              color: theme.colorScheme.onSurface.withAlpha(180),
+            ),
+            textAlign: TextAlign.center,
+          ),
+          const SizedBox(height: 48),
+          Container(
+            constraints: const BoxConstraints(maxWidth: 900),
+            padding: const EdgeInsets.all(32),
+            decoration: BoxDecoration(
+              color: theme.colorScheme.surface,
+              borderRadius: BorderRadius.circular(20),
+              boxShadow: [
+                BoxShadow(
+                  color: Colors.black.withAlpha(15),
+                  blurRadius: 20,
+                  offset: const Offset(0, 8),
+                ),
+              ],
+            ),
+            child: isWide
+                ? Row(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Expanded(child: _buildCalculatorInputs(context)),
+                      const SizedBox(width: 48),
+                      Expanded(child: _buildCalculatorResults(context)),
+                    ],
+                  )
+                : Column(
+                    children: [
+                      _buildCalculatorInputs(context),
+                      const SizedBox(height: 32),
+                      _buildCalculatorResults(context),
+                    ],
+                  ),
+          ),
+        ],
+      ),
+    );
+  }
+
+  Widget _buildCalculatorInputs(BuildContext context) {
+    final theme = Theme.of(context);
+
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        Text(
+          'Your Inputs',
+          style: theme.textTheme.titleLarge?.copyWith(
+            fontWeight: FontWeight.bold,
+          ),
+        ),
+        const SizedBox(height: 24),
+        // Number of clients slider
+        Text(
+          'Number of Clients',
+          style: theme.textTheme.titleSmall?.copyWith(
+            fontWeight: FontWeight.w600,
+          ),
+        ),
+        const SizedBox(height: 8),
+        Row(
+          children: [
+            Expanded(
+              child: Slider(
+                value: _clientCount.toDouble(),
+                min: 1,
+                max: 200,
+                divisions: 199,
+                onChanged: (value) {
+                  setState(() => _clientCount = value.round());
+                },
+              ),
+            ),
+            Container(
+              width: 60,
+              padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+              decoration: BoxDecoration(
+                color: theme.colorScheme.primary.withAlpha(20),
+                borderRadius: BorderRadius.circular(8),
+              ),
+              child: Text(
+                '$_clientCount',
+                style: theme.textTheme.titleMedium?.copyWith(
+                  fontWeight: FontWeight.bold,
+                  color: theme.colorScheme.primary,
+                ),
+                textAlign: TextAlign.center,
+              ),
+            ),
+          ],
+        ),
+        const SizedBox(height: 24),
+        // Price per client slider
+        Text(
+          'Your Price per Client (monthly)',
+          style: theme.textTheme.titleSmall?.copyWith(
+            fontWeight: FontWeight.w600,
+          ),
+        ),
+        const SizedBox(height: 8),
+        Row(
+          children: [
+            Expanded(
+              child: Slider(
+                value: _pricePerClient.toDouble(),
+                min: 25,
+                max: 500,
+                divisions: 19,
+                onChanged: (value) {
+                  setState(() => _pricePerClient = value.round());
+                },
+              ),
+            ),
+            Container(
+              width: 80,
+              padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+              decoration: BoxDecoration(
+                color: theme.colorScheme.primary.withAlpha(20),
+                borderRadius: BorderRadius.circular(8),
+              ),
+              child: Text(
+                '\$$_pricePerClient',
+                style: theme.textTheme.titleMedium?.copyWith(
+                  fontWeight: FontWeight.bold,
+                  color: theme.colorScheme.primary,
+                ),
+                textAlign: TextAlign.center,
+              ),
+            ),
+          ],
+        ),
+        const SizedBox(height: 16),
+        // Quick select buttons
+        Wrap(
+          spacing: 8,
+          runSpacing: 8,
+          children: [
+            _buildQuickSelectButton(context, '\$50', 50),
+            _buildQuickSelectButton(context, '\$100', 100),
+            _buildQuickSelectButton(context, '\$200', 200),
+            _buildQuickSelectButton(context, '\$300', 300),
+          ],
+        ),
+      ],
+    );
+  }
+
+  Widget _buildQuickSelectButton(BuildContext context, String label, int price) {
+    final theme = Theme.of(context);
+    final isSelected = _pricePerClient == price;
+
+    return InkWell(
+      onTap: () => setState(() => _pricePerClient = price),
+      borderRadius: BorderRadius.circular(8),
+      child: Container(
+        padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 8),
+        decoration: BoxDecoration(
+          color: isSelected
+              ? theme.colorScheme.primary
+              : theme.colorScheme.primary.withAlpha(15),
+          borderRadius: BorderRadius.circular(8),
+          border: Border.all(
+            color: isSelected
+                ? theme.colorScheme.primary
+                : theme.colorScheme.primary.withAlpha(50),
+          ),
+        ),
+        child: Text(
+          label,
+          style: theme.textTheme.bodyMedium?.copyWith(
+            fontWeight: FontWeight.w600,
+            color: isSelected ? Colors.white : theme.colorScheme.primary,
+          ),
+        ),
+      ),
+    );
+  }
+
+  Widget _buildCalculatorResults(BuildContext context) {
+    final theme = Theme.of(context);
+    final formatter = _CurrencyFormatter();
+
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        Text(
+          'Your Annual Profit',
+          style: theme.textTheme.titleLarge?.copyWith(
+            fontWeight: FontWeight.bold,
+          ),
+        ),
+        const SizedBox(height: 16),
+        // Big profit number
+        Container(
+          width: double.infinity,
+          padding: const EdgeInsets.all(24),
+          decoration: BoxDecoration(
+            gradient: LinearGradient(
+              colors: [
+                Colors.green.shade50,
+                Colors.green.shade100.withAlpha(50),
+              ],
+            ),
+            borderRadius: BorderRadius.circular(16),
+            border: Border.all(color: Colors.green.shade200),
+          ),
+          child: Column(
+            children: [
+              Text(
+                formatter.format(_annualProfit),
+                style: theme.textTheme.displaySmall?.copyWith(
+                  fontWeight: FontWeight.bold,
+                  color: Colors.green.shade700,
+                ),
+              ),
+              Text(
+                'per year',
+                style: theme.textTheme.bodyMedium?.copyWith(
+                  color: Colors.green.shade600,
+                ),
+              ),
+              const SizedBox(height: 8),
+              Container(
+                padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 4),
+                decoration: BoxDecoration(
+                  color: Colors.green.shade100,
+                  borderRadius: BorderRadius.circular(12),
+                ),
+                child: Text(
+                  '${_profitMargin.toStringAsFixed(0)}% margin',
+                  style: theme.textTheme.labelLarge?.copyWith(
+                    fontWeight: FontWeight.bold,
+                    color: Colors.green.shade700,
+                  ),
+                ),
+              ),
+            ],
+          ),
+        ),
+        const SizedBox(height: 24),
+        // Breakdown
+        _buildBreakdownRow(
+          context,
+          'Revenue',
+          formatter.format(_annualRevenue),
+          '$_clientCount clients × \$$_pricePerClient × 12 months',
+          theme.colorScheme.primary,
+        ),
+        const SizedBox(height: 12),
+        _buildBreakdownRow(
+          context,
+          'Your Cost',
+          formatter.format(_annualCost),
+          '$_clientCount tenants × \$1,000/year',
+          theme.colorScheme.error,
+        ),
+        const SizedBox(height: 16),
+        Divider(color: theme.colorScheme.outline.withAlpha(50)),
+        const SizedBox(height: 16),
+        _buildBreakdownRow(
+          context,
+          'Net Profit',
+          formatter.format(_annualProfit),
+          'Keep ${_profitMargin.toStringAsFixed(0)}% of every dollar',
+          Colors.green.shade600,
+          isBold: true,
+        ),
+      ],
+    );
+  }
+
+  Widget _buildBreakdownRow(
+    BuildContext context,
+    String label,
+    String value,
+    String subtitle,
+    Color valueColor, {
+    bool isBold = false,
+  }) {
+    final theme = Theme.of(context);
+
+    return Row(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        Expanded(
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Text(
+                label,
+                style: isBold
+                    ? theme.textTheme.titleMedium?.copyWith(fontWeight: FontWeight.bold)
+                    : theme.textTheme.bodyLarge,
+              ),
+              Text(
+                subtitle,
+                style: theme.textTheme.bodySmall?.copyWith(
+                  color: theme.colorScheme.onSurface.withAlpha(150),
+                ),
+              ),
+            ],
+          ),
+        ),
+        Text(
+          value,
+          style: (isBold ? theme.textTheme.titleLarge : theme.textTheme.titleMedium)?.copyWith(
+            fontWeight: FontWeight.bold,
+            color: valueColor,
+          ),
+        ),
+      ],
+    );
+  }
+
   Widget _buildRoiSection(BuildContext context) {
     final theme = Theme.of(context);
     final screenWidth = MediaQuery.of(context).size.width;
@@ -775,5 +1142,18 @@ class AgenciesScreen extends StatelessWidget {
         ],
       ),
     );
+  }
+}
+
+/// Simple currency formatter for profit calculator
+class _CurrencyFormatter {
+  String format(int cents) {
+    final dollars = cents;
+    if (dollars >= 1000000) {
+      return '\$${(dollars / 1000000).toStringAsFixed(1)}M';
+    } else if (dollars >= 1000) {
+      return '\$${(dollars / 1000).toStringAsFixed(0)}K';
+    }
+    return '\$$dollars';
   }
 }
