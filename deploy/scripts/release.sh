@@ -38,8 +38,15 @@ print_warning() {
     echo -e "${YELLOW}$1${NC}"
 }
 
-# Show usage
+# Show usage and current version if no argument provided
 if [ -z "$VERSION" ]; then
+    # Read current version from VERSION file
+    if [ -f "$ROOT_DIR/VERSION" ]; then
+        CURRENT_VERSION=$(cat "$ROOT_DIR/VERSION")
+        echo "Current version: $CURRENT_VERSION"
+        echo ""
+    fi
+
     echo "Usage: $0 <version>"
     echo ""
     echo "Examples:"
