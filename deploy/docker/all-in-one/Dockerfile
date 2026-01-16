@@ -38,10 +38,14 @@ COPY fh-admin/ .
 RUN flutter pub get && flutter build web --release --base-href=/_admin/
 
 # Build Dart server binary
-RUN dart compile exe bin/server.dart -o fh-admin-server
+RUN dart build cli --target=bin/server.dart -o /build/output && \
+    cp /build/output/bundle/bin/server /build/fh-admin-server && \
+    (cp -r /build/output/bundle/lib /build/server-libs 2>/dev/null || mkdir -p /build/server-libs)
 
 # Build CRS seeder binary (for pre-populating WAF rules during build)
-RUN dart compile exe bin/seed_crs.dart -o seed-crs
+RUN dart build cli --target=bin/seed_crs.dart -o /build/output-seed && \
+    cp /build/output-seed/bundle/bin/seed_crs /build/seed-crs && \
+    (cp -r /build/output-seed/bundle/lib /build/seed-crs-libs 2>/dev/null || mkdir -p /build/seed-crs-libs)
 
 # =============================================================================
 # Stage 3: Build backend-go (Go)
@@ -92,7 +96,9 @@ WORKDIR /app
 # Copy binaries from build stages
 COPY --from=rust-builder /build/target/release/fh-client /app/fh-client
 COPY --from=dart-builder /build/fh-admin-server /app/fh-admin-server
+COPY --from=dart-builder /build/server-libs /app/server-libs
 COPY --from=dart-builder /build/seed-crs /app/seed-crs
+COPY --from=dart-builder /build/seed-crs-libs /app/seed-crs-libs
 COPY --from=dart-builder /build/build/web /app/web
 COPY --from=go-builder /build/backend-go /app/backend-go
 

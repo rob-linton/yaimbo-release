@@ -21,7 +21,9 @@ RUN flutter precache --web
 WORKDIR /build
 COPY fh-admin/ .
 RUN flutter pub get && flutter build web --release --base-href=/_admin/
-RUN dart compile exe bin/server.dart -o fh-admin-server
+RUN dart build cli --target=bin/server.dart -o /build/output && \
+    cp /build/output/bundle/bin/server /build/fh-admin-server && \
+    (cp -r /build/output/bundle/lib /build/server-libs 2>/dev/null || mkdir -p /build/server-libs)
 
 # Stage 2: Runtime
 FROM debian:bookworm-slim
@@ -42,6 +44,7 @@ WORKDIR /app
 
 # Copy server binary and Flutter web build from builder
 COPY --from=builder /build/fh-admin-server /app/server
+COPY --from=builder /build/server-libs /app/lib
 COPY --from=builder /build/build/web /app/web
 
 # Switch to non-root user
