@@ -45,7 +45,7 @@ COPY yaimbo-web/server /build
 RUN dart pub get
 
 # Compile server to native executable
-RUN dart compile exe bin/server.dart -o /app/server
+RUN mkdir -p /app && dart compile exe bin/server.dart -o /app/server
 
 # =============================================================================
 # Stage 3: Runtime image
@@ -77,14 +77,14 @@ WORKDIR /app
 
 # Environment
 ENV WEB_ROOT=/app/web
-ENV PORT=8090
+ENV PORT=8080
 
 # Health check
 HEALTHCHECK --interval=30s --timeout=10s --start-period=5s --retries=3 \
     CMD curl -f http://localhost:${PORT}/health || exit 1
 
 # Expose port
-EXPOSE 8090
+EXPOSE 8080
 
 # Run server
-CMD ["/app/server", "--port", "8090", "--host", "0.0.0.0"]
+CMD ["/app/server", "--port", "8080", "--host", "0.0.0.0"]

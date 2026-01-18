@@ -250,6 +250,10 @@ class _OwaspRulesScreenState extends ConsumerState<OwaspRulesScreen> {
           _buildTenantCategoriesCard(tenantId, isDark, state),
           const SizedBox(height: 16),
 
+          // Custom rules card (supplementary rules for CRS detection gaps)
+          _buildCustomRulesCard(tenantId, isDark, state),
+          const SizedBox(height: 16),
+
           // Path whitelist card
           _buildPathWhitelistCard(tenantId, isDark, state),
           const SizedBox(height: 16),
@@ -3745,6 +3749,516 @@ class _OwaspRulesScreenState extends ConsumerState<OwaspRulesScreen> {
           );
         },
       ),
+    );
+  }
+
+  // ==================== Custom Rules Card ====================
+
+  /// Build card displaying custom WAF rules that fill OWASP CRS detection gaps.
+  ///
+  /// These rules are auto-seeded during initialization and provide detection for
+  /// common attack patterns that the standard CRS (in balanced tier) might miss
+  /// to avoid false positives from libinjection rules.
+  Widget _buildCustomRulesCard(String tenantId, bool isDark, CrsConfigState state) {
+    // Fetch custom rules from SQLi and RCE categories
+    final sqliRulesAsync = ref.watch(crsCategoryRulesProvider(
+      CrsCategoryRulesParams(tenantId: tenantId, category: 'sqli'),
+    ));
+    final rceRulesAsync = ref.watch(crsCategoryRulesProvider(
+      CrsCategoryRulesParams(tenantId: tenantId, category: 'rce'),
+    ));
+
+    return Card(
+      child: Padding(
+        padding: const EdgeInsets.all(20),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Row(
+              children: [
+                Container(
+                  padding: const EdgeInsets.all(8),
+                  decoration: BoxDecoration(
+                    color: Colors.deepPurple.withAlpha(25),
+                    borderRadius: BorderRadius.circular(8),
+                  ),
+                  child: const Icon(
+                    Icons.auto_fix_high,
+                    color: Colors.deepPurple,
+                    size: 20,
+                  ),
+                ),
+                const SizedBox(width: 12),
+                Expanded(
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Text(
+                        'Custom Detection Rules',
+                        style: Theme.of(context).textTheme.titleMedium?.copyWith(
+                              fontWeight: FontWeight.bold,
+                            ),
+                      ),
+                      const SizedBox(height: 2),
+                      Text(
+                        'Supplementary rules for gaps in OWASP CRS',
+                        style: TextStyle(
+                          fontSize: 12,
+                          color: isDark
+                              ? AppTheme.darkTextSecondary
+                              : AppTheme.lightTextSecondary,
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+                Container(
+                  padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
+                  decoration: BoxDecoration(
+                    color: Colors.deepPurple.withAlpha(20),
+                    borderRadius: BorderRadius.circular(12),
+                    border: Border.all(color: Colors.deepPurple.withAlpha(50)),
+                  ),
+                  child: const Row(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      Icon(
+                        Icons.verified_outlined,
+                        size: 14,
+                        color: Colors.deepPurple,
+                      ),
+                      SizedBox(width: 6),
+                      Text(
+                        'Auto-seeded',
+                        style: TextStyle(
+                          fontSize: 12,
+                          fontWeight: FontWeight.w600,
+                          color: Colors.deepPurple,
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+              ],
+            ),
+            const SizedBox(height: 16),
+
+            // Explanation banner
+            Container(
+              padding: const EdgeInsets.all(16),
+              decoration: BoxDecoration(
+                color: Colors.blue.withAlpha(15),
+                borderRadius: BorderRadius.circular(8),
+                border: Border.all(color: Colors.blue.withAlpha(40)),
+              ),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Row(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Icon(
+                        Icons.info_outline,
+                        size: 20,
+                        color: Colors.blue.shade700,
+                      ),
+                      const SizedBox(width: 12),
+                      Expanded(
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            Text(
+                              'Why Custom Rules?',
+                              style: TextStyle(
+                                fontWeight: FontWeight.bold,
+                                fontSize: 14,
+                                color: Colors.blue.shade700,
+                              ),
+                            ),
+                            const SizedBox(height: 8),
+                            Text(
+                              'The OWASP Core Rule Set (CRS) includes powerful heuristic detection via libinjection '
+                              '(rules 942100, 942101). However, these rules have a high false-positive rate on '
+                              'legitimate traffic containing special characters.',
+                              style: TextStyle(
+                                fontSize: 13,
+                                color: isDark
+                                    ? AppTheme.darkTextSecondary
+                                    : AppTheme.lightTextSecondary,
+                                height: 1.4,
+                              ),
+                            ),
+                            const SizedBox(height: 8),
+                            Text(
+                              'These custom rules provide targeted detection for common attack patterns that would '
+                              'otherwise require libinjection, without the false-positive overhead. They are automatically '
+                              'enabled in the Balanced tier.',
+                              style: TextStyle(
+                                fontSize: 13,
+                                color: isDark
+                                    ? AppTheme.darkTextSecondary
+                                    : AppTheme.lightTextSecondary,
+                                height: 1.4,
+                              ),
+                            ),
+                          ],
+                        ),
+                      ),
+                    ],
+                  ),
+                ],
+              ),
+            ),
+            const SizedBox(height: 16),
+
+            // Build combined custom rules list from both categories
+            _buildCustomRulesList(
+              tenantId,
+              isDark,
+              state,
+              sqliRulesAsync,
+              rceRulesAsync,
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+
+  /// Build the list of custom rules from SQLi and RCE categories
+  Widget _buildCustomRulesList(
+    String tenantId,
+    bool isDark,
+    CrsConfigState state,
+    AsyncValue<List<CrsRule>> sqliRulesAsync,
+    AsyncValue<List<CrsRule>> rceRulesAsync,
+  ) {
+    // Check loading state
+    if (sqliRulesAsync.isLoading || rceRulesAsync.isLoading) {
+      return const Center(
+        child: Padding(
+          padding: EdgeInsets.all(24),
+          child: CircularProgressIndicator(),
+        ),
+      );
+    }
+
+    // Check for errors
+    if (sqliRulesAsync.hasError) {
+      return Center(
+        child: Padding(
+          padding: const EdgeInsets.all(24),
+          child: Text('Error loading SQLi rules: ${sqliRulesAsync.error}'),
+        ),
+      );
+    }
+    if (rceRulesAsync.hasError) {
+      return Center(
+        child: Padding(
+          padding: const EdgeInsets.all(24),
+          child: Text('Error loading RCE rules: ${rceRulesAsync.error}'),
+        ),
+      );
+    }
+
+    // Filter for CUSTOM- prefixed rules only
+    final sqliRules = sqliRulesAsync.value ?? [];
+    final rceRules = rceRulesAsync.value ?? [];
+
+    final customRules = <CrsRule>[
+      ...sqliRules.where((r) => r.id.startsWith('CUSTOM-')),
+      ...rceRules.where((r) => r.id.startsWith('CUSTOM-')),
+    ];
+
+    // Sort by ID
+    customRules.sort((a, b) => a.id.compareTo(b.id));
+
+    if (customRules.isEmpty) {
+      return Center(
+        child: Padding(
+          padding: const EdgeInsets.all(24),
+          child: Column(
+            children: [
+              Icon(
+                Icons.check_circle_outline,
+                size: 48,
+                color: isDark
+                    ? AppTheme.darkTextSecondary
+                    : AppTheme.lightTextSecondary,
+              ),
+              const SizedBox(height: 16),
+              Text(
+                'No custom rules configured',
+                style: TextStyle(
+                  color: isDark
+                      ? AppTheme.darkTextSecondary
+                      : AppTheme.lightTextSecondary,
+                ),
+              ),
+              const SizedBox(height: 8),
+              Text(
+                'Custom rules are seeded during initialization',
+                style: TextStyle(
+                  fontSize: 12,
+                  color: isDark
+                      ? AppTheme.darkTextSecondary
+                      : AppTheme.lightTextSecondary,
+                ),
+              ),
+            ],
+          ),
+        ),
+      );
+    }
+
+    // Display rules with same pattern as regular CRS rules
+    return Column(
+      children: customRules.map((rule) {
+        final isExcluded = rule.excluded || state.exclusions.contains(rule.id);
+        final isIncluded = rule.included || state.inclusions.contains(rule.id);
+        final isEnabled = !isExcluded;
+
+        // Determine category from rule - check by looking at the category hash it was stored in
+        final category = rule.id == 'CUSTOM-001' ? 'sqli' : 'rce';
+        final categoryColor = _getCategoryColor(category);
+
+        return Card(
+          margin: const EdgeInsets.only(bottom: 8),
+          child: ExpansionTile(
+            leading: _buildSeverityIcon(rule.severity),
+            title: Row(
+              children: [
+                // Rule ID badge
+                Container(
+                  padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
+                  margin: const EdgeInsets.only(right: 8),
+                  decoration: BoxDecoration(
+                    color: Colors.deepPurple.withAlpha(20),
+                    borderRadius: BorderRadius.circular(4),
+                    border: Border.all(color: Colors.deepPurple.withAlpha(50)),
+                  ),
+                  child: Text(
+                    rule.id,
+                    style: TextStyle(
+                      fontSize: 12,
+                      fontWeight: FontWeight.w600,
+                      fontFamily: 'monospace',
+                      color: isEnabled ? Colors.deepPurple : Colors.grey,
+                    ),
+                  ),
+                ),
+                // Category badge
+                Container(
+                  padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
+                  decoration: BoxDecoration(
+                    color: categoryColor.withAlpha(20),
+                    borderRadius: BorderRadius.circular(4),
+                  ),
+                  child: Text(
+                    category.toUpperCase(),
+                    style: TextStyle(
+                      fontSize: 10,
+                      fontWeight: FontWeight.w600,
+                      color: categoryColor,
+                    ),
+                  ),
+                ),
+                const SizedBox(width: 4),
+                // Tier badge (custom rules are balanced tier)
+                _buildTierBadge('balanced', true),
+                // Status badges
+                if (isExcluded) ...[
+                  const SizedBox(width: 8),
+                  Container(
+                    padding: const EdgeInsets.symmetric(horizontal: 4, vertical: 1),
+                    decoration: BoxDecoration(
+                      color: AppTheme.warning.withAlpha(30),
+                      borderRadius: BorderRadius.circular(3),
+                    ),
+                    child: Text(
+                      'EXCLUDED',
+                      style: TextStyle(
+                        fontSize: 9,
+                        fontWeight: FontWeight.bold,
+                        color: AppTheme.warning,
+                      ),
+                    ),
+                  ),
+                ],
+                if (isIncluded && !isExcluded) ...[
+                  const SizedBox(width: 8),
+                  Container(
+                    padding: const EdgeInsets.symmetric(horizontal: 4, vertical: 1),
+                    decoration: BoxDecoration(
+                      color: Colors.green.withAlpha(30),
+                      borderRadius: BorderRadius.circular(3),
+                    ),
+                    child: const Text(
+                      'FORCED',
+                      style: TextStyle(
+                        fontSize: 9,
+                        fontWeight: FontWeight.bold,
+                        color: Colors.green,
+                      ),
+                    ),
+                  ),
+                ],
+              ],
+            ),
+            subtitle: Text(
+              rule.msg,
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+              style: TextStyle(
+                fontSize: 12,
+                color: isEnabled
+                    ? (isDark ? AppTheme.darkTextSecondary : AppTheme.lightTextSecondary)
+                    : Colors.grey,
+              ),
+            ),
+            trailing: Switch(
+              value: isEnabled,
+              onChanged: (value) {
+                if (value) {
+                  // Enabling - remove from exclusions
+                  ref.read(crsConfigProvider(tenantId).notifier).removeExclusion(rule.id, category);
+                } else {
+                  // Disabling - add to exclusions
+                  if (isIncluded) {
+                    ref.read(crsConfigProvider(tenantId).notifier).removeInclusion(rule.id, category);
+                  }
+                  ref.read(crsConfigProvider(tenantId).notifier).addExclusion(rule.id, category);
+                }
+                // Invalidate both category providers to refresh
+                ref.invalidate(crsCategoryRulesProvider(
+                  CrsCategoryRulesParams(tenantId: tenantId, category: 'sqli'),
+                ));
+                ref.invalidate(crsCategoryRulesProvider(
+                  CrsCategoryRulesParams(tenantId: tenantId, category: 'rce'),
+                ));
+              },
+            ),
+            children: [
+              Padding(
+                padding: const EdgeInsets.fromLTRB(16, 0, 16, 16),
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    // Detection pattern
+                    _buildCustomRuleDetail(
+                      'Detection Pattern',
+                      rule.operatorValue.isNotEmpty ? rule.operatorValue : '(pattern not available)',
+                      isDark,
+                      isCode: true,
+                    ),
+                    const SizedBox(height: 12),
+                    // Variables inspected
+                    _buildCustomRuleDetail(
+                      'Inspects',
+                      rule.variables.isNotEmpty
+                          ? rule.variables.map((v) => v['name'] ?? v.toString()).join(', ')
+                          : 'ARGS, REQUEST_BODY',
+                      isDark,
+                    ),
+                    const SizedBox(height: 12),
+                    // Transformations
+                    if (rule.transformations.isNotEmpty)
+                      Padding(
+                        padding: const EdgeInsets.only(bottom: 12),
+                        child: _buildCustomRuleDetail(
+                          'Transformations',
+                          rule.transformations.join(', '),
+                          isDark,
+                        ),
+                      ),
+                    // Metadata chips
+                    Wrap(
+                      spacing: 8,
+                      runSpacing: 8,
+                      children: [
+                        Chip(
+                          label: Text('Severity: ${rule.severity}'),
+                          backgroundColor: _getSeverityColor(rule.severity).withAlpha(25),
+                          labelStyle: TextStyle(
+                            fontSize: 11,
+                            color: _getSeverityColor(rule.severity),
+                          ),
+                          padding: EdgeInsets.zero,
+                          materialTapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                        ),
+                        Chip(
+                          label: const Text('Score: +5'),
+                          backgroundColor: Colors.orange.withAlpha(25),
+                          labelStyle: const TextStyle(
+                            fontSize: 11,
+                            color: Colors.orange,
+                          ),
+                          padding: EdgeInsets.zero,
+                          materialTapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                        ),
+                        Chip(
+                          label: Text('Phase: ${rule.phase}'),
+                          backgroundColor: Colors.blue.withAlpha(25),
+                          labelStyle: const TextStyle(
+                            fontSize: 11,
+                            color: Colors.blue,
+                          ),
+                          padding: EdgeInsets.zero,
+                          materialTapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                        ),
+                        Chip(
+                          label: Text('PL${rule.paranoiaLevel}'),
+                          backgroundColor: Colors.green.withAlpha(25),
+                          labelStyle: const TextStyle(
+                            fontSize: 11,
+                            color: Colors.green,
+                          ),
+                          padding: EdgeInsets.zero,
+                          materialTapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                        ),
+                      ],
+                    ),
+                  ],
+                ),
+              ),
+            ],
+          ),
+        );
+      }).toList(),
+    );
+  }
+
+  /// Build a detail row for custom rule expansion
+  Widget _buildCustomRuleDetail(String label, String value, bool isDark, {bool isCode = false}) {
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        Text(
+          label,
+          style: TextStyle(
+            fontSize: 11,
+            fontWeight: FontWeight.w600,
+            color: isDark ? AppTheme.darkTextSecondary : AppTheme.lightTextSecondary,
+          ),
+        ),
+        const SizedBox(height: 4),
+        Container(
+          width: double.infinity,
+          padding: const EdgeInsets.all(8),
+          decoration: BoxDecoration(
+            color: isDark ? Colors.white.withAlpha(8) : Colors.grey.withAlpha(15),
+            borderRadius: BorderRadius.circular(4),
+          ),
+          child: SelectableText(
+            value,
+            style: TextStyle(
+              fontSize: 12,
+              fontFamily: isCode ? 'monospace' : null,
+              color: isDark ? AppTheme.darkText : AppTheme.lightText,
+            ),
+          ),
+        ),
+      ],
     );
   }
 

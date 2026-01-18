@@ -26,6 +26,7 @@ import '../handlers/checkout_handlers.dart';
 import '../handlers/instance_handlers.dart';
 import '../handlers/geoip_handlers.dart';
 import '../handlers/attack_handlers.dart';
+import '../handlers/early_access_handlers.dart';
 import '../services/license_generation_service.dart';
 import '../services/database_service.dart';
 import '../services/stripe_service.dart';
@@ -162,6 +163,11 @@ Future<void> main(List<String> args) async {
       );
     });
   }
+
+  // Early access signup endpoint (public, no auth required)
+  router.post('/api/early-access/signup', (Request request) async {
+    return await handleEarlyAccessSignup(request, db, emailService);
+  });
 
   // Auth endpoints (require database)
   if (db != null) {

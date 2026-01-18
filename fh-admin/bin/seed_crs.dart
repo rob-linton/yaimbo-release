@@ -271,17 +271,25 @@ Future<String?> _downloadCrs(String version, bool quiet) async {
     final rulesDir = Directory('${tempDir.path}/rules');
     await rulesDir.create(recursive: true);
 
-    var fileCount = 0;
+    var confCount = 0;
+    var dataCount = 0;
     for (final file in tarArchive) {
-      if (file.isFile && file.name.contains('/rules/') && file.name.endsWith('.conf')) {
+      if (file.isFile && file.name.contains('/rules/')) {
         final filename = file.name.split('/').last;
-        final outFile = File('${rulesDir.path}/$filename');
-        await outFile.writeAsBytes(file.content as List<int>);
-        fileCount++;
+        if (file.name.endsWith('.conf')) {
+          final outFile = File('${rulesDir.path}/$filename');
+          await outFile.writeAsBytes(file.content as List<int>);
+          confCount++;
+        } else if (file.name.endsWith('.data')) {
+          // Also extract .data files for @pmFromFile expansion
+          final outFile = File('${rulesDir.path}/$filename');
+          await outFile.writeAsBytes(file.content as List<int>);
+          dataCount++;
+        }
       }
     }
 
-    if (!quiet) print('[CRS Seed] Extracted $fileCount .conf files');
+    if (!quiet) print('[CRS Seed] Extracted $confCount .conf files and $dataCount .data files');
 
     // Store paths in settings
     await redis.hmset(_settingsKey, {
@@ -326,6 +334,9 @@ Future<bool> _loadCrs(String rulesPath, String version, bool quiet) async {
 
     // Parse all .conf files
     final parser = CrsParser();
+    // Set data files directory for @pmFromFile expansion
+    parser.dataFilesDir = rulesPath;
+
     final files = await rulesDir
         .list()
         .where((f) => f.path.endsWith('.conf'))
@@ -345,6 +356,21 @@ Future<bool> _loadCrs(String rulesPath, String version, bool quiet) async {
 
     if (!quiet) {
       print('[CRS Seed] Parsed ${stats['parsed']} rules (skipped ${stats['skipped']})');
+      // Show any warnings (e.g., missing .data files)
+      final warnings = stats['warnings'] as List<dynamic>?;
+      if (warnings != null && warnings.isNotEmpty) {
+        print('[CRS Seed] Warnings:');
+        for (final warning in warnings.take(10)) {
+          print('  - $warning');
+        }
+        if (warnings.length > 10) {
+          print('  ... and ${warnings.length - 10} more warnings');
+        }
+      }
+      // Show data file cache stats
+      if (parser.dataFilesExpandedCount > 0) {
+        print('[CRS Seed] Expanded ${parser.dataFilesExpandedCount} @pmFromFile references');
+      }
     }
 
     await redis.setJson(_progressKey, {

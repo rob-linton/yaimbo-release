@@ -12,6 +12,9 @@
 // - Variable exclusions (`!REQUEST_COOKIES:/__utm/`)
 // - Transformation stacking (`t:none,t:urlDecodeUni`)
 // - Paranoia level extraction from tags
+// - @pmFromFile expansion (reads .data files and inlines patterns)
+
+import 'dart:io';
 
 /// Parsed SecRule ready for JSON serialization
 class ParsedRule {
@@ -75,41 +78,42 @@ class ParsedRule {
   }
 
   /// Calculate operator cost (matches Rust implementation)
+  /// Note: operatorType is stored WITHOUT the @ prefix (e.g., "detectsqli" not "@detectsqli")
   int get _operatorCost {
     switch (operatorType.toLowerCase()) {
-      case '@eq':
-      case '@ge':
-      case '@gt':
-      case '@le':
-      case '@lt':
+      case 'eq':
+      case 'ge':
+      case 'gt':
+      case 'le':
+      case 'lt':
         return 5;
-      case '@streq':
+      case 'streq':
         return 10;
-      case '@beginswith':
-      case '@endswith':
+      case 'beginswith':
+      case 'endswith':
         return 12;
-      case '@contains':
-      case '@within':
+      case 'contains':
+      case 'within':
         return 15;
-      case '@validateutf8':
+      case 'validateutf8':
         return 20;
-      case '@validatebyterange':
+      case 'validatebyterange':
         return 22;
-      case '@validateurlencoding':
+      case 'validateurlencoding':
         return 25;
-      case '@pm':
-      case '@pmfromfile':
+      case 'pm':
+      case 'pmfromfile':
         return 50;
-      case '@ipmatch':
+      case 'ipmatch':
         return 60;
-      case '@rx':
+      case 'rx':
         // Regex cost scales with pattern complexity
         final base = 100;
         final lenCost = operatorValue.length ~/ 10;
         final complexity = _regexComplexity;
         return base + lenCost + complexity;
-      case '@detectsqli':
-      case '@detectxss':
+      case 'detectsqli':
+      case 'detectxss':
         return 200;
       default:
         return 30;
@@ -198,6 +202,15 @@ class ParsedVariable {
 class CrsParser {
   // Track the current file being parsed for error messages
   String _currentFile = '';
+
+  // Directory containing .data files for @pmFromFile expansion
+  String? dataFilesDir;
+
+  // Cache of loaded .data files
+  final Map<String, List<String>> _dataFileCache = {};
+
+  /// Get count of expanded data files (for logging)
+  int get dataFilesExpandedCount => _dataFileCache.length;
 
   // Statistics
   int rulesTotal = 0;
@@ -450,6 +463,45 @@ class CrsParser {
     return ParsedVariable(name: str, negated: negated);
   }
 
+  /// Load patterns from a .data file for @pmFromFile expansion
+  List<String> _loadDataFile(String filename) {
+    // Check cache first
+    if (_dataFileCache.containsKey(filename)) {
+      return _dataFileCache[filename]!;
+    }
+
+    if (dataFilesDir == null) {
+      warnings.add('$_currentFile: Cannot expand @pmFromFile $filename - dataFilesDir not set');
+      return [];
+    }
+
+    final filePath = '$dataFilesDir/$filename';
+    final file = File(filePath);
+
+    if (!file.existsSync()) {
+      warnings.add('$_currentFile: Data file not found: $filePath');
+      return [];
+    }
+
+    try {
+      final content = file.readAsStringSync();
+      final patterns = <String>[];
+
+      for (var line in content.split('\n')) {
+        line = line.trim();
+        // Skip empty lines and comments
+        if (line.isEmpty || line.startsWith('#')) continue;
+        patterns.add(line);
+      }
+
+      _dataFileCache[filename] = patterns;
+      return patterns;
+    } catch (e) {
+      warnings.add('$_currentFile: Failed to read data file $filename: $e');
+      return [];
+    }
+  }
+
   /// Parse operator string
   (String?, String, bool) _parseOperator(String operatorStr) {
     var negated = false;
@@ -466,7 +518,20 @@ class CrsParser {
       final spaceIdx = str.indexOf(' ');
       if (spaceIdx > 0) {
         final op = str.substring(1, spaceIdx).toLowerCase();
-        final value = str.substring(spaceIdx + 1).trim();
+        var value = str.substring(spaceIdx + 1).trim();
+
+        // Expand @pmFromFile to @pm with inlined patterns
+        if (op == 'pmfromfile') {
+          final patterns = _loadDataFile(value);
+          if (patterns.isNotEmpty) {
+            // Convert to @pm operator with space-separated patterns
+            // The @pm operator uses space-separated values
+            return ('pm', patterns.join(' '), negated);
+          }
+          // If file couldn't be loaded, return original (will be skipped)
+          return ('pmfromfile', value, negated);
+        }
+
         return (op, value, negated);
       } else {
         // Operator without value (e.g., @detectSQLi)

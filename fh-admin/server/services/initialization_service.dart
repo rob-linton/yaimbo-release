@@ -82,7 +82,7 @@ class InitializationService {
   // Seed All Default Data
   // ============================================
 
-  /// Seed all default data (config, DoS, bot signatures, license, quota presets)
+  /// Seed all default data (config, DoS, bot signatures, license, quota presets, custom WAF rules)
   /// Also runs migration to convert old plans to quota presets
   Future<void> seedAllDefaults() async {
     await seedConfigDefaults();
@@ -91,6 +91,7 @@ class InitializationService {
     await seedInstanceId();
     await seedDefaultPublicKey();
     await seedQuotaPresets();
+    await seedCustomWafRules();
     await migratePlansToPresets(); // Migrate any existing plans to presets
   }
 
@@ -641,6 +642,117 @@ class InitializationService {
         '@xff-spoofed', // XFF contains localhost/private IPs
       ]),
     });
+  }
+
+  // ============================================
+  // Custom WAF Rules Seeding
+  // ============================================
+
+  /// Seed custom WAF rules that fill detection gaps in standard OWASP CRS.
+  ///
+  /// These rules provide targeted detection for common attack patterns that
+  /// are either missed by CRS balanced tier or only caught by libinjection
+  /// (which has high false positive rates).
+  ///
+  /// Custom rules are stored alongside CRS rules but are prefixed with
+  /// "CUSTOM-" to distinguish them.
+  Future<void> seedCustomWafRules() async {
+    // Check if custom rules already exist
+    final existingSqli =
+        await redisService.hget('fh:crs:rules:sqli', 'CUSTOM-001');
+    if (existingSqli != null) return;
+
+    // CUSTOM-001: Simple SQL Injection boolean patterns
+    // Detects: ' OR 1=1--, ' AND 1=1#, ' WHERE 1=1
+    // These patterns are normally only caught by libinjection (rule 942100)
+    // which has high false positive rates on benign text.
+    await redisService.hset(
+      'fh:crs:rules:sqli',
+      'CUSTOM-001',
+      jsonEncode({
+        'id': 'CUSTOM-001',
+        'phase': 2,
+        'variables': [
+          {'name': 'ARGS'},
+          {'name': 'ARGS_NAMES'},
+          {'name': 'REQUEST_COOKIES'},
+          {'name': 'REQUEST_COOKIES_NAMES'},
+          {'name': 'REQUEST_BODY'},
+        ],
+        'operator_type': 'rx',
+        'operator_value':
+            r"(?i)'\s*(or|and|where)\s+[0-9]+\s*[=<>]\s*[0-9]+",
+        'operator_negated': false,
+        'transformations': ['urlDecode', 'htmlEntityDecode'],
+        'action': 'block',
+        'severity': 'CRITICAL',
+        'score_delta': 5,
+        'category': 'sqli',
+        'paranoia_level': 1,
+        'msg': 'SQL Injection: Boolean injection pattern detected',
+        'tags': ['custom-rule', 'sqli', 'boolean-injection'],
+        'performance_tier': 'balanced',
+      }),
+    );
+
+    // CUSTOM-002: Shell command injection after metacharacters
+    // Detects: ;netstat -a, & ping -i, |id -a, etc.
+    // CRS balanced tier expects full paths (bin/netstat) rather than bare commands.
+    await redisService.hset(
+      'fh:crs:rules:rce',
+      'CUSTOM-002',
+      jsonEncode({
+        'id': 'CUSTOM-002',
+        'phase': 2,
+        'variables': [
+          {'name': 'ARGS'},
+          {'name': 'REQUEST_BODY'},
+        ],
+        'operator_type': 'rx',
+        'operator_value':
+            r'(?i)[;&|]\s*(netstat|ping|ls|id|whoami|bash|sh|curl|wget)\s+(-|/|[0-9])',
+        'operator_negated': false,
+        'transformations': ['urlDecode'],
+        'action': 'block',
+        'severity': 'CRITICAL',
+        'score_delta': 5,
+        'category': 'rce',
+        'paranoia_level': 1,
+        'msg': 'Remote Command Execution: Command after shell metacharacter',
+        'tags': ['custom-rule', 'rce', 'command-injection'],
+        'performance_tier': 'balanced',
+      }),
+    );
+
+    // CUSTOM-003: cat command with system paths
+    // Detects: cat /etc/passwd, cat /var/log, etc.
+    // Standalone detection for path-based file reading attacks.
+    await redisService.hset(
+      'fh:crs:rules:rce',
+      'CUSTOM-003',
+      jsonEncode({
+        'id': 'CUSTOM-003',
+        'phase': 2,
+        'variables': [
+          {'name': 'ARGS'},
+          {'name': 'REQUEST_BODY'},
+        ],
+        'operator_type': 'rx',
+        'operator_value': r'(?i)cat\s+/(etc|var|tmp|home|bin|usr|root)',
+        'operator_negated': false,
+        'transformations': ['urlDecode'],
+        'action': 'block',
+        'severity': 'CRITICAL',
+        'score_delta': 5,
+        'category': 'rce',
+        'paranoia_level': 1,
+        'msg': 'Remote Command Execution: cat with system path',
+        'tags': ['custom-rule', 'rce', 'file-read'],
+        'performance_tier': 'balanced',
+      }),
+    );
+
+    print('[Init] Seeded 3 custom WAF rules (CUSTOM-001, CUSTOM-002, CUSTOM-003)');
   }
 
   // ============================================

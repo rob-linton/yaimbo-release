@@ -163,6 +163,15 @@ class DatabaseService {
       )
     ''');
 
+    // Table for early access signups (coming soon page)
+    await _connection.execute('''
+      CREATE TABLE IF NOT EXISTS early_access_signups (
+        id UUID PRIMARY KEY,
+        email VARCHAR(255) UNIQUE NOT NULL,
+        created_at TIMESTAMP NOT NULL DEFAULT NOW()
+      )
+    ''');
+
     await _connection.execute('CREATE INDEX IF NOT EXISTS idx_licenses_customer_id ON licenses(customer_id)');
     await _connection.execute('CREATE INDEX IF NOT EXISTS idx_licenses_bound_instance_id ON licenses(bound_instance_id)');
     await _connection.execute('CREATE INDEX IF NOT EXISTS idx_instance_reports_license_id ON instance_reports(license_id)');
@@ -1354,5 +1363,26 @@ class DatabaseService {
         'type': map['type'],
       };
     }).toList();
+  }
+
+  // ============== Early Access Signups ==============
+
+  /// Store an early access signup email
+  Future<void> storeEarlyAccessSignup(String email) async {
+    final id = _uuid.v4();
+    final now = DateTime.now().toUtc();
+
+    await _connection.execute(
+      Sql.named('''
+        INSERT INTO early_access_signups (id, email, created_at)
+        VALUES (@id, @email, @created_at)
+        ON CONFLICT (email) DO NOTHING
+      '''),
+      parameters: {
+        'id': id,
+        'email': email,
+        'created_at': now,
+      },
+    );
   }
 }

@@ -1568,3 +1568,4 @@ final crsPerformanceStatsProvider = FutureProvider<CrsPerformanceStats>(
     return CrsPerformanceStats.fromJson(data);
   },
 );
+

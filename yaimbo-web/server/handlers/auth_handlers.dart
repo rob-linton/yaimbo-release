@@ -856,6 +856,12 @@ Middleware authMiddleware(String jwtSecret) {
     return (Request request) async {
       // Skip auth for public endpoints
       final path = request.url.path;
+
+      // Allow all static file requests (non-API routes)
+      if (!path.startsWith('api/') && path != 'health') {
+        return handler(request);
+      }
+
       // Only allow specific unauthenticated endpoints
       // Note: api/licenses/verify requires the license key itself as auth
       // All other license endpoints require JWT authentication
@@ -872,8 +878,11 @@ Middleware authMiddleware(String jwtSecret) {
           path.startsWith('api/webhooks') ||
           path.startsWith('api/phone-home') ||
           path.startsWith('api/stripe/config') ||
+          path.startsWith('api/public/') ||
+          path.startsWith('api/early-access/') ||
           path == 'health' ||
-          path == 'api/status') {
+          path == 'api/status' ||
+          path == 'api/version') {
         return handler(request);
       }
 

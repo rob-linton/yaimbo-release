@@ -118,15 +118,23 @@ impl CategoryPrefilter {
             .build(&[
                 // Shell metacharacters
                 "|", "`", "$", "$(", "${", "&&", "||", ";", "\n",
+                " &", "& ",  // Single ampersand (background execution)
                 // Common Unix commands
                 "cat ", "cat\t", "ls ", "ls\t", "id ", "id\t",
                 "whoami", "uname", "pwd", "wget", "curl", "nc ",
                 "bash", "/bin/", "/usr/", "/etc/", "/tmp/",
                 "echo ", "printf", "perl ", "python", "ruby ",
                 "php ", "node ", "java ", "sh ", "dash",
+                // Network reconnaissance commands
+                "ping", "netstat", "ifconfig", "traceroute", "tracert",
+                "nslookup", "dig ", "host ", "route ", "arp ",
+                "ss ", "ip ",
+                // Process commands
+                "ps ", "kill ", "pkill", "pgrep", "lsof",
                 // Windows commands
                 "cmd", "powershell", "cmd.exe", "command.com",
                 "wscript", "cscript", "mshta",
+                "ipconfig", "net ", "netsh",
                 // Process manipulation
                 "exec(", "system(", "passthru(", "popen(", "proc_open(",
                 "shell_exec(", "pcntl_exec(",
@@ -291,6 +299,17 @@ mod tests {
         assert!(pf.may_contain("rce", "`whoami`"));
         assert!(pf.may_contain("rce", "$(id)"));
         assert!(pf.may_contain("rce", "; rm -rf /"));
+
+        // Network recon commands
+        assert!(pf.may_contain("rce", ";netstat -a;"));
+        assert!(pf.may_contain("rce", "ping -i 30 127.0.0.1 &"));
+        assert!(pf.may_contain("rce", "traceroute 8.8.8.8"));
+        assert!(pf.may_contain("rce", "nslookup google.com"));
+        assert!(pf.may_contain("rce", "ifconfig -a"));
+
+        // Single ampersand (background execution)
+        assert!(pf.may_contain("rce", "sleep 30 &"));
+        assert!(pf.may_contain("rce", "cmd & echo done"));
 
         // Clean input should pass
         assert!(!pf.may_contain("rce", "hello world"));

@@ -1097,6 +1097,51 @@ If you have any questions, please contact our support team.
         return tier ?? 'Professional';
     }
   }
+
+  /// Send early access signup notification to support@yaimbo.example.com
+  Future<bool> sendEarlyAccessNotification(String signupEmail) async {
+    final subject = 'New Early Access Signup';
+    final htmlBody = '''
+<!DOCTYPE html>
+<html>
+<head>
+  <meta charset="UTF-8">
+</head>
+<body style="font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif; line-height: 1.6; color: #333; max-width: 600px; margin: 0 auto; padding: 20px;">
+  <div style="background: linear-gradient(135deg, #667eea 0%, #764ba2 100%); color: white; padding: 30px; text-align: center; border-radius: 8px 8px 0 0;">
+    <h1 style="margin: 0; font-size: 24px;">New Early Access Signup</h1>
+  </div>
+  <div style="background: #f9f9f9; padding: 30px; border-radius: 0 0 8px 8px;">
+    <p style="margin: 0 0 15px 0;">A new user has signed up for early access to Yaimbo:</p>
+    <div style="background: white; padding: 15px; border-radius: 4px; margin: 20px 0;">
+      <p style="margin: 0; font-weight: bold;">Email:</p>
+      <p style="margin: 5px 0 0 0; font-family: monospace; color: #667eea;">$signupEmail</p>
+    </div>
+    <p style="margin: 0 0 15px 0;"><strong>Signed up at:</strong> ${_formatDate(DateTime.now())}</p>
+  </div>
+  <div style="text-align: center; margin-top: 20px; color: #666; font-size: 12px;">
+    <p style="margin: 0;">&copy; ${DateTime.now().year} Yaimbo. All rights reserved.</p>
+  </div>
+</body>
+</html>
+''';
+
+    final textBody = '''
+New Early Access Signup
+
+A new user has signed up for early access to Yaimbo:
+
+Email: $signupEmail
+Signed up at: ${_formatDate(DateTime.now())}
+''';
+
+    return _sendEmail(
+      to: 'support@yaimbo.example.com',
+      subject: subject,
+      htmlBody: htmlBody,
+      textBody: textBody,
+    );
+  }
 }
 
 /// SMTP configuration

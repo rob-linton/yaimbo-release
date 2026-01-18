@@ -1,9 +1,11 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_web_plugins/url_strategy.dart';
+import 'package:web/web.dart' as web;
 
 import 'providers/auth_provider.dart';
 import 'router.dart';
+import 'ui/public/coming_soon_screen.dart';
 
 void main() {
   // Use path-based URLs (e.g., /verify-email) instead of hash-based (/#/verify-email)
@@ -20,12 +22,32 @@ class YaimboWebApp extends ConsumerStatefulWidget {
 }
 
 class _YaimboWebAppState extends ConsumerState<YaimboWebApp> {
+  bool _showComingSoon = true;
+
   @override
   void initState() {
     super.initState();
+    // Check for bypass token in localStorage
+    _checkBypassToken();
+
     // Defer initialization to after the first frame to avoid setState during build
     WidgetsBinding.instance.addPostFrameCallback((_) {
       ref.read(authStateProvider.notifier).initialize();
+    });
+  }
+
+  void _checkBypassToken() {
+    final token = web.window.localStorage.getItem('early_access_token');
+    if (token != null && token.isNotEmpty) {
+      setState(() {
+        _showComingSoon = false;
+      });
+    }
+  }
+
+  void _onBypassGranted() {
+    setState(() {
+      _showComingSoon = false;
     });
   }
 
@@ -78,6 +100,20 @@ class _YaimboWebAppState extends ConsumerState<YaimboWebApp> {
   Widget build(BuildContext context) {
     final router = ref.watch(routerProvider);
     final authState = ref.watch(authStateProvider);
+
+    // Show coming soon screen if no bypass token
+    if (_showComingSoon) {
+      return MaterialApp(
+        title: 'Yaimbo - Coming Soon',
+        debugShowCheckedModeBanner: false,
+        theme: _buildLightTheme(),
+        darkTheme: _buildDarkTheme(),
+        themeMode: ThemeMode.system,
+        home: ComingSoonScreen(
+          onBypassGranted: _onBypassGranted,
+        ),
+      );
+    }
 
     // Always use MaterialApp.router to preserve URL during initialization
     // Show splash overlay while auth is initializing
