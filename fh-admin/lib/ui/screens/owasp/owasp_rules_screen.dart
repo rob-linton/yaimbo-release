@@ -17,6 +17,13 @@ enum _CategoryState {
   manual,  // Individual rule settings preserved (has custom inclusions/exclusions)
 }
 
+/// Three-state rule toggle state (for individual custom rules)
+enum _RuleState {
+  off,   // Rule in exclusions → disabled regardless of tier
+  auto,  // Rule not in exclusions or inclusions → follows tier defaults
+  on,    // Rule in inclusions → force-enabled regardless of tier
+}
+
 class OwaspRulesScreen extends ConsumerStatefulWidget {
   const OwaspRulesScreen({super.key});
 
@@ -3760,12 +3767,18 @@ class _OwaspRulesScreenState extends ConsumerState<OwaspRulesScreen> {
   /// common attack patterns that the standard CRS (in balanced tier) might miss
   /// to avoid false positives from libinjection rules.
   Widget _buildCustomRulesCard(String tenantId, bool isDark, CrsConfigState state) {
-    // Fetch custom rules from SQLi and RCE categories
+    // Fetch custom rules from all categories that contain them
     final sqliRulesAsync = ref.watch(crsCategoryRulesProvider(
       CrsCategoryRulesParams(tenantId: tenantId, category: 'sqli'),
     ));
     final rceRulesAsync = ref.watch(crsCategoryRulesProvider(
       CrsCategoryRulesParams(tenantId: tenantId, category: 'rce'),
+    ));
+    final lfiRulesAsync = ref.watch(crsCategoryRulesProvider(
+      CrsCategoryRulesParams(tenantId: tenantId, category: 'lfi'),
+    ));
+    final javaRulesAsync = ref.watch(crsCategoryRulesProvider(
+      CrsCategoryRulesParams(tenantId: tenantId, category: 'java'),
     ));
 
     return Card(
@@ -3911,13 +3924,15 @@ class _OwaspRulesScreenState extends ConsumerState<OwaspRulesScreen> {
             ),
             const SizedBox(height: 16),
 
-            // Build combined custom rules list from both categories
+            // Build combined custom rules list from all categories
             _buildCustomRulesList(
               tenantId,
               isDark,
               state,
               sqliRulesAsync,
               rceRulesAsync,
+              lfiRulesAsync,
+              javaRulesAsync,
             ),
           ],
         ),
@@ -3925,16 +3940,21 @@ class _OwaspRulesScreenState extends ConsumerState<OwaspRulesScreen> {
     );
   }
 
-  /// Build the list of custom rules from SQLi and RCE categories
+  /// Build the list of custom rules from all categories
   Widget _buildCustomRulesList(
     String tenantId,
     bool isDark,
     CrsConfigState state,
     AsyncValue<List<CrsRule>> sqliRulesAsync,
     AsyncValue<List<CrsRule>> rceRulesAsync,
+    AsyncValue<List<CrsRule>> lfiRulesAsync,
+    AsyncValue<List<CrsRule>> javaRulesAsync,
   ) {
     // Check loading state
-    if (sqliRulesAsync.isLoading || rceRulesAsync.isLoading) {
+    if (sqliRulesAsync.isLoading ||
+        rceRulesAsync.isLoading ||
+        lfiRulesAsync.isLoading ||
+        javaRulesAsync.isLoading) {
       return const Center(
         child: Padding(
           padding: EdgeInsets.all(24),
@@ -3943,37 +3963,40 @@ class _OwaspRulesScreenState extends ConsumerState<OwaspRulesScreen> {
       );
     }
 
-    // Check for errors
-    if (sqliRulesAsync.hasError) {
+    // Check for errors (only show first error encountered)
+    final errors = [
+      if (sqliRulesAsync.hasError) 'SQLi: ${sqliRulesAsync.error}',
+      if (rceRulesAsync.hasError) 'RCE: ${rceRulesAsync.error}',
+      if (lfiRulesAsync.hasError) 'LFI: ${lfiRulesAsync.error}',
+      if (javaRulesAsync.hasError) 'Java: ${javaRulesAsync.error}',
+    ];
+    if (errors.isNotEmpty) {
       return Center(
         child: Padding(
           padding: const EdgeInsets.all(24),
-          child: Text('Error loading SQLi rules: ${sqliRulesAsync.error}'),
-        ),
-      );
-    }
-    if (rceRulesAsync.hasError) {
-      return Center(
-        child: Padding(
-          padding: const EdgeInsets.all(24),
-          child: Text('Error loading RCE rules: ${rceRulesAsync.error}'),
+          child: Text('Error loading rules: ${errors.first}'),
         ),
       );
     }
 
-    // Filter for CUSTOM- prefixed rules only
+    // Filter for CUSTOM- prefixed rules only from all categories
+    // Track category alongside each rule
     final sqliRules = sqliRulesAsync.value ?? [];
     final rceRules = rceRulesAsync.value ?? [];
+    final lfiRules = lfiRulesAsync.value ?? [];
+    final javaRules = javaRulesAsync.value ?? [];
 
-    final customRules = <CrsRule>[
-      ...sqliRules.where((r) => r.id.startsWith('CUSTOM-')),
-      ...rceRules.where((r) => r.id.startsWith('CUSTOM-')),
+    final customRulesWithCategory = <(CrsRule, String)>[
+      ...sqliRules.where((r) => r.id.startsWith('CUSTOM-')).map((r) => (r, 'sqli')),
+      ...rceRules.where((r) => r.id.startsWith('CUSTOM-')).map((r) => (r, 'rce')),
+      ...lfiRules.where((r) => r.id.startsWith('CUSTOM-')).map((r) => (r, 'lfi')),
+      ...javaRules.where((r) => r.id.startsWith('CUSTOM-')).map((r) => (r, 'java')),
     ];
 
     // Sort by ID
-    customRules.sort((a, b) => a.id.compareTo(b.id));
+    customRulesWithCategory.sort((a, b) => a.$1.id.compareTo(b.$1.id));
 
-    if (customRules.isEmpty) {
+    if (customRulesWithCategory.isEmpty) {
       return Center(
         child: Padding(
           padding: const EdgeInsets.all(24),
@@ -4013,13 +4036,11 @@ class _OwaspRulesScreenState extends ConsumerState<OwaspRulesScreen> {
 
     // Display rules with same pattern as regular CRS rules
     return Column(
-      children: customRules.map((rule) {
-        final isExcluded = rule.excluded || state.exclusions.contains(rule.id);
-        final isIncluded = rule.included || state.inclusions.contains(rule.id);
-        final isEnabled = !isExcluded;
-
-        // Determine category from rule - check by looking at the category hash it was stored in
-        final category = rule.id == 'CUSTOM-001' ? 'sqli' : 'rce';
+      children: customRulesWithCategory.map((ruleWithCategory) {
+        final rule = ruleWithCategory.$1;
+        final category = ruleWithCategory.$2;
+        final ruleState = _getCustomRuleState(rule, state);
+        final isEnabled = ruleState != _RuleState.off;
         final categoryColor = _getCategoryColor(category);
 
         return Card(
@@ -4066,8 +4087,8 @@ class _OwaspRulesScreenState extends ConsumerState<OwaspRulesScreen> {
                 const SizedBox(width: 4),
                 // Tier badge (custom rules are balanced tier)
                 _buildTierBadge('balanced', true),
-                // Status badges
-                if (isExcluded) ...[
+                // Status badges based on rule state
+                if (ruleState == _RuleState.off) ...[
                   const SizedBox(width: 8),
                   Container(
                     padding: const EdgeInsets.symmetric(horizontal: 4, vertical: 1),
@@ -4076,7 +4097,7 @@ class _OwaspRulesScreenState extends ConsumerState<OwaspRulesScreen> {
                       borderRadius: BorderRadius.circular(3),
                     ),
                     child: Text(
-                      'EXCLUDED',
+                      'OFF',
                       style: TextStyle(
                         fontSize: 9,
                         fontWeight: FontWeight.bold,
@@ -4085,7 +4106,7 @@ class _OwaspRulesScreenState extends ConsumerState<OwaspRulesScreen> {
                     ),
                   ),
                 ],
-                if (isIncluded && !isExcluded) ...[
+                if (ruleState == _RuleState.on) ...[
                   const SizedBox(width: 8),
                   Container(
                     padding: const EdgeInsets.symmetric(horizontal: 4, vertical: 1),
@@ -4116,27 +4137,12 @@ class _OwaspRulesScreenState extends ConsumerState<OwaspRulesScreen> {
                     : Colors.grey,
               ),
             ),
-            trailing: Switch(
-              value: isEnabled,
-              onChanged: (value) {
-                if (value) {
-                  // Enabling - remove from exclusions
-                  ref.read(crsConfigProvider(tenantId).notifier).removeExclusion(rule.id, category);
-                } else {
-                  // Disabling - add to exclusions
-                  if (isIncluded) {
-                    ref.read(crsConfigProvider(tenantId).notifier).removeInclusion(rule.id, category);
-                  }
-                  ref.read(crsConfigProvider(tenantId).notifier).addExclusion(rule.id, category);
-                }
-                // Invalidate both category providers to refresh
-                ref.invalidate(crsCategoryRulesProvider(
-                  CrsCategoryRulesParams(tenantId: tenantId, category: 'sqli'),
-                ));
-                ref.invalidate(crsCategoryRulesProvider(
-                  CrsCategoryRulesParams(tenantId: tenantId, category: 'rce'),
-                ));
-              },
+            trailing: _buildThreeStateRuleToggle(
+              tenantId: tenantId,
+              ruleId: rule.id,
+              categoryId: category,
+              currentState: ruleState,
+              isDark: isDark,
             ),
             children: [
               Padding(
@@ -4226,6 +4232,164 @@ class _OwaspRulesScreenState extends ConsumerState<OwaspRulesScreen> {
         );
       }).toList(),
     );
+  }
+
+  /// Determine the current state of a custom rule
+  _RuleState _getCustomRuleState(CrsRule rule, CrsConfigState state) {
+    final isExcluded = rule.excluded || state.exclusions.contains(rule.id);
+    final isIncluded = rule.included || state.inclusions.contains(rule.id);
+
+    if (isExcluded) return _RuleState.off;
+    if (isIncluded) return _RuleState.on;
+    return _RuleState.auto;
+  }
+
+  /// Build three-state toggle for individual custom rules (OFF / AUTO / ON)
+  Widget _buildThreeStateRuleToggle({
+    required String tenantId,
+    required String ruleId,
+    required String categoryId,
+    required _RuleState currentState,
+    required bool isDark,
+  }) {
+    return Container(
+      decoration: BoxDecoration(
+        borderRadius: BorderRadius.circular(6),
+        border: Border.all(
+          color: isDark ? Colors.white24 : Colors.black12,
+        ),
+      ),
+      child: Row(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          _buildRuleStateSegment(
+            tenantId: tenantId,
+            ruleId: ruleId,
+            categoryId: categoryId,
+            targetState: _RuleState.off,
+            currentState: currentState,
+            label: 'OFF',
+            activeColor: Colors.grey,
+            tooltip: 'Disable this rule',
+            isFirst: true,
+            isLast: false,
+            isDark: isDark,
+          ),
+          _buildRuleStateSegment(
+            tenantId: tenantId,
+            ruleId: ruleId,
+            categoryId: categoryId,
+            targetState: _RuleState.auto,
+            currentState: currentState,
+            label: 'AUTO',
+            activeColor: AppTheme.primary,
+            tooltip: 'Follow tier defaults',
+            isFirst: false,
+            isLast: false,
+            isDark: isDark,
+          ),
+          _buildRuleStateSegment(
+            tenantId: tenantId,
+            ruleId: ruleId,
+            categoryId: categoryId,
+            targetState: _RuleState.on,
+            currentState: currentState,
+            label: 'ON',
+            activeColor: AppTheme.success,
+            tooltip: 'Force enable this rule',
+            isFirst: false,
+            isLast: true,
+            isDark: isDark,
+          ),
+        ],
+      ),
+    );
+  }
+
+  /// Build a single segment of the three-state rule toggle
+  Widget _buildRuleStateSegment({
+    required String tenantId,
+    required String ruleId,
+    required String categoryId,
+    required _RuleState targetState,
+    required _RuleState currentState,
+    required String label,
+    required Color activeColor,
+    required String tooltip,
+    required bool isFirst,
+    required bool isLast,
+    required bool isDark,
+  }) {
+    final isSelected = currentState == targetState;
+
+    return Tooltip(
+      message: tooltip,
+      child: InkWell(
+        onTap: () => _onCustomRuleToggle(tenantId, ruleId, categoryId, targetState),
+        borderRadius: BorderRadius.horizontal(
+          left: isFirst ? const Radius.circular(5) : Radius.zero,
+          right: isLast ? const Radius.circular(5) : Radius.zero,
+        ),
+        child: Container(
+          padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 3),
+          decoration: BoxDecoration(
+            color: isSelected ? activeColor.withAlpha(40) : null,
+            borderRadius: BorderRadius.horizontal(
+              left: isFirst ? const Radius.circular(5) : Radius.zero,
+              right: isLast ? const Radius.circular(5) : Radius.zero,
+            ),
+            border: isSelected ? Border.all(color: activeColor, width: 1.5) : null,
+          ),
+          child: Center(
+            child: Text(
+              label,
+              style: TextStyle(
+                fontSize: 9,
+                fontWeight: isSelected ? FontWeight.bold : FontWeight.w500,
+                color: isSelected
+                    ? activeColor
+                    : (isDark ? Colors.white54 : Colors.black38),
+              ),
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+
+  /// Handle custom rule toggle state change
+  void _onCustomRuleToggle(
+    String tenantId,
+    String ruleId,
+    String categoryId,
+    _RuleState targetState,
+  ) {
+    final notifier = ref.read(crsConfigProvider(tenantId).notifier);
+
+    switch (targetState) {
+      case _RuleState.off:
+        // Remove from inclusions if present, add to exclusions
+        notifier.removeInclusion(ruleId, categoryId);
+        notifier.addExclusion(ruleId, categoryId);
+        break;
+      case _RuleState.auto:
+        // Remove from both - let tier defaults apply
+        notifier.removeExclusion(ruleId, categoryId);
+        notifier.removeInclusion(ruleId, categoryId);
+        break;
+      case _RuleState.on:
+        // Remove from exclusions if present, add to inclusions
+        notifier.removeExclusion(ruleId, categoryId);
+        notifier.addInclusion(ruleId, categoryId);
+        break;
+    }
+
+    // Invalidate all category providers that contain custom rules
+    for (final cat in ['sqli', 'rce', 'lfi', 'java']) {
+      ref.invalidate(crsCategoryRulesProvider(
+        CrsCategoryRulesParams(tenantId: tenantId, category: cat),
+      ));
+    }
   }
 
   /// Build a detail row for custom rule expansion
