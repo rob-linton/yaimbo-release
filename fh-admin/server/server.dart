@@ -75,6 +75,10 @@ Future<void> startServer(ServerConfig config) async {
   // Create initialization service for first-run setup
   final initService = InitializationService(redisService: redisService);
 
+  // Seed custom WAF rules on startup (idempotent - only seeds missing rules)
+  // This ensures new custom rules are available on existing installations
+  await initService.seedCustomWafRules();
+
   final authService = AuthService(
     redisService: redisService,
   );
