@@ -125,6 +125,8 @@ impl CategoryPrefilter {
                 "bash", "/bin/", "/usr/", "/etc/", "/tmp/",
                 "echo ", "printf", "perl ", "python", "ruby ",
                 "php ", "node ", "java ", "sh ", "dash",
+                // Shell variable obfuscation (CUSTOM-009)
+                "$aaa", "$bbb", "$ccc", "$ddd", "$eee", "$fff",
                 // Network reconnaissance commands
                 "ping", "netstat", "ifconfig", "traceroute", "tracert",
                 "nslookup", "dig ", "host ", "route ", "arp ",
@@ -135,9 +137,9 @@ impl CategoryPrefilter {
                 "cmd", "powershell", "cmd.exe", "command.com",
                 "wscript", "cscript", "mshta",
                 "ipconfig", "net ", "netsh",
-                // Process manipulation
+                // Process manipulation (including CUSTOM-007 PHP functions)
                 "exec(", "system(", "passthru(", "popen(", "proc_open(",
-                "shell_exec(", "pcntl_exec(",
+                "shell_exec(", "pcntl_exec(", "eval(", "assert(", "preg_replace(",
                 // Environment
                 "env ", "export ", "set ",
             ])
@@ -152,15 +154,29 @@ impl CategoryPrefilter {
                 // Path traversal
                 "..", "../", "..\\", "..%2f", "..%5c",
                 "%2e%2e", "%252e", "....//",
+                // Control character injection (CUSTOM-005)
+                "..%0", "..%1",
+                // UNC paths (CUSTOM-006)
+                "\\\\", "%5c%5c",
+                // C-style hex encoding (CUSTOM-011)
+                "0x2f", "0x5c",
+                // Double URL encoding (CUSTOM-012)
+                "%252f", "%255c", "%252e",
+                // Quadruple dot (CUSTOM-016)
+                "....", "..../",
                 // Sensitive files
                 "/etc/passwd", "/etc/shadow", "/etc/hosts",
                 "web.config", "wp-config", ".htaccess", ".htpasswd",
                 "boot.ini", "win.ini", "php.ini", "config.php",
+                // Windows paths
+                "c$\\", "c$%5c", "windows\\", "system32",
                 // Null byte
                 "%00", "\x00",
                 // Wrapper abuse
                 "file://", "php://", "zip://", "phar://",
                 "expect://", "input://", "filter/",
+                // Base64 in path params (CUSTOM-010)
+                "file=", "path=", "include=", "require=", "load=", "template=",
             ])
             .unwrap()
     }
@@ -214,6 +230,9 @@ impl CategoryPrefilter {
                 // JNDI injection (Log4j)
                 "${jndi:", "${${", "jndi:ldap", "jndi:rmi",
                 "jndi:dns", "jndi:iiop", "jndi:corba",
+                // Obfuscated Log4Shell (CUSTOM-008) - nested lookups
+                "${date:", "${env:", "${lower:", "${upper:",
+                "${::", // Common obfuscation pattern
                 // Java deserialization
                 "java.lang.runtime", "java.lang.processbuilder",
                 "rO0", "aced0005", // Serialized object magic bytes (base64/hex)
