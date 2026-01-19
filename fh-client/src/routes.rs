@@ -1633,8 +1633,9 @@ impl DynamicRoutes {
                             self.invalidate_tenant(tenant_id);
                             info!("DoS config updated for tenant {}, config invalidated", tenant_id);
                         } else {
-                            // Global DoS defaults changed - reload from Redis
-                            info!("Reloading global DoS defaults");
+                            // Global DoS defaults changed - reload from Redis and clear all state
+                            info!("Reloading global DoS defaults and clearing rate limit state");
+                            self.dos_engine.clear_all_rate_limits();
                             if let Err(e) = self.load_global_dos_defaults(&state).await {
                                 error!("Failed to reload global DoS defaults: {}", e);
                             }

@@ -106,6 +106,10 @@ pub struct RuleDefinition {
     pub tags: Vec<String>,
     #[serde(default)]
     pub chain: Option<Box<RuleDefinition>>,
+    /// Performance tier stored in Redis (essential, balanced, comprehensive)
+    /// This overrides the dynamically calculated tier based on operator cost
+    #[serde(default)]
+    pub performance_tier: Option<String>,
 }
 
 fn default_paranoia() -> u8 {
@@ -219,7 +223,13 @@ pub async fn load_waf_config(
 
     // Determine which categories to load
     let categories_to_load: Vec<String> = if enabled_categories.is_empty() {
-        all_categories.into_iter().collect()
+        // Default categories based on performance tier
+        // 'general' category is only enabled for comprehensive tier (causes many false positives)
+        let mut categories: Vec<String> = all_categories.into_iter().collect();
+        if performance_tier != PerformanceTier::Comprehensive {
+            categories.retain(|c| c != "general");
+        }
+        categories
     } else {
         enabled_categories
             .iter()
@@ -257,7 +267,8 @@ pub async fn load_waf_config(
                             if !is_included && !rule.matches_tier(performance_tier) {
                                 trace!(
                                     rule_id = %rule_id,
-                                    rule_tier = ?rule.calculate_performance_tier(),
+                                    rule_tier = ?rule.effective_tier(),
+                                    stored_tier = ?rule.stored_performance_tier,
                                     selected_tier = ?performance_tier,
                                     "Rule excluded by performance tier"
                                 );
@@ -400,6 +411,13 @@ fn compile_rule(def: &RuleDefinition) -> Result<CompiledRule, String> {
         None
     };
 
+    // Parse stored performance tier from Redis (if present)
+    // This overrides the dynamically calculated tier based on operator cost
+    let stored_performance_tier = def
+        .performance_tier
+        .as_deref()
+        .and_then(PerformanceTier::from_str);
+
     Ok(CompiledRule {
         id: def.id.clone(),
         phase: def.phase,
@@ -415,6 +433,7 @@ fn compile_rule(def: &RuleDefinition) -> Result<CompiledRule, String> {
         msg: def.msg.clone(),
         tags: def.tags.clone(),
         chain_next,
+        stored_performance_tier,
     })
 }
 

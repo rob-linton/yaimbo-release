@@ -672,6 +672,10 @@ pub struct CompiledRule {
 
     /// Chained rule (must also match for parent to trigger)
     pub chain_next: Option<Box<CompiledRule>>,
+
+    /// Stored performance tier from Redis (if set during CRS loading)
+    /// When present, this overrides the dynamically calculated tier
+    pub stored_performance_tier: Option<PerformanceTier>,
 }
 
 impl CompiledRule {
@@ -759,8 +763,16 @@ impl CompiledRule {
     }
 
     /// Check if this rule should be included for the given performance tier
+    ///
+    /// Uses the stored performance tier from Redis if available, otherwise
+    /// falls back to the dynamically calculated tier based on operator cost.
+    /// This allows rules to be explicitly assigned to tiers (e.g., protocol
+    /// rules marked as "comprehensive" even though they have low operator cost).
     pub fn matches_tier(&self, tier: PerformanceTier) -> bool {
-        let rule_tier = self.calculate_performance_tier();
+        // Use stored tier from Redis if available, otherwise calculate dynamically
+        let rule_tier = self
+            .stored_performance_tier
+            .unwrap_or_else(|| self.calculate_performance_tier());
 
         match tier {
             PerformanceTier::Essential => rule_tier == PerformanceTier::Essential,
@@ -769,6 +781,15 @@ impl CompiledRule {
             }
             PerformanceTier::Comprehensive => true, // Include all rules
         }
+    }
+
+    /// Get the effective performance tier for this rule
+    ///
+    /// Returns the stored tier from Redis if available, otherwise calculates
+    /// the tier dynamically based on operator cost and other factors.
+    pub fn effective_tier(&self) -> PerformanceTier {
+        self.stored_performance_tier
+            .unwrap_or_else(|| self.calculate_performance_tier())
     }
 }
 

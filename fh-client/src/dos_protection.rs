@@ -959,6 +959,14 @@ impl DosProtectionEngine {
         self.global_defaults.load_full()
     }
 
+    /// Clear all rate limit state (used when global defaults change)
+    pub fn clear_all_rate_limits(&self) {
+        self.ip_limiters.clear();
+        self.blocked_ips.clear();
+        self.configs.clear();
+        info!("DoS: Cleared all rate limit state");
+    }
+
     /// Main check function - called at TIER 0.5.
     ///
     /// This is the HOT PATH - target <500ns latency.
@@ -1186,9 +1194,14 @@ impl DosProtectionEngine {
         self.configs.get(tenant_id).map(|c| c.clone())
     }
 
-    /// Invalidate tenant configuration (reload on next request)
+    /// Invalidate tenant configuration and clear rate limit state (reload on next request)
     pub fn invalidate_config(&self, tenant_id: &str) {
         self.configs.remove(tenant_id);
+
+        // Clear rate limit state for this tenant
+        let prefix = format!("{}:", tenant_id);
+        self.ip_limiters.retain(|k, _| !k.starts_with(&prefix));
+        self.blocked_ips.retain(|k, _| !k.starts_with(&prefix));
     }
 
     /// Block an IP manually

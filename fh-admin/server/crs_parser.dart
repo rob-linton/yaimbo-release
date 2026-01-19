@@ -64,6 +64,14 @@ class ParsedRule {
     if (_isCharacterAnomalyRule) return 'comprehensive';
     if (paranoiaLevel >= 3) return 'comprehensive';
 
+    // Protocol and disclosure rules are comprehensive-only
+    // - Protocol rules use tx.* variables (e.g., %{tx.allowed_http_versions}) that
+    //   require ModSecurity transaction variables which aren't fully supported.
+    // - Disclosure rules detect error messages and source code leakage which
+    //   can trigger on legitimate application responses.
+    // Both cause high false positive rates on legitimate traffic.
+    if (category == 'protocol' || category == 'disclosure') return 'comprehensive';
+
     // Essential tier requirements
     if (cost < 50 &&
         varCount <= 3 &&

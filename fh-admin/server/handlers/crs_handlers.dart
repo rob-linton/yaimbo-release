@@ -660,11 +660,15 @@ class CrsHandlers {
       enabledPhases.sort();
     }
 
-    // Get enabled categories (default: all)
+    // Get enabled categories (default: tier-appropriate selection)
     var enabledCategories = await redisService.smembers('fh:tenant:$id:crs:categories');
     if (enabledCategories.isEmpty) {
-      // Default to all categories
+      // Default categories based on performance tier
+      // 'general' category is only enabled for comprehensive tier (causes many false positives)
       enabledCategories = await redisService.smembers(_categoriesKey);
+      if (performanceTier != 'comprehensive') {
+        enabledCategories = enabledCategories.where((cat) => cat != 'general').toSet();
+      }
     }
 
     // Get exclusions (rules turned OFF manually)
