@@ -657,507 +657,439 @@ class InitializationService {
   /// Custom rules are stored alongside CRS rules but are prefixed with
   /// "CUSTOM-" to distinguish them.
   Future<void> seedCustomWafRules() async {
-    // Check if custom rules already exist
-    final existingSqli =
-        await redisService.hget('fh:crs:rules:sqli', 'CUSTOM-001');
-    if (existingSqli != null) return;
+    // Track how many rules we seed (for logging)
+    int seededCount = 0;
+
+    // Helper to seed a rule only if it doesn't exist
+    Future<bool> seedIfMissing(String category, String ruleId, Map<String, dynamic> ruleData) async {
+      final existing = await redisService.hget('fh:crs:rules:$category', ruleId);
+      if (existing != null) return false;
+      await redisService.hset('fh:crs:rules:$category', ruleId, jsonEncode(ruleData));
+      seededCount++;
+      return true;
+    }
 
     // CUSTOM-001: Simple SQL Injection boolean patterns
     // Detects: ' OR 1=1--, ' AND 1=1#, ' WHERE 1=1
     // These patterns are normally only caught by libinjection (rule 942100)
     // which has high false positive rates on benign text.
-    await redisService.hset(
-      'fh:crs:rules:sqli',
-      'CUSTOM-001',
-      jsonEncode({
-        'id': 'CUSTOM-001',
-        'phase': 2,
-        'variables': [
-          {'name': 'ARGS'},
-          {'name': 'ARGS_NAMES'},
-          {'name': 'REQUEST_COOKIES'},
-          {'name': 'REQUEST_COOKIES_NAMES'},
-          {'name': 'REQUEST_BODY'},
-        ],
-        'operator_type': 'rx',
-        'operator_value':
-            r"(?i)'\s*(or|and|where)\s+[0-9]+\s*[=<>]\s*[0-9]+",
-        'operator_negated': false,
-        'transformations': ['urlDecode', 'htmlEntityDecode'],
-        'action': 'block',
-        'severity': 'CRITICAL',
-        'score_delta': 5,
-        'category': 'sqli',
-        'paranoia_level': 1,
-        'msg': 'SQL Injection: Boolean injection pattern detected',
-        'tags': ['custom-rule', 'sqli', 'boolean-injection'],
-        'performance_tier': 'balanced',
-      }),
-    );
+    await seedIfMissing('sqli', 'CUSTOM-001', {
+      'id': 'CUSTOM-001',
+      'phase': 2,
+      'variables': [
+        {'name': 'ARGS'},
+        {'name': 'ARGS_NAMES'},
+        {'name': 'REQUEST_COOKIES'},
+        {'name': 'REQUEST_COOKIES_NAMES'},
+        {'name': 'REQUEST_BODY'},
+      ],
+      'operator_type': 'rx',
+      'operator_value': r"(?i)'\s*(or|and|where)\s+[0-9]+\s*[=<>]\s*[0-9]+",
+      'operator_negated': false,
+      'transformations': ['urlDecode', 'htmlEntityDecode'],
+      'action': 'block',
+      'severity': 'CRITICAL',
+      'score_delta': 5,
+      'category': 'sqli',
+      'paranoia_level': 1,
+      'msg': 'SQL Injection: Boolean injection pattern detected',
+      'tags': ['custom-rule', 'sqli', 'boolean-injection'],
+      'performance_tier': 'balanced',
+    });
 
     // CUSTOM-002: Shell command injection after metacharacters
     // Detects: ;netstat -a, & ping -i, |id -a, etc.
     // CRS balanced tier expects full paths (bin/netstat) rather than bare commands.
-    await redisService.hset(
-      'fh:crs:rules:rce',
-      'CUSTOM-002',
-      jsonEncode({
-        'id': 'CUSTOM-002',
-        'phase': 2,
-        'variables': [
-          {'name': 'ARGS'},
-          {'name': 'REQUEST_BODY'},
-        ],
-        'operator_type': 'rx',
-        'operator_value':
-            r'(?i)[;&|]\s*(netstat|ping|ls|id|whoami|bash|sh|curl|wget)\s+(-|/|[0-9])',
-        'operator_negated': false,
-        'transformations': ['urlDecode'],
-        'action': 'block',
-        'severity': 'CRITICAL',
-        'score_delta': 5,
-        'category': 'rce',
-        'paranoia_level': 1,
-        'msg': 'Remote Command Execution: Command after shell metacharacter',
-        'tags': ['custom-rule', 'rce', 'command-injection'],
-        'performance_tier': 'balanced',
-      }),
-    );
+    await seedIfMissing('rce', 'CUSTOM-002', {
+      'id': 'CUSTOM-002',
+      'phase': 2,
+      'variables': [
+        {'name': 'ARGS'},
+        {'name': 'REQUEST_BODY'},
+      ],
+      'operator_type': 'rx',
+      'operator_value': r'(?i)[;&|]\s*(netstat|ping|ls|id|whoami|bash|sh|curl|wget)\s+(-|/|[0-9])',
+      'operator_negated': false,
+      'transformations': ['urlDecode'],
+      'action': 'block',
+      'severity': 'CRITICAL',
+      'score_delta': 5,
+      'category': 'rce',
+      'paranoia_level': 1,
+      'msg': 'Remote Command Execution: Command after shell metacharacter',
+      'tags': ['custom-rule', 'rce', 'command-injection'],
+      'performance_tier': 'balanced',
+    });
 
     // CUSTOM-003: cat command with system paths
     // Detects: cat /etc/passwd, cat /var/log, etc.
     // Standalone detection for path-based file reading attacks.
-    await redisService.hset(
-      'fh:crs:rules:rce',
-      'CUSTOM-003',
-      jsonEncode({
-        'id': 'CUSTOM-003',
-        'phase': 2,
-        'variables': [
-          {'name': 'ARGS'},
-          {'name': 'REQUEST_BODY'},
-        ],
-        'operator_type': 'rx',
-        'operator_value': r'(?i)cat\s+/(etc|var|tmp|home|bin|usr|root)',
-        'operator_negated': false,
-        'transformations': ['urlDecode'],
-        'action': 'block',
-        'severity': 'CRITICAL',
-        'score_delta': 5,
-        'category': 'rce',
-        'paranoia_level': 1,
-        'msg': 'Remote Command Execution: cat with system path',
-        'tags': ['custom-rule', 'rce', 'file-read'],
-        'performance_tier': 'balanced',
-      }),
-    );
+    await seedIfMissing('rce', 'CUSTOM-003', {
+      'id': 'CUSTOM-003',
+      'phase': 2,
+      'variables': [
+        {'name': 'ARGS'},
+        {'name': 'REQUEST_BODY'},
+      ],
+      'operator_type': 'rx',
+      'operator_value': r'(?i)cat\s+/(etc|var|tmp|home|bin|usr|root)',
+      'operator_negated': false,
+      'transformations': ['urlDecode'],
+      'action': 'block',
+      'severity': 'CRITICAL',
+      'score_delta': 5,
+      'category': 'rce',
+      'paranoia_level': 1,
+      'msg': 'Remote Command Execution: cat with system path',
+      'tags': ['custom-rule', 'rce', 'file-read'],
+      'performance_tier': 'balanced',
+    });
 
     // CUSTOM-004: Overlong UTF-8 encoded path traversal
     // Detects: %c0%af, %e0%80%af, %f0%80%80%af, %f8%80%80%80%af, etc.
     // These are invalid overlong UTF-8 encodings of / and \ used to bypass filters.
     // Overlong UTF-8 encodings have NO legitimate use - they are always attack attempts.
-    await redisService.hset(
-      'fh:crs:rules:lfi',
-      'CUSTOM-004',
-      jsonEncode({
-        'id': 'CUSTOM-004',
-        'phase': 1,
-        'variables': [
-          {'name': 'REQUEST_URI'},
-          {'name': 'REQUEST_URI_RAW'},
-          {'name': 'ARGS'},
-          {'name': 'REQUEST_BODY'},
-        ],
-        'operator_type': 'rx',
-        // Matches URL-encoded overlong UTF-8 patterns for / (0x2F) and \ (0x5C)
-        // 2-byte overlong: %c0%af (/) or %c0%9c or %c1%9c (\)
-        // 3-byte overlong: %e0%80%af (/)
-        // 4-byte overlong: %f0%80%80%af (/)
-        // 5-byte overlong: %f8%80%80%80%af (/)
-        'operator_value':
-            r'(?i)%([cC][01]%[89aAbB][cCfF]|[eE]0%80%[aAbB][fF]|[fF]0%80%80%[aAbB][fF]|[fF]8%80%80%80%[aAbB][fF])',
-        'operator_negated': false,
-        'transformations': [],
-        'action': 'block',
-        'severity': 'CRITICAL',
-        'score_delta': 5,
-        'category': 'lfi',
-        'paranoia_level': 1,
-        'msg': 'Path Traversal: Overlong UTF-8 encoded slash/backslash',
-        'tags': ['custom-rule', 'lfi', 'path-traversal', 'utf8-overlong'],
-        'performance_tier': 'balanced',
-      }),
-    );
+    await seedIfMissing('lfi', 'CUSTOM-004', {
+      'id': 'CUSTOM-004',
+      'phase': 1,
+      'variables': [
+        {'name': 'REQUEST_URI'},
+        {'name': 'REQUEST_URI_RAW'},
+        {'name': 'ARGS'},
+        {'name': 'REQUEST_BODY'},
+      ],
+      'operator_type': 'rx',
+      // Matches URL-encoded overlong UTF-8 patterns for / (0x2F) and \ (0x5C)
+      'operator_value': r'(?i)%([cC][01]%[89aAbB][cCfF]|[eE]0%80%[aAbB][fF]|[fF]0%80%80%[aAbB][fF]|[fF]8%80%80%80%[aAbB][fF])',
+      'operator_negated': false,
+      'transformations': [],
+      'action': 'block',
+      'severity': 'CRITICAL',
+      'score_delta': 5,
+      'category': 'lfi',
+      'paranoia_level': 1,
+      'msg': 'Path Traversal: Overlong UTF-8 encoded slash/backslash',
+      'tags': ['custom-rule', 'lfi', 'path-traversal', 'utf8-overlong'],
+      'performance_tier': 'balanced',
+    });
 
     // CUSTOM-005: Null byte path traversal
     // Detects: ..%00/, ..%01/, ..%01\, etc.
     // These use control characters after ".." to evade basic traversal detection.
-    await redisService.hset(
-      'fh:crs:rules:lfi',
-      'CUSTOM-005',
-      jsonEncode({
-        'id': 'CUSTOM-005',
-        'phase': 1,
-        'variables': [
-          {'name': 'REQUEST_URI'},
-          {'name': 'REQUEST_URI_RAW'},
-          {'name': 'ARGS'},
-          {'name': 'REQUEST_BODY'},
-        ],
-        'operator_type': 'rx',
-        // Matches ..%XX where XX is 00-1f (control characters) followed by / or \
-        // Also matches the URL-encoded backslash %5c
-        'operator_value': r'(?i)\.\.(%0[0-9a-f]|%1[0-9a-f])[/\\%]',
-        'operator_negated': false,
-        'transformations': [],
-        'action': 'block',
-        'severity': 'CRITICAL',
-        'score_delta': 5,
-        'category': 'lfi',
-        'paranoia_level': 1,
-        'msg': 'Path Traversal: Null byte/control character injection',
-        'tags': ['custom-rule', 'lfi', 'path-traversal', 'null-byte'],
-        'performance_tier': 'balanced',
-      }),
-    );
+    await seedIfMissing('lfi', 'CUSTOM-005', {
+      'id': 'CUSTOM-005',
+      'phase': 1,
+      'variables': [
+        {'name': 'REQUEST_URI'},
+        {'name': 'REQUEST_URI_RAW'},
+        {'name': 'ARGS'},
+        {'name': 'REQUEST_BODY'},
+      ],
+      'operator_type': 'rx',
+      // Matches ..%XX where XX is 00-1f (control characters) followed by / or \
+      'operator_value': r'(?i)\.\.(%0[0-9a-f]|%1[0-9a-f])[/\\%]',
+      'operator_negated': false,
+      'transformations': [],
+      'action': 'block',
+      'severity': 'CRITICAL',
+      'score_delta': 5,
+      'category': 'lfi',
+      'paranoia_level': 1,
+      'msg': 'Path Traversal: Null byte/control character injection',
+      'tags': ['custom-rule', 'lfi', 'path-traversal', 'null-byte'],
+      'performance_tier': 'balanced',
+    });
 
     // CUSTOM-006: Windows UNC path injection
     // Detects: \\server\share, \\0::001\c$\windows, etc.
     // UNC paths can be used to access remote or local Windows shares.
-    await redisService.hset(
-      'fh:crs:rules:lfi',
-      'CUSTOM-006',
-      jsonEncode({
-        'id': 'CUSTOM-006',
-        'phase': 1,
-        'variables': [
-          {'name': 'REQUEST_URI'},
-          {'name': 'REQUEST_URI_RAW'},
-          {'name': 'ARGS'},
-          {'name': 'REQUEST_BODY'},
-        ],
-        'operator_type': 'rx',
-        // Matches \\ followed by server name (alphanumeric, dots, colons) then another \
-        // Also matches URL-encoded version %5c%5c
-        'operator_value': r'(?i)(\\\\|%5[cC]%5[cC])[a-zA-Z0-9._:\-]+[\\%]',
-        'operator_negated': false,
-        'transformations': [],
-        'action': 'block',
-        'severity': 'CRITICAL',
-        'score_delta': 5,
-        'category': 'lfi',
-        'paranoia_level': 1,
-        'msg': 'Path Traversal: Windows UNC path injection',
-        'tags': ['custom-rule', 'lfi', 'path-traversal', 'unc-path', 'windows'],
-        'performance_tier': 'balanced',
-      }),
-    );
+    await seedIfMissing('lfi', 'CUSTOM-006', {
+      'id': 'CUSTOM-006',
+      'phase': 1,
+      'variables': [
+        {'name': 'REQUEST_URI'},
+        {'name': 'REQUEST_URI_RAW'},
+        {'name': 'ARGS'},
+        {'name': 'REQUEST_BODY'},
+      ],
+      'operator_type': 'rx',
+      // Matches \\ followed by server name (alphanumeric, dots, colons) then another \
+      'operator_value': r'(?i)(\\\\|%5[cC]%5[cC])[a-zA-Z0-9._:\-]+[\\%]',
+      'operator_negated': false,
+      'transformations': [],
+      'action': 'block',
+      'severity': 'CRITICAL',
+      'score_delta': 5,
+      'category': 'lfi',
+      'paranoia_level': 1,
+      'msg': 'Path Traversal: Windows UNC path injection',
+      'tags': ['custom-rule', 'lfi', 'path-traversal', 'unc-path', 'windows'],
+      'performance_tier': 'balanced',
+    });
 
     // CUSTOM-007: PHP variable interpolation RCE
     // Detects: ${exec(...)}, ${passthru(...)}, ${system(...)}, etc.
     // PHP can execute code via complex variable interpolation in double-quoted strings.
-    await redisService.hset(
-      'fh:crs:rules:rce',
-      'CUSTOM-007',
-      jsonEncode({
-        'id': 'CUSTOM-007',
-        'phase': 2,
-        'variables': [
-          {'name': 'ARGS'},
-          {'name': 'REQUEST_BODY'},
-        ],
-        'operator_type': 'rx',
-        // Matches ${func( where func is a dangerous PHP function
-        'operator_value':
-            r'(?i)\$\{(exec|passthru|system|shell_exec|popen|proc_open|pcntl_exec|eval|assert|preg_replace)\s*\(',
-        'operator_negated': false,
-        'transformations': ['urlDecode'],
-        'action': 'block',
-        'severity': 'CRITICAL',
-        'score_delta': 5,
-        'category': 'rce',
-        'paranoia_level': 1,
-        'msg': 'Remote Command Execution: PHP variable interpolation',
-        'tags': ['custom-rule', 'rce', 'php', 'variable-interpolation'],
-        'performance_tier': 'balanced',
-      }),
-    );
+    await seedIfMissing('rce', 'CUSTOM-007', {
+      'id': 'CUSTOM-007',
+      'phase': 2,
+      'variables': [
+        {'name': 'ARGS'},
+        {'name': 'REQUEST_BODY'},
+      ],
+      'operator_type': 'rx',
+      // Matches ${func( where func is a dangerous PHP function
+      'operator_value': r'(?i)\$\{(exec|passthru|system|shell_exec|popen|proc_open|pcntl_exec|eval|assert|preg_replace)\s*\(',
+      'operator_negated': false,
+      'transformations': ['urlDecode'],
+      'action': 'block',
+      'severity': 'CRITICAL',
+      'score_delta': 5,
+      'category': 'rce',
+      'paranoia_level': 1,
+      'msg': 'Remote Command Execution: PHP variable interpolation',
+      'tags': ['custom-rule', 'rce', 'php', 'variable-interpolation'],
+      'performance_tier': 'balanced',
+    });
 
     // CUSTOM-008: Obfuscated Log4Shell (nested lookups)
     // Detects: ${${...}...}, nested Log4j lookup patterns used to evade detection.
     // Standard Log4Shell detection looks for ${jndi: but attackers use nesting.
-    await redisService.hset(
-      'fh:crs:rules:java',
-      'CUSTOM-008',
-      jsonEncode({
-        'id': 'CUSTOM-008',
-        'phase': 2,
-        'variables': [
-          {'name': 'REQUEST_URI'},
-          {'name': 'ARGS'},
-          {'name': 'REQUEST_HEADERS'},
-          {'name': 'REQUEST_BODY'},
-        ],
-        'operator_type': 'rx',
-        // Matches nested ${ patterns: ${${ or ${{
-        'operator_value': r'(?i)\$\{\s*\$\{',
-        'operator_negated': false,
-        'transformations': ['urlDecode'],
-        'action': 'block',
-        'severity': 'CRITICAL',
-        'score_delta': 5,
-        'category': 'java',
-        'paranoia_level': 1,
-        'msg': 'Log4Shell: Obfuscated nested lookup pattern',
-        'tags': ['custom-rule', 'java', 'log4j', 'jndi', 'cve-2021-44228'],
-        'performance_tier': 'balanced',
-      }),
-    );
+    await seedIfMissing('java', 'CUSTOM-008', {
+      'id': 'CUSTOM-008',
+      'phase': 2,
+      'variables': [
+        {'name': 'REQUEST_URI'},
+        {'name': 'ARGS'},
+        {'name': 'REQUEST_HEADERS'},
+        {'name': 'REQUEST_BODY'},
+      ],
+      'operator_type': 'rx',
+      // Matches nested ${ patterns: ${${ or ${{
+      'operator_value': r'(?i)\$\{\s*\$\{',
+      'operator_negated': false,
+      'transformations': ['urlDecode'],
+      'action': 'block',
+      'severity': 'CRITICAL',
+      'score_delta': 5,
+      'category': 'java',
+      'paranoia_level': 1,
+      'msg': 'Log4Shell: Obfuscated nested lookup pattern',
+      'tags': ['custom-rule', 'java', 'log4j', 'jndi', 'cve-2021-44228'],
+      'performance_tier': 'balanced',
+    });
 
     // CUSTOM-009: Shell variable obfuscation
     // Detects: $var/bin$var, $x/etc$y/passwd, etc.
     // Attackers use empty shell variables to obfuscate paths.
-    await redisService.hset(
-      'fh:crs:rules:rce',
-      'CUSTOM-009',
-      jsonEncode({
-        'id': 'CUSTOM-009',
-        'phase': 2,
-        'variables': [
-          {'name': 'ARGS'},
-          {'name': 'REQUEST_BODY'},
-        ],
-        'operator_type': 'rx',
-        // Matches $variable/(bin|etc|usr|var|tmp|home)$variable
-        'operator_value':
-            r'(?i)\$[a-zA-Z_][a-zA-Z0-9_]*/(bin|etc|usr|var|tmp|home|root|windows|system32)\$[a-zA-Z_]',
-        'operator_negated': false,
-        'transformations': ['urlDecode'],
-        'action': 'block',
-        'severity': 'CRITICAL',
-        'score_delta': 5,
-        'category': 'rce',
-        'paranoia_level': 1,
-        'msg': 'Remote Command Execution: Shell variable path obfuscation',
-        'tags': ['custom-rule', 'rce', 'shell', 'obfuscation'],
-        'performance_tier': 'balanced',
-      }),
-    );
+    await seedIfMissing('rce', 'CUSTOM-009', {
+      'id': 'CUSTOM-009',
+      'phase': 2,
+      'variables': [
+        {'name': 'ARGS'},
+        {'name': 'REQUEST_BODY'},
+      ],
+      'operator_type': 'rx',
+      // Matches $variable/(bin|etc|usr|var|tmp|home)$variable
+      'operator_value': r'(?i)\$[a-zA-Z_][a-zA-Z0-9_]*/(bin|etc|usr|var|tmp|home|root|windows|system32)\$[a-zA-Z_]',
+      'operator_negated': false,
+      'transformations': ['urlDecode'],
+      'action': 'block',
+      'severity': 'CRITICAL',
+      'score_delta': 5,
+      'category': 'rce',
+      'paranoia_level': 1,
+      'msg': 'Remote Command Execution: Shell variable path obfuscation',
+      'tags': ['custom-rule', 'rce', 'shell', 'obfuscation'],
+      'performance_tier': 'balanced',
+    });
 
     // CUSTOM-010: Base64 encoded payload in path parameters
     // Detects: file=L2V0Yy9wYXNzd2Q= (base64 of /etc/passwd)
     // Attackers encode payloads in base64 to bypass pattern detection.
-    await redisService.hset(
-      'fh:crs:rules:lfi',
-      'CUSTOM-010',
-      jsonEncode({
-        'id': 'CUSTOM-010',
-        'phase': 2,
-        'variables': [
-          {'name': 'ARGS'},
-          {'name': 'REQUEST_BODY'},
-        ],
-        'operator_type': 'rx',
-        // Matches common file-related param names with base64 content (20+ chars ending in = or ==)
-        'operator_value':
-            r'(?i)(file|path|dir|read|include|require|load|template|page|doc|src)=[^&]*[a-zA-Z0-9+/]{20,}={0,2}',
-        'operator_negated': false,
-        'transformations': ['urlDecode'],
-        'action': 'block',
-        'severity': 'WARNING',
-        'score_delta': 3,
-        'category': 'lfi',
-        'paranoia_level': 1,
-        'msg': 'Path Traversal: Possible base64-encoded payload in path parameter',
-        'tags': ['custom-rule', 'lfi', 'base64', 'encoding'],
-        'performance_tier': 'balanced',
-      }),
-    );
+    await seedIfMissing('lfi', 'CUSTOM-010', {
+      'id': 'CUSTOM-010',
+      'phase': 2,
+      'variables': [
+        {'name': 'ARGS'},
+        {'name': 'REQUEST_BODY'},
+      ],
+      'operator_type': 'rx',
+      // Matches common file-related param names with base64 content (20+ chars ending in = or ==)
+      'operator_value': r'(?i)(file|path|dir|read|include|require|load|template|page|doc|src)=[^&]*[a-zA-Z0-9+/]{20,}={0,2}',
+      'operator_negated': false,
+      'transformations': ['urlDecode'],
+      'action': 'block',
+      'severity': 'WARNING',
+      'score_delta': 3,
+      'category': 'lfi',
+      'paranoia_level': 1,
+      'msg': 'Path Traversal: Possible base64-encoded payload in path parameter',
+      'tags': ['custom-rule', 'lfi', 'base64', 'encoding'],
+      'performance_tier': 'balanced',
+    });
 
     // CUSTOM-011: C-style hex encoding path traversal (0x2f = /)
     // Detects: ..0x2f..0x2f, ..0x5c..0x5c, etc.
     // Attackers use C-style hex notation to bypass URL-decoding-based detection.
-    await redisService.hset(
-      'fh:crs:rules:lfi',
-      'CUSTOM-011',
-      jsonEncode({
-        'id': 'CUSTOM-011',
-        'phase': 1,
-        'variables': [
-          {'name': 'REQUEST_URI'},
-          {'name': 'REQUEST_URI_RAW'},
-          {'name': 'ARGS'},
-          {'name': 'REQUEST_BODY'},
-        ],
-        'operator_type': 'rx',
-        // Matches ..0x2f or ..0x5c (C-style hex for / and \)
-        'operator_value': r'(?i)\.\.0x(2[fF]|5[cC])',
-        'operator_negated': false,
-        'transformations': [],
-        'action': 'block',
-        'severity': 'CRITICAL',
-        'score_delta': 5,
-        'category': 'lfi',
-        'paranoia_level': 1,
-        'msg': 'Path Traversal: C-style hex encoding (0x2f/0x5c)',
-        'tags': ['custom-rule', 'lfi', 'path-traversal', 'hex-encoding'],
-        'performance_tier': 'balanced',
-      }),
-    );
+    await seedIfMissing('lfi', 'CUSTOM-011', {
+      'id': 'CUSTOM-011',
+      'phase': 1,
+      'variables': [
+        {'name': 'REQUEST_URI'},
+        {'name': 'REQUEST_URI_RAW'},
+        {'name': 'ARGS'},
+        {'name': 'REQUEST_BODY'},
+      ],
+      'operator_type': 'rx',
+      // Matches ..0x2f or ..0x5c (C-style hex for / and \)
+      'operator_value': r'(?i)\.\.0x(2[fF]|5[cC])',
+      'operator_negated': false,
+      'transformations': [],
+      'action': 'block',
+      'severity': 'CRITICAL',
+      'score_delta': 5,
+      'category': 'lfi',
+      'paranoia_level': 1,
+      'msg': 'Path Traversal: C-style hex encoding (0x2f/0x5c)',
+      'tags': ['custom-rule', 'lfi', 'path-traversal', 'hex-encoding'],
+      'performance_tier': 'balanced',
+    });
 
     // CUSTOM-012: Double URL encoding path traversal
     // Detects: ..%252f (double encoded /), ..%255c (double encoded \)
     // When servers decode twice, %25 becomes % then %2f becomes /
-    await redisService.hset(
-      'fh:crs:rules:lfi',
-      'CUSTOM-012',
-      jsonEncode({
-        'id': 'CUSTOM-012',
-        'phase': 1,
-        'variables': [
-          {'name': 'REQUEST_URI'},
-          {'name': 'REQUEST_URI_RAW'},
-          {'name': 'ARGS'},
-          {'name': 'REQUEST_BODY'},
-        ],
-        'operator_type': 'rx',
-        // Matches ..%25XX (double encoded) where XX could become / or \
-        'operator_value': r'(?i)\.\.%25(2[eEfF]|5[cCeE])',
-        'operator_negated': false,
-        'transformations': [],
-        'action': 'block',
-        'severity': 'CRITICAL',
-        'score_delta': 5,
-        'category': 'lfi',
-        'paranoia_level': 1,
-        'msg': 'Path Traversal: Double URL encoding detected',
-        'tags': ['custom-rule', 'lfi', 'path-traversal', 'double-encoding'],
-        'performance_tier': 'balanced',
-      }),
-    );
+    await seedIfMissing('lfi', 'CUSTOM-012', {
+      'id': 'CUSTOM-012',
+      'phase': 1,
+      'variables': [
+        {'name': 'REQUEST_URI'},
+        {'name': 'REQUEST_URI_RAW'},
+        {'name': 'ARGS'},
+        {'name': 'REQUEST_BODY'},
+      ],
+      'operator_type': 'rx',
+      // Matches ..%25XX (double encoded) where XX could become / or \
+      'operator_value': r'(?i)\.\.%25(2[eEfF]|5[cCeE])',
+      'operator_negated': false,
+      'transformations': [],
+      'action': 'block',
+      'severity': 'CRITICAL',
+      'score_delta': 5,
+      'category': 'lfi',
+      'paranoia_level': 1,
+      'msg': 'Path Traversal: Double URL encoding detected',
+      'tags': ['custom-rule', 'lfi', 'path-traversal', 'double-encoding'],
+      'performance_tier': 'balanced',
+    });
 
     // CUSTOM-013: Encoded dot sequences
     // Detects: %2e%2e/ (encoded ..), %2e./, .%2e/
     // Mixed encoding of dots with slashes for traversal.
-    await redisService.hset(
-      'fh:crs:rules:lfi',
-      'CUSTOM-013',
-      jsonEncode({
-        'id': 'CUSTOM-013',
-        'phase': 1,
-        'variables': [
-          {'name': 'REQUEST_URI'},
-          {'name': 'REQUEST_URI_RAW'},
-          {'name': 'ARGS'},
-          {'name': 'REQUEST_BODY'},
-        ],
-        'operator_type': 'rx',
-        // Matches various encoded dot combinations before /
-        'operator_value': r'(?i)(%2[eE]\.|\\.%2[eE]|%2[eE]%2[eE])[/\\%]',
-        'operator_negated': false,
-        'transformations': [],
-        'action': 'block',
-        'severity': 'CRITICAL',
-        'score_delta': 5,
-        'category': 'lfi',
-        'paranoia_level': 1,
-        'msg': 'Path Traversal: Encoded dot sequence detected',
-        'tags': ['custom-rule', 'lfi', 'path-traversal', 'encoded-dots'],
-        'performance_tier': 'balanced',
-      }),
-    );
+    await seedIfMissing('lfi', 'CUSTOM-013', {
+      'id': 'CUSTOM-013',
+      'phase': 1,
+      'variables': [
+        {'name': 'REQUEST_URI'},
+        {'name': 'REQUEST_URI_RAW'},
+        {'name': 'ARGS'},
+        {'name': 'REQUEST_BODY'},
+      ],
+      'operator_type': 'rx',
+      // Matches various encoded dot combinations before /
+      'operator_value': r'(?i)(%2[eE]\.|\\.%2[eE]|%2[eE]%2[eE])[/\\%]',
+      'operator_negated': false,
+      'transformations': [],
+      'action': 'block',
+      'severity': 'CRITICAL',
+      'score_delta': 5,
+      'category': 'lfi',
+      'paranoia_level': 1,
+      'msg': 'Path Traversal: Encoded dot sequence detected',
+      'tags': ['custom-rule', 'lfi', 'path-traversal', 'encoded-dots'],
+      'performance_tier': 'balanced',
+    });
 
     // CUSTOM-014: Command substitution with backticks
     // Detects: $(`cmd`), `cmd`, etc.
     // Backtick command substitution for RCE.
-    await redisService.hset(
-      'fh:crs:rules:rce',
-      'CUSTOM-014',
-      jsonEncode({
-        'id': 'CUSTOM-014',
-        'phase': 2,
-        'variables': [
-          {'name': 'ARGS'},
-          {'name': 'REQUEST_BODY'},
-        ],
-        'operator_type': 'rx',
-        // Matches backtick command execution patterns
-        'operator_value': r'`[^`]*\b(cat|ls|id|whoami|pwd|wget|curl|nc|bash|sh|python|perl|ruby|php)\b',
-        'operator_negated': false,
-        'transformations': ['urlDecode'],
-        'action': 'block',
-        'severity': 'CRITICAL',
-        'score_delta': 5,
-        'category': 'rce',
-        'paranoia_level': 1,
-        'msg': 'Remote Command Execution: Backtick command substitution',
-        'tags': ['custom-rule', 'rce', 'command-substitution', 'backtick'],
-        'performance_tier': 'balanced',
-      }),
-    );
+    await seedIfMissing('rce', 'CUSTOM-014', {
+      'id': 'CUSTOM-014',
+      'phase': 2,
+      'variables': [
+        {'name': 'ARGS'},
+        {'name': 'REQUEST_BODY'},
+      ],
+      'operator_type': 'rx',
+      // Matches backtick command execution patterns
+      'operator_value': r'`[^`]*\b(cat|ls|id|whoami|pwd|wget|curl|nc|bash|sh|python|perl|ruby|php)\b',
+      'operator_negated': false,
+      'transformations': ['urlDecode'],
+      'action': 'block',
+      'severity': 'CRITICAL',
+      'score_delta': 5,
+      'category': 'rce',
+      'paranoia_level': 1,
+      'msg': 'Remote Command Execution: Backtick command substitution',
+      'tags': ['custom-rule', 'rce', 'command-substitution', 'backtick'],
+      'performance_tier': 'balanced',
+    });
 
     // CUSTOM-015: Dollar-paren command substitution
     // Detects: $(cmd), $( cmd ), etc.
     // Modern shell command substitution syntax.
-    await redisService.hset(
-      'fh:crs:rules:rce',
-      'CUSTOM-015',
-      jsonEncode({
-        'id': 'CUSTOM-015',
-        'phase': 2,
-        'variables': [
-          {'name': 'ARGS'},
-          {'name': 'REQUEST_BODY'},
-        ],
-        'operator_type': 'rx',
-        // Matches $(cmd) patterns with common commands
-        'operator_value':
-            r'(?i)\$\(\s*`?[^)]*\b(cat|ls|id|whoami|pwd|wget|curl|nc|bash|sh|python|perl|ruby|php|echo|printf|dir|uname)\b',
-        'operator_negated': false,
-        'transformations': ['urlDecode'],
-        'action': 'block',
-        'severity': 'CRITICAL',
-        'score_delta': 5,
-        'category': 'rce',
-        'paranoia_level': 1,
-        'msg': 'Remote Command Execution: Dollar-paren command substitution',
-        'tags': ['custom-rule', 'rce', 'command-substitution'],
-        'performance_tier': 'balanced',
-      }),
-    );
+    await seedIfMissing('rce', 'CUSTOM-015', {
+      'id': 'CUSTOM-015',
+      'phase': 2,
+      'variables': [
+        {'name': 'ARGS'},
+        {'name': 'REQUEST_BODY'},
+      ],
+      'operator_type': 'rx',
+      // Matches $(cmd) patterns with common commands
+      'operator_value': r'(?i)\$\(\s*`?[^)]*\b(cat|ls|id|whoami|pwd|wget|curl|nc|bash|sh|python|perl|ruby|php|echo|printf|dir|uname)\b',
+      'operator_negated': false,
+      'transformations': ['urlDecode'],
+      'action': 'block',
+      'severity': 'CRITICAL',
+      'score_delta': 5,
+      'category': 'rce',
+      'paranoia_level': 1,
+      'msg': 'Remote Command Execution: Dollar-paren command substitution',
+      'tags': ['custom-rule', 'rce', 'command-substitution'],
+      'performance_tier': 'balanced',
+    });
 
     // CUSTOM-016: Quadruple dot traversal
     // Detects: ..../, ....\\, etc.
     // Some parsers normalize .... to .. enabling traversal.
-    await redisService.hset(
-      'fh:crs:rules:lfi',
-      'CUSTOM-016',
-      jsonEncode({
-        'id': 'CUSTOM-016',
-        'phase': 1,
-        'variables': [
-          {'name': 'REQUEST_URI'},
-          {'name': 'REQUEST_URI_RAW'},
-          {'name': 'ARGS'},
-          {'name': 'REQUEST_BODY'},
-        ],
-        'operator_type': 'rx',
-        // Matches 4+ dots followed by path separator
-        'operator_value': r'\.{4,}[/\\]',
-        'operator_negated': false,
-        'transformations': ['urlDecode'],
-        'action': 'block',
-        'severity': 'CRITICAL',
-        'score_delta': 5,
-        'category': 'lfi',
-        'paranoia_level': 1,
-        'msg': 'Path Traversal: Quadruple dot sequence detected',
-        'tags': ['custom-rule', 'lfi', 'path-traversal', 'multi-dot'],
-        'performance_tier': 'balanced',
-      }),
-    );
+    await seedIfMissing('lfi', 'CUSTOM-016', {
+      'id': 'CUSTOM-016',
+      'phase': 1,
+      'variables': [
+        {'name': 'REQUEST_URI'},
+        {'name': 'REQUEST_URI_RAW'},
+        {'name': 'ARGS'},
+        {'name': 'REQUEST_BODY'},
+      ],
+      'operator_type': 'rx',
+      // Matches 4+ dots followed by path separator
+      'operator_value': r'\.{4,}[/\\]',
+      'operator_negated': false,
+      'transformations': ['urlDecode'],
+      'action': 'block',
+      'severity': 'CRITICAL',
+      'score_delta': 5,
+      'category': 'lfi',
+      'paranoia_level': 1,
+      'msg': 'Path Traversal: Quadruple dot sequence detected',
+      'tags': ['custom-rule', 'lfi', 'path-traversal', 'multi-dot'],
+      'performance_tier': 'balanced',
+    });
 
-    print('[Init] Seeded 16 custom WAF rules (CUSTOM-001 to CUSTOM-016)');
+    if (seededCount > 0) {
+      print('[Init] Seeded $seededCount custom WAF rules');
+    }
   }
 
   // ============================================
