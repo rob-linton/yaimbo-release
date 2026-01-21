@@ -17,13 +17,6 @@ enum _CategoryState {
   manual,  // Individual rule settings preserved (has custom inclusions/exclusions)
 }
 
-/// Three-state rule toggle state (for individual custom rules)
-enum _RuleState {
-  off,   // Rule in exclusions → disabled regardless of tier
-  auto,  // Rule not in exclusions or inclusions → follows tier defaults
-  on,    // Rule in inclusions → force-enabled regardless of tier
-}
-
 class OwaspRulesScreen extends ConsumerStatefulWidget {
   const OwaspRulesScreen({super.key});
 
@@ -257,8 +250,8 @@ class _OwaspRulesScreenState extends ConsumerState<OwaspRulesScreen> {
           _buildTenantCategoriesCard(tenantId, isDark, state),
           const SizedBox(height: 16),
 
-          // Custom rules card (supplementary rules for CRS detection gaps)
-          _buildCustomRulesCard(tenantId, isDark, state),
+          // Yaimbo Custom Rules card
+          _buildYaimboCustomRulesCard(tenantId, isDark, state),
           const SizedBox(height: 16),
 
           // Path whitelist card
@@ -2145,6 +2138,486 @@ class _OwaspRulesScreenState extends ConsumerState<OwaspRulesScreen> {
     );
   }
 
+  /// Build the Yaimbo Custom Rules card with categories containing custom rules
+  Widget _buildYaimboCustomRulesCard(
+      String tenantId, bool isDark, CrsConfigState state) {
+    // Only show categories that have custom rules
+    const customRuleCategories = ['sqli', 'rce', 'lfi', 'java'];
+
+    // Filter to only show categories that exist in the state
+    final categoriesWithCustomRules = state.categories
+        .where((c) => customRuleCategories.contains(c.id))
+        .toList();
+
+    if (categoriesWithCustomRules.isEmpty) {
+      return const SizedBox.shrink();
+    }
+
+    return Card(
+      child: Padding(
+        padding: const EdgeInsets.all(20),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Row(
+              children: [
+                Container(
+                  padding: const EdgeInsets.all(8),
+                  decoration: BoxDecoration(
+                    color: Colors.deepPurple.withAlpha(25),
+                    borderRadius: BorderRadius.circular(8),
+                  ),
+                  child: const Icon(
+                    Icons.shield,
+                    color: Colors.deepPurple,
+                    size: 20,
+                  ),
+                ),
+                const SizedBox(width: 12),
+                Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text(
+                      'Yaimbo Custom Rules',
+                      style: Theme.of(context).textTheme.titleMedium?.copyWith(
+                            fontWeight: FontWeight.bold,
+                          ),
+                    ),
+                    Text(
+                      'Additional detection rules developed by Yaimbo',
+                      style: TextStyle(
+                        fontSize: 12,
+                        color: isDark
+                            ? AppTheme.darkTextSecondary
+                            : AppTheme.lightTextSecondary,
+                      ),
+                    ),
+                  ],
+                ),
+                const Spacer(),
+                Container(
+                  padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
+                  decoration: BoxDecoration(
+                    color: Colors.deepPurple.withAlpha(20),
+                    borderRadius: BorderRadius.circular(12),
+                  ),
+                  child: const Text(
+                    '16 rules',
+                    style: TextStyle(
+                      fontSize: 12,
+                      fontWeight: FontWeight.w600,
+                      color: Colors.deepPurple,
+                    ),
+                  ),
+                ),
+              ],
+            ),
+            const SizedBox(height: 16),
+            ...categoriesWithCustomRules.map((category) {
+              final customCategoryKey = 'custom_${category.id}';
+              final isExpanded = _expandedCategories.contains(customCategoryKey);
+
+              return Card(
+                margin: const EdgeInsets.only(bottom: 8),
+                child: Column(
+                  children: [
+                    // Category header with toggle and expand button
+                    _buildCustomCategoryHeader(
+                      tenantId,
+                      category,
+                      customCategoryKey,
+                      isExpanded,
+                      isDark,
+                      state,
+                    ),
+
+                    // Expandable rule list (filtered to CUSTOM- rules only)
+                    AnimatedCrossFade(
+                      firstChild: const SizedBox.shrink(),
+                      secondChild: _buildCustomRuleList(
+                        tenantId,
+                        category.id,
+                        category.enabled,
+                        isDark,
+                        state.performanceTier,
+                      ),
+                      crossFadeState: isExpanded
+                          ? CrossFadeState.showSecond
+                          : CrossFadeState.showFirst,
+                      duration: const Duration(milliseconds: 200),
+                    ),
+                  ],
+                ),
+              );
+            }),
+          ],
+        ),
+      ),
+    );
+  }
+
+  /// Build category header for custom rules section
+  Widget _buildCustomCategoryHeader(
+    String tenantId,
+    CrsCategory category,
+    String expandKey,
+    bool isExpanded,
+    bool isDark,
+    CrsConfigState state,
+  ) {
+    // Reuse the same state logic as main categories
+    final categoryState = _getCategoryState(category, state);
+
+    return ListTile(
+      leading: Container(
+        padding: const EdgeInsets.all(8),
+        decoration: BoxDecoration(
+          color: _getCategoryColor(category.id).withAlpha(25),
+          borderRadius: BorderRadius.circular(8),
+        ),
+        child: Icon(
+          _getCategoryIcon(category.id),
+          color: _getCategoryColor(category.id),
+          size: 20,
+        ),
+      ),
+      title: Text(category.name),
+      subtitle: Text(
+        _getCustomRuleCount(category.id),
+        style: TextStyle(
+          fontSize: 12,
+          color: isDark ? AppTheme.darkTextSecondary : AppTheme.lightTextSecondary,
+        ),
+      ),
+      trailing: Row(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          // Four-state toggle button (same as main categories)
+          _buildFourStateToggle(
+            tenantId,
+            category.id,
+            categoryState,
+            isDark,
+          ),
+          const SizedBox(width: 8),
+          IconButton(
+            icon: Icon(
+              isExpanded ? Icons.expand_less : Icons.expand_more,
+            ),
+            onPressed: () {
+              setState(() {
+                if (isExpanded) {
+                  _expandedCategories.remove(expandKey);
+                } else {
+                  _expandedCategories.add(expandKey);
+                }
+              });
+            },
+            tooltip: isExpanded ? 'Collapse' : 'Expand to see custom rules',
+          ),
+        ],
+      ),
+    );
+  }
+
+  /// Get the custom rule count description for a category
+  String _getCustomRuleCount(String categoryId) {
+    switch (categoryId) {
+      case 'sqli':
+        return '1 custom rule';
+      case 'rce':
+        return '6 custom rules';
+      case 'lfi':
+        return '8 custom rules';
+      case 'java':
+        return '1 custom rule';
+      default:
+        return 'Custom rules';
+    }
+  }
+
+  /// Build the expandable list of custom rules for a category (filtered to CUSTOM- only)
+  Widget _buildCustomRuleList(
+    String tenantId,
+    String categoryId,
+    bool categoryEnabled,
+    bool isDark,
+    PerformanceTier currentTier,
+  ) {
+    final rulesAsync = ref.watch(crsCategoryRulesProvider(
+      CrsCategoryRulesParams(tenantId: tenantId, category: categoryId),
+    ));
+    final configState = ref.watch(crsConfigProvider(tenantId));
+    final customSearchKey = 'custom_$categoryId';
+    final searchQuery = _categorySearchQueries[customSearchKey] ?? '';
+
+    return rulesAsync.when(
+      loading: () => const Padding(
+        padding: EdgeInsets.all(24),
+        child: Center(child: CircularProgressIndicator()),
+      ),
+      error: (error, _) => Padding(
+        padding: const EdgeInsets.all(24),
+        child: Center(
+          child: Text(
+            'Error loading rules: $error',
+            style: TextStyle(color: AppTheme.error),
+          ),
+        ),
+      ),
+      data: (allRules) {
+        // Filter to only CUSTOM- prefixed rules
+        final customRules = allRules.where((rule) => rule.id.startsWith('CUSTOM-')).toList();
+
+        if (customRules.isEmpty) {
+          return Padding(
+            padding: const EdgeInsets.all(24),
+            child: Center(
+              child: Text(
+                'No custom rules in this category',
+                style: TextStyle(
+                  color: isDark
+                      ? AppTheme.darkTextSecondary
+                      : AppTheme.lightTextSecondary,
+                ),
+              ),
+            ),
+          );
+        }
+
+        // Filter rules based on search query
+        final rules = searchQuery.isEmpty
+            ? customRules
+            : customRules.where((rule) {
+                final query = searchQuery.toLowerCase();
+                final details = crsRuleDetails[rule.id];
+                return rule.id.toLowerCase().contains(query) ||
+                    rule.msg.toLowerCase().contains(query) ||
+                    (details?.title.toLowerCase().contains(query) ?? false) ||
+                    (details?.description.toLowerCase().contains(query) ?? false);
+              }).toList();
+
+        return Column(
+          children: [
+            // Search field
+            Padding(
+              padding: const EdgeInsets.fromLTRB(16, 8, 16, 8),
+              child: TextField(
+                decoration: InputDecoration(
+                  hintText: 'Search custom rules...',
+                  prefixIcon: const Icon(Icons.search, size: 20),
+                  suffixIcon: searchQuery.isNotEmpty
+                      ? IconButton(
+                          icon: const Icon(Icons.clear, size: 18),
+                          onPressed: () {
+                            setState(() {
+                              _categorySearchQueries.remove(customSearchKey);
+                            });
+                          },
+                        )
+                      : null,
+                  isDense: true,
+                ),
+                onChanged: (value) {
+                  setState(() {
+                    if (value.isEmpty) {
+                      _categorySearchQueries.remove(customSearchKey);
+                    } else {
+                      _categorySearchQueries[customSearchKey] = value;
+                    }
+                  });
+                },
+              ),
+            ),
+            // Results count
+            if (searchQuery.isNotEmpty)
+              Padding(
+                padding: const EdgeInsets.only(left: 16, right: 16, bottom: 8),
+                child: Row(
+                  children: [
+                    Text(
+                      '${rules.length} of ${customRules.length} rules match',
+                      style: TextStyle(
+                        fontSize: 12,
+                        color: isDark ? AppTheme.darkTextSecondary : AppTheme.lightTextSecondary,
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+            // Rule list
+            if (rules.isEmpty && searchQuery.isNotEmpty)
+              Padding(
+                padding: const EdgeInsets.all(24),
+                child: Center(
+                  child: Text(
+                    'No rules match "$searchQuery"',
+                    style: TextStyle(
+                      color: isDark ? AppTheme.darkTextSecondary : AppTheme.lightTextSecondary,
+                    ),
+                  ),
+                ),
+              )
+            else
+              ConstrainedBox(
+                constraints: const BoxConstraints(maxHeight: 350),
+                child: ListView.builder(
+                  shrinkWrap: true,
+                  padding: const EdgeInsets.only(left: 16, right: 16, bottom: 16),
+                  itemCount: rules.length,
+                  itemBuilder: (context, index) {
+                    final rule = rules[index];
+                    final details = crsRuleDetails[rule.id];
+                    final isActiveForTier = rule.isActiveForTier(currentTier);
+                    final isExcluded = rule.excluded;
+                    final isIncluded = rule.included || configState.inclusions.contains(rule.id);
+
+                    // Check if rule is active for current paranoia level
+                    final isActiveForParanoia = rule.paranoiaLevel <= configState.paranoiaLevel;
+
+                    // A rule is enabled if included or (active for tier AND paranoia AND not excluded)
+                    final isEnabled = (isIncluded || (isActiveForTier && isActiveForParanoia && !isExcluded)) && !isExcluded;
+
+                    return ListTile(
+                      leading: _buildSeverityIcon(rule.severity),
+                      title: Row(
+                        children: [
+                          // Rule ID with CUSTOM styling
+                          Container(
+                            padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
+                            margin: const EdgeInsets.only(right: 8),
+                            decoration: BoxDecoration(
+                              color: Colors.deepPurple.withAlpha(20),
+                              borderRadius: BorderRadius.circular(4),
+                              border: Border.all(
+                                color: Colors.deepPurple.withAlpha(60),
+                              ),
+                            ),
+                            child: Text(
+                              rule.id,
+                              style: TextStyle(
+                                fontSize: 12,
+                                fontWeight: FontWeight.w600,
+                                fontFamily: 'monospace',
+                                color: !isEnabled
+                                    ? (isDark
+                                        ? AppTheme.darkTextSecondary
+                                        : AppTheme.lightTextSecondary)
+                                    : Colors.deepPurple,
+                              ),
+                            ),
+                          ),
+                          // PL badge
+                          _buildPlBadge(rule.paranoiaLevel, isActiveForParanoia),
+                          const SizedBox(width: 4),
+                          // Tier badge
+                          _buildTierBadge(rule.performanceTier, isActiveForTier),
+                          const SizedBox(width: 4),
+                          // FORCED badge
+                          if (isIncluded) ...[
+                            Tooltip(
+                              message: 'Manually enabled',
+                              child: Container(
+                                padding: const EdgeInsets.symmetric(horizontal: 4, vertical: 1),
+                                margin: const EdgeInsets.only(right: 6),
+                                decoration: BoxDecoration(
+                                  color: Colors.green.withAlpha(30),
+                                  borderRadius: BorderRadius.circular(3),
+                                ),
+                                child: const Text(
+                                  'FORCED',
+                                  style: TextStyle(
+                                    fontSize: 9,
+                                    fontWeight: FontWeight.bold,
+                                    color: Colors.green,
+                                  ),
+                                ),
+                              ),
+                            ),
+                          ],
+                          // EXCLUDED badge
+                          if (isExcluded) ...[
+                            Tooltip(
+                              message: 'Manually disabled',
+                              child: Container(
+                                padding: const EdgeInsets.symmetric(horizontal: 4, vertical: 1),
+                                margin: const EdgeInsets.only(right: 6),
+                                decoration: BoxDecoration(
+                                  color: AppTheme.warning.withAlpha(30),
+                                  borderRadius: BorderRadius.circular(3),
+                                ),
+                                child: Text(
+                                  'EXCLUDED',
+                                  style: TextStyle(
+                                    fontSize: 9,
+                                    fontWeight: FontWeight.bold,
+                                    color: AppTheme.warning,
+                                  ),
+                                ),
+                              ),
+                            ),
+                          ],
+                        ],
+                      ),
+                      subtitle: Padding(
+                        padding: const EdgeInsets.only(top: 4),
+                        child: Text(
+                          details?.title ?? rule.msg,
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: TextStyle(
+                            fontSize: 12,
+                            color: !isEnabled
+                                ? (isDark
+                                    ? AppTheme.darkTextSecondary.withAlpha(150)
+                                    : AppTheme.lightTextSecondary.withAlpha(150))
+                                : null,
+                          ),
+                        ),
+                      ),
+                      trailing: Switch(
+                        value: isEnabled,
+                        onChanged: categoryEnabled
+                            ? (value) {
+                                if (value) {
+                                  // Enabling a rule
+                                  if (!isActiveForTier) {
+                                    // Rule is outside tier - add to inclusions
+                                    ref.read(crsConfigProvider(tenantId).notifier).addInclusion(rule.id, categoryId);
+                                  } else {
+                                    // Rule is within tier - just remove exclusion
+                                    ref.read(crsConfigProvider(tenantId).notifier).removeExclusion(rule.id, categoryId);
+                                  }
+                                } else {
+                                  // Disabling a rule
+                                  if (isIncluded) {
+                                    // Remove from inclusions first
+                                    ref.read(crsConfigProvider(tenantId).notifier).removeInclusion(rule.id, categoryId);
+                                  }
+                                  // Add to exclusions
+                                  ref.read(crsConfigProvider(tenantId).notifier).addExclusion(rule.id, categoryId);
+                                }
+                                // Invalidate the rules provider to refresh
+                                ref.invalidate(crsCategoryRulesProvider(
+                                  CrsCategoryRulesParams(
+                                    tenantId: tenantId,
+                                    category: categoryId,
+                                  ),
+                                ));
+                              }
+                            : null,
+                      ),
+                      onTap: () => _showRuleDetails(context, tenantId, categoryId, rule, isDark),
+                    );
+                  },
+                ),
+              ),
+          ],
+        );
+      },
+    );
+  }
+
   /// Build category header with three-state toggle
   Widget _buildCategoryHeader(
     String tenantId,
@@ -2508,7 +2981,10 @@ class _OwaspRulesScreenState extends ConsumerState<OwaspRulesScreen> {
           ),
         ),
       ),
-      data: (allRules) {
+      data: (allRulesUnfiltered) {
+        // Filter out custom rules (CUSTOM- prefix) - they're shown in Yaimbo Custom Rules section
+        final allRules = allRulesUnfiltered.where((rule) => !rule.id.startsWith('CUSTOM-')).toList();
+
         if (allRules.isEmpty) {
           return Padding(
             padding: const EdgeInsets.all(24),
@@ -3756,673 +4232,6 @@ class _OwaspRulesScreenState extends ConsumerState<OwaspRulesScreen> {
           );
         },
       ),
-    );
-  }
-
-  // ==================== Custom Rules Card ====================
-
-  /// Build card displaying custom WAF rules that fill OWASP CRS detection gaps.
-  ///
-  /// These rules are auto-seeded during initialization and provide detection for
-  /// common attack patterns that the standard CRS (in balanced tier) might miss
-  /// to avoid false positives from libinjection rules.
-  Widget _buildCustomRulesCard(String tenantId, bool isDark, CrsConfigState state) {
-    // Fetch custom rules from all categories that contain them
-    final sqliRulesAsync = ref.watch(crsCategoryRulesProvider(
-      CrsCategoryRulesParams(tenantId: tenantId, category: 'sqli'),
-    ));
-    final rceRulesAsync = ref.watch(crsCategoryRulesProvider(
-      CrsCategoryRulesParams(tenantId: tenantId, category: 'rce'),
-    ));
-    final lfiRulesAsync = ref.watch(crsCategoryRulesProvider(
-      CrsCategoryRulesParams(tenantId: tenantId, category: 'lfi'),
-    ));
-    final javaRulesAsync = ref.watch(crsCategoryRulesProvider(
-      CrsCategoryRulesParams(tenantId: tenantId, category: 'java'),
-    ));
-
-    return Card(
-      child: Padding(
-        padding: const EdgeInsets.all(20),
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            Row(
-              children: [
-                Container(
-                  padding: const EdgeInsets.all(8),
-                  decoration: BoxDecoration(
-                    color: Colors.deepPurple.withAlpha(25),
-                    borderRadius: BorderRadius.circular(8),
-                  ),
-                  child: const Icon(
-                    Icons.auto_fix_high,
-                    color: Colors.deepPurple,
-                    size: 20,
-                  ),
-                ),
-                const SizedBox(width: 12),
-                Expanded(
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      Text(
-                        'Custom Detection Rules',
-                        style: Theme.of(context).textTheme.titleMedium?.copyWith(
-                              fontWeight: FontWeight.bold,
-                            ),
-                      ),
-                      const SizedBox(height: 2),
-                      Text(
-                        'Supplementary rules for gaps in OWASP CRS',
-                        style: TextStyle(
-                          fontSize: 12,
-                          color: isDark
-                              ? AppTheme.darkTextSecondary
-                              : AppTheme.lightTextSecondary,
-                        ),
-                      ),
-                    ],
-                  ),
-                ),
-                Container(
-                  padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
-                  decoration: BoxDecoration(
-                    color: Colors.deepPurple.withAlpha(20),
-                    borderRadius: BorderRadius.circular(12),
-                    border: Border.all(color: Colors.deepPurple.withAlpha(50)),
-                  ),
-                  child: const Row(
-                    mainAxisSize: MainAxisSize.min,
-                    children: [
-                      Icon(
-                        Icons.verified_outlined,
-                        size: 14,
-                        color: Colors.deepPurple,
-                      ),
-                      SizedBox(width: 6),
-                      Text(
-                        'Auto-seeded',
-                        style: TextStyle(
-                          fontSize: 12,
-                          fontWeight: FontWeight.w600,
-                          color: Colors.deepPurple,
-                        ),
-                      ),
-                    ],
-                  ),
-                ),
-              ],
-            ),
-            const SizedBox(height: 16),
-
-            // Explanation banner
-            Container(
-              padding: const EdgeInsets.all(16),
-              decoration: BoxDecoration(
-                color: Colors.blue.withAlpha(15),
-                borderRadius: BorderRadius.circular(8),
-                border: Border.all(color: Colors.blue.withAlpha(40)),
-              ),
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  Row(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      Icon(
-                        Icons.info_outline,
-                        size: 20,
-                        color: Colors.blue.shade700,
-                      ),
-                      const SizedBox(width: 12),
-                      Expanded(
-                        child: Column(
-                          crossAxisAlignment: CrossAxisAlignment.start,
-                          children: [
-                            Text(
-                              'Why Custom Rules?',
-                              style: TextStyle(
-                                fontWeight: FontWeight.bold,
-                                fontSize: 14,
-                                color: Colors.blue.shade700,
-                              ),
-                            ),
-                            const SizedBox(height: 8),
-                            Text(
-                              'The OWASP Core Rule Set (CRS) includes powerful heuristic detection via libinjection '
-                              '(rules 942100, 942101). However, these rules have a high false-positive rate on '
-                              'legitimate traffic containing special characters.',
-                              style: TextStyle(
-                                fontSize: 13,
-                                color: isDark
-                                    ? AppTheme.darkTextSecondary
-                                    : AppTheme.lightTextSecondary,
-                                height: 1.4,
-                              ),
-                            ),
-                            const SizedBox(height: 8),
-                            Text(
-                              'These custom rules provide targeted detection for common attack patterns that would '
-                              'otherwise require libinjection, without the false-positive overhead. They are automatically '
-                              'enabled in the Balanced tier.',
-                              style: TextStyle(
-                                fontSize: 13,
-                                color: isDark
-                                    ? AppTheme.darkTextSecondary
-                                    : AppTheme.lightTextSecondary,
-                                height: 1.4,
-                              ),
-                            ),
-                          ],
-                        ),
-                      ),
-                    ],
-                  ),
-                ],
-              ),
-            ),
-            const SizedBox(height: 16),
-
-            // Build combined custom rules list from all categories
-            _buildCustomRulesList(
-              tenantId,
-              isDark,
-              state,
-              sqliRulesAsync,
-              rceRulesAsync,
-              lfiRulesAsync,
-              javaRulesAsync,
-            ),
-          ],
-        ),
-      ),
-    );
-  }
-
-  /// Build the list of custom rules from all categories
-  Widget _buildCustomRulesList(
-    String tenantId,
-    bool isDark,
-    CrsConfigState state,
-    AsyncValue<List<CrsRule>> sqliRulesAsync,
-    AsyncValue<List<CrsRule>> rceRulesAsync,
-    AsyncValue<List<CrsRule>> lfiRulesAsync,
-    AsyncValue<List<CrsRule>> javaRulesAsync,
-  ) {
-    // Check loading state
-    if (sqliRulesAsync.isLoading ||
-        rceRulesAsync.isLoading ||
-        lfiRulesAsync.isLoading ||
-        javaRulesAsync.isLoading) {
-      return const Center(
-        child: Padding(
-          padding: EdgeInsets.all(24),
-          child: CircularProgressIndicator(),
-        ),
-      );
-    }
-
-    // Check for errors (only show first error encountered)
-    final errors = [
-      if (sqliRulesAsync.hasError) 'SQLi: ${sqliRulesAsync.error}',
-      if (rceRulesAsync.hasError) 'RCE: ${rceRulesAsync.error}',
-      if (lfiRulesAsync.hasError) 'LFI: ${lfiRulesAsync.error}',
-      if (javaRulesAsync.hasError) 'Java: ${javaRulesAsync.error}',
-    ];
-    if (errors.isNotEmpty) {
-      return Center(
-        child: Padding(
-          padding: const EdgeInsets.all(24),
-          child: Text('Error loading rules: ${errors.first}'),
-        ),
-      );
-    }
-
-    // Filter for CUSTOM- prefixed rules only from all categories
-    // Track category alongside each rule
-    final sqliRules = sqliRulesAsync.value ?? [];
-    final rceRules = rceRulesAsync.value ?? [];
-    final lfiRules = lfiRulesAsync.value ?? [];
-    final javaRules = javaRulesAsync.value ?? [];
-
-    final customRulesWithCategory = <(CrsRule, String)>[
-      ...sqliRules.where((r) => r.id.startsWith('CUSTOM-')).map((r) => (r, 'sqli')),
-      ...rceRules.where((r) => r.id.startsWith('CUSTOM-')).map((r) => (r, 'rce')),
-      ...lfiRules.where((r) => r.id.startsWith('CUSTOM-')).map((r) => (r, 'lfi')),
-      ...javaRules.where((r) => r.id.startsWith('CUSTOM-')).map((r) => (r, 'java')),
-    ];
-
-    // Sort by ID
-    customRulesWithCategory.sort((a, b) => a.$1.id.compareTo(b.$1.id));
-
-    if (customRulesWithCategory.isEmpty) {
-      return Center(
-        child: Padding(
-          padding: const EdgeInsets.all(24),
-          child: Column(
-            children: [
-              Icon(
-                Icons.check_circle_outline,
-                size: 48,
-                color: isDark
-                    ? AppTheme.darkTextSecondary
-                    : AppTheme.lightTextSecondary,
-              ),
-              const SizedBox(height: 16),
-              Text(
-                'No custom rules configured',
-                style: TextStyle(
-                  color: isDark
-                      ? AppTheme.darkTextSecondary
-                      : AppTheme.lightTextSecondary,
-                ),
-              ),
-              const SizedBox(height: 8),
-              Text(
-                'Custom rules are seeded during initialization',
-                style: TextStyle(
-                  fontSize: 12,
-                  color: isDark
-                      ? AppTheme.darkTextSecondary
-                      : AppTheme.lightTextSecondary,
-                ),
-              ),
-            ],
-          ),
-        ),
-      );
-    }
-
-    // Display rules with same pattern as regular CRS rules
-    return Column(
-      children: customRulesWithCategory.map((ruleWithCategory) {
-        final rule = ruleWithCategory.$1;
-        final category = ruleWithCategory.$2;
-        final ruleState = _getCustomRuleState(rule, state);
-        final isEnabled = ruleState != _RuleState.off;
-        final categoryColor = _getCategoryColor(category);
-
-        return Card(
-          margin: const EdgeInsets.only(bottom: 8),
-          child: ExpansionTile(
-            leading: _buildSeverityIcon(rule.severity),
-            title: Row(
-              children: [
-                // Rule ID badge
-                Container(
-                  padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
-                  margin: const EdgeInsets.only(right: 8),
-                  decoration: BoxDecoration(
-                    color: Colors.deepPurple.withAlpha(20),
-                    borderRadius: BorderRadius.circular(4),
-                    border: Border.all(color: Colors.deepPurple.withAlpha(50)),
-                  ),
-                  child: Text(
-                    rule.id,
-                    style: TextStyle(
-                      fontSize: 12,
-                      fontWeight: FontWeight.w600,
-                      fontFamily: 'monospace',
-                      color: isEnabled ? Colors.deepPurple : Colors.grey,
-                    ),
-                  ),
-                ),
-                // Category badge
-                Container(
-                  padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
-                  decoration: BoxDecoration(
-                    color: categoryColor.withAlpha(20),
-                    borderRadius: BorderRadius.circular(4),
-                  ),
-                  child: Text(
-                    category.toUpperCase(),
-                    style: TextStyle(
-                      fontSize: 10,
-                      fontWeight: FontWeight.w600,
-                      color: categoryColor,
-                    ),
-                  ),
-                ),
-                const SizedBox(width: 4),
-                // Tier badge (custom rules are balanced tier)
-                _buildTierBadge('balanced', true),
-                // Status badges based on rule state
-                if (ruleState == _RuleState.off) ...[
-                  const SizedBox(width: 8),
-                  Container(
-                    padding: const EdgeInsets.symmetric(horizontal: 4, vertical: 1),
-                    decoration: BoxDecoration(
-                      color: AppTheme.warning.withAlpha(30),
-                      borderRadius: BorderRadius.circular(3),
-                    ),
-                    child: Text(
-                      'OFF',
-                      style: TextStyle(
-                        fontSize: 9,
-                        fontWeight: FontWeight.bold,
-                        color: AppTheme.warning,
-                      ),
-                    ),
-                  ),
-                ],
-                if (ruleState == _RuleState.on) ...[
-                  const SizedBox(width: 8),
-                  Container(
-                    padding: const EdgeInsets.symmetric(horizontal: 4, vertical: 1),
-                    decoration: BoxDecoration(
-                      color: Colors.green.withAlpha(30),
-                      borderRadius: BorderRadius.circular(3),
-                    ),
-                    child: const Text(
-                      'FORCED',
-                      style: TextStyle(
-                        fontSize: 9,
-                        fontWeight: FontWeight.bold,
-                        color: Colors.green,
-                      ),
-                    ),
-                  ),
-                ],
-              ],
-            ),
-            subtitle: Text(
-              rule.msg,
-              maxLines: 1,
-              overflow: TextOverflow.ellipsis,
-              style: TextStyle(
-                fontSize: 12,
-                color: isEnabled
-                    ? (isDark ? AppTheme.darkTextSecondary : AppTheme.lightTextSecondary)
-                    : Colors.grey,
-              ),
-            ),
-            trailing: _buildThreeStateRuleToggle(
-              tenantId: tenantId,
-              ruleId: rule.id,
-              categoryId: category,
-              currentState: ruleState,
-              isDark: isDark,
-            ),
-            children: [
-              Padding(
-                padding: const EdgeInsets.fromLTRB(16, 0, 16, 16),
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    // Detection pattern
-                    _buildCustomRuleDetail(
-                      'Detection Pattern',
-                      rule.operatorValue.isNotEmpty ? rule.operatorValue : '(pattern not available)',
-                      isDark,
-                      isCode: true,
-                    ),
-                    const SizedBox(height: 12),
-                    // Variables inspected
-                    _buildCustomRuleDetail(
-                      'Inspects',
-                      rule.variables.isNotEmpty
-                          ? rule.variables.map((v) => v['name'] ?? v.toString()).join(', ')
-                          : 'ARGS, REQUEST_BODY',
-                      isDark,
-                    ),
-                    const SizedBox(height: 12),
-                    // Transformations
-                    if (rule.transformations.isNotEmpty)
-                      Padding(
-                        padding: const EdgeInsets.only(bottom: 12),
-                        child: _buildCustomRuleDetail(
-                          'Transformations',
-                          rule.transformations.join(', '),
-                          isDark,
-                        ),
-                      ),
-                    // Metadata chips
-                    Wrap(
-                      spacing: 8,
-                      runSpacing: 8,
-                      children: [
-                        Chip(
-                          label: Text('Severity: ${rule.severity}'),
-                          backgroundColor: _getSeverityColor(rule.severity).withAlpha(25),
-                          labelStyle: TextStyle(
-                            fontSize: 11,
-                            color: _getSeverityColor(rule.severity),
-                          ),
-                          padding: EdgeInsets.zero,
-                          materialTapTargetSize: MaterialTapTargetSize.shrinkWrap,
-                        ),
-                        Chip(
-                          label: const Text('Score: +5'),
-                          backgroundColor: Colors.orange.withAlpha(25),
-                          labelStyle: const TextStyle(
-                            fontSize: 11,
-                            color: Colors.orange,
-                          ),
-                          padding: EdgeInsets.zero,
-                          materialTapTargetSize: MaterialTapTargetSize.shrinkWrap,
-                        ),
-                        Chip(
-                          label: Text('Phase: ${rule.phase}'),
-                          backgroundColor: Colors.blue.withAlpha(25),
-                          labelStyle: const TextStyle(
-                            fontSize: 11,
-                            color: Colors.blue,
-                          ),
-                          padding: EdgeInsets.zero,
-                          materialTapTargetSize: MaterialTapTargetSize.shrinkWrap,
-                        ),
-                        Chip(
-                          label: Text('PL${rule.paranoiaLevel}'),
-                          backgroundColor: Colors.green.withAlpha(25),
-                          labelStyle: const TextStyle(
-                            fontSize: 11,
-                            color: Colors.green,
-                          ),
-                          padding: EdgeInsets.zero,
-                          materialTapTargetSize: MaterialTapTargetSize.shrinkWrap,
-                        ),
-                      ],
-                    ),
-                  ],
-                ),
-              ),
-            ],
-          ),
-        );
-      }).toList(),
-    );
-  }
-
-  /// Determine the current state of a custom rule
-  _RuleState _getCustomRuleState(CrsRule rule, CrsConfigState state) {
-    final isExcluded = rule.excluded || state.exclusions.contains(rule.id);
-    final isIncluded = rule.included || state.inclusions.contains(rule.id);
-
-    if (isExcluded) return _RuleState.off;
-    if (isIncluded) return _RuleState.on;
-    return _RuleState.auto;
-  }
-
-  /// Build three-state toggle for individual custom rules (OFF / AUTO / ON)
-  Widget _buildThreeStateRuleToggle({
-    required String tenantId,
-    required String ruleId,
-    required String categoryId,
-    required _RuleState currentState,
-    required bool isDark,
-  }) {
-    return Container(
-      decoration: BoxDecoration(
-        borderRadius: BorderRadius.circular(6),
-        border: Border.all(
-          color: isDark ? Colors.white24 : Colors.black12,
-        ),
-      ),
-      child: Row(
-        mainAxisSize: MainAxisSize.min,
-        children: [
-          _buildRuleStateSegment(
-            tenantId: tenantId,
-            ruleId: ruleId,
-            categoryId: categoryId,
-            targetState: _RuleState.off,
-            currentState: currentState,
-            label: 'OFF',
-            activeColor: Colors.grey,
-            tooltip: 'Disable this rule',
-            isFirst: true,
-            isLast: false,
-            isDark: isDark,
-          ),
-          _buildRuleStateSegment(
-            tenantId: tenantId,
-            ruleId: ruleId,
-            categoryId: categoryId,
-            targetState: _RuleState.auto,
-            currentState: currentState,
-            label: 'AUTO',
-            activeColor: AppTheme.primary,
-            tooltip: 'Follow tier defaults',
-            isFirst: false,
-            isLast: false,
-            isDark: isDark,
-          ),
-          _buildRuleStateSegment(
-            tenantId: tenantId,
-            ruleId: ruleId,
-            categoryId: categoryId,
-            targetState: _RuleState.on,
-            currentState: currentState,
-            label: 'ON',
-            activeColor: AppTheme.success,
-            tooltip: 'Force enable this rule',
-            isFirst: false,
-            isLast: true,
-            isDark: isDark,
-          ),
-        ],
-      ),
-    );
-  }
-
-  /// Build a single segment of the three-state rule toggle
-  Widget _buildRuleStateSegment({
-    required String tenantId,
-    required String ruleId,
-    required String categoryId,
-    required _RuleState targetState,
-    required _RuleState currentState,
-    required String label,
-    required Color activeColor,
-    required String tooltip,
-    required bool isFirst,
-    required bool isLast,
-    required bool isDark,
-  }) {
-    final isSelected = currentState == targetState;
-
-    return Tooltip(
-      message: tooltip,
-      child: InkWell(
-        onTap: () => _onCustomRuleToggle(tenantId, ruleId, categoryId, targetState),
-        borderRadius: BorderRadius.horizontal(
-          left: isFirst ? const Radius.circular(5) : Radius.zero,
-          right: isLast ? const Radius.circular(5) : Radius.zero,
-        ),
-        child: Container(
-          padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 3),
-          decoration: BoxDecoration(
-            color: isSelected ? activeColor.withAlpha(40) : null,
-            borderRadius: BorderRadius.horizontal(
-              left: isFirst ? const Radius.circular(5) : Radius.zero,
-              right: isLast ? const Radius.circular(5) : Radius.zero,
-            ),
-            border: isSelected ? Border.all(color: activeColor, width: 1.5) : null,
-          ),
-          child: Center(
-            child: Text(
-              label,
-              style: TextStyle(
-                fontSize: 9,
-                fontWeight: isSelected ? FontWeight.bold : FontWeight.w500,
-                color: isSelected
-                    ? activeColor
-                    : (isDark ? Colors.white54 : Colors.black38),
-              ),
-            ),
-          ),
-        ),
-      ),
-    );
-  }
-
-  /// Handle custom rule toggle state change
-  void _onCustomRuleToggle(
-    String tenantId,
-    String ruleId,
-    String categoryId,
-    _RuleState targetState,
-  ) {
-    final notifier = ref.read(crsConfigProvider(tenantId).notifier);
-
-    switch (targetState) {
-      case _RuleState.off:
-        // Remove from inclusions if present, add to exclusions
-        notifier.removeInclusion(ruleId, categoryId);
-        notifier.addExclusion(ruleId, categoryId);
-        break;
-      case _RuleState.auto:
-        // Remove from both - let tier defaults apply
-        notifier.removeExclusion(ruleId, categoryId);
-        notifier.removeInclusion(ruleId, categoryId);
-        break;
-      case _RuleState.on:
-        // Remove from exclusions if present, add to inclusions
-        notifier.removeExclusion(ruleId, categoryId);
-        notifier.addInclusion(ruleId, categoryId);
-        break;
-    }
-
-    // Invalidate all category providers that contain custom rules
-    for (final cat in ['sqli', 'rce', 'lfi', 'java']) {
-      ref.invalidate(crsCategoryRulesProvider(
-        CrsCategoryRulesParams(tenantId: tenantId, category: cat),
-      ));
-    }
-  }
-
-  /// Build a detail row for custom rule expansion
-  Widget _buildCustomRuleDetail(String label, String value, bool isDark, {bool isCode = false}) {
-    return Column(
-      crossAxisAlignment: CrossAxisAlignment.start,
-      children: [
-        Text(
-          label,
-          style: TextStyle(
-            fontSize: 11,
-            fontWeight: FontWeight.w600,
-            color: isDark ? AppTheme.darkTextSecondary : AppTheme.lightTextSecondary,
-          ),
-        ),
-        const SizedBox(height: 4),
-        Container(
-          width: double.infinity,
-          padding: const EdgeInsets.all(8),
-          decoration: BoxDecoration(
-            color: isDark ? Colors.white.withAlpha(8) : Colors.grey.withAlpha(15),
-            borderRadius: BorderRadius.circular(4),
-          ),
-          child: SelectableText(
-            value,
-            style: TextStyle(
-              fontSize: 12,
-              fontFamily: isCode ? 'monospace' : null,
-              color: isDark ? AppTheme.darkText : AppTheme.lightText,
-            ),
-          ),
-        ),
-      ],
     );
   }
 
