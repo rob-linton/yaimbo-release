@@ -54,27 +54,26 @@ class ParsedRule {
 
   /// Calculate the performance tier for this rule
   /// Returns 'essential', 'balanced', or 'comprehensive'
+  ///
+  /// Tier thresholds (aligned with Rust engine in fh-client/src/waf/mod.rs):
+  /// - Essential: cost <= 70, ≤5 vars, no chain, PL1 only, high severity
+  /// - Balanced: cost < 180, PL1-2
+  /// - Comprehensive: everything else (cost >= 180, PL3+, character anomaly)
   String get performanceTier {
     final cost = _operatorCost;
     final varCount = variables.length;
     final hasChain = chainNext != null;
 
-    // Comprehensive tier indicators
-    if (cost >= 150) return 'comprehensive';
+    // Comprehensive tier indicators (matches Rust: cost >= 180 for libinjection)
+    if (cost >= 180) return 'comprehensive';
     if (_isCharacterAnomalyRule) return 'comprehensive';
     if (paranoiaLevel >= 3) return 'comprehensive';
 
-    // Protocol and disclosure rules are comprehensive-only
-    // - Protocol rules use tx.* variables (e.g., %{tx.allowed_http_versions}) that
-    //   require ModSecurity transaction variables which aren't fully supported.
-    // - Disclosure rules detect error messages and source code leakage which
-    //   can trigger on legitimate application responses.
-    // Both cause high false positive rates on legitimate traffic.
-    if (category == 'protocol' || category == 'disclosure') return 'comprehensive';
-
-    // Essential tier requirements
-    if (cost < 50 &&
-        varCount <= 3 &&
+    // Essential tier requirements (matches Rust: cost <= 70 includes @pm, @ipmatch)
+    // - @pm (Aho-Corasick pattern match) costs 50 - fast and should be essential
+    // - @ipmatch costs 60 - fast IP/CIDR matching
+    if (cost <= 70 &&
+        varCount <= 5 &&
         !hasChain &&
         paranoiaLevel == 1 &&
         _isHighSeverity) {

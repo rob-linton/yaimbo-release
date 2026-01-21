@@ -81,11 +81,13 @@ Yaimbo includes OWASP Core Rule Set (CRS) support.
 
 ### Performance Tiers
 
-| Tier | Description | Rules |
-|------|-------------|-------|
-| `essential` | Fast, core protections | ~150 rules |
-| `balanced` | Good coverage (default) | ~500 rules |
-| `comprehensive` | Full CRS | ~1500 rules |
+| Tier | Description | Rules | Best For |
+|------|-------------|-------|----------|
+| `essential` | Fast pattern matching (@pm, @ipMatch) | ~30 rules | Static sites, CDNs, high-RPS APIs |
+| `balanced` | Standard regex protection (default) | ~390 rules | Most web apps, e-commerce |
+| `comprehensive` | Full CRS with libinjection | ~505 rules | Banking, healthcare, PCI compliance |
+
+> **Note:** Most OWASP CRS rules use regex which has higher computational cost, placing them in the balanced tier. Only rules using fast operators like Aho-Corasick pattern matching (@pm) qualify for essential.
 
 ### WAF Modes
 

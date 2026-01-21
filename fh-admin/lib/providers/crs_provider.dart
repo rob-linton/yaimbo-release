@@ -58,17 +58,17 @@ extension PerformanceTierExtension on PerformanceTier {
 
   String get description => switch (this) {
     PerformanceTier.highPerformance =>
-        'Basic protection using fast pattern matching. Best for static sites and high-RPS APIs.',
+        'Basic protection using fast pattern matching (@pm, @ipMatch). Best for static sites and high-RPS APIs where latency is critical.',
     PerformanceTier.standard =>
-        'Standard protection with regex patterns. Suitable for most web applications.',
+        'Standard protection with regex patterns. Suitable for most web applications and APIs.',
     PerformanceTier.maximumSecurity =>
-        'Full protection including libinjection and character anomaly detection. For high-value targets.',
+        'Full protection including libinjection and character anomaly detection. For banking, healthcare, and high-security targets.',
   };
 
   String get ruleCountDescription => switch (this) {
-    PerformanceTier.highPerformance => '~100 rules',
-    PerformanceTier.standard => '~300 rules',
-    PerformanceTier.maximumSecurity => '~500+ rules',
+    PerformanceTier.highPerformance => '~30 rules',
+    PerformanceTier.standard => '~390 rules',
+    PerformanceTier.maximumSecurity => '~505 rules',
   };
 
   String get performanceEstimate => switch (this) {

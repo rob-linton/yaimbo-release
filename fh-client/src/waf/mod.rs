@@ -81,9 +81,14 @@ impl Default for WafMode {
 /// Performance tier for WAF rule classification
 ///
 /// Rules are classified into tiers based on their computational cost:
-/// - Essential (High Performance): ~50k+ RPS, basic protection (~100 rules)
-/// - Balanced (Standard): ~25k+ RPS, standard protection (~300 rules)
-/// - Comprehensive (Maximum Security): ~10k+ RPS, full protection (~200+ rules)
+/// - Essential (High Performance): ~50k+ RPS, basic protection (~30 rules)
+/// - Balanced (Standard): ~25k+ RPS, standard protection (~390 rules)
+/// - Comprehensive (Maximum Security): ~10k+ RPS, full protection (~505 rules)
+///
+/// Note: Most OWASP CRS rules use regex (@rx) which has a base cost of 100+,
+/// placing them in the Balanced tier. Only rules using fast operators like
+/// @pm (Aho-Corasick, cost 50), @ipMatch (cost 60), or simple comparisons
+/// (cost 5-25) can qualify for Essential tier.
 ///
 /// Tier selection criteria:
 /// - Operator cost (libinjection > regex > Aho-Corasick > string ops)
@@ -94,27 +99,28 @@ impl Default for WafMode {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub enum PerformanceTier {
     /// High performance, basic protection
-    /// - ~100 rules, 50k+ RPS
+    /// - ~30 rules, 50k+ RPS
     /// - PL1 rules with cost <= 70 (includes @pm, @ipMatch)
     /// - Up to 5 variables, no chaining
     /// - CRITICAL/ERROR severity only
-    /// - Best for: static sites, CDN, high-RPS APIs
+    /// - Primarily @pm/@pmFromFile and simple comparison rules
+    /// - Best for: static sites, CDN, high-RPS APIs where latency is critical
     Essential,
 
     /// Medium performance, standard protection
-    /// - ~300 rules, 25k+ RPS
+    /// - ~390 rules (includes Essential), 25k+ RPS
     /// - PL1-2 rules with cost < 180
-    /// - Includes most regex patterns
+    /// - Includes most regex patterns (@rx)
     /// - Excludes libinjection (@detectSqli, @detectXss)
-    /// - Best for: most web apps, e-commerce
+    /// - Best for: most web apps, e-commerce, APIs
     #[default]
     Balanced,
 
-    /// Low performance, maximum protection
-    /// - ~200+ additional rules, 10k+ RPS
+    /// Lower performance, maximum protection
+    /// - ~505 rules (all rules), 10k+ RPS
     /// - All PL1-4 rules including libinjection
     /// - Includes character anomaly rules (942420, 942430)
-    /// - Best for: banking, healthcare, PCI compliance
+    /// - Best for: banking, healthcare, PCI compliance, high-security targets
     Comprehensive,
 }
 
@@ -150,9 +156,9 @@ impl PerformanceTier {
     /// Get approximate rule count for this tier
     pub fn expected_rules(&self) -> &'static str {
         match self {
-            PerformanceTier::Essential => "~100",
-            PerformanceTier::Balanced => "~300",
-            PerformanceTier::Comprehensive => "~500",
+            PerformanceTier::Essential => "~30",
+            PerformanceTier::Balanced => "~390",
+            PerformanceTier::Comprehensive => "~505",
         }
     }
 }
