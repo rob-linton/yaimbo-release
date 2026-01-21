@@ -31,6 +31,10 @@ class _OwaspRulesScreenState extends ConsumerState<OwaspRulesScreen> {
   final ScrollController _scrollController = ScrollController();
   // Search queries per category
   final Map<String, String> _categorySearchQueries = {};
+  // Global search query (searches across all categories)
+  String _globalSearchQuery = '';
+  // Controller for global search TextField to preserve text on rebuilds
+  final TextEditingController _globalSearchController = TextEditingController();
 
   @override
   void initState() {
@@ -50,6 +54,7 @@ class _OwaspRulesScreenState extends ConsumerState<OwaspRulesScreen> {
   @override
   void dispose() {
     _scrollController.dispose();
+    _globalSearchController.dispose();
     super.dispose();
   }
 
@@ -58,6 +63,16 @@ class _OwaspRulesScreenState extends ConsumerState<OwaspRulesScreen> {
     if (tenantId != null) {
       ref.read(crsConfigProvider(tenantId).notifier).load();
     }
+  }
+
+  /// Helper to check if a rule matches a search query
+  bool _ruleMatchesQuery(CrsRule rule, String query) {
+    final lowerQuery = query.toLowerCase();
+    final details = crsRuleDetails[rule.id];
+    return rule.id.toLowerCase().contains(lowerQuery) ||
+        rule.msg.toLowerCase().contains(lowerQuery) ||
+        (details?.title.toLowerCase().contains(lowerQuery) ?? false) ||
+        (details?.description.toLowerCase().contains(lowerQuery) ?? false);
   }
 
   @override
@@ -2097,6 +2112,45 @@ class _OwaspRulesScreenState extends ConsumerState<OwaspRulesScreen> {
               ],
             ),
             const SizedBox(height: 16),
+            // Global search field
+            TextField(
+              controller: _globalSearchController,
+              decoration: InputDecoration(
+                hintText: 'Search all rules by ID, message, or description...',
+                prefixIcon: const Icon(Icons.search, size: 20),
+                suffixIcon: _globalSearchQuery.isNotEmpty
+                    ? IconButton(
+                        icon: const Icon(Icons.clear, size: 18),
+                        onPressed: () {
+                          _globalSearchController.clear();
+                          setState(() {
+                            _globalSearchQuery = '';
+                            // Collapse all categories when clearing search
+                            _expandedCategories.clear();
+                          });
+                        },
+                      )
+                    : null,
+                isDense: true,
+              ),
+              onChanged: (value) {
+                setState(() {
+                  _globalSearchQuery = value;
+                });
+              },
+            ),
+            if (_globalSearchQuery.isNotEmpty) ...[
+              const SizedBox(height: 8),
+              Text(
+                'Showing rules matching "$_globalSearchQuery"',
+                style: TextStyle(
+                  fontSize: 12,
+                  fontStyle: FontStyle.italic,
+                  color: isDark ? AppTheme.darkTextSecondary : AppTheme.lightTextSecondary,
+                ),
+              ),
+            ],
+            const SizedBox(height: 16),
             ...state.categories.map((category) {
               final isExpanded = _expandedCategories.contains(category.id);
 
@@ -2349,7 +2403,9 @@ class _OwaspRulesScreenState extends ConsumerState<OwaspRulesScreen> {
     ));
     final configState = ref.watch(crsConfigProvider(tenantId));
     final customSearchKey = 'custom_$categoryId';
-    final searchQuery = _categorySearchQueries[customSearchKey] ?? '';
+    final localSearchQuery = _categorySearchQueries[customSearchKey] ?? '';
+    // Use global search if active, otherwise use local search
+    final activeSearchQuery = _globalSearchQuery.isNotEmpty ? _globalSearchQuery : localSearchQuery;
 
     return rulesAsync.when(
       loading: () => const Padding(
@@ -2385,52 +2441,46 @@ class _OwaspRulesScreenState extends ConsumerState<OwaspRulesScreen> {
           );
         }
 
-        // Filter rules based on search query
-        final rules = searchQuery.isEmpty
+        // Filter rules based on search query (global or local)
+        final rules = activeSearchQuery.isEmpty
             ? customRules
-            : customRules.where((rule) {
-                final query = searchQuery.toLowerCase();
-                final details = crsRuleDetails[rule.id];
-                return rule.id.toLowerCase().contains(query) ||
-                    rule.msg.toLowerCase().contains(query) ||
-                    (details?.title.toLowerCase().contains(query) ?? false) ||
-                    (details?.description.toLowerCase().contains(query) ?? false);
-              }).toList();
+            : customRules.where((rule) => _ruleMatchesQuery(rule, activeSearchQuery)).toList();
 
         return Column(
           children: [
-            // Search field
-            Padding(
-              padding: const EdgeInsets.fromLTRB(16, 8, 16, 8),
-              child: TextField(
-                decoration: InputDecoration(
-                  hintText: 'Search custom rules...',
-                  prefixIcon: const Icon(Icons.search, size: 20),
-                  suffixIcon: searchQuery.isNotEmpty
-                      ? IconButton(
-                          icon: const Icon(Icons.clear, size: 18),
-                          onPressed: () {
-                            setState(() {
-                              _categorySearchQueries.remove(customSearchKey);
-                            });
-                          },
-                        )
-                      : null,
-                  isDense: true,
+            // Per-category search field (hidden when global search is active)
+            if (_globalSearchQuery.isEmpty)
+              Padding(
+                padding: const EdgeInsets.fromLTRB(16, 8, 16, 8),
+                child: TextField(
+                  decoration: InputDecoration(
+                    hintText: 'Search custom rules...',
+                    prefixIcon: const Icon(Icons.search, size: 20),
+                    suffixIcon: localSearchQuery.isNotEmpty
+                        ? IconButton(
+                            icon: const Icon(Icons.clear, size: 18),
+                            onPressed: () {
+                              setState(() {
+                                _categorySearchQueries.remove(customSearchKey);
+                              });
+                            },
+                          )
+                        : null,
+                    isDense: true,
+                  ),
+                  onChanged: (value) {
+                    setState(() {
+                      if (value.isEmpty) {
+                        _categorySearchQueries.remove(customSearchKey);
+                      } else {
+                        _categorySearchQueries[customSearchKey] = value;
+                      }
+                    });
+                  },
                 ),
-                onChanged: (value) {
-                  setState(() {
-                    if (value.isEmpty) {
-                      _categorySearchQueries.remove(customSearchKey);
-                    } else {
-                      _categorySearchQueries[customSearchKey] = value;
-                    }
-                  });
-                },
               ),
-            ),
             // Results count
-            if (searchQuery.isNotEmpty)
+            if (activeSearchQuery.isNotEmpty)
               Padding(
                 padding: const EdgeInsets.only(left: 16, right: 16, bottom: 8),
                 child: Row(
@@ -2446,12 +2496,12 @@ class _OwaspRulesScreenState extends ConsumerState<OwaspRulesScreen> {
                 ),
               ),
             // Rule list
-            if (rules.isEmpty && searchQuery.isNotEmpty)
+            if (rules.isEmpty && activeSearchQuery.isNotEmpty)
               Padding(
                 padding: const EdgeInsets.all(24),
                 child: Center(
                   child: Text(
-                    'No rules match "$searchQuery"',
+                    'No rules match "$activeSearchQuery"',
                     style: TextStyle(
                       color: isDark ? AppTheme.darkTextSecondary : AppTheme.lightTextSecondary,
                     ),
@@ -2965,7 +3015,9 @@ class _OwaspRulesScreenState extends ConsumerState<OwaspRulesScreen> {
       CrsCategoryRulesParams(tenantId: tenantId, category: categoryId),
     ));
     final configState = ref.watch(crsConfigProvider(tenantId));
-    final searchQuery = _categorySearchQueries[categoryId] ?? '';
+    final localSearchQuery = _categorySearchQueries[categoryId] ?? '';
+    // Use global search if active, otherwise use local search
+    final activeSearchQuery = _globalSearchQuery.isNotEmpty ? _globalSearchQuery : localSearchQuery;
 
     return rulesAsync.when(
       loading: () => const Padding(
@@ -3001,17 +3053,10 @@ class _OwaspRulesScreenState extends ConsumerState<OwaspRulesScreen> {
           );
         }
 
-        // Filter rules based on search query
-        final rules = searchQuery.isEmpty
+        // Filter rules based on search query (global or local)
+        final rules = activeSearchQuery.isEmpty
             ? allRules
-            : allRules.where((rule) {
-                final query = searchQuery.toLowerCase();
-                final details = crsRuleDetails[rule.id];
-                return rule.id.toLowerCase().contains(query) ||
-                    rule.msg.toLowerCase().contains(query) ||
-                    (details?.title.toLowerCase().contains(query) ?? false) ||
-                    (details?.description.toLowerCase().contains(query) ?? false);
-              }).toList();
+            : allRules.where((rule) => _ruleMatchesQuery(rule, activeSearchQuery)).toList();
 
         return Column(
           children: [
@@ -3034,38 +3079,39 @@ class _OwaspRulesScreenState extends ConsumerState<OwaspRulesScreen> {
                 ],
               ),
             ),
-            // Search field
-            Padding(
-              padding: const EdgeInsets.fromLTRB(16, 8, 16, 8),
-              child: TextField(
-                decoration: InputDecoration(
-                  hintText: 'Search rules by ID, message, or description...',
-                  prefixIcon: const Icon(Icons.search, size: 20),
-                  suffixIcon: searchQuery.isNotEmpty
-                      ? IconButton(
-                          icon: const Icon(Icons.clear, size: 18),
-                          onPressed: () {
-                            setState(() {
-                              _categorySearchQueries.remove(categoryId);
-                            });
-                          },
-                        )
-                      : null,
-                  isDense: true,
+            // Per-category search field (hidden when global search is active)
+            if (_globalSearchQuery.isEmpty)
+              Padding(
+                padding: const EdgeInsets.fromLTRB(16, 8, 16, 8),
+                child: TextField(
+                  decoration: InputDecoration(
+                    hintText: 'Search rules by ID, message, or description...',
+                    prefixIcon: const Icon(Icons.search, size: 20),
+                    suffixIcon: localSearchQuery.isNotEmpty
+                        ? IconButton(
+                            icon: const Icon(Icons.clear, size: 18),
+                            onPressed: () {
+                              setState(() {
+                                _categorySearchQueries.remove(categoryId);
+                              });
+                            },
+                          )
+                        : null,
+                    isDense: true,
+                  ),
+                  onChanged: (value) {
+                    setState(() {
+                      if (value.isEmpty) {
+                        _categorySearchQueries.remove(categoryId);
+                      } else {
+                        _categorySearchQueries[categoryId] = value;
+                      }
+                    });
+                  },
                 ),
-                onChanged: (value) {
-                  setState(() {
-                    if (value.isEmpty) {
-                      _categorySearchQueries.remove(categoryId);
-                    } else {
-                      _categorySearchQueries[categoryId] = value;
-                    }
-                  });
-                },
               ),
-            ),
             // Results count
-            if (searchQuery.isNotEmpty)
+            if (activeSearchQuery.isNotEmpty)
               Padding(
                 padding: const EdgeInsets.only(left: 16, right: 16, bottom: 8),
                 child: Row(
@@ -3081,12 +3127,12 @@ class _OwaspRulesScreenState extends ConsumerState<OwaspRulesScreen> {
                 ),
               ),
             // Rule list
-            if (rules.isEmpty && searchQuery.isNotEmpty)
+            if (rules.isEmpty && activeSearchQuery.isNotEmpty)
               Padding(
                 padding: const EdgeInsets.all(24),
                 child: Center(
                   child: Text(
-                    'No rules match "$searchQuery"',
+                    'No rules match "$activeSearchQuery"',
                     style: TextStyle(
                       color: isDark ? AppTheme.darkTextSecondary : AppTheme.lightTextSecondary,
                     ),
