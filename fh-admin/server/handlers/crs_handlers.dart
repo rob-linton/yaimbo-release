@@ -2149,22 +2149,30 @@ const Map<String, ApplicationPreset> applicationPresets = {
       '941160', // NoScript XSS InjectionChecker (post content)
       '941310', // XSS Filter - IE encoding (editor content)
       '941350', // XSS Filter - IE encoding (editor content)
-      '949110', // Inbound Anomaly Score (for complex posts)
       '942430', // Character anomaly (checkout forms)
       '942440', // SQL comment sequence (product descriptions)
+      '941100', // XSS libinjection (script tags in post content)
+      '941130', // XSS attribute vector (JSON editor blocks)
+      '942300', // SQLi (Gutenberg block JSON)
+      '942370', // SQLi SELECT (search queries)
     ],
     pathWhitelist: [
       '/wp-admin/admin-ajax.php',
       '/wp-admin/post.php',
       '/wp-json/wp/v2/',
       '/wp-cron.php',
+      '/wp-admin/options.php',
+      '/wp-admin/customize.php',
+      '/wp-admin/async-upload.php',
+      '/wp-admin/edit.php',
+      '/wp-admin/nav-menus.php',
     ],
     recommendedAnomalyThreshold: 10,
     warningMessage: 'This preset is optimized for vanilla WordPress. Custom plugins may require additional rule exclusions.',
     importantNotes: [
-      'Monitor /wp-admin for false positives',
-      'WooCommerce checkout may need tuning',
-      'Rich text editor content may trigger XSS rules',
+      'Gutenberg editor exclusions included',
+      'WooCommerce checkout paths covered',
+      'Rich text editor content handled',
     ],
   ),
 
@@ -2184,13 +2192,15 @@ const Map<String, ApplicationPreset> applicationPresets = {
       '942100', // SQLi via libinjection (query builders)
       '932100', // RCE (require/import patterns)
       '932105', // RCE (npm scripts)
+      '942430', // Character anomaly (JSON payloads)
+      '942431', // Character anomaly sibling (JSON payloads)
     ],
-    pathWhitelist: ['/health', '/ready', '/metrics'],
+    pathWhitelist: ['/health', '/ready', '/metrics', '/graphql', '/api/graphql', '/.well-known/', '/swagger-ui/'],
     recommendedAnomalyThreshold: 8,
-    warningMessage: 'Ensure JSON body parsing is enabled. GraphQL endpoints may need additional tuning.',
+    warningMessage: 'Ensure JSON body parsing is enabled. GraphQL endpoints are whitelisted.',
     importantNotes: [
       'JSON payloads are inspected - check field names',
-      'require() patterns may trigger RCE rules',
+      'GraphQL paths whitelisted',
       'MongoDB query operators may trigger NoSQL rules',
     ],
   ),
@@ -2198,7 +2208,7 @@ const Map<String, ApplicationPreset> applicationPresets = {
   'django': ApplicationPreset(
     id: 'django',
     name: 'Django / Python',
-    description: 'Optimized for Django web applications',
+    description: 'Optimized for Django web applications and Django REST Framework',
     icon: 'web',
     color: 'teal',
     recommendedTier: 'balanced',
@@ -2207,13 +2217,17 @@ const Map<String, ApplicationPreset> applicationPresets = {
     ruleExclusions: [
       '941100', // XSS Filter (template content)
       '942100', // SQLi (ORM query patterns)
+      '920300', // Missing Accept header (DRF API clients)
+      '920420', // Content type (DRF various JSON types)
+      '941160', // NoScript XSS (template content)
+      '942200', // MySQL comment injection (ORM queryset logging)
     ],
-    pathWhitelist: ['/admin/jsi18n/', '/static/'],
-    recommendedAnomalyThreshold: 5,
+    pathWhitelist: ['/admin/', '/static/', '/__debug__/', '/api/', '/dj-rest-auth/', '/accounts/'],
+    recommendedAnomalyThreshold: 8,
     warningMessage: 'Django provides built-in CSRF and XSS protection. These rules complement Django\'s defenses.',
     importantNotes: [
-      'Django admin may trigger some rules',
-      'Template content is escaped by Django',
+      'Django admin paths are whitelisted',
+      'Django REST Framework clients handled',
       'ORM prevents most SQL injection by design',
     ],
   ),
@@ -2233,14 +2247,17 @@ const Map<String, ApplicationPreset> applicationPresets = {
       '941100', // XSS (form authenticity token)
       '941160', // XSS (Rich text editors)
       '920420', // Content type (file uploads)
+      '920300', // Missing Accept header (API-only Rails apps)
+      '942200', // MySQL comment injection (ActiveRecord logging)
+      '942430', // Character anomaly (form authenticity tokens)
     ],
-    pathWhitelist: ['/rails/active_storage/', '/assets/'],
-    recommendedAnomalyThreshold: 5,
+    pathWhitelist: ['/rails/active_storage/', '/assets/', '/rails/action_cable/', '/cable', '/turbo_streams/'],
+    recommendedAnomalyThreshold: 8,
     warningMessage: 'This preset includes the critical fix for Rails\' utf8=✓ hidden form field which triggers SQL injection rules.',
     importantNotes: [
       'Rule 942110 excluded to fix utf8=✓ false positive',
+      'ActionCable and Turbo paths whitelisted',
       'ActionText/Trix editor may need additional tuning',
-      'Turbo/Stimulus patterns are handled correctly',
     ],
   ),
 
@@ -2258,14 +2275,14 @@ const Map<String, ApplicationPreset> applicationPresets = {
       '942100', // SQLi (Eloquent queries)
       '920420', // Content type
       '941160', // XSS (component data)
-      '949110', // Anomaly (Livewire payloads)
+      '942200', // MySQL comment injection (Eloquent query patterns)
     ],
-    pathWhitelist: ['/livewire/', '/telescope/', '/horizon/'],
-    recommendedAnomalyThreshold: 8,
+    pathWhitelist: ['/livewire/', '/telescope/', '/horizon/', '/nova/', '/nova-api/', '/sanctum/', '/broadcasting/'],
+    recommendedAnomalyThreshold: 10,
     warningMessage: 'Laravel has no official CRS exclusion package. Monitor logs closely and add exclusions as needed.',
     importantNotes: [
       'Livewire/Inertia may trigger XSS rules',
-      'Laravel Nova admin requires additional tuning',
+      'Laravel Nova admin paths are whitelisted',
       'Queued job payloads are not inspected',
     ],
   ),
@@ -2285,14 +2302,15 @@ const Map<String, ApplicationPreset> applicationPresets = {
       '941160', // XSS (SSR hydration data)
       '942100', // SQLi (Prisma/Drizzle queries)
       '920300', // Missing Accept header
+      '942430', // Character anomaly (complex component props)
     ],
-    pathWhitelist: ['/_next/', '/api/health'],
+    pathWhitelist: ['/_next/', '/api/health', '/api/auth/', '/api/trpc/', '/api/revalidate'],
     recommendedAnomalyThreshold: 8,
     warningMessage: 'CRITICAL: Ensure you are running the latest Next.js version for security patches.',
     importantNotes: [
-      'Server Actions may trigger request inspection',
+      'NextAuth.js and tRPC paths whitelisted',
       'ISR/SSG pages are static - low risk',
-      'API routes need JSON body parsing enabled',
+      'Server Actions may trigger request inspection',
     ],
   ),
 
@@ -2313,14 +2331,15 @@ const Map<String, ApplicationPreset> applicationPresets = {
       '942200', // SQL comment (JSON values)
       '942430', // Character anomaly
       '942431', // Character anomaly
+      '942370', // SQLi SELECT (GraphQL field names like "select")
     ],
-    pathWhitelist: ['/health', '/ready', '/metrics', '/openapi.json', '/swagger'],
+    pathWhitelist: ['/health', '/ready', '/metrics', '/openapi.json', '/swagger', '/graphql', '/api/graphql'],
     recommendedAnomalyThreshold: 10,
     warningMessage: 'API mode uses a higher anomaly threshold to reduce false positives on complex payloads.',
     importantNotes: [
       'JSON payloads are parsed and inspected',
-      'GraphQL queries may trigger SQL rules',
-      'Field names like "select" or "drop" may match',
+      'GraphQL paths whitelisted',
+      'Rule 942370 excluded for GraphQL SELECT syntax',
       'Consider path-based exclusions for sensitive endpoints',
     ],
   ),
@@ -2336,14 +2355,17 @@ const Map<String, ApplicationPreset> applicationPresets = {
     disabledCategories: [],
     ruleExclusions: [
       '942430', // Character anomaly (checkout forms)
+      '942431', // Character anomaly sibling rule (checkout forms)
+      '920420', // Content type (payment form submissions)
+      '941100', // XSS libinjection (form field names)
     ],
-    pathWhitelist: ['/payment/webhook/', '/stripe/webhook/', '/paypal/ipn/'],
-    recommendedAnomalyThreshold: 5,
-    warningMessage: 'Comprehensive protection is recommended for e-commerce. This may impact performance but protects customer data and payments.',
+    pathWhitelist: ['/payment/webhook/', '/stripe/webhook/', '/paypal/ipn/', '/checkout/', '/cart/', '/wc-api/', '/square/webhook/', '/braintree/webhook/', '/adyen/webhook/'],
+    recommendedAnomalyThreshold: 8,
+    warningMessage: 'Comprehensive protection is recommended for e-commerce. Monitor checkout flow closely for false positives.',
     importantNotes: [
       'PCI DSS recommends WAF protection',
-      'Monitor checkout flow for false positives',
-      'Whitelist payment provider webhooks',
+      'Checkout and cart paths whitelisted',
+      'Major payment provider webhooks whitelisted',
       'Consider IP whitelisting for admin access',
     ],
   ),
@@ -2355,16 +2377,16 @@ const Map<String, ApplicationPreset> applicationPresets = {
     icon: 'web_asset',
     color: 'grey',
     recommendedTier: 'essential',
-    enabledCategories: ['protocol'],
-    disabledCategories: ['sqli', 'xss', 'rce', 'lfi', 'rfi', 'php', 'java'],
+    enabledCategories: ['protocol', 'lfi'],
+    disabledCategories: ['sqli', 'xss', 'rce', 'rfi', 'php', 'java'],
     ruleExclusions: [],
-    pathWhitelist: [],
+    pathWhitelist: ['/.well-known/'],
     recommendedAnomalyThreshold: 10,
     warningMessage: 'Static sites have minimal attack surface. Most attack categories are disabled for maximum performance.',
     importantNotes: [
-      'Only HTTP protocol validation is enabled',
+      'HTTP protocol and path traversal protection enabled',
+      'ACME challenges (.well-known) whitelisted',
       'If you have forms, use API preset for the backend',
-      'Contact forms should POST to a protected endpoint',
       'Consider Balanced if you serve user-uploaded content',
     ],
   ),
