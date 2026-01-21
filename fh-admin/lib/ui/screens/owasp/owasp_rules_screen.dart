@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 import 'package:intl/intl.dart';
@@ -3723,6 +3724,20 @@ class _OwaspRulesScreenState extends ConsumerState<OwaspRulesScreen> {
                   title: Row(
                     children: [
                       Text('Rule ${block.ruleId}'),
+                      const SizedBox(width: 4),
+                      IconButton(
+                        icon: const Icon(Icons.copy, size: 14),
+                        iconSize: 14,
+                        padding: EdgeInsets.zero,
+                        constraints: const BoxConstraints(),
+                        tooltip: 'Copy rule ID',
+                        onPressed: () {
+                          Clipboard.setData(ClipboardData(text: block.ruleId));
+                          ScaffoldMessenger.of(context).showSnackBar(
+                            const SnackBar(content: Text('Copied to clipboard')),
+                          );
+                        },
+                      ),
                       if (isExcluded) ...[
                         const SizedBox(width: 8),
                         Container(
@@ -3751,6 +3766,56 @@ class _OwaspRulesScreenState extends ConsumerState<OwaspRulesScreen> {
                   trailing: Row(
                     mainAxisSize: MainAxisSize.min,
                     children: [
+                      // Visible disable/enable button
+                      if (isExcluded)
+                        TextButton.icon(
+                          icon: const Icon(Icons.check_circle_outline, size: 16),
+                          label: const Text('Enable', style: TextStyle(fontSize: 12)),
+                          style: TextButton.styleFrom(
+                            padding: const EdgeInsets.symmetric(horizontal: 8),
+                            minimumSize: Size.zero,
+                            tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                            foregroundColor: AppTheme.success,
+                          ),
+                          onPressed: () {
+                            ref
+                                .read(crsConfigProvider(tenantId).notifier)
+                                .removeExclusion(block.ruleId, block.category);
+                            ScaffoldMessenger.of(context).showSnackBar(
+                              SnackBar(content: Text('Rule ${block.ruleId} enabled')),
+                            );
+                          },
+                        )
+                      else
+                        TextButton.icon(
+                          icon: const Icon(Icons.block, size: 16),
+                          label: const Text('Disable', style: TextStyle(fontSize: 12)),
+                          style: TextButton.styleFrom(
+                            padding: const EdgeInsets.symmetric(horizontal: 8),
+                            minimumSize: Size.zero,
+                            tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                            foregroundColor: AppTheme.warning,
+                          ),
+                          onPressed: () {
+                            ref
+                                .read(crsConfigProvider(tenantId).notifier)
+                                .addExclusion(block.ruleId, block.category);
+                            ScaffoldMessenger.of(context).showSnackBar(
+                              SnackBar(
+                                content: Text('Rule ${block.ruleId} disabled'),
+                                action: SnackBarAction(
+                                  label: 'Undo',
+                                  onPressed: () {
+                                    ref
+                                        .read(crsConfigProvider(tenantId).notifier)
+                                        .removeExclusion(block.ruleId, block.category);
+                                  },
+                                ),
+                              ),
+                            );
+                          },
+                        ),
+                      const SizedBox(width: 8),
                       Text(
                         DateFormat('HH:mm:ss').format(block.timestamp),
                         style: TextStyle(
