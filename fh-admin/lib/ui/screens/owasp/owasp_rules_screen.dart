@@ -36,6 +36,8 @@ class _OwaspRulesScreenState extends ConsumerState<OwaspRulesScreen> {
   String _globalSearchQuery = '';
   // Controller for global search TextField to preserve text on rebuilds
   final TextEditingController _globalSearchController = TextEditingController();
+  // Track categories that have been auto-expanded due to search matches
+  final Set<String> _autoExpandedCategories = {};
 
   @override
   void initState() {
@@ -2128,6 +2130,7 @@ class _OwaspRulesScreenState extends ConsumerState<OwaspRulesScreen> {
                             _globalSearchQuery = '';
                             // Collapse all categories when clearing search
                             _expandedCategories.clear();
+                            _autoExpandedCategories.clear();
                           });
                         },
                       )
@@ -2137,6 +2140,9 @@ class _OwaspRulesScreenState extends ConsumerState<OwaspRulesScreen> {
               onChanged: (value) {
                 setState(() {
                   _globalSearchQuery = value;
+                  // Clear auto-expanded categories when search changes
+                  // They will be re-expanded as rules load and matches are found
+                  _autoExpandedCategories.clear();
                 });
               },
             ),
@@ -2153,6 +2159,16 @@ class _OwaspRulesScreenState extends ConsumerState<OwaspRulesScreen> {
             ],
             const SizedBox(height: 16),
             ...state.categories.map((category) {
+              // When global search is active, use Consumer to watch rules and auto-expand
+              if (_globalSearchQuery.isNotEmpty) {
+                return _buildCategoryCardWithAutoExpand(
+                  tenantId,
+                  category,
+                  isDark,
+                  state,
+                );
+              }
+
               final isExpanded = _expandedCategories.contains(category.id);
 
               return Card(
@@ -2190,6 +2206,152 @@ class _OwaspRulesScreenState extends ConsumerState<OwaspRulesScreen> {
           ],
         ),
       ),
+    );
+  }
+
+  /// Build a category card that auto-expands when global search finds matches
+  Widget _buildCategoryCardWithAutoExpand(
+    String tenantId,
+    CrsCategory category,
+    bool isDark,
+    CrsConfigState state,
+  ) {
+    return Consumer(
+      builder: (context, ref, child) {
+        final rulesAsync = ref.watch(crsCategoryRulesProvider(
+          CrsCategoryRulesParams(tenantId: tenantId, category: category.id),
+        ));
+
+        // Check if this category has matching rules
+        final hasMatches = rulesAsync.maybeWhen(
+          data: (rules) {
+            // Filter out CUSTOM- rules for OWASP categories
+            final owaspRules = rules.where((r) => !r.id.startsWith('CUSTOM-')).toList();
+            return owaspRules.any((rule) => _ruleMatchesQuery(rule, _globalSearchQuery));
+          },
+          orElse: () => false,
+        );
+
+        // Auto-expand if matches found and not already in expanded set
+        final isAlreadyExpanded = _expandedCategories.contains(category.id);
+
+        // Track auto-expansion: expand categories with matches
+        if (hasMatches && !isAlreadyExpanded) {
+          WidgetsBinding.instance.addPostFrameCallback((_) {
+            if (mounted) {
+              setState(() {
+                _expandedCategories.add(category.id);
+                _autoExpandedCategories.add(category.id);
+              });
+            }
+          });
+        }
+
+        final isExpanded = _expandedCategories.contains(category.id);
+
+        return Card(
+          margin: const EdgeInsets.only(bottom: 8),
+          child: Column(
+            children: [
+              _buildCategoryHeader(
+                tenantId,
+                category,
+                isExpanded,
+                isDark,
+                state,
+              ),
+              AnimatedCrossFade(
+                firstChild: const SizedBox.shrink(),
+                secondChild: _buildRuleList(
+                  tenantId,
+                  category.id,
+                  category.enabled,
+                  isDark,
+                  state.performanceTier,
+                ),
+                crossFadeState: isExpanded
+                    ? CrossFadeState.showSecond
+                    : CrossFadeState.showFirst,
+                duration: const Duration(milliseconds: 200),
+              ),
+            ],
+          ),
+        );
+      },
+    );
+  }
+
+  /// Build a custom category card that auto-expands when global search finds matches
+  Widget _buildCustomCategoryCardWithAutoExpand(
+    String tenantId,
+    CrsCategory category,
+    String customCategoryKey,
+    bool isDark,
+    CrsConfigState state,
+  ) {
+    return Consumer(
+      builder: (context, ref, child) {
+        final rulesAsync = ref.watch(crsCategoryRulesProvider(
+          CrsCategoryRulesParams(tenantId: tenantId, category: category.id),
+        ));
+
+        // Check if this category has matching CUSTOM rules
+        final hasMatches = rulesAsync.maybeWhen(
+          data: (rules) {
+            // Filter to only CUSTOM- rules
+            final customRules = rules.where((r) => r.id.startsWith('CUSTOM-')).toList();
+            return customRules.any((rule) => _ruleMatchesQuery(rule, _globalSearchQuery));
+          },
+          orElse: () => false,
+        );
+
+        // Auto-expand if matches found and not already in expanded set
+        final isAlreadyExpanded = _expandedCategories.contains(customCategoryKey);
+
+        // Track auto-expansion: expand categories with matches
+        if (hasMatches && !isAlreadyExpanded) {
+          WidgetsBinding.instance.addPostFrameCallback((_) {
+            if (mounted) {
+              setState(() {
+                _expandedCategories.add(customCategoryKey);
+                _autoExpandedCategories.add(customCategoryKey);
+              });
+            }
+          });
+        }
+
+        final isExpanded = _expandedCategories.contains(customCategoryKey);
+
+        return Card(
+          margin: const EdgeInsets.only(bottom: 8),
+          child: Column(
+            children: [
+              _buildCustomCategoryHeader(
+                tenantId,
+                category,
+                customCategoryKey,
+                isExpanded,
+                isDark,
+                state,
+              ),
+              AnimatedCrossFade(
+                firstChild: const SizedBox.shrink(),
+                secondChild: _buildCustomRuleList(
+                  tenantId,
+                  category.id,
+                  category.enabled,
+                  isDark,
+                  state.performanceTier,
+                ),
+                crossFadeState: isExpanded
+                    ? CrossFadeState.showSecond
+                    : CrossFadeState.showFirst,
+                duration: const Duration(milliseconds: 200),
+              ),
+            ],
+          ),
+        );
+      },
     );
   }
 
@@ -2270,6 +2432,18 @@ class _OwaspRulesScreenState extends ConsumerState<OwaspRulesScreen> {
             const SizedBox(height: 16),
             ...categoriesWithCustomRules.map((category) {
               final customCategoryKey = 'custom_${category.id}';
+
+              // When global search is active, use Consumer to watch rules and auto-expand
+              if (_globalSearchQuery.isNotEmpty) {
+                return _buildCustomCategoryCardWithAutoExpand(
+                  tenantId,
+                  category,
+                  customCategoryKey,
+                  isDark,
+                  state,
+                );
+              }
+
               final isExpanded = _expandedCategories.contains(customCategoryKey);
 
               return Card(
