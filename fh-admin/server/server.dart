@@ -29,7 +29,11 @@ import 'handlers/access_handlers.dart';
 import 'handlers/version_handlers.dart';
 import 'handlers/billing_handlers.dart';
 import 'handlers/notification_handlers.dart';
+import 'handlers/ai_assistant_handlers.dart';
 import 'middleware/cors_middleware.dart';
+import 'services/ai_assistant_service.dart';
+import 'services/ai_documentation_loader.dart';
+import 'services/proactive_monitor_service.dart';
 import 'services/license_service.dart';
 import 'services/license_fetch_service.dart';
 import 'services/phone_home_service.dart';
@@ -233,6 +237,28 @@ Future<void> startServer(ServerConfig config) async {
   );
   final notificationHandlers = NotificationHandlers(
     redisService: redisService,
+  );
+
+  // Initialize AI documentation loader (loads .md files into memory)
+  await AiDocumentationLoader.initialize();
+
+  // Create AI assistant service
+  final aiService = AiAssistantService(
+    redis: redisService,
+    claudeApiKey: Platform.environment['CLAUDE_API_KEY'],
+  );
+
+  final proactiveMonitorService = ProactiveMonitorService(
+    redis: redisService,
+    claudeApiKey: Platform.environment['CLAUDE_API_KEY'],
+  );
+
+  final aiAssistantHandlers = AiAssistantHandlers(
+    redisService: redisService,
+    authService: authService,
+    aiService: aiService,
+    licenseService: licenseService,
+    proactiveService: proactiveMonitorService,
   );
 
   // Initialize GeoIP state (reset stale loading states from crashed sessions)
@@ -544,6 +570,35 @@ Future<void> startServer(ServerConfig config) async {
   protectedRouter.post('/api/tenants/<id>/trust/reset/<ip|.*>', trustHandlers.resetIp);
   protectedRouter.post('/api/tenants/<id>/trust/set-level/<ip|.*>', trustHandlers.setLevel);
 
+  // AI Assistant routes (per-tenant, Professional+ tier only)
+  protectedRouter.post('/api/tenants/<id>/ai-assistant/analyze', aiAssistantHandlers.analyze);
+  protectedRouter.get('/api/tenants/<id>/ai-assistant/analyze/stream', aiAssistantHandlers.analyzeStream);
+  protectedRouter.post('/api/tenants/<id>/ai-assistant/apply', aiAssistantHandlers.apply);
+  protectedRouter.post('/api/tenants/<id>/ai-assistant/undo', aiAssistantHandlers.undoAction);
+  protectedRouter.get('/api/tenants/<id>/ai-assistant/history', aiAssistantHandlers.getHistory);
+  protectedRouter.get('/api/tenants/<id>/ai-assistant/settings', aiAssistantHandlers.getSettings);
+  protectedRouter.put('/api/tenants/<id>/ai-assistant/settings', aiAssistantHandlers.updateSettings);
+  protectedRouter.delete('/api/tenants/<id>/ai-assistant/session', aiAssistantHandlers.clearSession);
+  protectedRouter.get('/api/tenants/<id>/ai-assistant/context', aiAssistantHandlers.getContext);
+  protectedRouter.get('/api/tenants/<id>/ai-assistant/sessions', aiAssistantHandlers.listSessions);
+  protectedRouter.get('/api/tenants/<id>/ai-assistant/sessions/<sessionId>', aiAssistantHandlers.getSession);
+  protectedRouter.get('/api/tenants/<id>/ai-assistant/proactive/status', aiAssistantHandlers.getProactiveStatus);
+  protectedRouter.put('/api/tenants/<id>/ai-assistant/proactive/settings', aiAssistantHandlers.updateProactiveSettings);
+  protectedRouter.post('/api/tenants/<id>/ai-assistant/proactive/trigger', aiAssistantHandlers.triggerProactiveAnalysis);
+  protectedRouter.get('/api/tenants/<id>/ai-assistant/proactive/history', aiAssistantHandlers.getProactiveHistory);
+  protectedRouter.get('/api/ai-assistant/status', aiAssistantHandlers.getStatus);
+  // Phase 3: Usage & Cost Tracking
+  protectedRouter.get('/api/tenants/<id>/ai-assistant/usage', aiAssistantHandlers.getUsageStats);
+  protectedRouter.get('/api/ai-assistant/usage/global', aiAssistantHandlers.getGlobalUsageStats);
+  // Phase 4: Model Routing
+  protectedRouter.get('/api/tenants/<id>/ai-assistant/model-routing', aiAssistantHandlers.getModelRouting);
+  protectedRouter.put('/api/tenants/<id>/ai-assistant/model-routing', aiAssistantHandlers.updateModelRouting);
+  // Phase 4: Feedback Learning
+  protectedRouter.post('/api/tenants/<id>/ai-assistant/feedback', aiAssistantHandlers.recordFeedback);
+  protectedRouter.get('/api/tenants/<id>/ai-assistant/feedback/stats', aiAssistantHandlers.getFeedbackStats);
+  protectedRouter.get('/api/tenants/<id>/ai-assistant/feedback/recent', aiAssistantHandlers.getRecentFeedback);
+  protectedRouter.get('/api/ai-assistant/feedback/global', aiAssistantHandlers.getGlobalFeedbackStats);
+
   // Billing routes (super-admin + Agency tier only)
   protectedRouter.get('/api/billing/config', billingHandlers.getConfig);
   protectedRouter.put('/api/billing/config', billingHandlers.updateConfig);
@@ -715,6 +770,7 @@ Future<void> startServer(ServerConfig config) async {
   // Start background services
   quotaAlertService.start();
   licenseScheduler.start();
+  proactiveMonitorService.start(); // AI proactive monitoring (daily)
 
   if (config.autoOpen) {
     final url = 'http://localhost:${server.port}';
@@ -733,6 +789,7 @@ Future<void> startServer(ServerConfig config) async {
     print('\nShutting down...');
     quotaAlertService.stop();
     licenseScheduler.stop();
+    proactiveMonitorService.stop();
     rateLimiter.dispose();
     metricsStreamService.dispose();
     await redisService.close();

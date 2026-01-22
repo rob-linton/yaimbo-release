@@ -1,0 +1,506 @@
+import 'package:flutter_riverpod/flutter_riverpod.dart';
+
+import 'auth_provider.dart';
+import '../services/api_client.dart';
+
+/// AI Assistant operation modes
+enum AiAssistantMode {
+  plan, // Analyze and suggest changes, but don't apply
+  ask, // Propose each change and wait for confirmation
+  auto, // Analyze and apply changes automatically
+}
+
+extension AiAssistantModeExtension on AiAssistantMode {
+  String get displayName => switch (this) {
+        AiAssistantMode.plan => 'Plan',
+        AiAssistantMode.ask => 'Ask',
+        AiAssistantMode.auto => 'Auto',
+      };
+
+  String get description => switch (this) {
+        AiAssistantMode.plan =>
+            'AI analyzes and suggests changes. You review and approve each action before it\'s applied.',
+        AiAssistantMode.ask =>
+            'AI proposes each change individually and waits for your confirmation.',
+        AiAssistantMode.auto =>
+            'AI analyzes and applies changes automatically. Use with caution.',
+      };
+}
+
+/// A message in the conversation
+class ChatMessage {
+  final String role;
+  final String content;
+  final DateTime timestamp;
+  final List<PendingAction>? actions;
+
+  ChatMessage({
+    required this.role,
+    required this.content,
+    required this.timestamp,
+    this.actions,
+  });
+
+  factory ChatMessage.user(String content) => ChatMessage(
+        role: 'user',
+        content: content,
+        timestamp: DateTime.now(),
+      );
+
+  factory ChatMessage.assistant(String content, {List<PendingAction>? actions}) =>
+      ChatMessage(
+        role: 'assistant',
+        content: content,
+        timestamp: DateTime.now(),
+        actions: actions,
+      );
+
+  factory ChatMessage.fromJson(Map<String, dynamic> json) => ChatMessage(
+        role: json['role'] as String,
+        content: json['content'] as String,
+        timestamp: json['timestamp'] != null
+            ? DateTime.fromMillisecondsSinceEpoch(json['timestamp'] as int)
+            : DateTime.now(),
+        actions: json['actions'] != null
+            ? (json['actions'] as List)
+                .map((a) => PendingAction.fromJson(a as Map<String, dynamic>))
+                .toList()
+            : null,
+      );
+
+  Map<String, dynamic> toJson() => {
+        'role': role,
+        'content': content,
+        'timestamp': timestamp.millisecondsSinceEpoch,
+        if (actions != null) 'actions': actions!.map((a) => a.toJson()).toList(),
+      };
+}
+
+/// A pending action proposed by the AI
+class PendingAction {
+  final String id;
+  final String tool;
+  final Map<String, dynamic> parameters;
+  final String reason;
+  final String? impact;
+  bool applied;
+
+  PendingAction({
+    required this.id,
+    required this.tool,
+    required this.parameters,
+    required this.reason,
+    this.impact,
+    this.applied = false,
+  });
+
+  factory PendingAction.fromJson(Map<String, dynamic> json) => PendingAction(
+        id: json['id'] as String,
+        tool: json['tool'] as String,
+        parameters: json['parameters'] as Map<String, dynamic>,
+        reason: json['reason'] as String,
+        impact: json['impact'] as String?,
+        applied: json['applied'] as bool? ?? false,
+      );
+
+  Map<String, dynamic> toJson() => {
+        'id': id,
+        'tool': tool,
+        'parameters': parameters,
+        'reason': reason,
+        if (impact != null) 'impact': impact,
+        'applied': applied,
+      };
+
+  /// Get a human-readable description of the action
+  String get description {
+    switch (tool) {
+      case 'apply_preset':
+        return 'Apply ${parameters['preset_id']} preset';
+      case 'exclude_rule':
+        return 'Exclude rule ${parameters['rule_id']}';
+      case 'include_rule':
+        return 'Include rule ${parameters['rule_id']}';
+      case 'add_path_whitelist':
+        return 'Whitelist path ${parameters['path_pattern']}';
+      case 'update_threshold':
+        return 'Set threshold to ${parameters['new_threshold']}';
+      case 'update_paranoia_level':
+        return 'Set paranoia level to ${parameters['level']}';
+      case 'update_mode':
+        return 'Set WAF mode to ${parameters['mode']}';
+      case 'toggle_category':
+        final enabled = parameters['enabled'] as bool;
+        return '${enabled ? 'Enable' : 'Disable'} category ${parameters['category']}';
+      case 'block_ip':
+        return 'Block IP ${parameters['ip']} for ${parameters['duration_hours']}h';
+      case 'update_trust_config':
+        return 'Update trust system configuration';
+      default:
+        return tool;
+    }
+  }
+}
+
+/// Result of applying an action
+class ActionResult {
+  final String actionId;
+  final bool success;
+  final String? message;
+  final String? error;
+
+  ActionResult({
+    required this.actionId,
+    required this.success,
+    this.message,
+    this.error,
+  });
+
+  factory ActionResult.fromJson(Map<String, dynamic> json) => ActionResult(
+        actionId: json['action_id'] as String,
+        success: json['success'] as bool,
+        message: json['message'] as String?,
+        error: json['error'] as String?,
+      );
+}
+
+/// AI analysis result
+class AiAnalysis {
+  final int? healthScore;
+  final String? falsePositiveEstimate;
+  final String? detectedApplication;
+  final List<String>? topIssues;
+
+  AiAnalysis({
+    this.healthScore,
+    this.falsePositiveEstimate,
+    this.detectedApplication,
+    this.topIssues,
+  });
+
+  factory AiAnalysis.fromJson(Map<String, dynamic> json) => AiAnalysis(
+        healthScore: json['health_score'] as int?,
+        falsePositiveEstimate: json['false_positive_estimate'] as String?,
+        detectedApplication: json['detected_application'] as String?,
+        topIssues: json['top_issues'] != null
+            ? (json['top_issues'] as List).cast<String>()
+            : null,
+      );
+}
+
+/// State for the AI assistant
+class AiAssistantState {
+  final AiAssistantMode mode;
+  final List<ChatMessage> messages;
+  final List<PendingAction> pendingActions;
+  final bool isLoading;
+  final String? error;
+  final String? sessionId;
+  final AiAnalysis? lastAnalysis;
+  final bool isAvailable;
+
+  const AiAssistantState({
+    this.mode = AiAssistantMode.plan,
+    this.messages = const [],
+    this.pendingActions = const [],
+    this.isLoading = false,
+    this.error,
+    this.sessionId,
+    this.lastAnalysis,
+    this.isAvailable = false,
+  });
+
+  AiAssistantState copyWith({
+    AiAssistantMode? mode,
+    List<ChatMessage>? messages,
+    List<PendingAction>? pendingActions,
+    bool? isLoading,
+    String? error,
+    String? sessionId,
+    AiAnalysis? lastAnalysis,
+    bool? isAvailable,
+  }) {
+    return AiAssistantState(
+      mode: mode ?? this.mode,
+      messages: messages ?? this.messages,
+      pendingActions: pendingActions ?? this.pendingActions,
+      isLoading: isLoading ?? this.isLoading,
+      error: error,
+      sessionId: sessionId ?? this.sessionId,
+      lastAnalysis: lastAnalysis ?? this.lastAnalysis,
+      isAvailable: isAvailable ?? this.isAvailable,
+    );
+  }
+}
+
+/// Notifier for AI assistant state
+class AiAssistantNotifier extends StateNotifier<AiAssistantState> {
+  final ApiClient api;
+  final String tenantId;
+
+  AiAssistantNotifier({required this.api, required this.tenantId})
+      : super(const AiAssistantState());
+
+  /// Load initial settings
+  Future<void> loadSettings() async {
+    try {
+      final response = await api.aiAssistantGetSettings(tenantId);
+
+      final modeStr = response['mode'] as String? ?? 'plan';
+      final mode = AiAssistantMode.values.firstWhere(
+        (m) => m.name == modeStr,
+        orElse: () => AiAssistantMode.plan,
+      );
+      final available = response['available'] as bool? ?? false;
+
+      state = state.copyWith(
+        mode: mode,
+        isAvailable: available,
+      );
+    } catch (e) {
+      state = state.copyWith(error: e.toString());
+    }
+  }
+
+  /// Set the operation mode
+  Future<void> setMode(AiAssistantMode mode) async {
+    try {
+      await api.aiAssistantUpdateSettings(tenantId, mode: mode.name);
+      state = state.copyWith(mode: mode);
+    } catch (e) {
+      state = state.copyWith(error: e.toString());
+    }
+  }
+
+  /// Send a message to the AI assistant
+  Future<void> sendMessage(String message) async {
+    if (message.trim().isEmpty) return;
+
+    state = state.copyWith(
+      isLoading: true,
+      error: null,
+      messages: [
+        ...state.messages,
+        ChatMessage.user(message),
+      ],
+    );
+
+    try {
+      final response = await api.aiAssistantAnalyze(
+        tenantId,
+        message: message,
+        mode: state.mode.name,
+        sessionId: state.sessionId,
+        history: state.messages.map((m) => m.toJson()).toList(),
+      );
+
+      final sessionId = response['session_id'] as String?;
+      final responseMessage = response['message'] as String? ?? 'No response';
+      final pendingActions = (response['pending_actions'] as List?)
+              ?.map((a) => PendingAction.fromJson(a as Map<String, dynamic>))
+              .toList() ??
+          [];
+      // Note: applied_actions is handled server-side in auto mode
+
+      AiAnalysis? analysis;
+      if (response['analysis'] != null) {
+        analysis =
+            AiAnalysis.fromJson(response['analysis'] as Map<String, dynamic>);
+      }
+
+      // Create assistant message
+      final assistantMessage = ChatMessage.assistant(
+        responseMessage,
+        actions: pendingActions,
+      );
+
+      // Note: In auto mode, applied actions are already reflected in the response message
+
+      state = state.copyWith(
+        isLoading: false,
+        sessionId: sessionId,
+        messages: [...state.messages, assistantMessage],
+        pendingActions: pendingActions,
+        lastAnalysis: analysis,
+      );
+    } catch (e) {
+      state = state.copyWith(
+        isLoading: false,
+        error: e.toString(),
+      );
+    }
+  }
+
+  /// Apply a single pending action
+  Future<void> applyAction(PendingAction action) async {
+    if (state.sessionId == null) return;
+
+    state = state.copyWith(isLoading: true, error: null);
+
+    try {
+      final response = await api.aiAssistantApply(
+        tenantId,
+        actionIds: [action.id],
+        sessionId: state.sessionId,
+      );
+
+      final results = (response['results'] as List?)
+              ?.map((r) => ActionResult.fromJson(r as Map<String, dynamic>))
+              .toList() ??
+          [];
+
+      if (results.isNotEmpty && results.first.success) {
+        // Mark action as applied
+        final updatedActions = state.pendingActions.map((a) {
+          if (a.id == action.id) {
+            return PendingAction(
+              id: a.id,
+              tool: a.tool,
+              parameters: a.parameters,
+              reason: a.reason,
+              impact: a.impact,
+              applied: true,
+            );
+          }
+          return a;
+        }).toList();
+
+        // Add confirmation message
+        final confirmMessage = ChatMessage.assistant(
+          '✓ Applied: ${action.description}\n\n${results.first.message ?? ""}',
+        );
+
+        state = state.copyWith(
+          isLoading: false,
+          pendingActions: updatedActions,
+          messages: [...state.messages, confirmMessage],
+        );
+      } else {
+        final errorMsg = results.isNotEmpty
+            ? results.first.error ?? 'Unknown error'
+            : 'No result returned';
+        state = state.copyWith(
+          isLoading: false,
+          error: errorMsg,
+        );
+      }
+    } catch (e) {
+      state = state.copyWith(
+        isLoading: false,
+        error: e.toString(),
+      );
+    }
+  }
+
+  /// Apply all pending actions
+  Future<void> applyAllActions() async {
+    if (state.sessionId == null || state.pendingActions.isEmpty) return;
+
+    final unappliedActions =
+        state.pendingActions.where((a) => !a.applied).toList();
+    if (unappliedActions.isEmpty) return;
+
+    state = state.copyWith(isLoading: true, error: null);
+
+    try {
+      final response = await api.aiAssistantApply(
+        tenantId,
+        actionIds: unappliedActions.map((a) => a.id).toList(),
+        sessionId: state.sessionId,
+      );
+
+      final results = (response['results'] as List?)
+              ?.map((r) => ActionResult.fromJson(r as Map<String, dynamic>))
+              .toList() ??
+          [];
+
+      // Mark successful actions as applied
+      final successIds = results
+          .where((r) => r.success)
+          .map((r) => r.actionId)
+          .toSet();
+
+      final updatedActions = state.pendingActions.map((a) {
+        if (successIds.contains(a.id)) {
+          return PendingAction(
+            id: a.id,
+            tool: a.tool,
+            parameters: a.parameters,
+            reason: a.reason,
+            impact: a.impact,
+            applied: true,
+          );
+        }
+        return a;
+      }).toList();
+
+      // Build summary message
+      final successCount = results.where((r) => r.success).length;
+      final failCount = results.where((r) => !r.success).length;
+
+      final summary = StringBuffer();
+      if (successCount > 0) {
+        summary.writeln('✓ Applied $successCount action(s) successfully');
+      }
+      if (failCount > 0) {
+        summary.writeln('✗ Failed to apply $failCount action(s)');
+        for (final result in results.where((r) => !r.success)) {
+          summary.writeln('  - ${result.error}');
+        }
+      }
+
+      final summaryMessage = ChatMessage.assistant(summary.toString());
+
+      state = state.copyWith(
+        isLoading: false,
+        pendingActions: updatedActions,
+        messages: [...state.messages, summaryMessage],
+      );
+    } catch (e) {
+      state = state.copyWith(
+        isLoading: false,
+        error: e.toString(),
+      );
+    }
+  }
+
+  /// Reject a pending action (remove from list)
+  void rejectAction(PendingAction action) {
+    final updatedActions =
+        state.pendingActions.where((a) => a.id != action.id).toList();
+    state = state.copyWith(pendingActions: updatedActions);
+  }
+
+  /// Reject all pending actions
+  void rejectAllActions() {
+    state = state.copyWith(pendingActions: []);
+  }
+
+  /// Clear the conversation
+  Future<void> clearSession() async {
+    if (state.sessionId != null) {
+      try {
+        await api.aiAssistantClearSession(tenantId, state.sessionId!);
+      } catch (_) {
+        // Ignore errors when clearing
+      }
+    }
+
+    state = const AiAssistantState();
+    await loadSettings();
+  }
+
+  /// Clear error
+  void clearError() {
+    state = state.copyWith(error: null);
+  }
+}
+
+/// Provider for AI assistant state
+final aiAssistantProvider = StateNotifierProvider.family<AiAssistantNotifier,
+    AiAssistantState, String>(
+  (ref, tenantId) {
+    final api = ref.watch(apiClientProvider);
+    return AiAssistantNotifier(api: api, tenantId: tenantId);
+  },
+);

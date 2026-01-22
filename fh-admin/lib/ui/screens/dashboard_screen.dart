@@ -5,6 +5,7 @@ import '../../models/metrics_tick.dart';
 import '../../providers/auth_provider.dart';
 import '../../providers/metrics_provider.dart';
 import '../../providers/tenant_provider.dart';
+import '../widgets/ai_health_card.dart';
 import '../widgets/flowing_time_series_chart.dart';
 import '../widgets/tls_health_card.dart';
 
@@ -221,6 +222,13 @@ class _DashboardScreenState extends ConsumerState<DashboardScreen> {
                             const SizedBox(width: 16),
                             const Expanded(
                               child: TlsHealthCard(
+                                height: 140,
+                                darkMode: true,
+                              ),
+                            ),
+                            const SizedBox(width: 16),
+                            const Expanded(
+                              child: AiHealthCard(
                                 height: 140,
                                 darkMode: true,
                               ),

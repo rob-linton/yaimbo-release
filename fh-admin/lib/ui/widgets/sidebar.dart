@@ -38,6 +38,7 @@ const sidebarItems = [
   SidebarItem(title: 'Bot Protection', icon: Icons.security, route: '/bot-protection'),
   SidebarItem(title: 'DoS Protection', icon: Icons.speed, route: '/dos-protection'),
   SidebarItem(title: 'OWASP Rules', icon: Icons.shield, route: '/owasp-rules'),
+  SidebarItem(title: 'AI Assistant', icon: Icons.smart_toy, route: '/ai-assistant'),
   SidebarItem(title: 'Audit Log', icon: Icons.history, route: '/audit'),
   SidebarItem(title: 'Billing', icon: Icons.receipt_long, route: '/billing', superAdminOnly: true),
   SidebarItem(title: 'Notifications', icon: Icons.notifications, route: '/notifications', superAdminOnly: true),

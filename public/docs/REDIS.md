@@ -2789,6 +2789,347 @@ Trust system configuration updates are published to `fh:routes:updates`:
 
 ---
 
+## AI Assistant (Professional+ Tier)
+
+AI-powered WAF configuration assistant. Only available for Professional, Business, and Agency tier licenses.
+
+### Configuration Keys
+
+#### `fh:tenant:{tenant_id}:ai_assistant:enabled` (String)
+
+Whether AI assistant is enabled for this tenant.
+
+```
+Type: STRING
+Values: "true" | "false"
+Default: "true" (for eligible tiers)
+```
+
+#### `fh:tenant:{tenant_id}:ai_assistant:mode` (String)
+
+Default operation mode for AI assistant.
+
+```
+Type: STRING
+Values: "plan" | "ask" | "auto"
+Default: "plan"
+```
+
+| Mode | Description |
+|------|-------------|
+| `plan` | AI suggests changes but does not apply them (safest) |
+| `ask` | AI proposes each change individually for confirmation |
+| `auto` | AI applies changes automatically with safety limits |
+
+### Session Keys
+
+#### `fh:tenant:{tenant_id}:ai_assistant:sessions:{session_id}` (Hash)
+
+Stores conversation state for an active AI session.
+
+```
+Type: HASH
+TTL: 24 hours (extended on activity)
+```
+
+**Schema:**
+
+| Field | Type | Description |
+|-------|------|-------------|
+| `messages` | JSON | Conversation history array |
+| `pending_actions` | JSON | Unapplied AI recommendations |
+| `started_at` | string | Unix timestamp when session started |
+| `last_activity` | string | Unix timestamp of last interaction |
+
+**Operations:**
+```bash
+# Get session data
+redis-cli HGETALL fh:tenant:acme:ai_assistant:sessions:uuid-123
+
+# Clear a session
+redis-cli DEL fh:tenant:acme:ai_assistant:sessions:uuid-123
+```
+
+### History Key
+
+#### `fh:tenant:{tenant_id}:ai_assistant:history` (List)
+
+Audit trail of AI assistant interactions and actions.
+
+```
+Type: LIST
+Max Length: 100 entries (LTRIM 0 99)
+Order: LIFO (newest first via LPUSH)
+```
+
+**Entry Schema (JSON):**
+```json
+{
+  "type": "analyze",
+  "timestamp": 1704153600,
+  "actor": "tenant:acme",
+  "message": "Help reduce false positives",
+  "mode": "plan",
+  "pending_actions": 3,
+  "applied_actions": 0
+}
+```
+
+| Field | Description |
+|-------|-------------|
+| `type` | "analyze" or "apply" |
+| `timestamp` | Unix timestamp |
+| `actor` | Who initiated (tenant:id, user:id, apikey:id, super_admin) |
+| `message` | User's original message (for analyze) |
+| `mode` | Operation mode used |
+| `pending_actions` | Count of recommendations generated |
+| `applied_actions` | Count of actions applied |
+
+**Operations:**
+```bash
+# Get recent history
+redis-cli LRANGE fh:tenant:acme:ai_assistant:history 0 49
+
+# Clear history
+redis-cli DEL fh:tenant:acme:ai_assistant:history
+```
+
+### Proactive Monitoring Keys
+
+AI proactive monitoring runs scheduled health checks and creates notifications for issues.
+
+#### `fh:tenant:{tenant_id}:ai_assistant:proactive:enabled` (String)
+
+Whether proactive monitoring is enabled.
+
+```
+Type: STRING
+Values: "true" | "false"
+Default: "true" (for Professional+ tiers)
+```
+
+#### `fh:tenant:{tenant_id}:ai_assistant:proactive:frequency` (String)
+
+How often proactive analysis runs.
+
+```
+Type: STRING
+Values: "hourly" | "daily" | "weekly"
+Default: "daily"
+```
+
+#### `fh:tenant:{tenant_id}:ai_assistant:proactive:last_run` (String)
+
+Unix timestamp of last proactive analysis.
+
+```
+Type: STRING
+Value: Unix timestamp in milliseconds
+```
+
+#### `fh:tenant:{tenant_id}:ai_assistant:proactive:last_health_score` (String)
+
+Health score from most recent analysis (0-100).
+
+```
+Type: STRING
+Value: Integer 0-100
+```
+
+#### `fh:tenant:{tenant_id}:ai_assistant:proactive:history` (List)
+
+History of proactive analysis results.
+
+```
+Type: LIST
+Max Length: 30 entries (LTRIM 0 29)
+Order: LIFO (newest first via LPUSH)
+```
+
+**Entry Schema (JSON):**
+```json
+{
+  "health_score": 87,
+  "issues": [
+    {
+      "severity": "warning",
+      "category": "false_positive",
+      "summary": "High false positive rate on /api/webhook",
+      "details": "Rule 942100 triggered 847 times...",
+      "suggested_action": "Consider excluding this rule"
+    }
+  ],
+  "metrics_summary": {
+    "blocks_24h": 1247,
+    "false_positive_estimate": "medium",
+    "attack_likelihood": "none"
+  },
+  "timestamp": "2026-01-22T06:00:00Z"
+}
+```
+
+| Severity | Description |
+|----------|-------------|
+| `critical` | Urgent security risk or service disruption |
+| `warning` | Should be addressed but not urgent |
+| `info` | Optimization suggestions |
+
+| Category | Description |
+|----------|-------------|
+| `false_positive` | Legitimate traffic being blocked |
+| `attack` | Ongoing or recent attack detected |
+| `config` | Suboptimal configuration settings |
+| `trust` | Trust system anomalies |
+
+**Operations:**
+```bash
+# Get proactive status
+redis-cli GET fh:tenant:acme:ai_assistant:proactive:last_health_score
+
+# Get history
+redis-cli LRANGE fh:tenant:acme:ai_assistant:proactive:history 0 9
+```
+
+### AI Assistant Usage & Cost Tracking (Phase 3)
+
+These keys track AI API usage and costs per tenant.
+
+#### `fh:tenant:{tenant_id}:ai_assistant:usage:events` (List)
+
+Recent usage events (max 1000, LIFO).
+
+**Value:** JSON objects with usage data
+
+```json
+{
+  "tenant_id": "acme",
+  "model": "claude-sonnet-4-20250514",
+  "input_tokens": 5000,
+  "output_tokens": 1000,
+  "cost_cents": 15,
+  "request_type": "analyze",
+  "timestamp": 1704153600000
+}
+```
+
+#### `fh:tenant:{tenant_id}:ai_assistant:usage:{YYYY-MM}:*` (String Counters)
+
+Monthly aggregated usage counters (using INCRBY for atomic updates).
+
+| Key Pattern | Description |
+|-------------|-------------|
+| `fh:tenant:{id}:ai_assistant:usage:{month}:requests` | Total requests |
+| `fh:tenant:{id}:ai_assistant:usage:{month}:input_tokens` | Total input tokens |
+| `fh:tenant:{id}:ai_assistant:usage:{month}:output_tokens` | Total output tokens |
+| `fh:tenant:{id}:ai_assistant:usage:{month}:cost_cents` | Total cost in cents |
+| `fh:tenant:{id}:ai_assistant:usage:{month}:model:{model}:requests` | Requests per model |
+| `fh:tenant:{id}:ai_assistant:usage:{month}:model:{model}:tokens` | Tokens per model |
+
+**Example:** `fh:tenant:acme:ai_assistant:usage:2026-01:requests`
+
+#### `fh:ai_assistant:usage:total:*` (String Counters)
+
+Global usage totals (all tenants combined).
+
+| Key Pattern | Description |
+|-------------|-------------|
+| `fh:ai_assistant:usage:total:requests` | Total requests |
+| `fh:ai_assistant:usage:total:input_tokens` | Total input tokens |
+| `fh:ai_assistant:usage:total:output_tokens` | Total output tokens |
+| `fh:ai_assistant:usage:total:cost_cents` | Total cost in cents |
+
+### AI Assistant Model Routing (Phase 4)
+
+#### `fh:tenant:{tenant_id}:ai_assistant:model_routing` (String)
+
+Model routing configuration for a tenant.
+
+**Value:** JSON configuration
+
+```json
+{
+  "simple_model": "claude-3-5-haiku-20241022",
+  "standard_model": "claude-sonnet-4-20250514",
+  "complex_model": "claude-sonnet-4-20250514",
+  "auto_route_enabled": true
+}
+```
+
+**Notes:**
+- Simple queries (lookups, status) use cheaper Haiku model
+- Standard queries use default Sonnet model
+- Complex queries (debugging, analysis) use more capable model
+- Auto-routing can be disabled to always use standard model
+
+### AI Assistant Feedback Learning (Phase 4)
+
+These keys track feedback on AI suggestions for improving recommendations.
+
+#### `fh:tenant:{tenant_id}:ai_assistant:feedback` (List)
+
+Recent feedback events (max 1000, LIFO).
+
+**Value:** JSON objects with feedback data
+
+```json
+{
+  "action_id": "uuid",
+  "tenant_id": "acme",
+  "tool": "exclude_rule",
+  "outcome": "accepted",
+  "modification_details": null,
+  "timestamp": 1704153600000
+}
+```
+
+#### `fh:tenant:{tenant_id}:ai_assistant:feedback:*` (String Counters)
+
+Per-tenant feedback aggregates.
+
+| Key Pattern | Description |
+|-------------|-------------|
+| `fh:tenant:{id}:ai_assistant:feedback:total:accepted` | Accepted suggestions |
+| `fh:tenant:{id}:ai_assistant:feedback:total:rejected` | Rejected suggestions |
+| `fh:tenant:{id}:ai_assistant:feedback:total:modified` | Modified suggestions |
+| `fh:tenant:{id}:ai_assistant:feedback:tool:{tool}:suggested` | Times tool was suggested |
+| `fh:tenant:{id}:ai_assistant:feedback:tool:{tool}:accepted` | Times tool was accepted |
+| `fh:tenant:{id}:ai_assistant:feedback:tool:{tool}:rejected` | Times tool was rejected |
+
+#### `fh:ai_assistant:feedback:*` (String Counters)
+
+Global feedback totals (all tenants combined).
+
+| Key Pattern | Description |
+|-------------|-------------|
+| `fh:ai_assistant:feedback:total:accepted` | Total accepted |
+| `fh:ai_assistant:feedback:total:rejected` | Total rejected |
+| `fh:ai_assistant:feedback:total:modified` | Total modified |
+| `fh:ai_assistant:feedback:tool:{tool}:suggested` | Global tool suggestion count |
+| `fh:ai_assistant:feedback:tool:{tool}:accepted` | Global tool acceptance count |
+| `fh:ai_assistant:feedback:tool:{tool}:rejected` | Global tool rejection count |
+
+**Common Usage Examples:**
+```bash
+# Get tenant monthly usage
+redis-cli GET fh:tenant:acme:ai_assistant:usage:2026-01:requests
+redis-cli GET fh:tenant:acme:ai_assistant:usage:2026-01:cost_cents
+
+# Get model routing config
+redis-cli GET fh:tenant:acme:ai_assistant:model_routing
+
+# Get feedback stats
+redis-cli GET fh:tenant:acme:ai_assistant:feedback:total:accepted
+redis-cli GET fh:tenant:acme:ai_assistant:feedback:total:rejected
+
+# Get global usage
+redis-cli GET fh:ai_assistant:usage:total:cost_cents
+
+# Get recent feedback events
+redis-cli LRANGE fh:tenant:acme:ai_assistant:feedback 0 49
+```
+
+---
+
 ## Metrics Data Model
 
 Metrics use a **summary-based architecture** with multi-instance support. Each fh-client instance:

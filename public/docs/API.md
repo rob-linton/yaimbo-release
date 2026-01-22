@@ -36,6 +36,7 @@ This document provides a comprehensive reference for all REST API endpoints in t
 - [Version Check](#version-check)
 - [Billing Report](#billing-report)
 - [Notifications](#notifications)
+- [AI Assistant](#ai-assistant)
 - [Audit Log](#audit-log)
 - [WebSocket](#websocket)
 - [System Status](#system-status)
@@ -5137,6 +5138,610 @@ Delete/dismiss a notification.
 ```json
 {
   "success": true
+}
+```
+
+---
+
+## AI Assistant
+
+AI-powered WAF configuration assistant. Requires **Professional+ tier** license.
+
+### POST /api/tenants/:id/ai-assistant/analyze
+
+Send a message and get AI analysis/recommendations.
+
+**Auth:** Tenant (Professional+ tier required)
+
+**Request:**
+```json
+{
+  "message": "My WordPress site has too many false positives",
+  "mode": "plan",
+  "session_id": "optional-uuid",
+  "history": []
+}
+```
+
+**Mode values:**
+- `plan` (default) - AI suggests but does not apply changes
+- `ask` - AI proposes each change individually for confirmation
+- `auto` - AI applies changes automatically
+
+**Response:**
+```json
+{
+  "session_id": "uuid",
+  "message": "I analyzed your WAF configuration...",
+  "pending_actions": [
+    {
+      "id": "action-uuid-1",
+      "tool": "apply_preset",
+      "parameters": {"preset_id": "wordpress"},
+      "reason": "Detected WordPress paths in 78% of blocked requests",
+      "impact": "Will exclude 12 rules known to cause WP false positives"
+    }
+  ],
+  "applied_actions": [],
+  "analysis": {
+    "health_score": 62,
+    "false_positive_estimate": "high",
+    "detected_application": "wordpress"
+  }
+}
+```
+
+---
+
+### POST /api/tenants/:id/ai-assistant/apply
+
+Apply approved AI actions.
+
+**Auth:** Tenant (Professional+ tier required, write access)
+
+**Request:**
+```json
+{
+  "session_id": "uuid",
+  "action_ids": ["action-uuid-1", "action-uuid-2"]
+}
+```
+
+**Response:**
+```json
+{
+  "results": [
+    {
+      "action_id": "action-uuid-1",
+      "success": true,
+      "message": "Applied WordPress preset"
+    }
+  ]
+}
+```
+
+---
+
+### GET /api/tenants/:id/ai-assistant/history
+
+Get AI action history.
+
+**Auth:** Tenant (Professional+ tier required)
+
+**Query params:**
+- `limit` - Max entries (default: 50)
+
+**Response:**
+```json
+{
+  "history": [
+    {
+      "type": "analyze",
+      "timestamp": 1704153600,
+      "actor": "tenant:acme",
+      "message": "Analyze my WAF config",
+      "mode": "plan",
+      "pending_actions": 3,
+      "applied_actions": 0
+    }
+  ]
+}
+```
+
+---
+
+### GET /api/tenants/:id/ai-assistant/settings
+
+Get AI assistant settings.
+
+**Auth:** Tenant (Professional+ tier required)
+
+**Response:**
+```json
+{
+  "enabled": true,
+  "mode": "plan",
+  "available": true
+}
+```
+
+---
+
+### PUT /api/tenants/:id/ai-assistant/settings
+
+Update AI assistant settings.
+
+**Auth:** Tenant (Professional+ tier required, write access)
+
+**Request:**
+```json
+{
+  "enabled": true,
+  "mode": "plan"
+}
+```
+
+---
+
+### DELETE /api/tenants/:id/ai-assistant/session
+
+Clear current AI session.
+
+**Auth:** Tenant (Professional+ tier required)
+
+**Query params:**
+- `session_id` (required) - Session to clear
+
+---
+
+### GET /api/tenants/:id/ai-assistant/context
+
+Get current WAF context (for debugging).
+
+**Auth:** Tenant (Professional+ tier required)
+
+**Response:**
+```json
+{
+  "tenant_id": "acme",
+  "timestamp": "2026-01-23T10:30:00Z",
+  "metrics_summary": {...},
+  "waf_config": {...},
+  "recent_blocks": [...],
+  "block_analysis": {...},
+  "trust_system": {...},
+  "dos_status": {...},
+  "available_presets": ["wordpress", "nodejs", ...],
+  "detected_application_hints": {...}
+}
+```
+
+---
+
+### GET /api/ai-assistant/status
+
+Get AI assistant configuration status (super-admin only).
+
+**Auth:** Super-admin
+
+**Response:**
+```json
+{
+  "available": true,
+  "model": "claude-sonnet-4-20250514",
+  "documentation_loaded": true
+}
+```
+
+---
+
+### POST /api/tenants/:id/ai-assistant/undo
+
+Undo a previously applied AI action.
+
+**Auth:** Tenant (Professional+ tier required, write access)
+
+**Request:**
+```json
+{
+  "undo": {
+    "tool": "undo_exclude_rule",
+    "parameters": {"rule_id": "942100"},
+    "original_action_id": "action-uuid-1"
+  }
+}
+```
+
+**Response:**
+```json
+{
+  "success": true,
+  "message": "Re-enabled rule 942100"
+}
+```
+
+---
+
+### GET /api/tenants/:id/ai-assistant/sessions
+
+List recent AI sessions.
+
+**Auth:** Tenant (Professional+ tier required)
+
+**Query params:**
+- `limit` - Max sessions (default: 10)
+
+**Response:**
+```json
+{
+  "sessions": [
+    {
+      "id": "session-uuid",
+      "started_at": "2026-01-23T10:30:00Z",
+      "last_activity": "2026-01-23T10:35:00Z",
+      "message_count": 5,
+      "pending_actions": 2,
+      "applied_actions": 1
+    }
+  ]
+}
+```
+
+---
+
+### GET /api/tenants/:id/ai-assistant/sessions/:sessionId
+
+Get a specific AI session with full history.
+
+**Auth:** Tenant (Professional+ tier required)
+
+**Response:**
+```json
+{
+  "id": "session-uuid",
+  "messages": [
+    {
+      "role": "user",
+      "content": "Analyze my WAF config",
+      "timestamp": 1704153600
+    },
+    {
+      "role": "assistant",
+      "content": "I analyzed your configuration...",
+      "timestamp": 1704153605,
+      "actions": [...]
+    }
+  ],
+  "pending_actions": [...],
+  "applied_results": [...],
+  "started_at": 1704153600,
+  "last_activity": 1704153605
+}
+```
+
+---
+
+### GET /api/tenants/:id/ai-assistant/proactive/status
+
+Get proactive monitoring status.
+
+**Auth:** Tenant (Professional+ tier required)
+
+**Response:**
+```json
+{
+  "enabled": true,
+  "frequency": "daily",
+  "last_run": "2026-01-22T06:00:00Z",
+  "last_health_score": 87,
+  "pending_issues": 1,
+  "next_run": "2026-01-23T06:00:00Z"
+}
+```
+
+---
+
+### PUT /api/tenants/:id/ai-assistant/proactive/settings
+
+Update proactive monitoring settings.
+
+**Auth:** Tenant (Professional+ tier required, write access)
+
+**Request:**
+```json
+{
+  "enabled": true,
+  "frequency": "daily"
+}
+```
+
+**Frequency values:** `hourly`, `daily`, `weekly`
+
+---
+
+### POST /api/tenants/:id/ai-assistant/proactive/trigger
+
+Manually trigger proactive analysis.
+
+**Auth:** Tenant (Professional+ tier required, write access)
+
+**Response:**
+```json
+{
+  "health_score": 85,
+  "issues": [
+    {
+      "severity": "warning",
+      "category": "false_positive",
+      "summary": "High false positive rate on /api/webhook",
+      "details": "Rule 942100 triggered 847 times...",
+      "suggested_action": "Consider excluding this rule"
+    }
+  ],
+  "metrics_summary": {
+    "blocks_24h": 1247,
+    "false_positive_estimate": "medium",
+    "attack_likelihood": "none"
+  }
+}
+```
+
+---
+
+### GET /api/tenants/:id/ai-assistant/proactive/history
+
+Get proactive analysis history.
+
+**Auth:** Tenant (Professional+ tier required)
+
+**Query params:**
+- `limit` - Max entries (default: 10)
+
+**Response:**
+```json
+{
+  "history": [
+    {
+      "timestamp": "2026-01-22T06:00:00Z",
+      "health_score": 87,
+      "issues": [...],
+      "metrics_summary": {...}
+    }
+  ]
+}
+```
+
+### GET /api/tenants/:id/ai-assistant/analyze/stream
+
+Stream AI analysis using Server-Sent Events (SSE).
+
+**Auth:** Tenant (Professional+ tier required)
+
+**Query params:**
+- `message` - The user message/query (required)
+- `mode` - Operation mode: `plan`, `ask`, `auto` (default: plan)
+- `session_id` - Optional session ID to continue conversation
+- `model` - Optional preferred model override
+
+**Response:** `text/event-stream` (SSE)
+
+**Events:**
+```
+event: sessionCreated
+data: {"session_id": "uuid"}
+
+event: modelSelected
+data: {"model": "claude-sonnet-4-20250514"}
+
+event: status
+data: {"status": "Building WAF context..."}
+
+event: textDelta
+data: {"text": "I analyzed your..."}
+
+event: pendingActions
+data: {"actions": [...]}
+
+event: actionApplied
+data: {"action_id": "uuid", "success": true, "message": "..."}
+
+event: complete
+data: {"session_id": "uuid", "message": "...", "pending_actions": [...], "usage": {...}}
+
+event: error
+data: {"error": "..."}
+```
+
+### GET /api/tenants/:id/ai-assistant/usage
+
+Get AI usage statistics for a tenant.
+
+**Auth:** Tenant (Professional+ tier required)
+
+**Query params:**
+- `month` - Optional month filter in `YYYY-MM` format (default: current month)
+
+**Response:**
+```json
+{
+  "total_requests": 150,
+  "input_tokens": 250000,
+  "output_tokens": 50000,
+  "total_cost_cents": 135,
+  "requests_by_model": {
+    "claude-3-5-haiku-20241022": 100,
+    "claude-sonnet-4-20250514": 50
+  },
+  "tokens_by_model": {
+    "claude-3-5-haiku-20241022": 150000,
+    "claude-sonnet-4-20250514": 150000
+  },
+  "period_start": "2026-01-01T00:00:00Z",
+  "period_end": "2026-01-31T23:59:59Z"
+}
+```
+
+### GET /api/ai-assistant/usage/global
+
+Get global AI usage statistics (super-admin only).
+
+**Auth:** Super-admin
+
+**Response:**
+```json
+{
+  "total_requests": 5000,
+  "input_tokens": 10000000,
+  "output_tokens": 2000000,
+  "total_cost_cents": 4500,
+  "requests_by_model": {},
+  "tokens_by_model": {},
+  "period_start": "2024-01-01T00:00:00Z",
+  "period_end": "2026-01-23T12:00:00Z"
+}
+```
+
+### GET /api/tenants/:id/ai-assistant/model-routing
+
+Get model routing configuration.
+
+**Auth:** Tenant (Professional+ tier required)
+
+**Response:**
+```json
+{
+  "simple_model": "claude-3-5-haiku-20241022",
+  "standard_model": "claude-sonnet-4-20250514",
+  "complex_model": "claude-sonnet-4-20250514",
+  "auto_route_enabled": true
+}
+```
+
+### PUT /api/tenants/:id/ai-assistant/model-routing
+
+Update model routing configuration.
+
+**Auth:** Tenant (Professional+ tier required, write access)
+
+**Request:**
+```json
+{
+  "simple_model": "claude-3-5-haiku-20241022",
+  "standard_model": "claude-sonnet-4-20250514",
+  "complex_model": "claude-sonnet-4-20250514",
+  "auto_route_enabled": true
+}
+```
+
+**Response:**
+```json
+{
+  "success": true,
+  "config": {
+    "simple_model": "claude-3-5-haiku-20241022",
+    "standard_model": "claude-sonnet-4-20250514",
+    "complex_model": "claude-sonnet-4-20250514",
+    "auto_route_enabled": true
+  }
+}
+```
+
+### POST /api/tenants/:id/ai-assistant/feedback
+
+Record feedback on an AI suggestion.
+
+**Auth:** Tenant (Professional+ tier required)
+
+**Request:**
+```json
+{
+  "action_id": "uuid",
+  "tool": "exclude_rule",
+  "outcome": "accepted",
+  "modification_details": null
+}
+```
+
+Valid outcomes: `accepted`, `rejected`, `modified`
+
+**Response:**
+```json
+{
+  "success": true
+}
+```
+
+### GET /api/tenants/:id/ai-assistant/feedback/stats
+
+Get feedback statistics for a tenant.
+
+**Auth:** Tenant (Professional+ tier required)
+
+**Response:**
+```json
+{
+  "total_suggestions": 100,
+  "accepted": 75,
+  "rejected": 15,
+  "modified": 10,
+  "acceptance_rate": 0.75,
+  "by_tool": {
+    "exclude_rule": {
+      "tool": "exclude_rule",
+      "suggested": 40,
+      "accepted": 35,
+      "rejected": 5
+    },
+    "apply_preset": {
+      "tool": "apply_preset",
+      "suggested": 20,
+      "accepted": 18,
+      "rejected": 2
+    }
+  }
+}
+```
+
+### GET /api/tenants/:id/ai-assistant/feedback/recent
+
+Get recent feedback events.
+
+**Auth:** Tenant (Professional+ tier required)
+
+**Query params:**
+- `limit` - Max entries (default: 50)
+
+**Response:**
+```json
+{
+  "feedback": [
+    {
+      "action_id": "uuid",
+      "tenant_id": "acme",
+      "tool": "exclude_rule",
+      "outcome": "accepted",
+      "modification_details": null,
+      "timestamp": 1704153600000
+    }
+  ]
+}
+```
+
+### GET /api/ai-assistant/feedback/global
+
+Get global feedback statistics (super-admin only).
+
+**Auth:** Super-admin
+
+**Response:**
+```json
+{
+  "total_suggestions": 5000,
+  "accepted": 3750,
+  "rejected": 750,
+  "modified": 500,
+  "acceptance_rate": 0.75,
+  "by_tool": {...}
 }
 ```
 

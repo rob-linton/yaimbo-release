@@ -1081,4 +1081,81 @@ class ApiClient {
   Future<Map<String, dynamic>> getDismissedVersion() async {
     return get('/api/admin/version-check/dismissed');
   }
+
+  // ============================================================
+  // AI Assistant (Professional+ Tier)
+  // ============================================================
+
+  /// Send a message to the AI assistant for analysis
+  Future<Map<String, dynamic>> aiAssistantAnalyze(
+    String tenantId, {
+    required String message,
+    required String mode,
+    String? sessionId,
+    List<Map<String, dynamic>>? history,
+  }) async {
+    return post('/api/tenants/$tenantId/ai-assistant/analyze', {
+      'message': message,
+      'mode': mode,
+      if (sessionId != null) 'session_id': sessionId,
+      if (history != null) 'history': history,
+    });
+  }
+
+  /// Apply approved AI actions
+  Future<Map<String, dynamic>> aiAssistantApply(
+    String tenantId, {
+    required List<String> actionIds,
+    String? sessionId,
+  }) async {
+    return post('/api/tenants/$tenantId/ai-assistant/apply', {
+      'action_ids': actionIds,
+      if (sessionId != null) 'session_id': sessionId,
+    });
+  }
+
+  /// Get AI assistant action history
+  Future<Map<String, dynamic>> aiAssistantGetHistory(
+    String tenantId, {
+    int limit = 50,
+  }) async {
+    return get('/api/tenants/$tenantId/ai-assistant/history', queryParams: {
+      'limit': limit.toString(),
+    });
+  }
+
+  /// Get AI assistant settings
+  Future<Map<String, dynamic>> aiAssistantGetSettings(String tenantId) async {
+    return get('/api/tenants/$tenantId/ai-assistant/settings');
+  }
+
+  /// Update AI assistant settings
+  Future<Map<String, dynamic>> aiAssistantUpdateSettings(
+    String tenantId, {
+    bool? enabled,
+    String? mode,
+  }) async {
+    return put('/api/tenants/$tenantId/ai-assistant/settings', {
+      if (enabled != null) 'enabled': enabled,
+      if (mode != null) 'mode': mode,
+    });
+  }
+
+  /// Clear AI assistant session
+  Future<Map<String, dynamic>> aiAssistantClearSession(
+    String tenantId,
+    String sessionId,
+  ) async {
+    return delete('/api/tenants/$tenantId/ai-assistant/session?session_id=$sessionId');
+  }
+
+  /// Get current WAF context (for debugging)
+  Future<Map<String, dynamic>> aiAssistantGetContext(String tenantId) async {
+    return get('/api/tenants/$tenantId/ai-assistant/context');
+  }
+
+  /// Get AI assistant status (super-admin)
+  Future<Map<String, dynamic>> aiAssistantGetStatus() async {
+    return get('/api/ai-assistant/status');
+  }
 }

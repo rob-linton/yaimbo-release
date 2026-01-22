@@ -7,6 +7,13 @@ set -e
 
 cd "$(dirname "$0")"
 
+# Load environment variables from .env file if it exists
+if [ -f .env ]; then
+    set -a  # automatically export all variables
+    source .env
+    set +a
+fi
+
 # Colors for output
 RED='\033[0;31m'
 GREEN='\033[0;32m'
@@ -48,6 +55,9 @@ while [[ $# -gt 0 ]]; do
       echo "  DEV_MODE              Set to 'true' for development mode"
       echo "  LICENSE_PORTAL_URL    License portal URL (default: http://localhost:8090 in dev)"
       echo "  VERSION_CHECK_URL     Version check URL (default: http://localhost:8090/api/version in dev)"
+      echo "  CLAUDE_API_KEY        Anthropic API key for AI Assistant feature (Professional+ tier)"
+      echo ""
+      echo "You can also set variables in a .env file in this directory."
       exit 0
       ;;
     *)

@@ -1,0 +1,681 @@
+import 'package:flutter/material.dart';
+import 'package:flutter_riverpod/flutter_riverpod.dart';
+
+import '../../../providers/ai_assistant_provider.dart';
+import '../../../providers/auth_provider.dart';
+import '../../../providers/license_provider.dart';
+import '../../theme/app_theme.dart';
+import 'widgets/message_bubble.dart';
+import 'widgets/action_card.dart';
+import 'widgets/thinking_indicator.dart';
+
+/// AI Assistant screen - Full-page chat interface for WAF configuration help.
+///
+/// Professional+ tier feature that provides:
+/// - Three operation modes: Plan (default), Ask, Auto
+/// - Chat-based interaction with Claude AI
+/// - Pending actions panel for reviewing/applying recommendations
+/// - Health score visualization from proactive analysis
+class AiAssistantScreen extends ConsumerStatefulWidget {
+  const AiAssistantScreen({super.key});
+
+  @override
+  ConsumerState<AiAssistantScreen> createState() => _AiAssistantScreenState();
+}
+
+class _AiAssistantScreenState extends ConsumerState<AiAssistantScreen> {
+  final _messageController = TextEditingController();
+  final _scrollController = ScrollController();
+  final _focusNode = FocusNode();
+
+  @override
+  void initState() {
+    super.initState();
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      _initialize();
+    });
+  }
+
+  void _initialize() {
+    final authState = ref.read(authProvider);
+    final tenantId = authState.isSuperAdmin ? 'default' : authState.tenantId;
+    if (tenantId != null) {
+      ref.read(aiAssistantProvider(tenantId).notifier).loadSettings();
+    }
+  }
+
+  @override
+  void dispose() {
+    _messageController.dispose();
+    _scrollController.dispose();
+    _focusNode.dispose();
+    super.dispose();
+  }
+
+  void _scrollToBottom() {
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (_scrollController.hasClients) {
+        _scrollController.animateTo(
+          _scrollController.position.maxScrollExtent,
+          duration: const Duration(milliseconds: 300),
+          curve: Curves.easeOut,
+        );
+      }
+    });
+  }
+
+  void _sendMessage(String tenantId, String message) {
+    if (message.trim().isEmpty) return;
+    ref.read(aiAssistantProvider(tenantId).notifier).sendMessage(message);
+    _messageController.clear();
+    _scrollToBottom();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final authState = ref.watch(authProvider);
+    final licenseState = ref.watch(licenseProvider);
+    final tenantId = authState.isSuperAdmin ? 'default' : authState.tenantId;
+    final isDark = Theme.of(context).brightness == Brightness.dark;
+
+    // Check tier access (Professional+ required)
+    final tier = licenseState.tier ?? 'free';
+    final hasAccess = ['professional', 'business', 'agency'].contains(tier);
+
+    if (!hasAccess) {
+      return _buildUpgradePrompt(context, isDark);
+    }
+
+    if (tenantId == null) {
+      return _buildNoTenantError(context, isDark);
+    }
+
+    final state = ref.watch(aiAssistantProvider(tenantId));
+
+    return Scaffold(
+      backgroundColor: isDark ? AppTheme.darkBg : AppTheme.lightBg,
+      body: Column(
+        children: [
+          // Header
+          _buildHeader(context, tenantId, state, isDark),
+
+          // Main content
+          Expanded(
+            child: Row(
+              children: [
+                // Chat area (main)
+                Expanded(
+                  flex: 3,
+                  child: Column(
+                    children: [
+                      // Messages
+                      Expanded(
+                        child: _buildChatArea(context, tenantId, state, isDark),
+                      ),
+
+                      // Input bar
+                      _buildInputBar(context, tenantId, state, isDark),
+                    ],
+                  ),
+                ),
+
+                // Pending actions panel (side)
+                if (state.pendingActions.isNotEmpty)
+                  Container(
+                    width: 400,
+                    decoration: BoxDecoration(
+                      border: Border(
+                        left: BorderSide(
+                          color: isDark ? AppTheme.darkBorder : AppTheme.lightBorder,
+                        ),
+                      ),
+                    ),
+                    child: _buildActionsPanel(context, tenantId, state, isDark),
+                  ),
+              ],
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+
+  Widget _buildHeader(
+    BuildContext context,
+    String tenantId,
+    AiAssistantState state,
+    bool isDark,
+  ) {
+    return Container(
+      padding: const EdgeInsets.symmetric(horizontal: 24, vertical: 16),
+      decoration: BoxDecoration(
+        color: isDark ? AppTheme.darkSurface : AppTheme.lightSurface,
+        border: Border(
+          bottom: BorderSide(
+            color: isDark ? AppTheme.darkBorder : AppTheme.lightBorder,
+          ),
+        ),
+      ),
+      child: Row(
+        children: [
+          // Title
+          Icon(
+            Icons.smart_toy,
+            size: 28,
+            color: Theme.of(context).colorScheme.primary,
+          ),
+          const SizedBox(width: 12),
+          Text(
+            'AI Assistant',
+            style: Theme.of(context).textTheme.headlineSmall,
+          ),
+          const SizedBox(width: 8),
+          Container(
+            padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
+            decoration: BoxDecoration(
+              color: AppTheme.info.withAlpha(30),
+              borderRadius: BorderRadius.circular(4),
+            ),
+            child: Text(
+              'Beta',
+              style: TextStyle(
+                color: AppTheme.info,
+                fontSize: 11,
+                fontWeight: FontWeight.w600,
+              ),
+            ),
+          ),
+
+          const Spacer(),
+
+          // Mode selector
+          _buildModeSelector(context, tenantId, state, isDark),
+
+          const SizedBox(width: 16),
+
+          // Health score badge (if available)
+          if (state.lastAnalysis?.healthScore != null)
+            _buildHealthBadge(context, state.lastAnalysis!.healthScore!, isDark),
+
+          const SizedBox(width: 16),
+
+          // Clear session button
+          IconButton(
+            icon: const Icon(Icons.refresh),
+            tooltip: 'Clear conversation',
+            onPressed: state.sessionId != null
+                ? () => ref.read(aiAssistantProvider(tenantId).notifier).clearSession()
+                : null,
+          ),
+        ],
+      ),
+    );
+  }
+
+  Widget _buildModeSelector(
+    BuildContext context,
+    String tenantId,
+    AiAssistantState state,
+    bool isDark,
+  ) {
+    return SegmentedButton<AiAssistantMode>(
+      segments: const [
+        ButtonSegment(
+          value: AiAssistantMode.plan,
+          label: Text('Plan'),
+          icon: Icon(Icons.list_alt, size: 18),
+        ),
+        ButtonSegment(
+          value: AiAssistantMode.ask,
+          label: Text('Ask'),
+          icon: Icon(Icons.help_outline, size: 18),
+        ),
+        ButtonSegment(
+          value: AiAssistantMode.auto,
+          label: Text('Auto'),
+          icon: Icon(Icons.auto_awesome, size: 18),
+        ),
+      ],
+      selected: {state.mode},
+      onSelectionChanged: (modes) {
+        ref.read(aiAssistantProvider(tenantId).notifier).setMode(modes.first);
+      },
+      style: ButtonStyle(
+        visualDensity: VisualDensity.compact,
+      ),
+    );
+  }
+
+  Widget _buildHealthBadge(BuildContext context, int score, bool isDark) {
+    Color color;
+    if (score >= 80) {
+      color = AppTheme.success;
+    } else if (score >= 60) {
+      color = AppTheme.warning;
+    } else {
+      color = AppTheme.error;
+    }
+
+    return Container(
+      padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
+      decoration: BoxDecoration(
+        color: color.withAlpha(30),
+        borderRadius: BorderRadius.circular(8),
+        border: Border.all(color: color.withAlpha(100)),
+      ),
+      child: Row(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          Icon(Icons.favorite, size: 16, color: color),
+          const SizedBox(width: 8),
+          Text(
+            'Health: $score%',
+            style: TextStyle(
+              color: color,
+              fontWeight: FontWeight.w600,
+              fontSize: 13,
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+
+  Widget _buildChatArea(
+    BuildContext context,
+    String tenantId,
+    AiAssistantState state,
+    bool isDark,
+  ) {
+    if (state.messages.isEmpty && !state.isLoading) {
+      return _buildWelcomeView(context, tenantId, isDark);
+    }
+
+    return ListView.builder(
+      controller: _scrollController,
+      padding: const EdgeInsets.all(24),
+      itemCount: state.messages.length + (state.isLoading ? 1 : 0),
+      itemBuilder: (context, index) {
+        if (index == state.messages.length) {
+          // Loading indicator
+          return const Padding(
+            padding: EdgeInsets.only(top: 16),
+            child: ThinkingIndicator(),
+          );
+        }
+
+        final message = state.messages[index];
+        return Padding(
+          padding: const EdgeInsets.only(bottom: 16),
+          child: MessageBubble(
+            message: message,
+            isDark: isDark,
+          ),
+        );
+      },
+    );
+  }
+
+  Widget _buildWelcomeView(BuildContext context, String tenantId, bool isDark) {
+    return Center(
+      child: ConstrainedBox(
+        constraints: const BoxConstraints(maxWidth: 600),
+        child: Column(
+          mainAxisAlignment: MainAxisAlignment.center,
+          children: [
+            Icon(
+              Icons.smart_toy_outlined,
+              size: 64,
+              color: Theme.of(context).colorScheme.primary.withAlpha(100),
+            ),
+            const SizedBox(height: 24),
+            Text(
+              'AI WAF Configuration Assistant',
+              style: Theme.of(context).textTheme.headlineMedium,
+              textAlign: TextAlign.center,
+            ),
+            const SizedBox(height: 12),
+            Text(
+              'I can help you analyze your WAF configuration, identify false positives, '
+              'and recommend optimizations. What would you like to do?',
+              style: Theme.of(context).textTheme.bodyLarge?.copyWith(
+                    color: isDark ? AppTheme.darkTextSecondary : AppTheme.lightTextSecondary,
+                  ),
+              textAlign: TextAlign.center,
+            ),
+            const SizedBox(height: 32),
+
+            // Quick action cards
+            Wrap(
+              spacing: 12,
+              runSpacing: 12,
+              alignment: WrapAlignment.center,
+              children: [
+                _buildQuickAction(
+                  context,
+                  tenantId,
+                  icon: Icons.analytics,
+                  label: 'Analyze Configuration',
+                  description: 'Review current WAF settings',
+                  prompt: 'Analyze my current WAF configuration and identify any issues.',
+                  isDark: isDark,
+                ),
+                _buildQuickAction(
+                  context,
+                  tenantId,
+                  icon: Icons.warning_amber,
+                  label: 'Find False Positives',
+                  description: 'Identify blocked legitimate traffic',
+                  prompt: 'Help me identify and fix false positives in my WAF rules.',
+                  isDark: isDark,
+                ),
+                _buildQuickAction(
+                  context,
+                  tenantId,
+                  icon: Icons.security,
+                  label: 'Optimize Security',
+                  description: 'Improve protection settings',
+                  prompt: 'Suggest ways to optimize my WAF for better security.',
+                  isDark: isDark,
+                ),
+                _buildQuickAction(
+                  context,
+                  tenantId,
+                  icon: Icons.speed,
+                  label: 'Check Performance',
+                  description: 'Review WAF impact on latency',
+                  prompt: 'Analyze the performance impact of my WAF rules and suggest optimizations.',
+                  isDark: isDark,
+                ),
+              ],
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+
+  Widget _buildQuickAction(
+    BuildContext context,
+    String tenantId, {
+    required IconData icon,
+    required String label,
+    required String description,
+    required String prompt,
+    required bool isDark,
+  }) {
+    return SizedBox(
+      width: 280,
+      child: Card(
+        child: InkWell(
+          onTap: () => _sendMessage(tenantId, prompt),
+          borderRadius: BorderRadius.circular(12),
+          child: Padding(
+            padding: const EdgeInsets.all(16),
+            child: Row(
+              children: [
+                Container(
+                  padding: const EdgeInsets.all(12),
+                  decoration: BoxDecoration(
+                    color: Theme.of(context).colorScheme.primary.withAlpha(30),
+                    borderRadius: BorderRadius.circular(8),
+                  ),
+                  child: Icon(
+                    icon,
+                    color: Theme.of(context).colorScheme.primary,
+                  ),
+                ),
+                const SizedBox(width: 16),
+                Expanded(
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Text(
+                        label,
+                        style: Theme.of(context).textTheme.titleSmall,
+                      ),
+                      const SizedBox(height: 4),
+                      Text(
+                        description,
+                        style: Theme.of(context).textTheme.bodySmall,
+                      ),
+                    ],
+                  ),
+                ),
+                Icon(
+                  Icons.arrow_forward_ios,
+                  size: 16,
+                  color: isDark ? AppTheme.darkTextSecondary : AppTheme.lightTextSecondary,
+                ),
+              ],
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+
+  Widget _buildInputBar(
+    BuildContext context,
+    String tenantId,
+    AiAssistantState state,
+    bool isDark,
+  ) {
+    return Container(
+      padding: const EdgeInsets.all(16),
+      decoration: BoxDecoration(
+        color: isDark ? AppTheme.darkSurface : AppTheme.lightSurface,
+        border: Border(
+          top: BorderSide(
+            color: isDark ? AppTheme.darkBorder : AppTheme.lightBorder,
+          ),
+        ),
+      ),
+      child: Row(
+        children: [
+          // Quick action chips (when conversation started)
+          if (state.messages.isNotEmpty) ...[
+            ActionChip(
+              avatar: const Icon(Icons.analytics, size: 18),
+              label: const Text('Analyze'),
+              onPressed: () => _sendMessage(tenantId, 'Analyze my current WAF configuration'),
+            ),
+            const SizedBox(width: 8),
+            ActionChip(
+              avatar: const Icon(Icons.warning, size: 18),
+              label: const Text('False positives'),
+              onPressed: () => _sendMessage(tenantId, 'Help me reduce false positives'),
+            ),
+            const SizedBox(width: 16),
+          ],
+
+          // Text input
+          Expanded(
+            child: TextField(
+              controller: _messageController,
+              focusNode: _focusNode,
+              decoration: const InputDecoration(
+                labelText: 'Message',
+                hintText: 'Ask about your WAF configuration...',
+                prefixIcon: Icon(Icons.chat_bubble_outline),
+              ),
+              textInputAction: TextInputAction.send,
+              onSubmitted: (_) => _sendMessage(tenantId, _messageController.text),
+              enabled: !state.isLoading,
+            ),
+          ),
+
+          const SizedBox(width: 12),
+
+          // Send button
+          FilledButton.icon(
+            onPressed: state.isLoading
+                ? null
+                : () => _sendMessage(tenantId, _messageController.text),
+            icon: state.isLoading
+                ? const SizedBox(
+                    width: 16,
+                    height: 16,
+                    child: CircularProgressIndicator(strokeWidth: 2),
+                  )
+                : const Icon(Icons.send),
+            label: const Text('Send'),
+          ),
+        ],
+      ),
+    );
+  }
+
+  Widget _buildActionsPanel(
+    BuildContext context,
+    String tenantId,
+    AiAssistantState state,
+    bool isDark,
+  ) {
+    return Column(
+      children: [
+        // Panel header
+        Container(
+          padding: const EdgeInsets.all(16),
+          decoration: BoxDecoration(
+            color: isDark ? AppTheme.darkSurface : AppTheme.lightSurface,
+            border: Border(
+              bottom: BorderSide(
+                color: isDark ? AppTheme.darkBorder : AppTheme.lightBorder,
+              ),
+            ),
+          ),
+          child: Row(
+            children: [
+              Icon(
+                Icons.pending_actions,
+                color: AppTheme.warning,
+                size: 20,
+              ),
+              const SizedBox(width: 8),
+              Text(
+                'Pending Actions (${state.pendingActions.length})',
+                style: Theme.of(context).textTheme.titleMedium,
+              ),
+              const Spacer(),
+              OutlinedButton(
+                onPressed: () =>
+                    ref.read(aiAssistantProvider(tenantId).notifier).rejectAllActions(),
+                child: const Text('Reject All'),
+              ),
+              const SizedBox(width: 8),
+              FilledButton.icon(
+                onPressed: () =>
+                    ref.read(aiAssistantProvider(tenantId).notifier).applyAllActions(),
+                icon: const Icon(Icons.done_all),
+                label: const Text('Apply All'),
+              ),
+            ],
+          ),
+        ),
+
+        // Action cards list
+        Expanded(
+          child: ListView.builder(
+            padding: const EdgeInsets.all(16),
+            itemCount: state.pendingActions.length,
+            itemBuilder: (context, index) {
+              final action = state.pendingActions[index];
+              return Padding(
+                padding: const EdgeInsets.only(bottom: 12),
+                child: ActionCard(
+                  action: action,
+                  onApply: () => ref
+                      .read(aiAssistantProvider(tenantId).notifier)
+                      .applyAction(action),
+                  onReject: () => ref
+                      .read(aiAssistantProvider(tenantId).notifier)
+                      .rejectAction(action),
+                  isDark: isDark,
+                ),
+              );
+            },
+          ),
+        ),
+      ],
+    );
+  }
+
+  Widget _buildUpgradePrompt(BuildContext context, bool isDark) {
+    return Center(
+      child: ConstrainedBox(
+        constraints: const BoxConstraints(maxWidth: 500),
+        child: Card(
+          child: Padding(
+            padding: const EdgeInsets.all(32),
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                Icon(
+                  Icons.lock_outline,
+                  size: 64,
+                  color: Theme.of(context).colorScheme.primary.withAlpha(100),
+                ),
+                const SizedBox(height: 24),
+                Text(
+                  'AI Assistant - Professional Feature',
+                  style: Theme.of(context).textTheme.headlineSmall,
+                  textAlign: TextAlign.center,
+                ),
+                const SizedBox(height: 12),
+                Text(
+                  'The AI Assistant is available on Professional, Business, and Agency tiers. '
+                  'Upgrade your plan to access intelligent WAF configuration assistance.',
+                  style: Theme.of(context).textTheme.bodyLarge?.copyWith(
+                        color: isDark ? AppTheme.darkTextSecondary : AppTheme.lightTextSecondary,
+                      ),
+                  textAlign: TextAlign.center,
+                ),
+                const SizedBox(height: 24),
+                FilledButton.icon(
+                  onPressed: () {
+                    // Navigate to billing or show upgrade dialog
+                  },
+                  icon: const Icon(Icons.upgrade),
+                  label: const Text('View Pricing'),
+                ),
+              ],
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+
+  Widget _buildNoTenantError(BuildContext context, bool isDark) {
+    return Center(
+      child: Card(
+        child: Padding(
+          padding: const EdgeInsets.all(32),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              Icon(
+                Icons.error_outline,
+                size: 64,
+                color: AppTheme.error.withAlpha(100),
+              ),
+              const SizedBox(height: 24),
+              Text(
+                'No Tenant Selected',
+                style: Theme.of(context).textTheme.headlineSmall,
+              ),
+              const SizedBox(height: 12),
+              Text(
+                'Please select a tenant to use the AI Assistant.',
+                style: Theme.of(context).textTheme.bodyLarge?.copyWith(
+                      color: isDark ? AppTheme.darkTextSecondary : AppTheme.lightTextSecondary,
+                    ),
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+}
