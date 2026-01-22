@@ -151,12 +151,14 @@ class AnalyzeRequest {
   final AiAssistantMode mode;
   final String? sessionId;
   final List<ChatMessage>? history;
+  final String? model;
 
   AnalyzeRequest({
     required this.message,
     required this.mode,
     this.sessionId,
     this.history,
+    this.model,
   });
 
   factory AnalyzeRequest.fromJson(Map<String, dynamic> json) {
@@ -173,6 +175,7 @@ class AnalyzeRequest {
               .map((m) => ChatMessage.fromJson(m as Map<String, dynamic>))
               .toList()
           : null,
+      model: json['model'] as String?,
     );
   }
 }

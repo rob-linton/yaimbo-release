@@ -188,6 +188,40 @@ class AiAnalysis {
       );
 }
 
+/// Available Claude models for the AI assistant
+class AiModel {
+  final String id;
+  final String displayName;
+  final String description;
+
+  const AiModel({
+    required this.id,
+    required this.displayName,
+    required this.description,
+  });
+
+  static const sonnet = AiModel(
+    id: 'claude-sonnet-4-20250514',
+    displayName: 'Claude Sonnet 4',
+    description: 'Fast and efficient',
+  );
+
+  static const opus = AiModel(
+    id: 'claude-opus-4-5-20251101',
+    displayName: 'Claude Opus 4.5',
+    description: 'Most capable',
+  );
+
+  static const List<AiModel> availableModels = [sonnet, opus];
+
+  static AiModel fromId(String id) {
+    return availableModels.firstWhere(
+      (m) => m.id == id,
+      orElse: () => sonnet,
+    );
+  }
+}
+
 /// State for the AI assistant
 class AiAssistantState {
   final AiAssistantMode mode;
@@ -200,6 +234,7 @@ class AiAssistantState {
   final bool isAvailable;
   final bool hasApiKey;
   final String? apiKeyPreview;
+  final AiModel selectedModel;
 
   const AiAssistantState({
     this.mode = AiAssistantMode.plan,
@@ -212,6 +247,7 @@ class AiAssistantState {
     this.isAvailable = false,
     this.hasApiKey = false,
     this.apiKeyPreview,
+    this.selectedModel = AiModel.sonnet,
   });
 
   AiAssistantState copyWith({
@@ -225,6 +261,7 @@ class AiAssistantState {
     bool? isAvailable,
     bool? hasApiKey,
     String? apiKeyPreview,
+    AiModel? selectedModel,
   }) {
     return AiAssistantState(
       mode: mode ?? this.mode,
@@ -237,6 +274,7 @@ class AiAssistantState {
       isAvailable: isAvailable ?? this.isAvailable,
       hasApiKey: hasApiKey ?? this.hasApiKey,
       apiKeyPreview: apiKeyPreview ?? this.apiKeyPreview,
+      selectedModel: selectedModel ?? this.selectedModel,
     );
   }
 }
@@ -312,6 +350,11 @@ class AiAssistantNotifier extends StateNotifier<AiAssistantState> {
     }
   }
 
+  /// Set the AI model
+  void setModel(AiModel model) {
+    state = state.copyWith(selectedModel: model);
+  }
+
   /// Send a message to the AI assistant
   Future<void> sendMessage(String message) async {
     if (message.trim().isEmpty) return;
@@ -332,6 +375,7 @@ class AiAssistantNotifier extends StateNotifier<AiAssistantState> {
         mode: state.mode.name,
         sessionId: state.sessionId,
         history: state.messages.map((m) => m.toJson()).toList(),
+        model: state.selectedModel.id,
       );
 
       final sessionId = response['session_id'] as String?;

@@ -1093,12 +1093,14 @@ class ApiClient {
     required String mode,
     String? sessionId,
     List<Map<String, dynamic>>? history,
+    String? model,
   }) async {
     return post('/api/tenants/$tenantId/ai-assistant/analyze', {
       'message': message,
       'mode': mode,
       if (sessionId != null) 'session_id': sessionId,
       if (history != null) 'history': history,
+      if (model != null) 'model': model,
     });
   }
 

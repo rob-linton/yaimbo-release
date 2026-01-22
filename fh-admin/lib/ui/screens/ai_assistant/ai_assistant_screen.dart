@@ -256,6 +256,11 @@ class _AiAssistantScreenState extends ConsumerState<AiAssistantScreen> {
 
           const Spacer(),
 
+          // Model selector
+          _buildModelSelector(context, tenantId, state, isDark),
+
+          const SizedBox(width: 16),
+
           // Mode selector
           _buildModeSelector(context, tenantId, state, isDark),
 
@@ -310,6 +315,58 @@ class _AiAssistantScreenState extends ConsumerState<AiAssistantScreen> {
       },
       style: ButtonStyle(
         visualDensity: VisualDensity.compact,
+      ),
+    );
+  }
+
+  Widget _buildModelSelector(
+    BuildContext context,
+    String tenantId,
+    AiAssistantState state,
+    bool isDark,
+  ) {
+    return Container(
+      padding: const EdgeInsets.symmetric(horizontal: 12),
+      decoration: BoxDecoration(
+        color: isDark ? AppTheme.darkSurface : Colors.grey.shade100,
+        borderRadius: BorderRadius.circular(8),
+        border: Border.all(
+          color: isDark ? AppTheme.darkBorder : AppTheme.lightBorder,
+        ),
+      ),
+      child: DropdownButtonHideUnderline(
+        child: DropdownButton<AiModel>(
+          value: state.selectedModel,
+          isDense: true,
+          icon: const Icon(Icons.arrow_drop_down, size: 20),
+          items: AiModel.availableModels.map((model) {
+            return DropdownMenuItem(
+              value: model,
+              child: Row(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  Icon(
+                    model == AiModel.opus ? Icons.star : Icons.bolt,
+                    size: 16,
+                    color: model == AiModel.opus
+                        ? Colors.amber
+                        : Theme.of(context).colorScheme.primary,
+                  ),
+                  const SizedBox(width: 8),
+                  Text(
+                    model.displayName,
+                    style: const TextStyle(fontSize: 13),
+                  ),
+                ],
+              ),
+            );
+          }).toList(),
+          onChanged: (model) {
+            if (model != null) {
+              ref.read(aiAssistantProvider(tenantId).notifier).setModel(model);
+            }
+          },
+        ),
       ),
     );
   }
