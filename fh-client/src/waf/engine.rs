@@ -37,7 +37,24 @@ impl WafEngine {
         config: &CompiledWafConfig,
         request: &mut WafRequestContext,
     ) -> WafResult {
-        Self::evaluate_rules(&config.phase1_rules, config, request)
+        Self::evaluate_rules(&config.phase1_rules, config, request, None)
+    }
+
+    /// Evaluate Phase 1 rules with a dynamic threshold override
+    ///
+    /// This variant allows the trust system to provide a per-IP threshold
+    /// that differs from the tenant's configured threshold.
+    ///
+    /// # Arguments
+    /// * `config` - The compiled WAF configuration
+    /// * `request` - The request context to evaluate
+    /// * `threshold_override` - Dynamic threshold from trust system (replaces config.anomaly_threshold)
+    pub fn evaluate_phase1_with_threshold(
+        config: &CompiledWafConfig,
+        request: &mut WafRequestContext,
+        threshold_override: i32,
+    ) -> WafResult {
+        Self::evaluate_rules(&config.phase1_rules, config, request, Some(threshold_override))
     }
 
     /// Evaluate Phase 2 rules (headers + body)
@@ -48,7 +65,19 @@ impl WafEngine {
         config: &CompiledWafConfig,
         request: &mut WafRequestContext,
     ) -> WafResult {
-        Self::evaluate_rules(&config.phase2_rules, config, request)
+        Self::evaluate_rules(&config.phase2_rules, config, request, None)
+    }
+
+    /// Evaluate Phase 2 rules with a dynamic threshold override
+    ///
+    /// This variant allows the trust system to provide a per-IP threshold
+    /// that differs from the tenant's configured threshold.
+    pub fn evaluate_phase2_with_threshold(
+        config: &CompiledWafConfig,
+        request: &mut WafRequestContext,
+        threshold_override: i32,
+    ) -> WafResult {
+        Self::evaluate_rules(&config.phase2_rules, config, request, Some(threshold_override))
     }
 
     /// Evaluate Phase 3 rules (response headers only)
@@ -80,12 +109,22 @@ impl WafEngine {
     }
 
     /// Evaluate a set of rules against the request
+    ///
+    /// # Arguments
+    /// * `rules` - The rules to evaluate
+    /// * `config` - The compiled WAF configuration
+    /// * `request` - The request context to evaluate
+    /// * `threshold_override` - Optional dynamic threshold from trust system
     fn evaluate_rules(
         rules: &[Arc<CompiledRule>],
         config: &CompiledWafConfig,
         request: &mut WafRequestContext,
+        threshold_override: Option<i32>,
     ) -> WafResult {
         let mut matches = Vec::new();
+
+        // Use dynamic threshold if provided, otherwise use config threshold
+        let effective_threshold = threshold_override.unwrap_or(config.anomaly_threshold);
 
         // Check path whitelist first (fast exit)
         for path_prefix in &config.path_whitelist {
@@ -172,17 +211,17 @@ impl WafEngine {
                             rule_id = %rule.id,
                             score_delta = rule.score_delta,
                             total_score = current_score,
-                            threshold = config.anomaly_threshold,
+                            threshold = effective_threshold,
                             "Rule matched, score updated"
                         );
 
-                        // Check if anomaly threshold exceeded
-                        if current_score >= config.anomaly_threshold {
+                        // Check if anomaly threshold exceeded (using dynamic threshold)
+                        if current_score >= effective_threshold {
                             // In warn mode, log but don't block
                             if config.mode == WafMode::Warn {
                                 warn!(
                                     total_score = current_score,
-                                    threshold = config.anomaly_threshold,
+                                    threshold = effective_threshold,
                                     "Anomaly threshold exceeded (warn mode)"
                                 );
                                 // Add a special entry to track threshold violation
@@ -195,7 +234,7 @@ impl WafEngine {
                                     matched_data: String::new(),
                                     message: format!(
                                         "Anomaly score {} exceeds threshold {}",
-                                        current_score, config.anomaly_threshold
+                                        current_score, effective_threshold
                                     ),
                                     would_block: true,
                                 });
@@ -208,7 +247,7 @@ impl WafEngine {
                                 severity: Severity::Critical,
                                 message: format!(
                                     "Anomaly score {} exceeds threshold {}",
-                                    current_score, config.anomaly_threshold
+                                    current_score, effective_threshold
                                 ),
                                 matched_data: String::new(),
                                 matched_var: String::new(),
@@ -594,6 +633,7 @@ mod tests {
             msg: "Test rule".to_string(),
             tags: vec![],
             chain_next: None,
+            stored_performance_tier: None,
         }
     }
 
@@ -659,6 +699,7 @@ mod tests {
             msg: "Admin keyword".to_string(),
             tags: vec![],
             chain_next: None,
+            stored_performance_tier: None,
         };
 
         let rule2 = CompiledRule {
@@ -676,6 +717,7 @@ mod tests {
             msg: "Select keyword".to_string(),
             tags: vec![],
             chain_next: None,
+            stored_performance_tier: None,
         };
 
         let config = make_test_config(vec![Arc::new(rule1), Arc::new(rule2)], WafMode::Block);
@@ -755,6 +797,7 @@ mod tests {
             msg: "Test rule".to_string(),
             tags: vec![],
             chain_next: None,
+            stored_performance_tier: None,
         };
 
         let mut config = make_test_config(vec![Arc::new(rule)], WafMode::Block);

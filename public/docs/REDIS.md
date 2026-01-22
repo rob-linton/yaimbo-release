@@ -47,14 +47,19 @@ This document describes the complete Redis data model used by Yaimbo for configu
    - [Per-Tenant DoS Configuration](#per-tenant-dos-configuration)
    - [DoS Metrics](#dos-metrics)
    - [DoS Pub/Sub](#dos-pubsub)
-8. [Metrics Data Model](#metrics-data-model)
+8. [Trust System](#trust-system)
+   - [Per-Tenant Trust Configuration](#per-tenant-trust-configuration)
+   - [Trust Profile Data](#trust-profile-data)
+   - [Trust Events](#trust-events)
+   - [Trust Pub/Sub](#trust-pubsub)
+9. [Metrics Data Model](#metrics-data-model)
    - [Per-Tenant Metrics](#per-tenant-metrics)
    - [Global Metrics](#global-metrics)
    - [Multi-Instance Aggregation](#multi-instance-aggregation)
    - [Error Tracking](#error-tracking)
    - [Connection Profiles (Per-IP Behavioral Tracking)](#connection-profiles-per-ip-behavioral-tracking)
-9. [Key Reference](#key-reference)
-10. [Operations Guide](#operations-guide)
+10. [Key Reference](#key-reference)
+11. [Operations Guide](#operations-guide)
 
 ---
 
@@ -2621,6 +2626,166 @@ DoS configuration changes are published to `fh:routes:updates`:
 | `dos_ip_blocked` | `tenant_id`, `ip`, `reason`, `duration_secs` | IP was blocked |
 | `dos_ip_unblocked` | `tenant_id`, `ip` | IP was unblocked |
 | `dos_attack_detected` | `tenant_id`, `type`, `severity` | Attack pattern detected |
+
+---
+
+## Trust System
+
+The Trust System provides adaptive WAF threshold management to prevent false positive death spirals. It tracks IP reputation across WAF, DoS, and Bot protection systems, adjusting enforcement thresholds based on historical behavior.
+
+### Trust Levels
+
+| Level | Name | Threshold Adjustment | Description |
+|-------|------|---------------------|-------------|
+| 0 | Unknown | +3 (stricter) | New IP, no history |
+| 1 | Establishing | 0 (normal) | Building trust, <100 requests |
+| 2 | Trusted | +5 (relaxed) | Established clean history |
+| 3 | Suspect | -2 (strict) | Recent violations, recovering |
+| 4 | Malicious | instant block | Confirmed attacker |
+
+**Key Innovation:** Warnings don't decrease trust - only actual blocks do. This breaks the death spiral where false positives cascade into permanent blocks.
+
+---
+
+### Per-Tenant Trust Configuration
+
+#### `fh:tenant:{tenant_id}:trust:config` (Hash)
+
+Per-tenant trust system configuration.
+
+```
+Type: HASH
+Fields: Configuration key-value pairs
+```
+
+**Schema:**
+
+| Field | Type | Default | Description |
+|-------|------|---------|-------------|
+| `enabled` | string | "false" | Enable trust system |
+| `level_0_adjustment` | string | "3" | Threshold adjustment for Unknown IPs (stricter) |
+| `level_1_adjustment` | string | "0" | Threshold adjustment for Establishing IPs |
+| `level_2_adjustment` | string | "5" | Threshold adjustment for Trusted IPs (relaxed) |
+| `level_3_adjustment` | string | "-2" | Threshold adjustment for Suspect IPs (strict) |
+| `promote_threshold` | string | "100" | Clean requests required to become Trusted |
+| `recovery_cooldown_secs` | string | "1800" | Seconds before Suspect can recover |
+| `behavioral_enabled` | string | "true" | Use ConnectionProfile behavioral signals |
+| `cross_system_enabled` | string | "true" | DoS/Bot violations affect trust |
+
+**Operations:**
+```bash
+# Enable trust system for tenant
+redis-cli HSET fh:tenant:acme:trust:config \
+  enabled "true" \
+  level_0_adjustment "3" \
+  level_2_adjustment "5" \
+  behavioral_enabled "true"
+
+# Get tenant trust config
+redis-cli HGETALL fh:tenant:acme:trust:config
+```
+
+---
+
+### Trust Profile Data
+
+#### `fh:tenant:{tenant_id}:trust:{ip_hash}` (Hash)
+
+Per-IP trust profile tracking request history and trust level.
+
+```
+Type: HASH
+TTL: 7200 seconds (2 hours) - refreshed on access
+```
+
+**Schema:**
+
+| Field | Type | Description |
+|-------|------|-------------|
+| `level` | string | Current trust level (0-4) |
+| `clean` | string | Count of clean requests (no WAF match) |
+| `warned` | string | Count of warned requests (WAF match, not blocked) |
+| `blocked` | string | Count of blocked requests |
+| `last_violation` | string | Unix timestamp of last block |
+| `last_request` | string | Unix timestamp of last request |
+| `behavioral` | string | Behavioral adjustment score (-10 to +10) |
+
+**Operations:**
+```bash
+# Get IP trust profile (ip_hash is internal hash of IP)
+redis-cli HGETALL fh:tenant:acme:trust:abc123def
+
+# Check trust level
+redis-cli HGET fh:tenant:acme:trust:abc123def level
+
+# Manually reset IP to Unknown
+redis-cli HMSET fh:tenant:acme:trust:abc123def \
+  level "0" \
+  clean "0" \
+  warned "0" \
+  blocked "0" \
+  last_violation "0" \
+  behavioral "0"
+```
+
+---
+
+### Trust Events
+
+#### `fh:tenant:{tenant_id}:trust:events` (List)
+
+Recent trust level change events for audit and monitoring.
+
+```
+Type: LIST
+Max Length: 100 entries (LIFO, oldest trimmed)
+```
+
+**Entry Schema (JSON):**
+```json
+{
+  "timestamp": 1704153600,
+  "ip_masked": "192.168.1.xxx",
+  "ip_hash": "abc123def",
+  "previous_level": 2,
+  "previous_level_name": "Trusted",
+  "new_level": 3,
+  "new_level_name": "Suspect",
+  "trigger": "waf_block"
+}
+```
+
+**Trigger Values:**
+- `promotion` - Automatic promotion based on clean requests
+- `waf_block` - WAF blocked a request
+- `dos_block` - DoS protection blocked a request
+- `bot_block` - Bot protection blocked a request
+- `admin_reset` - Admin reset IP to Unknown
+- `admin_set` - Admin manually set trust level
+
+**Operations:**
+```bash
+# Get recent trust events
+redis-cli LRANGE fh:tenant:acme:trust:events 0 49
+
+# Get count of events
+redis-cli LLEN fh:tenant:acme:trust:events
+```
+
+---
+
+### Trust Pub/Sub
+
+Trust system configuration updates are published to `fh:routes:updates`:
+
+| Action | Fields | Description |
+|--------|--------|-------------|
+| `trust_config_updated` | `tenant_id` | Trust configuration was modified |
+
+**Example:**
+```json
+{"action": "trust_config_updated", "tenant_id": "acme"}
+```
 
 ---
 

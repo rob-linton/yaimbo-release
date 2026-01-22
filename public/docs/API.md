@@ -27,6 +27,7 @@ This document provides a comprehensive reference for all REST API endpoints in t
 - [OWASP CRS / WAF (Global)](#owasp-crs--waf-global)
 - [OWASP CRS / WAF (Per-Tenant)](#owasp-crs--waf-per-tenant)
 - [DoS Protection](#dos-protection)
+- [Trust System](#trust-system)
 - [GeoIP Database](#geoip-database)
 - [Raw Redis Access](#raw-redis-access)
 - [License Management](#license-management)
@@ -3858,6 +3859,196 @@ Get attack history.
       }
     }
   ]
+}
+```
+
+---
+
+## Trust System
+
+The Trust System provides adaptive WAF threshold management to prevent false positive death spirals. It tracks IP reputation across WAF, DoS, and Bot protection systems, adjusting enforcement thresholds based on historical behavior.
+
+### Trust Levels
+
+| Level | Name | Threshold Adjustment | Description |
+|-------|------|---------------------|-------------|
+| 0 | Unknown | +3 (stricter) | New IP, no history |
+| 1 | Establishing | 0 (normal) | Building trust, <100 requests |
+| 2 | Trusted | +5 (relaxed) | Established clean history |
+| 3 | Suspect | -2 (strict) | Recent violations, recovering |
+| 4 | Malicious | instant block | Confirmed attacker |
+
+### GET /api/tenants/:id/trust
+
+Get trust system configuration and statistics.
+
+**Auth:** Tenant
+
+**Response:**
+```json
+{
+  "config": {
+    "enabled": true,
+    "level_0_adjustment": 3,
+    "level_1_adjustment": 0,
+    "level_2_adjustment": 5,
+    "level_3_adjustment": -2,
+    "promote_threshold": 100,
+    "recovery_cooldown_secs": 1800,
+    "behavioral_enabled": true,
+    "cross_system_enabled": true
+  },
+  "stats": {
+    "total_profiles": 1234,
+    "unknown_count": 500,
+    "establishing_count": 400,
+    "trusted_count": 300,
+    "suspect_count": 30,
+    "malicious_count": 4
+  }
+}
+```
+
+### PUT /api/tenants/:id/trust
+
+Update trust system configuration.
+
+**Auth:** Tenant Write
+
+**Request Body:**
+```json
+{
+  "enabled": true,
+  "level_0_adjustment": 3,
+  "level_2_adjustment": 5,
+  "promote_threshold": 100,
+  "recovery_cooldown_secs": 1800,
+  "behavioral_enabled": true,
+  "cross_system_enabled": true
+}
+```
+
+**Response:**
+```json
+{
+  "success": true
+}
+```
+
+### GET /api/tenants/:id/trust/stats
+
+Get trust level distribution statistics only.
+
+**Auth:** Tenant
+
+**Response:**
+```json
+{
+  "total_profiles": 1234,
+  "unknown_count": 500,
+  "establishing_count": 400,
+  "trusted_count": 300,
+  "suspect_count": 30,
+  "malicious_count": 4
+}
+```
+
+### GET /api/tenants/:id/trust/events
+
+Get recent trust level change events.
+
+**Auth:** Tenant
+
+**Query Parameters:**
+- `limit` - Max events to return (default: 50, max: 100)
+
+**Response:**
+```json
+{
+  "events": [
+    {
+      "timestamp": 1704153600,
+      "ip_masked": "192.168.1.xxx",
+      "ip_hash": "abc123",
+      "previous_level": 2,
+      "previous_level_name": "Trusted",
+      "new_level": 3,
+      "new_level_name": "Suspect",
+      "trigger": "waf_block"
+    }
+  ]
+}
+```
+
+### GET /api/tenants/:id/trust/lookup/:ip
+
+Lookup trust profile for a specific IP address.
+
+**Auth:** Tenant
+
+**Response (found):**
+```json
+{
+  "found": true,
+  "ip": "192.168.1.xxx",
+  "trust_level": 2,
+  "trust_level_name": "Trusted",
+  "clean_requests": 1234,
+  "warned_requests": 5,
+  "blocked_requests": 0,
+  "last_violation": 0,
+  "last_request": 1704153600,
+  "behavioral_adjustment": 6
+}
+```
+
+**Response (not found):**
+```json
+{
+  "found": false,
+  "ip": "192.168.1.xxx"
+}
+```
+
+### POST /api/tenants/:id/trust/reset/:ip
+
+Reset an IP's trust profile to Unknown (level 0).
+
+**Auth:** Super-Admin
+
+**Response:**
+```json
+{
+  "success": true
+}
+```
+
+### POST /api/tenants/:id/trust/set-level/:ip
+
+Manually set an IP's trust level.
+
+**Auth:** Super-Admin
+
+**Request Body:**
+```json
+{
+  "level": 2
+}
+```
+
+**Values for level:** `0` (Unknown), `1` (Establishing), `2` (Trusted), `3` (Suspect), `4` (Malicious)
+
+**Response:**
+```json
+{
+  "success": true
+}
+```
+
+**Error Response (invalid level):**
+```json
+{
+  "error": "Invalid level: must be 0-4"
 }
 ```
 

@@ -161,6 +161,17 @@ impl RedisState {
         );
     }
 
+    /// Get access to connection profiles for behavioral signal extraction
+    ///
+    /// Used by trust system to extract behavioral signals from connection profiles.
+    #[inline(always)]
+    pub fn connection_profiles(
+        &self,
+    ) -> &std::sync::Arc<dashmap::DashMap<String, std::sync::Arc<crate::metrics::ConnectionProfile>>>
+    {
+        self.metrics.connection_profiles()
+    }
+
     /// Record a bot protection block (HOT PATH)
     ///
     /// Tracks bot blocks by category for metrics dashboard.

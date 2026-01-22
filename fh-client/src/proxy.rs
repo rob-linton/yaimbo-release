@@ -282,6 +282,7 @@ impl ProxyClient {
     /// Buffers the request body to enable retry on failover
     /// Returns ProxyResult with response and body size metrics
     /// If waf_params is provided, runs WAF Phase 2 evaluation after body buffering
+    /// The optional i32 in waf_params is the trust-adjusted effective threshold
     /// If initial_upstream is provided, uses it instead of calling lb.select() (for sticky sessions)
     pub async fn proxy_request(
         &self,
@@ -289,7 +290,7 @@ impl ProxyClient {
         route: &Route,
         max_body_size: usize,
         client_addr: SocketAddr,
-        waf_params: Option<(Arc<CompiledWafConfig>, Option<&mut WafRequestContext>)>,
+        waf_params: Option<(Arc<CompiledWafConfig>, Option<&mut WafRequestContext>, Option<i32>)>,
         initial_upstream: Option<Arc<Upstream>>,
     ) -> Result<ProxyResult, Box<dyn std::error::Error + Send + Sync>>
     {
@@ -328,10 +329,10 @@ impl ProxyClient {
         let mut request_anomaly_score: i32 = 0;
 
         // Extract WAF config for Phase 3/4 (after Phase 2 consumes waf_params)
-        let waf_config_for_response: Option<Arc<CompiledWafConfig>> = waf_params.as_ref().map(|(c, _)| c.clone());
+        let waf_config_for_response: Option<Arc<CompiledWafConfig>> = waf_params.as_ref().map(|(c, _, _)| c.clone());
 
         // WAF Phase 2 evaluation (after body is available)
-        if let Some((waf_config, waf_ctx_opt)) = waf_params {
+        if let Some((waf_config, waf_ctx_opt, effective_threshold)) = waf_params {
             // Check if path is whitelisted - skip Phase 2 entirely
             let path = parts.uri.path();
             let client_ip = client_addr.ip().to_string();
@@ -371,8 +372,12 @@ impl ProxyClient {
                 &mut owned_ctx
             };
 
-            // Run Phase 2 evaluation
-            let waf_result = WafEngine::evaluate_phase2(&waf_config, waf_ctx);
+            // Run Phase 2 evaluation with trust-adjusted threshold if provided
+            let waf_result = if let Some(threshold) = effective_threshold {
+                WafEngine::evaluate_phase2_with_threshold(&waf_config, waf_ctx, threshold)
+            } else {
+                WafEngine::evaluate_phase2(&waf_config, waf_ctx)
+            };
 
             match waf_result {
                 WafResult::Block { rule_id, category, severity, message, matched_data, matched_var } => {
@@ -860,6 +865,7 @@ pub async fn proxy_request(
 
 /// Proxy an HTTP request with WAF Phase 2 body inspection
 /// The WAF context should already have Phase 1 data from main.rs
+/// Optional effective_threshold from trust system for Phase 2 evaluation
 pub async fn proxy_request_with_waf(
     req: Request<Incoming>,
     route: &Route,
@@ -867,8 +873,9 @@ pub async fn proxy_request_with_waf(
     max_body_size: usize,
     client_addr: SocketAddr,
     waf_config: Arc<CompiledWafConfig>,
+    effective_threshold: Option<i32>,
 ) -> Result<ProxyResult, Box<dyn std::error::Error + Send + Sync>> {
-    client.proxy_request(req, route, max_body_size, client_addr, Some((waf_config, None)), None).await
+    client.proxy_request(req, route, max_body_size, client_addr, Some((waf_config, None, effective_threshold)), None).await
 }
 
 /// Proxy an HTTP request with sticky session support
@@ -885,6 +892,7 @@ pub async fn proxy_request_with_sticky(
 }
 
 /// Proxy an HTTP request with both WAF and sticky session support
+/// Optional effective_threshold from trust system for Phase 2 evaluation
 pub async fn proxy_request_with_waf_and_sticky(
     req: Request<Incoming>,
     route: &Route,
@@ -893,8 +901,9 @@ pub async fn proxy_request_with_waf_and_sticky(
     client_addr: SocketAddr,
     waf_config: Arc<CompiledWafConfig>,
     initial_upstream: Arc<Upstream>,
+    effective_threshold: Option<i32>,
 ) -> Result<ProxyResult, Box<dyn std::error::Error + Send + Sync>> {
-    client.proxy_request(req, route, max_body_size, client_addr, Some((waf_config, None)), Some(initial_upstream)).await
+    client.proxy_request(req, route, max_body_size, client_addr, Some((waf_config, None, effective_threshold)), Some(initial_upstream)).await
 }
 
 /// Result of HTTP sticky session selection

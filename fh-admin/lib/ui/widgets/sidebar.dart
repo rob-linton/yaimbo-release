@@ -28,6 +28,7 @@ class SidebarItem {
 
 const sidebarItems = [
   SidebarItem(title: 'Dashboard', icon: Icons.dashboard, route: '/'),
+  SidebarItem(title: 'Yaimbo Trust', icon: Icons.verified_user, route: '/trust'),
   SidebarItem(title: 'Tenants', icon: Icons.business, route: '/tenants', superAdminOnly: true),
   SidebarItem(title: 'Domains', icon: Icons.dns, route: '/domains'),
   SidebarItem(title: 'Routes', icon: Icons.route, route: '/routes'),

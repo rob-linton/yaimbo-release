@@ -960,6 +960,7 @@ mod tests {
             msg: "SQL Injection Attack".to_string(),
             tags: vec!["OWASP_CRS".to_string()],
             chain: None,
+            performance_tier: None,
         };
 
         let rule = compile_rule(&def).unwrap();

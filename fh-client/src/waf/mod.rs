@@ -12,6 +12,7 @@
 //! - `loader`: Load compiled rules from Redis
 //! - `prefilter`: Category prefiltering using Aho-Corasick for fast token detection
 //! - `cache`: Request signature caching for repeated requests
+//! - `trust`: Trust-tiered threshold adaptation to prevent false positive death spirals
 //!
 //! ## Request/Response Phases
 //!
@@ -45,12 +46,17 @@ pub mod loader;
 pub mod operators;
 pub mod prefilter;
 pub mod transformations;
+pub mod trust;
 
 // Re-export key types for convenient access
 pub use cache::WafResultCache;
 pub use context::{WafRequestContext, WafResponseContext};
 pub use engine::WafEngine;
 pub use loader::load_waf_config;
+pub use trust::{
+    BehavioralSignals, IpTrustProfile, TrustCacheStats, TrustConfig, TrustLevel,
+    TrustProfileCache,
+};
 
 // Re-export types needed for WAF test mode
 // (RuleMatch and Severity are defined in this file)

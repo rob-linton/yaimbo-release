@@ -21,6 +21,7 @@ import 'ui/screens/metrics/connections_screen.dart';
 import 'ui/screens/metrics/block_rules_screen.dart';
 import 'ui/screens/bot_protection/bot_protection_screen.dart';
 import 'ui/screens/dos_protection/dos_protection_screen.dart';
+import 'ui/screens/trust/trust_screen.dart';
 import 'ui/screens/owasp/owasp_rules_screen.dart';
 import 'ui/screens/settings/settings_screen.dart';
 import 'ui/screens/settings/audit_log_screen.dart';
@@ -175,6 +176,10 @@ final routerProvider = Provider<GoRouter>((ref) {
           GoRoute(
             path: '/dos-protection',
             builder: (context, state) => const DosProtectionScreen(),
+          ),
+          GoRoute(
+            path: '/trust',
+            builder: (context, state) => const TrustScreen(),
           ),
           GoRoute(
             path: '/owasp-rules',

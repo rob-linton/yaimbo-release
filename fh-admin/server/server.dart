@@ -19,6 +19,7 @@ import 'handlers/bot_protection_handlers.dart';
 import 'handlers/whitelist_handlers.dart';
 import 'handlers/crs_handlers.dart';
 import 'handlers/dos_handlers.dart';
+import 'handlers/trust_handlers.dart';
 import 'handlers/setup_handlers.dart';
 import 'handlers/tls_handlers.dart';
 import 'handlers/dns_handlers.dart';
@@ -190,6 +191,10 @@ Future<void> startServer(ServerConfig config) async {
     authService: authService,
   );
   final dosHandlers = DosHandlers(
+    redisService: redisService,
+    authService: authService,
+  );
+  final trustHandlers = TrustHandlers(
     redisService: redisService,
     authService: authService,
   );
@@ -529,6 +534,15 @@ Future<void> startServer(ServerConfig config) async {
   protectedRouter.post('/api/tenants/<id>/dos/reset-counters', dosHandlers.resetCounters);
   protectedRouter.get('/api/tenants/<id>/dos/attacks', dosHandlers.getAttackHistory);
   protectedRouter.get('/api/tenants/<id>/metrics/dos-summary', dosHandlers.getMetricsSummary);
+
+  // Trust system routes (per-tenant)
+  protectedRouter.get('/api/tenants/<id>/trust', trustHandlers.getConfig);
+  protectedRouter.put('/api/tenants/<id>/trust', trustHandlers.updateConfig);
+  protectedRouter.get('/api/tenants/<id>/trust/stats', trustHandlers.getStats);
+  protectedRouter.get('/api/tenants/<id>/trust/events', trustHandlers.getEvents);
+  protectedRouter.get('/api/tenants/<id>/trust/lookup/<ip|.*>', trustHandlers.lookupIp);
+  protectedRouter.post('/api/tenants/<id>/trust/reset/<ip|.*>', trustHandlers.resetIp);
+  protectedRouter.post('/api/tenants/<id>/trust/set-level/<ip|.*>', trustHandlers.setLevel);
 
   // Billing routes (super-admin + Agency tier only)
   protectedRouter.get('/api/billing/config', billingHandlers.getConfig);

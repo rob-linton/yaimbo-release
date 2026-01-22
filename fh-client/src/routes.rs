@@ -23,7 +23,7 @@ use crate::dos_protection::{DosConfig, DosDecision, DosProtectionEngine};
 use crate::license::LicenseStatusHolder;
 use crate::loadbalancer::{HealthStatus, LoadBalancer};
 use crate::state::SharedState;
-use crate::waf::{self, CompiledWafConfig, WafResultCache};
+use crate::waf::{self, CompiledWafConfig, TrustProfileCache, WafResultCache};
 use crate::whitelist::GlobalWhitelist;
 
 /// Result of domain-first route lookup
@@ -148,6 +148,8 @@ pub struct CachedTenant {
     pub global_whitelist: Arc<GlobalWhitelist>,
     /// WAF configuration (OWASP CRS rules)
     pub waf_config: Option<Arc<CompiledWafConfig>>,
+    /// Trust system configuration (adaptive WAF thresholds)
+    pub trust_config: Option<crate::waf::TrustConfig>,
     /// WebSocket sticky sessions enabled
     pub ws_sticky_enabled: bool,
     /// WebSocket sticky session TTL in seconds (default 300)
@@ -474,6 +476,8 @@ pub struct DynamicRoutes {
     license_status: Arc<LicenseStatusHolder>,
     /// Cached GeoIP database ready status (avoids repeated Redis checks)
     geoip_ready: AtomicBool,
+    /// WAF Trust profile cache for adaptive threshold system
+    trust_cache: Arc<TrustProfileCache>,
 }
 
 impl DynamicRoutes {
@@ -504,6 +508,7 @@ impl DynamicRoutes {
             acme_challenges,
             license_status: Arc::new(LicenseStatusHolder::new()),
             geoip_ready: AtomicBool::new(false),
+            trust_cache: Arc::new(TrustProfileCache::new()),
         }
     }
 
@@ -544,6 +549,14 @@ impl DynamicRoutes {
     /// Get the forced tenant ID (if any)
     pub fn forced_tenant_id(&self) -> Option<&str> {
         self.forced_tenant.as_deref()
+    }
+
+    /// Get the WAF trust profile cache
+    ///
+    /// Used by the adaptive WAF trust system to look up and update
+    /// per-IP trust profiles for dynamic threshold adjustment.
+    pub fn trust_cache(&self) -> &Arc<TrustProfileCache> {
+        &self.trust_cache
     }
 
     /// Load domain registry from Redis
@@ -823,6 +836,31 @@ impl DynamicRoutes {
             self.dos_engine.set_config(tenant_id, dos_config);
         }
 
+        // Load Trust system configuration (adaptive WAF thresholds)
+        let trust_config_map: HashMap<String, String> = client
+            .hgetall(format!("fh:tenant:{}:trust:config", tenant_id))
+            .await
+            .unwrap_or_default();
+
+        let trust_config = if !trust_config_map.is_empty() {
+            let config = crate::waf::TrustConfig::from_redis(&trust_config_map);
+            if config.enabled {
+                debug!(
+                    "Loaded Trust config for tenant {}: adjustments=[{},{},{},{}], promote_threshold={}",
+                    tenant_id,
+                    config.level_0_adjustment,
+                    config.level_1_adjustment,
+                    config.level_2_adjustment,
+                    config.level_3_adjustment,
+                    config.promote_threshold
+                );
+            }
+            Some(config)
+        } else {
+            // Use defaults if no config in Redis
+            Some(crate::waf::TrustConfig::default())
+        };
+
         // Parse WebSocket sticky session config from tenant config
         let ws_sticky_enabled = tenant_config
             .get("ws_sticky_enabled")
@@ -870,6 +908,7 @@ impl DynamicRoutes {
             bot_protection,
             global_whitelist,
             waf_config,
+            trust_config,
             ws_sticky_enabled,
             ws_sticky_ttl_secs,
             http_sticky_enabled,
@@ -1255,6 +1294,17 @@ impl DynamicRoutes {
             return tenant.waf_config.is_some();
         }
         false
+    }
+
+    /// Get Trust config for a tenant (adaptive WAF thresholds)
+    ///
+    /// Returns the tenant's TrustConfig for calculating adaptive WAF thresholds.
+    /// Falls back to default config if not configured.
+    pub fn get_trust_config(&self, tenant_id: &str) -> Option<crate::waf::TrustConfig> {
+        if let Some(tenant) = self.tenant_cache.get(tenant_id, 0) {
+            return tenant.trust_config.clone();
+        }
+        None
     }
 
     /// Get WebSocket sticky session config for a tenant

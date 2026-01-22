@@ -633,6 +633,36 @@ impl ConnectionProfile {
             "unusual_headers": self.unusual_headers.load(Ordering::Relaxed),
         })
     }
+
+    /// Extract behavioral signals for the WAF trust system
+    ///
+    /// This method extracts key behavioral indicators from the connection profile
+    /// for use by the adaptive WAF trust system. The signals help determine
+    /// whether to relax or tighten the anomaly threshold for this IP.
+    ///
+    /// Should be called periodically (e.g., every 10th request) rather than
+    /// on every request to minimize overhead.
+    pub fn to_behavioral_signals(&self) -> crate::waf::trust::BehavioralSignals {
+        let requests = self.requests.load(Ordering::Relaxed);
+        let errors_4xx = self.errors_4xx.load(Ordering::Relaxed);
+        let errors_5xx = self.errors_5xx.load(Ordering::Relaxed);
+
+        let error_rate = if requests > 0 {
+            (errors_4xx + errors_5xx) as f64 / requests as f64
+        } else {
+            0.0
+        };
+
+        crate::waf::trust::BehavioralSignals {
+            ua_consistent: self.ua_consistent.load(Ordering::Relaxed),
+            header_fingerprint_consistent: self.header_fingerprint_consistent.load(Ordering::Relaxed),
+            burst_detected: self.burst_detected.load(Ordering::Relaxed),
+            is_known_bot: self.is_known_bot.load(Ordering::Relaxed),
+            error_rate,
+            request_count: requests,
+            robots_txt_accessed: self.robots_txt_accessed.load(Ordering::Relaxed),
+        }
+    }
 }
 
 /// Compute header fingerprint bitfield from request headers

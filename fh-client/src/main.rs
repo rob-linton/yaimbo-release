@@ -38,7 +38,7 @@ use health::HealthChecker;
 use routes::{new_shared_routes, RouteResult, SharedRoutes};
 use state::{new_shared_state, ErrorLogEntry, RedisState, RequestMetrics, SharedState};
 use metrics::extract_client_ip;
-use waf::{RuleMatch, WafEngine, WafRequestContext, WafResult, WafResultCache};
+use waf::{RuleMatch, TrustLevel, WafEngine, WafRequestContext, WafResult, WafResultCache};
 use tls::{CertStore, AcmeChallenges, start_tls_server, start_renewal_task};
 
 /// URL of the fh-admin server (from FH_ADMIN_URL env var)
@@ -167,6 +167,10 @@ async fn main() -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
 
                 // Start DoS protection maintenance task (runs every 1s)
                 dos_protection::start_maintenance_task(shared_routes.dos_engine().clone());
+
+                // Start WAF trust profile sync task (writes trust profiles to Redis every 30s)
+                shared_routes.trust_cache().start_redis_sync(state.client().clone());
+                info!("Started WAF trust profile sync task (30s interval)");
             }
 
             Some(state)
@@ -854,6 +858,10 @@ async fn handle_request(
         }
     }
 
+    // Track effective threshold from trust system for Phase 2 evaluation
+    // This needs to be declared outside the early blocking scope so it's available for proxy calls
+    let mut waf_effective_threshold: Option<i32> = None;
+
     // Check if request is blocked BEFORE route lookup
     // First check whitelist - whitelisted IPs bypass ALL blocking
     // Then check: IP (exact + CIDR), User-Agent patterns, Header rules, GeoIP, and bot protection
@@ -917,6 +925,13 @@ async fn handle_request(
                         // Record DoS-specific metrics
                         rs.record_dos_block(&tenant_id, &client_ip, &reason, "block", ttl_secs, &path);
                     }
+                    // Feed DoS violation into trust system
+                    let trust_cache = shared_routes.trust_cache();
+                    if let Ok(ip_addr) = client_ip.parse::<std::net::IpAddr>() {
+                        let trust_profile = trust_cache.get_or_create(&tenant_id, &ip_addr);
+                        trust_profile.record_dos_violation(&reason);
+                    }
+
                     warn!("DoS blocked: {} for tenant {} - {} (ttl={}s)", client_ip, tenant_id, reason, ttl_secs);
                     return Ok(dos_response(429, &reason, ttl_secs));
                 }
@@ -925,6 +940,14 @@ async fn handle_request(
                     if let Some(ref rs) = state {
                         rs.record_dos_block(&tenant_id, &client_ip, &reason, "throttle", delay_ms / 1000, &path);
                     }
+
+                    // Record DoS throttle as warning (no demotion)
+                    let trust_cache = shared_routes.trust_cache();
+                    if let Ok(ip_addr) = client_ip.parse::<std::net::IpAddr>() {
+                        let trust_profile = trust_cache.get_or_create(&tenant_id, &ip_addr);
+                        trust_profile.record_dos_warning();
+                    }
+
                     debug!("DoS throttle: {} for tenant {} - {} (delay={}ms)", client_ip, tenant_id, reason, delay_ms);
                     tokio::time::sleep(Duration::from_millis(delay_ms)).await;
                 }
@@ -950,6 +973,13 @@ async fn handle_request(
                         // Record DoS-specific metrics for challenge
                         rs.record_dos_block(&tenant_id, &client_ip, &reason, "challenge", retry_after_secs, &path);
                     }
+                    // Feed DoS challenge into trust system as warning
+                    let trust_cache = shared_routes.trust_cache();
+                    if let Ok(ip_addr) = client_ip.parse::<std::net::IpAddr>() {
+                        let trust_profile = trust_cache.get_or_create(&tenant_id, &ip_addr);
+                        trust_profile.record_dos_warning();
+                    }
+
                     debug!("DoS challenge: {} for tenant {} - {}", client_ip, tenant_id, reason);
                     return Ok(dos_response(429, &reason, retry_after_secs));
                 }
@@ -1066,6 +1096,14 @@ async fn handle_request(
                     &path,
                 );
             }
+
+            // Feed Bot violation into trust system
+            let trust_cache = shared_routes.trust_cache();
+            if let Ok(ip_addr) = client_ip.parse::<std::net::IpAddr>() {
+                let trust_profile = trust_cache.get_or_create(&tenant_id, &ip_addr);
+                trust_profile.record_bot_violation(&category, &reason);
+            }
+
             warn!(
                 "Bot blocked: {} for tenant {} - category={}, reason={}",
                 client_ip, tenant_id, category, reason
@@ -1087,6 +1125,26 @@ async fn handle_request(
             let waf_cache = shared_routes.waf_cache();
             let generation = waf_cache.get_tenant_generation(&tenant_id);
 
+            // Get trust profile for this IP (adaptive WAF threshold system)
+            let trust_cache = shared_routes.trust_cache();
+            let client_ip_addr: std::net::IpAddr = client_ip.parse().unwrap_or_else(|_| "0.0.0.0".parse().unwrap());
+            let trust_profile = trust_cache.get_or_create(&tenant_id, &client_ip_addr);
+            let trust_level = trust_profile.get_trust_level();
+
+            // Get trust config for configurable level adjustments (loaded from Redis)
+            let trust_config = shared_routes.get_trust_config(&tenant_id);
+
+            // Calculate effective threshold based on trust level and configurable adjustments
+            let base_threshold = waf_config.anomaly_threshold;
+            let effective_threshold = trust_profile.effective_threshold(base_threshold, trust_config.as_ref());
+
+            // Store effective threshold for Phase 2 evaluation
+            waf_effective_threshold = Some(effective_threshold);
+
+            // For Suspect/Malicious IPs, bypass cache and use stricter evaluation
+            // This ensures attackers can't benefit from cached results
+            let bypass_cache = matches!(trust_level, TrustLevel::Suspect | TrustLevel::Malicious);
+
             // Compute cache signature for this request (Phase 1 - no body)
             let query_string = req.uri().query();
             let waf_sig = WafResultCache::compute_signature(
@@ -1098,11 +1156,28 @@ async fn handle_request(
                 generation,
             );
 
-            // Check cache first
-            let (waf_result, cache_hit) = if let Some(cached) = waf_cache.get(waf_sig) {
-                (cached.result, true)
+            // Check cache first (unless bypassing for untrusted IPs)
+            let (waf_result, cache_hit, anomaly_score) = if !bypass_cache {
+                if let Some(cached) = waf_cache.get(waf_sig) {
+                    (cached.result, true, cached.anomaly_score)
+                } else {
+                    // Cache miss - evaluate WAF rules with trust-adjusted threshold
+                    let mut waf_ctx = WafRequestContext::from_headers(
+                        &method,
+                        &path,
+                        &headers_for_profile,
+                        &client_ip,
+                    );
+
+                    let result = WafEngine::evaluate_phase1_with_threshold(&waf_config, &mut waf_ctx, effective_threshold);
+                    let score = waf_ctx.get_anomaly_score();
+
+                    // Cache the result
+                    waf_cache.put(waf_sig, result.clone(), score);
+                    (result, false, score)
+                }
             } else {
-                // Cache miss - evaluate WAF rules
+                // Bypass cache for untrusted IPs - evaluate with trust-adjusted threshold
                 let mut waf_ctx = WafRequestContext::from_headers(
                     &method,
                     &path,
@@ -1110,13 +1185,20 @@ async fn handle_request(
                     &client_ip,
                 );
 
-                let result = WafEngine::evaluate_phase1(&waf_config, &mut waf_ctx);
-                let anomaly_score = waf_ctx.get_anomaly_score();
+                let result = WafEngine::evaluate_phase1_with_threshold(&waf_config, &mut waf_ctx, effective_threshold);
+                let score = waf_ctx.get_anomaly_score();
 
-                // Cache the result
-                waf_cache.put(waf_sig, result.clone(), anomaly_score);
-                (result, false)
+                debug!(
+                    "WAF cache bypassed for untrusted IP {} (trust_level={:?}, effective_threshold={})",
+                    client_ip, trust_level, effective_threshold
+                );
+                (result, false, score)
             };
+
+            // Update trust profile based on WAF result
+            // Key insight: warnings don't decrease trust, only blocks do
+            let was_blocked = matches!(waf_result, WafResult::Block { .. });
+            trust_profile.update_after_request(anomaly_score, was_blocked);
 
             if cache_hit {
                 debug!("WAF cache hit for tenant {} path {}", tenant_id, path);
@@ -1476,12 +1558,12 @@ async fn handle_request(
 
         let result = match (waf_config, sticky_upstream) {
             (Some(waf_cfg), Some(upstream)) => {
-                // WAF + sticky session
-                proxy::proxy_request_with_waf_and_sticky(req, &route, &proxy_client, max_body_size, remote_addr, waf_cfg, upstream).await
+                // WAF + sticky session (pass trust-adjusted threshold for Phase 2)
+                proxy::proxy_request_with_waf_and_sticky(req, &route, &proxy_client, max_body_size, remote_addr, waf_cfg, upstream, waf_effective_threshold).await
             }
             (Some(waf_cfg), None) => {
-                // WAF only
-                proxy::proxy_request_with_waf(req, &route, &proxy_client, max_body_size, remote_addr, waf_cfg).await
+                // WAF only (pass trust-adjusted threshold for Phase 2)
+                proxy::proxy_request_with_waf(req, &route, &proxy_client, max_body_size, remote_addr, waf_cfg, waf_effective_threshold).await
             }
             (None, Some(upstream)) => {
                 // Sticky session only
@@ -1566,6 +1648,13 @@ async fn handle_request(
                         client_ip, tenant_id, block_info.rule_id, block_info.category,
                         block_info.severity, block_info.matched_var, block_info.message
                     );
+
+                    // Update trust profile - WAF Phase 2 block should demote trust
+                    let trust_cache = shared_routes.trust_cache();
+                    if let Ok(ip_addr) = client_ip.parse::<std::net::IpAddr>() {
+                        let trust_profile = trust_cache.get_or_create(&tenant_id, &ip_addr);
+                        trust_profile.record_waf_violation(&block_info.rule_id, &block_info.category);
+                    }
                 }
 
                 // If WAF Phase 2 would have blocked (warn mode), record metrics
@@ -1661,6 +1750,32 @@ async fn handle_request(
             &route_id,
             &path,
         );
+
+        // Update trust behavioral signals every 10th request (minimize overhead)
+        // This must happen AFTER record_connection_profile so signals are fresh
+        let trust_cache = shared_routes.trust_cache();
+        if let Ok(ip_addr) = client_ip.parse::<std::net::IpAddr>() {
+            if let Some(trust_profile) = trust_cache.get(&tenant_id, &ip_addr) {
+                let request_count = trust_profile
+                    .clean_requests
+                    .load(std::sync::atomic::Ordering::Relaxed)
+                    + trust_profile
+                        .warned_requests
+                        .load(std::sync::atomic::Ordering::Relaxed)
+                    + trust_profile
+                        .blocked_requests
+                        .load(std::sync::atomic::Ordering::Relaxed);
+
+                // Sample every 10th request
+                if request_count % 10 == 0 && request_count > 0 {
+                    let profile_key = format!("{}:{}", tenant_id, client_ip);
+                    if let Some(conn_profile) = state.connection_profiles().get(&profile_key) {
+                        let signals = conn_profile.to_behavioral_signals();
+                        trust_profile.update_behavioral(&signals);
+                    }
+                }
+            }
+        }
     }
 
     // Track connection end (fire-and-forget gauge)

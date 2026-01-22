@@ -5,7 +5,9 @@ import 'package:go_router/go_router.dart';
 import '../../../providers/auth_provider.dart';
 import '../../../providers/metrics_provider.dart';
 import '../../../providers/tenant_provider.dart';
+import '../../../providers/trust_provider.dart';
 import '../../theme/app_theme.dart';
+import '../../widgets/trust/connection_trust_card.dart';
 import 'block_rules_screen.dart' show permanentBlocksProvider, PermanentBlock, globalWhitelistProvider;
 
 // Note: Bot block counts are now included directly in ConnectionProfile from
@@ -37,6 +39,12 @@ class _ConnectionsScreenState extends ConsumerState<ConnectionsScreen> {
   bool _filterCrsNearThreshold = false;
   bool _filterDosBlocked = false;
   bool _filterDosThrottled = false;
+
+  // Trust lookup state
+  String? _trustLookupIp;
+  TrustLookupResult? _trustLookupResult;
+  bool _trustLookupLoading = false;
+  String? _trustLookupError;
 
   @override
   void initState() {
@@ -91,6 +99,89 @@ class _ConnectionsScreenState extends ConsumerState<ConnectionsScreen> {
   void _loadConnections() {
     if (_selectedTenantId != null) {
       ref.read(connectionsProvider(_selectedTenantId!).notifier).loadConnections();
+    }
+  }
+
+  /// Load trust profile for an IP address
+  Future<void> _loadTrustProfile(String ip) async {
+    if (_selectedTenantId == null) return;
+
+    setState(() {
+      _trustLookupIp = ip;
+      _trustLookupLoading = true;
+      _trustLookupError = null;
+      _trustLookupResult = null;
+    });
+
+    try {
+      final encodedIp = Uri.encodeComponent(ip);
+      final apiClient = ref.read(apiClientProvider);
+      final data = await apiClient.get('/api/tenants/$_selectedTenantId/trust/lookup/$encodedIp');
+      final result = TrustLookupResult.fromJson(data);
+
+      if (mounted && _trustLookupIp == ip) {
+        setState(() {
+          _trustLookupResult = result;
+          _trustLookupLoading = false;
+        });
+      }
+    } catch (e) {
+      if (mounted && _trustLookupIp == ip) {
+        setState(() {
+          _trustLookupError = e.toString();
+          _trustLookupLoading = false;
+        });
+      }
+    }
+  }
+
+  /// Clear trust lookup state
+  void _clearTrustLookup() {
+    setState(() {
+      _trustLookupIp = null;
+      _trustLookupResult = null;
+      _trustLookupLoading = false;
+      _trustLookupError = null;
+    });
+  }
+
+  /// Reset IP trust profile to Unknown
+  Future<void> _resetTrustProfile(String ip) async {
+    if (_selectedTenantId == null) return;
+
+    try {
+      final encodedIp = Uri.encodeComponent(ip);
+      final apiClient = ref.read(apiClientProvider);
+      await apiClient.post('/api/tenants/$_selectedTenantId/trust/reset/$encodedIp', {});
+      // Reload the trust profile
+      await _loadTrustProfile(ip);
+    } catch (e) {
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(content: Text('Failed to reset trust profile: $e')),
+        );
+      }
+    }
+  }
+
+  /// Set IP trust level
+  Future<void> _setTrustLevel(String ip, int level) async {
+    if (_selectedTenantId == null) return;
+
+    try {
+      final encodedIp = Uri.encodeComponent(ip);
+      final apiClient = ref.read(apiClientProvider);
+      await apiClient.post('/api/tenants/$_selectedTenantId/trust/set-level/$encodedIp', {
+        'level': level,
+      });
+      // Reload the trust profile
+      await _loadTrustProfile(ip);
+    } catch (e) {
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(content: Text('Failed to set trust level: $e')),
+        );
+      }
     }
   }
 
@@ -950,9 +1041,18 @@ class _ConnectionsScreenState extends ConsumerState<ConnectionsScreen> {
                 IconButton(
                   icon: Icon(isExpanded ? Icons.expand_less : Icons.expand_more),
                   onPressed: () {
-                    setState(() {
-                      _expandedIndex = isExpanded ? null : index;
-                    });
+                    if (isExpanded) {
+                      setState(() {
+                        _expandedIndex = null;
+                      });
+                      _clearTrustLookup();
+                    } else {
+                      setState(() {
+                        _expandedIndex = index;
+                      });
+                      // Trigger trust lookup when expanding (async, outside setState)
+                      _loadTrustProfile(conn.ip);
+                    }
                   },
                   tooltip: isExpanded ? 'Collapse' : 'Expand details',
                 ),
@@ -1405,6 +1505,10 @@ class _ConnectionsScreenState extends ConsumerState<ConnectionsScreen> {
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
+          // Trust Profile Card (at the top for visibility)
+          _buildTrustProfileSection(profile, isDark),
+          const SizedBox(height: 12),
+
           // Permanent Blocked Card (takes priority)
           if (isPermanentlyBlocked && permanentBlock != null) ...[
             _buildPermanentBlockedCard(profile, permanentBlock, isDark),
@@ -1513,6 +1617,24 @@ class _ConnectionsScreenState extends ConsumerState<ConnectionsScreen> {
           ),
         ],
       ),
+    );
+  }
+
+  Widget _buildTrustProfileSection(ConnectionProfile profile, bool isDark) {
+    final authState = ref.watch(authProvider);
+    final isSuperAdmin = authState.isSuperAdmin;
+
+    return ConnectionTrustCard(
+      ip: profile.ip,
+      trustProfile: _trustLookupIp == profile.ip ? _trustLookupResult : null,
+      isLoading: _trustLookupIp == profile.ip && _trustLookupLoading,
+      isSuperAdmin: isSuperAdmin,
+      error: _trustLookupIp == profile.ip ? _trustLookupError : null,
+      onReset: isSuperAdmin ? () => _resetTrustProfile(profile.ip) : null,
+      onPromote: isSuperAdmin ? () => _setTrustLevel(profile.ip, 2) : null, // Promote to Trusted
+      onDemote: isSuperAdmin ? () => _setTrustLevel(profile.ip, 3) : null, // Demote to Suspect
+      onBlock: () => _confirmPermanentBlock(profile),
+      onSetLevel: isSuperAdmin ? (level) => _setTrustLevel(profile.ip, level) : null,
     );
   }
 
