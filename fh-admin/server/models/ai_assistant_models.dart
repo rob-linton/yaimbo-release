@@ -599,14 +599,12 @@ class AiCostConfig {
   factory AiCostConfig.defaultPricing() {
     return AiCostConfig(
       inputCostPerMillion: {
-        'claude-3-5-haiku-20241022': 100, // $1.00 per 1M input tokens
         'claude-sonnet-4-20250514': 300, // $3.00 per 1M input tokens
-        'claude-3-opus-20240229': 1500, // $15.00 per 1M input tokens
+        'claude-opus-4-5-20251101': 1500, // $15.00 per 1M input tokens
       },
       outputCostPerMillion: {
-        'claude-3-5-haiku-20241022': 500, // $5.00 per 1M output tokens
         'claude-sonnet-4-20250514': 1500, // $15.00 per 1M output tokens
-        'claude-3-opus-20240229': 7500, // $75.00 per 1M output tokens
+        'claude-opus-4-5-20251101': 7500, // $75.00 per 1M output tokens
       },
     );
   }
@@ -650,21 +648,22 @@ class ModelRoutingConfig {
   /// Whether to auto-route based on query analysis
   final bool autoRouteEnabled;
 
+  /// Default model for all queries (use Sonnet for everything to ensure availability)
+  static const String defaultModel = 'claude-sonnet-4-20250514';
+
   ModelRoutingConfig({
-    this.simpleModel = 'claude-3-5-haiku-20241022',
-    this.standardModel = 'claude-sonnet-4-20250514',
-    this.complexModel = 'claude-sonnet-4-20250514',
+    this.simpleModel = defaultModel,
+    this.standardModel = defaultModel,
+    this.complexModel = 'claude-opus-4-5-20251101',
     this.autoRouteEnabled = true,
   });
 
   factory ModelRoutingConfig.fromJson(Map<String, dynamic> json) {
     return ModelRoutingConfig(
-      simpleModel:
-          json['simple_model'] as String? ?? 'claude-3-5-haiku-20241022',
-      standardModel:
-          json['standard_model'] as String? ?? 'claude-sonnet-4-20250514',
+      simpleModel: json['simple_model'] as String? ?? defaultModel,
+      standardModel: json['standard_model'] as String? ?? defaultModel,
       complexModel:
-          json['complex_model'] as String? ?? 'claude-sonnet-4-20250514',
+          json['complex_model'] as String? ?? 'claude-opus-4-5-20251101',
       autoRouteEnabled: json['auto_route_enabled'] as bool? ?? true,
     );
   }

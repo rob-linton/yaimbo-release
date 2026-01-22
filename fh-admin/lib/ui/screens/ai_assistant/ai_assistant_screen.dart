@@ -39,6 +39,9 @@ class _AiAssistantScreenState extends ConsumerState<AiAssistantScreen> {
     if (rawError.contains('402') || rawError.contains('credit balance')) {
       return 'Insufficient API credits. Please add credits to your Anthropic account.';
     }
+    if (rawError.contains('404') || rawError.contains('not_found')) {
+      return 'Model not found. This may be a configuration issue. Please try again.';
+    }
     if (rawError.contains('429') || rawError.contains('rate_limit')) {
       return 'Rate limit exceeded. Please wait a moment and try again.';
     }
