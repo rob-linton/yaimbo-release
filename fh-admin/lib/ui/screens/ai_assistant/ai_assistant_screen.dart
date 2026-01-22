@@ -30,6 +30,46 @@ class _AiAssistantScreenState extends ConsumerState<AiAssistantScreen> {
   final _focusNode = FocusNode();
   bool _isSavingApiKey = false;
 
+  /// Parse raw API error into user-friendly message
+  String _parseErrorMessage(String rawError) {
+    // Common Anthropic API error patterns
+    if (rawError.contains('401') || rawError.contains('authentication')) {
+      return 'Invalid API key. Please check your Anthropic API key in settings.';
+    }
+    if (rawError.contains('402') || rawError.contains('credit balance')) {
+      return 'Insufficient API credits. Please add credits to your Anthropic account.';
+    }
+    if (rawError.contains('429') || rawError.contains('rate_limit')) {
+      return 'Rate limit exceeded. Please wait a moment and try again.';
+    }
+    if (rawError.contains('overloaded') || rawError.contains('529')) {
+      return 'Claude is currently overloaded. Please try again in a few moments.';
+    }
+    if (rawError.contains('500') || rawError.contains('internal')) {
+      return 'Anthropic API encountered an error. Please try again.';
+    }
+    if (rawError.contains('timeout') || rawError.contains('Timeout')) {
+      return 'Request timed out. Please try again.';
+    }
+    if (rawError.contains('connection') || rawError.contains('Connection')) {
+      return 'Unable to connect to the AI service. Please check your connection.';
+    }
+
+    // Try to extract message from JSON error response
+    final messageMatch = RegExp(r'"message"\s*:\s*"([^"]+)"').firstMatch(rawError);
+    if (messageMatch != null) {
+      return messageMatch.group(1) ?? rawError;
+    }
+
+    // Clean up generic "Exception:" prefix
+    if (rawError.startsWith('Exception:')) {
+      return rawError.substring(10).trim();
+    }
+
+    // Return cleaned version of original error
+    return rawError.length > 200 ? '${rawError.substring(0, 200)}...' : rawError;
+  }
+
   @override
   void initState() {
     super.initState();
@@ -312,32 +352,132 @@ class _AiAssistantScreenState extends ConsumerState<AiAssistantScreen> {
     AiAssistantState state,
     bool isDark,
   ) {
-    if (state.messages.isEmpty && !state.isLoading) {
+    if (state.messages.isEmpty && !state.isLoading && state.error == null) {
       return _buildWelcomeView(context, tenantId, isDark);
     }
+
+    // Calculate item count: messages + loading indicator (if loading) + error (if error)
+    final hasError = state.error != null && !state.isLoading;
+    final itemCount = state.messages.length +
+        (state.isLoading ? 1 : 0) +
+        (hasError ? 1 : 0);
 
     return ListView.builder(
       controller: _scrollController,
       padding: const EdgeInsets.all(24),
-      itemCount: state.messages.length + (state.isLoading ? 1 : 0),
+      itemCount: itemCount,
       itemBuilder: (context, index) {
-        if (index == state.messages.length) {
-          // Loading indicator
+        // Show loading indicator after messages
+        if (state.isLoading && index == state.messages.length) {
           return const Padding(
             padding: EdgeInsets.only(top: 16),
             child: ThinkingIndicator(),
           );
         }
 
-        final message = state.messages[index];
-        return Padding(
-          padding: const EdgeInsets.only(bottom: 16),
-          child: MessageBubble(
-            message: message,
-            isDark: isDark,
-          ),
-        );
+        // Show error after messages (and after loading if it was showing)
+        if (hasError && index == state.messages.length) {
+          return _buildErrorWidget(context, tenantId, state.error!, isDark);
+        }
+
+        // Show message
+        if (index < state.messages.length) {
+          final message = state.messages[index];
+          return Padding(
+            padding: const EdgeInsets.only(bottom: 16),
+            child: MessageBubble(
+              message: message,
+              isDark: isDark,
+            ),
+          );
+        }
+
+        return const SizedBox.shrink();
       },
+    );
+  }
+
+  /// Build error display widget
+  Widget _buildErrorWidget(
+    BuildContext context,
+    String tenantId,
+    String error,
+    bool isDark,
+  ) {
+    final friendlyMessage = _parseErrorMessage(error);
+    final isCreditsError = error.contains('402') || error.contains('credit');
+    final isAuthError = error.contains('401') || error.contains('authentication');
+
+    return Padding(
+      padding: const EdgeInsets.only(top: 16),
+      child: Container(
+        padding: const EdgeInsets.all(16),
+        decoration: BoxDecoration(
+          color: AppTheme.error.withAlpha(20),
+          borderRadius: BorderRadius.circular(12),
+          border: Border.all(color: AppTheme.error.withAlpha(50)),
+        ),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Row(
+              children: [
+                Icon(
+                  Icons.error_outline,
+                  color: AppTheme.error,
+                  size: 20,
+                ),
+                const SizedBox(width: 8),
+                Expanded(
+                  child: Text(
+                    friendlyMessage,
+                    style: TextStyle(
+                      color: isDark ? Colors.white : Colors.black87,
+                      fontWeight: FontWeight.w500,
+                    ),
+                  ),
+                ),
+                IconButton(
+                  icon: const Icon(Icons.close, size: 18),
+                  onPressed: () {
+                    ref.read(aiAssistantProvider(tenantId).notifier).clearError();
+                  },
+                  tooltip: 'Dismiss',
+                  padding: EdgeInsets.zero,
+                  constraints: const BoxConstraints(),
+                ),
+              ],
+            ),
+            // Show helpful action for specific errors
+            if (isCreditsError || isAuthError) ...[
+              const SizedBox(height: 12),
+              Row(
+                children: [
+                  if (isCreditsError)
+                    TextButton.icon(
+                      icon: const Icon(Icons.open_in_new, size: 16),
+                      label: const Text('Add Credits'),
+                      onPressed: () {
+                        // Open Anthropic console
+                        ScaffoldMessenger.of(context).showSnackBar(
+                          const SnackBar(
+                            content: Text('Visit console.anthropic.com to add credits'),
+                          ),
+                        );
+                      },
+                    ),
+                  if (isAuthError)
+                    TextButton.icon(
+                      icon: const Icon(Icons.key, size: 16),
+                      label: const Text('Update API Key'),
+                      onPressed: () => _showApiKeyDialog(context, tenantId),
+                    ),
+                ],
+              ),
+            ],
+          ],
+        ),
+      ),
     );
   }
 
