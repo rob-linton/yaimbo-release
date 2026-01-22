@@ -5,3 +5,8 @@ loadtest/backend-go/backend-go
 honeypot-data/
 PLAN.md
 *.log
+
+# WAF comparison test data (external tools, not part of main repo)
+fh-client/tests/waf-comparison/
+waf-tests/
+waf_comparison.db
