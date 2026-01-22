@@ -198,6 +198,8 @@ class AiAssistantState {
   final String? sessionId;
   final AiAnalysis? lastAnalysis;
   final bool isAvailable;
+  final bool hasApiKey;
+  final String? apiKeyPreview;
 
   const AiAssistantState({
     this.mode = AiAssistantMode.plan,
@@ -208,6 +210,8 @@ class AiAssistantState {
     this.sessionId,
     this.lastAnalysis,
     this.isAvailable = false,
+    this.hasApiKey = false,
+    this.apiKeyPreview,
   });
 
   AiAssistantState copyWith({
@@ -219,6 +223,8 @@ class AiAssistantState {
     String? sessionId,
     AiAnalysis? lastAnalysis,
     bool? isAvailable,
+    bool? hasApiKey,
+    String? apiKeyPreview,
   }) {
     return AiAssistantState(
       mode: mode ?? this.mode,
@@ -229,6 +235,8 @@ class AiAssistantState {
       sessionId: sessionId ?? this.sessionId,
       lastAnalysis: lastAnalysis ?? this.lastAnalysis,
       isAvailable: isAvailable ?? this.isAvailable,
+      hasApiKey: hasApiKey ?? this.hasApiKey,
+      apiKeyPreview: apiKeyPreview ?? this.apiKeyPreview,
     );
   }
 }
@@ -259,6 +267,38 @@ class AiAssistantNotifier extends StateNotifier<AiAssistantState> {
       );
     } catch (e) {
       state = state.copyWith(error: e.toString());
+    }
+  }
+
+  /// Load admin settings including API key status (super-admin only)
+  Future<void> loadAdminSettings() async {
+    try {
+      final response = await api.getAiAdminSettings();
+
+      final hasKey = response['has_api_key'] as bool? ?? false;
+      final preview = response['api_key_preview'] as String?;
+      final available = response['available'] as bool? ?? false;
+
+      state = state.copyWith(
+        hasApiKey: hasKey,
+        apiKeyPreview: preview,
+        isAvailable: available,
+      );
+    } catch (e) {
+      // Ignore errors for non-super-admin users
+    }
+  }
+
+  /// Update API key (super-admin only)
+  Future<bool> updateApiKey(String apiKey) async {
+    try {
+      await api.updateAiAdminSettings(apiKey: apiKey);
+      await loadAdminSettings(); // Refresh state
+      await loadSettings(); // Refresh availability
+      return true;
+    } catch (e) {
+      state = state.copyWith(error: e.toString());
+      return false;
     }
   }
 

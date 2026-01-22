@@ -42,7 +42,7 @@ class AiSafetyLimits {
 /// 7. Tracks feedback for learning (Phase 4)
 class AiAssistantService {
   final RedisService redis;
-  final String? claudeApiKey;
+  String? _claudeApiKey;
   final String claudeApiUrl = 'https://api.anthropic.com/v1/messages';
   final String claudeModel = 'claude-sonnet-4-20250514';
 
@@ -54,11 +54,26 @@ class AiAssistantService {
 
   AiAssistantService({
     required this.redis,
-    this.claudeApiKey,
-  }) : _contextBuilder = AiContextBuilder(redis);
+    String? claudeApiKey,
+  })  : _claudeApiKey = claudeApiKey,
+        _contextBuilder = AiContextBuilder(redis);
 
   /// Check if AI assistant is available (API key configured)
-  bool get isAvailable => claudeApiKey != null && claudeApiKey!.isNotEmpty;
+  bool get isAvailable => _claudeApiKey != null && _claudeApiKey!.isNotEmpty;
+
+  /// Refresh API key from Redis (called after key is updated via UI)
+  Future<void> refreshApiKey() async {
+    final redisKey = await redis.get('fh:config:ai:api_key');
+    if (redisKey != null && redisKey.isNotEmpty) {
+      _claudeApiKey = redisKey;
+    }
+  }
+
+  /// Get masked preview of API key for display (super-admin only)
+  String? getApiKeyPreview() {
+    if (_claudeApiKey == null || _claudeApiKey!.length < 12) return null;
+    return '${_claudeApiKey!.substring(0, 10)}...${_claudeApiKey!.substring(_claudeApiKey!.length - 4)}';
+  }
 
   // ==========================================================================
   // PHASE 4: Model Routing - Choose model based on query complexity
@@ -590,7 +605,7 @@ User request: $userMessage
       final request = http.Request('POST', Uri.parse(claudeApiUrl));
       request.headers.addAll({
         'Content-Type': 'application/json',
-        'x-api-key': claudeApiKey!,
+        'x-api-key': _claudeApiKey!,
         'anthropic-version': '2023-06-01',
       });
       request.body = jsonEncode({
@@ -731,7 +746,7 @@ User request: $userMessage
       Uri.parse(claudeApiUrl),
       headers: {
         'Content-Type': 'application/json',
-        'x-api-key': claudeApiKey!,
+        'x-api-key': _claudeApiKey!,
         'anthropic-version': '2023-06-01',
       },
       body: jsonEncode({

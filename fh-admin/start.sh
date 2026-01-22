@@ -55,9 +55,11 @@ while [[ $# -gt 0 ]]; do
       echo "  DEV_MODE              Set to 'true' for development mode"
       echo "  LICENSE_PORTAL_URL    License portal URL (default: http://localhost:8090 in dev)"
       echo "  VERSION_CHECK_URL     Version check URL (default: http://localhost:8090/api/version in dev)"
-      echo "  CLAUDE_API_KEY        Anthropic API key for AI Assistant feature (Professional+ tier)"
       echo ""
       echo "You can also set variables in a .env file in this directory."
+      echo ""
+      echo "Note: The Claude API key for AI Assistant is configured via the admin UI,"
+      echo "      not environment variables. Navigate to AI Assistant as super-admin."
       exit 0
       ;;
     *)

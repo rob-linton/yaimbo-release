@@ -27,6 +27,7 @@ This document describes the complete Redis data model used by Yaimbo for configu
    - [Quota Presets](#quota-presets)
    - [Notifications](#notifications)
    - [GeoIP Database](#geoip-database)
+   - [AI Assistant Configuration](#ai-assistant-configuration)
    - [License Keys](#license-keys)
    - [Phone-Home Analytics](#phone-home-analytics)
    - [Pub/Sub Channels](#pubsub-channels)
@@ -795,6 +796,29 @@ redis-cli HDEL fh:tenant:acme:routes "api-v1"
 
 # Delete all routes
 redis-cli DEL fh:tenant:acme:routes
+```
+
+---
+
+### AI Assistant Configuration
+
+AI Assistant configuration for Claude API integration. Super-admin only.
+
+| Key | Type | Description |
+|-----|------|-------------|
+| `fh:config:ai:api_key` | STRING | Claude API key (sk-ant-...) |
+| `fh:config:ai:updated_at` | STRING | Unix timestamp when key was last updated |
+
+**Example:**
+```bash
+# Check if API key is configured
+redis-cli EXISTS fh:config:ai:api_key
+
+# Get masked preview (for debugging only - key should stay secret)
+redis-cli GET fh:config:ai:api_key | head -c 15
+
+# Check when key was last updated
+redis-cli GET fh:config:ai:updated_at
 ```
 
 ---
@@ -3521,6 +3545,11 @@ fh:
 │   ├── asn:v6                                 # ZSET: IPv6 ASN ranges
 │   ├── status                                 # STRING: ready|loading|error|not_configured
 │   └── error                                  # STRING: Last error message
+│
+│ # AI Assistant Configuration (Super-Admin Only)
+├── config:ai:
+│   ├── api_key                                # STRING: Claude API key (sk-ant-...)
+│   └── updated_at                             # STRING: Unix timestamp of last update
 │
 │ # Bot Protection Signatures (Global, Super-Admin Only)
 ├── bot_signatures:{category_id}               # HASH: Signature definition

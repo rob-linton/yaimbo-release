@@ -91,7 +91,7 @@ class AiAssistantHandlers {
           body: jsonEncode({
             'error': 'ai_not_configured',
             'message':
-                'AI Assistant is not configured. Set CLAUDE_API_KEY environment variable.',
+                'AI Assistant is not configured. Configure API key in AI Assistant settings.',
           }),
           headers: {'content-type': 'application/json'});
     }
@@ -1068,6 +1068,96 @@ class AiAssistantHandlers {
       return Response(500,
           body: jsonEncode({
             'error': 'recent_feedback_failed',
+            'message': e.toString(),
+          }),
+          headers: {'content-type': 'application/json'});
+    }
+  }
+
+  // ==================== Admin API Key Settings (Super-Admin Only) ====================
+
+  /// GET /api/admin/ai/settings
+  /// Get AI admin settings including API key status (super-admin only)
+  Future<Response> getAiAdminSettings(Request request) async {
+    final superCheck = checkSuperAdmin(request);
+    if (superCheck != null) return superCheck;
+
+    try {
+      final hasKey = aiService.isAvailable;
+      final preview = aiService.getApiKeyPreview();
+      final updatedAt = await redisService.get('fh:config:ai:updated_at');
+
+      return Response.ok(
+        jsonEncode({
+          'has_api_key': hasKey,
+          'api_key_preview': preview,
+          'available': hasKey,
+          'model': aiService.claudeModel,
+          'updated_at': updatedAt != null ? int.tryParse(updatedAt) : null,
+        }),
+        headers: {'content-type': 'application/json'},
+      );
+    } catch (e) {
+      return Response(500,
+          body: jsonEncode({
+            'error': 'ai_admin_settings_failed',
+            'message': e.toString(),
+          }),
+          headers: {'content-type': 'application/json'});
+    }
+  }
+
+  /// PUT /api/admin/ai/settings
+  /// Update AI admin settings including API key (super-admin only)
+  Future<Response> updateAiAdminSettings(Request request) async {
+    final superCheck = checkSuperAdmin(request);
+    if (superCheck != null) return superCheck;
+
+    try {
+      final body = await request.readAsString();
+      final json = jsonDecode(body) as Map<String, dynamic>;
+      final apiKey = json['api_key'] as String?;
+
+      if (apiKey != null && apiKey.isNotEmpty) {
+        // Validate format - Claude API keys start with sk-ant-
+        if (!apiKey.startsWith('sk-ant-')) {
+          return Response(400,
+              body: jsonEncode({
+                'error': 'invalid_api_key',
+                'message': 'API key must start with sk-ant-',
+              }),
+              headers: {'content-type': 'application/json'});
+        }
+
+        // Store in Redis
+        await redisService.set('fh:config:ai:api_key', apiKey);
+        await redisService.set('fh:config:ai:updated_at',
+            DateTime.now().millisecondsSinceEpoch.toString());
+
+        // Refresh the service
+        await aiService.refreshApiKey();
+
+        // Audit log
+        final session = request.context['session'] as AuthSession?;
+        final actor = session?.isSuperAdmin == true ? 'super_admin' : 'unknown';
+
+        final entry = {
+          'action': 'ai_api_key_updated',
+          'timestamp': DateTime.now().millisecondsSinceEpoch ~/ 1000,
+          'actor': actor,
+        };
+        await redisService.lpush('fh:tenant:default:audit', jsonEncode(entry));
+        await redisService.ltrim('fh:tenant:default:audit', 0, 99);
+      }
+
+      return Response.ok(
+        jsonEncode({'success': true}),
+        headers: {'content-type': 'application/json'},
+      );
+    } catch (e) {
+      return Response(500,
+          body: jsonEncode({
+            'error': 'ai_admin_settings_update_failed',
             'message': e.toString(),
           }),
           headers: {'content-type': 'application/json'});

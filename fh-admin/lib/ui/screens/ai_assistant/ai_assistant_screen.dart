@@ -25,8 +25,10 @@ class AiAssistantScreen extends ConsumerStatefulWidget {
 
 class _AiAssistantScreenState extends ConsumerState<AiAssistantScreen> {
   final _messageController = TextEditingController();
+  final _apiKeyController = TextEditingController();
   final _scrollController = ScrollController();
   final _focusNode = FocusNode();
+  bool _isSavingApiKey = false;
 
   @override
   void initState() {
@@ -41,12 +43,17 @@ class _AiAssistantScreenState extends ConsumerState<AiAssistantScreen> {
     final tenantId = authState.isSuperAdmin ? 'default' : authState.tenantId;
     if (tenantId != null) {
       ref.read(aiAssistantProvider(tenantId).notifier).loadSettings();
+      // Load admin settings for super-admin to get API key status
+      if (authState.isSuperAdmin) {
+        ref.read(aiAssistantProvider(tenantId).notifier).loadAdminSettings();
+      }
     }
   }
 
   @override
   void dispose() {
     _messageController.dispose();
+    _apiKeyController.dispose();
     _scrollController.dispose();
     _focusNode.dispose();
     super.dispose();
@@ -92,12 +99,30 @@ class _AiAssistantScreenState extends ConsumerState<AiAssistantScreen> {
 
     final state = ref.watch(aiAssistantProvider(tenantId));
 
+    // Show API key setup view if not available AND user is super-admin
+    if (!state.isAvailable && authState.isSuperAdmin) {
+      return Scaffold(
+        backgroundColor: isDark ? AppTheme.darkBg : AppTheme.lightBg,
+        body: Column(
+          children: [
+            _buildHeader(context, tenantId, state, isDark),
+            // API key banner for super-admin
+            _buildApiKeyBanner(context, tenantId, state, isDark),
+            Expanded(child: _buildNoApiKeyView(context, tenantId, isDark)),
+          ],
+        ),
+      );
+    }
+
     return Scaffold(
       backgroundColor: isDark ? AppTheme.darkBg : AppTheme.lightBg,
       body: Column(
         children: [
           // Header
           _buildHeader(context, tenantId, state, isDark),
+
+          // API key banner for super-admin (when key is configured)
+          if (authState.isSuperAdmin) _buildApiKeyBanner(context, tenantId, state, isDark),
 
           // Main content
           Expanded(
@@ -677,5 +702,249 @@ class _AiAssistantScreenState extends ConsumerState<AiAssistantScreen> {
         ),
       ),
     );
+  }
+
+  /// Build API key status banner (super-admin only)
+  Widget _buildApiKeyBanner(
+    BuildContext context,
+    String tenantId,
+    AiAssistantState state,
+    bool isDark,
+  ) {
+    return Container(
+      padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 8),
+      decoration: BoxDecoration(
+        color: isDark ? const Color(0xFF1C2128) : Colors.grey.shade100,
+        border: Border(
+          bottom: BorderSide(color: isDark ? AppTheme.darkBorder : AppTheme.lightBorder),
+        ),
+      ),
+      child: Row(
+        children: [
+          Icon(
+            state.hasApiKey ? Icons.key : Icons.key_off,
+            size: 16,
+            color: state.hasApiKey ? AppTheme.success : AppTheme.warning,
+          ),
+          const SizedBox(width: 8),
+          Text(
+            state.hasApiKey
+                ? 'API Key: ${state.apiKeyPreview ?? "Configured"}'
+                : 'No API Key Configured',
+            style: const TextStyle(fontSize: 13),
+          ),
+          const Spacer(),
+          TextButton.icon(
+            icon: const Icon(Icons.edit, size: 16),
+            label: Text(state.hasApiKey ? 'Update' : 'Configure'),
+            onPressed: () => _showApiKeyDialog(context, tenantId),
+          ),
+        ],
+      ),
+    );
+  }
+
+  /// Build the "No API Key" setup view
+  Widget _buildNoApiKeyView(BuildContext context, String tenantId, bool isDark) {
+    return Center(
+      child: ConstrainedBox(
+        constraints: const BoxConstraints(maxWidth: 500),
+        child: Card(
+          child: Padding(
+            padding: const EdgeInsets.all(32),
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                Icon(Icons.key, size: 64, color: AppTheme.warning.withAlpha(150)),
+                const SizedBox(height: 24),
+                Text(
+                  'Claude API Key Required',
+                  style: Theme.of(context).textTheme.headlineSmall,
+                  textAlign: TextAlign.center,
+                ),
+                const SizedBox(height: 16),
+                Text(
+                  'To use the AI Assistant, configure your Anthropic API key.',
+                  style: Theme.of(context).textTheme.bodyLarge,
+                  textAlign: TextAlign.center,
+                ),
+                const SizedBox(height: 24),
+
+                // Instructions
+                Container(
+                  padding: const EdgeInsets.all(16),
+                  decoration: BoxDecoration(
+                    color: isDark ? Colors.black26 : Colors.grey.shade50,
+                    borderRadius: BorderRadius.circular(8),
+                  ),
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      const Text('How to get an API key:',
+                          style: TextStyle(fontWeight: FontWeight.bold)),
+                      const SizedBox(height: 8),
+                      const Text('1. Go to console.anthropic.com'),
+                      const Text('2. Sign up or log in'),
+                      const Text('3. Navigate to API Keys'),
+                      const Text('4. Create a new key and copy it'),
+                      const SizedBox(height: 12),
+                      SelectableText(
+                        'https://console.anthropic.com',
+                        style: TextStyle(
+                          color: Theme.of(context).colorScheme.primary,
+                          decoration: TextDecoration.underline,
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+                const SizedBox(height: 24),
+
+                // API Key input
+                TextField(
+                  controller: _apiKeyController,
+                  decoration: const InputDecoration(
+                    labelText: 'API Key',
+                    hintText: 'sk-ant-...',
+                    prefixIcon: Icon(Icons.key),
+                  ),
+                  obscureText: true,
+                ),
+                const SizedBox(height: 24),
+
+                // Save button
+                FilledButton.icon(
+                  icon: _isSavingApiKey
+                      ? const SizedBox(
+                          width: 16,
+                          height: 16,
+                          child: CircularProgressIndicator(strokeWidth: 2, color: Colors.white),
+                        )
+                      : const Icon(Icons.save),
+                  label: const Text('Save API Key'),
+                  onPressed: _isSavingApiKey ? null : () => _saveApiKey(tenantId),
+                ),
+              ],
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+
+  /// Show dialog to update API key
+  void _showApiKeyDialog(BuildContext context, String tenantId) {
+    final isDark = Theme.of(context).brightness == Brightness.dark;
+    _apiKeyController.clear();
+
+    showDialog(
+      context: context,
+      builder: (context) => AlertDialog(
+        title: const Row(
+          children: [
+            Icon(Icons.key),
+            SizedBox(width: 8),
+            Text('Update Claude API Key'),
+          ],
+        ),
+        content: SizedBox(
+          width: 400,
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Text(
+                'Enter your Anthropic API key to enable the AI Assistant.',
+                style: TextStyle(
+                  color: isDark ? AppTheme.darkTextSecondary : AppTheme.lightTextSecondary,
+                ),
+              ),
+              const SizedBox(height: 16),
+              TextField(
+                controller: _apiKeyController,
+                decoration: const InputDecoration(
+                  labelText: 'API Key',
+                  hintText: 'sk-ant-...',
+                  prefixIcon: Icon(Icons.key),
+                ),
+                obscureText: true,
+                autofocus: true,
+              ),
+              const SizedBox(height: 12),
+              Text(
+                'Get your API key at console.anthropic.com',
+                style: TextStyle(
+                  fontSize: 12,
+                  color: isDark ? AppTheme.darkTextSecondary : AppTheme.lightTextSecondary,
+                ),
+              ),
+            ],
+          ),
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.of(context).pop(),
+            child: const Text('Cancel'),
+          ),
+          FilledButton(
+            onPressed: () {
+              Navigator.of(context).pop();
+              _saveApiKey(tenantId);
+            },
+            child: const Text('Save'),
+          ),
+        ],
+      ),
+    );
+  }
+
+  /// Save the API key
+  Future<void> _saveApiKey(String tenantId) async {
+    final apiKey = _apiKeyController.text.trim();
+    if (apiKey.isEmpty) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(content: Text('Please enter an API key')),
+      );
+      return;
+    }
+
+    if (!apiKey.startsWith('sk-ant-')) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(content: Text('API key must start with sk-ant-')),
+      );
+      return;
+    }
+
+    setState(() => _isSavingApiKey = true);
+
+    try {
+      final success =
+          await ref.read(aiAssistantProvider(tenantId).notifier).updateApiKey(apiKey);
+
+      if (success) {
+        _apiKeyController.clear();
+        if (mounted) {
+          ScaffoldMessenger.of(context).showSnackBar(
+            const SnackBar(
+              content: Text('API key saved successfully'),
+              backgroundColor: AppTheme.success,
+            ),
+          );
+        }
+      } else {
+        if (mounted) {
+          ScaffoldMessenger.of(context).showSnackBar(
+            const SnackBar(
+              content: Text('Failed to save API key'),
+              backgroundColor: AppTheme.error,
+            ),
+          );
+        }
+      }
+    } finally {
+      if (mounted) {
+        setState(() => _isSavingApiKey = false);
+      }
+    }
   }
 }

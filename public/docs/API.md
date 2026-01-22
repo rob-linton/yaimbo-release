@@ -5745,6 +5745,51 @@ Get global feedback statistics (super-admin only).
 }
 ```
 
+### GET /api/admin/ai/settings
+
+Get AI assistant admin settings including API key status.
+
+**Auth:** Super-admin
+
+**Response:**
+```json
+{
+  "has_api_key": true,
+  "api_key_preview": "sk-ant-api...xxxx",
+  "available": true,
+  "model": "claude-sonnet-4-20250514",
+  "updated_at": 1704153600
+}
+```
+
+### PUT /api/admin/ai/settings
+
+Update AI assistant admin settings (API key).
+
+**Auth:** Super-admin
+
+**Request:**
+```json
+{
+  "api_key": "sk-ant-api0..."
+}
+```
+
+**Response:**
+```json
+{
+  "success": true
+}
+```
+
+**Error (400 - Invalid key format):**
+```json
+{
+  "error": "invalid_api_key",
+  "message": "API key must start with sk-ant-"
+}
+```
+
 ---
 
 ## Audit Log

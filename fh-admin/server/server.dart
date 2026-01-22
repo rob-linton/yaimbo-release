@@ -242,15 +242,20 @@ Future<void> startServer(ServerConfig config) async {
   // Initialize AI documentation loader (loads .md files into memory)
   await AiDocumentationLoader.initialize();
 
+  // Load API key from Redis first, fall back to env var
+  final redisApiKey = await redisService.get('fh:config:ai:api_key');
+  final envApiKey = Platform.environment['CLAUDE_API_KEY'];
+  final claudeApiKey = (redisApiKey?.isNotEmpty == true) ? redisApiKey : envApiKey;
+
   // Create AI assistant service
   final aiService = AiAssistantService(
     redis: redisService,
-    claudeApiKey: Platform.environment['CLAUDE_API_KEY'],
+    claudeApiKey: claudeApiKey,
   );
 
   final proactiveMonitorService = ProactiveMonitorService(
     redis: redisService,
-    claudeApiKey: Platform.environment['CLAUDE_API_KEY'],
+    claudeApiKey: claudeApiKey,
   );
 
   final aiAssistantHandlers = AiAssistantHandlers(
@@ -598,6 +603,9 @@ Future<void> startServer(ServerConfig config) async {
   protectedRouter.get('/api/tenants/<id>/ai-assistant/feedback/stats', aiAssistantHandlers.getFeedbackStats);
   protectedRouter.get('/api/tenants/<id>/ai-assistant/feedback/recent', aiAssistantHandlers.getRecentFeedback);
   protectedRouter.get('/api/ai-assistant/feedback/global', aiAssistantHandlers.getGlobalFeedbackStats);
+  // Admin AI settings routes (super-admin only)
+  protectedRouter.get('/api/admin/ai/settings', aiAssistantHandlers.getAiAdminSettings);
+  protectedRouter.put('/api/admin/ai/settings', aiAssistantHandlers.updateAiAdminSettings);
 
   // Billing routes (super-admin + Agency tier only)
   protectedRouter.get('/api/billing/config', billingHandlers.getConfig);

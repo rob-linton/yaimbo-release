@@ -1158,4 +1158,16 @@ class ApiClient {
   Future<Map<String, dynamic>> aiAssistantGetStatus() async {
     return get('/api/ai-assistant/status');
   }
+
+  /// Get AI admin settings (super-admin only)
+  Future<Map<String, dynamic>> getAiAdminSettings() async {
+    return get('/api/admin/ai/settings');
+  }
+
+  /// Update AI admin settings (super-admin only)
+  Future<Map<String, dynamic>> updateAiAdminSettings({String? apiKey}) async {
+    return put('/api/admin/ai/settings', {
+      if (apiKey != null) 'api_key': apiKey,
+    });
+  }
 }
