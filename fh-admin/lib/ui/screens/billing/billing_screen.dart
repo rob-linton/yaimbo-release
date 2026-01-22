@@ -27,7 +27,7 @@ class _BillingScreenState extends ConsumerState<BillingScreen>
   TabController? _tabController;
 
   // Search and filter state for Tenants tab
-  String _searchQuery = '';
+  String? _selectedTenantId; // null = all tenants
   String? _presetFilter; // null = all presets
   bool _showOveragesOnly = false;
 
@@ -905,6 +905,9 @@ class _BillingScreenState extends ConsumerState<BillingScreen>
     final yMax = maxRevenue * 1.1;
     final yMin = minRevenue > 0 ? minRevenue * 0.9 : 0;
 
+    // Ensure interval is never zero (when all values are the same)
+    final yInterval = (yMax - yMin) > 0 ? (yMax - yMin) / 4 : (yMax > 0 ? yMax / 4 : 1.0);
+
     // Build line chart spots
     final spots = <FlSpot>[];
     for (var i = 0; i < dataPoints.length; i++) {
@@ -948,7 +951,7 @@ class _BillingScreenState extends ConsumerState<BillingScreen>
                 gridData: FlGridData(
                   show: true,
                   drawVerticalLine: false,
-                  horizontalInterval: (yMax - yMin) / 4,
+                  horizontalInterval: yInterval,
                   getDrawingHorizontalLine: (value) => FlLine(
                     color: isDark
                         ? AppTheme.darkBorder.withAlpha(100)
@@ -961,7 +964,7 @@ class _BillingScreenState extends ConsumerState<BillingScreen>
                     sideTitles: SideTitles(
                       showTitles: true,
                       reservedSize: 60,
-                      interval: (yMax - yMin) / 4,
+                      interval: yInterval,
                       getTitlesWidget: (value, meta) {
                         return Text(
                           '\$${(value / 100).toStringAsFixed(0)}',
@@ -1633,9 +1636,8 @@ class _BillingScreenState extends ConsumerState<BillingScreen>
 
     // Apply filters
     var filteredTenants = state.tenants.where((tenant) {
-      // Search filter (tenant ID)
-      if (_searchQuery.isNotEmpty &&
-          !tenant.tenantId.toLowerCase().contains(_searchQuery.toLowerCase())) {
+      // Tenant filter (exact match)
+      if (_selectedTenantId != null && tenant.tenantId != _selectedTenantId) {
         return false;
       }
       // Preset filter
@@ -1699,7 +1701,7 @@ class _BillingScreenState extends ConsumerState<BillingScreen>
           ),
           const SizedBox(height: 24),
           // Search and filter bar
-          _buildSearchFilterBar(isDark, presetNames, filteredTenants.length, state.tenants.length),
+          _buildSearchFilterBar(isDark, presetNames, state.tenants.map((t) => t.tenantId).toList(), filteredTenants.length, state.tenants.length),
           const SizedBox(height: 16),
           if (state.tenants.isEmpty)
             _buildEmptyTenants(isDark)
@@ -1715,9 +1717,11 @@ class _BillingScreenState extends ConsumerState<BillingScreen>
   Widget _buildSearchFilterBar(
     bool isDark,
     List<String> presetNames,
+    List<String> tenantIds,
     int filteredCount,
     int totalCount,
   ) {
+    final sortedTenantIds = List<String>.from(tenantIds)..sort();
     return Container(
       padding: const EdgeInsets.all(16),
       decoration: BoxDecoration(
@@ -1732,22 +1736,26 @@ class _BillingScreenState extends ConsumerState<BillingScreen>
         children: [
           Row(
             children: [
-              // Search field
+              // Tenant filter dropdown
               Expanded(
                 flex: 2,
-                child: TextField(
-                  decoration: InputDecoration(
-                    labelText: 'Search tenants',
-                    hintText: 'Filter by tenant ID...',
-                    prefixIcon: const Icon(Icons.search),
-                    suffixIcon: _searchQuery.isNotEmpty
-                        ? IconButton(
-                            icon: const Icon(Icons.clear),
-                            onPressed: () => setState(() => _searchQuery = ''),
-                          )
-                        : null,
+                child: DropdownButtonFormField<String?>(
+                  value: _selectedTenantId,
+                  decoration: const InputDecoration(
+                    labelText: 'Tenant',
+                    prefixIcon: Icon(Icons.business),
                   ),
-                  onChanged: (value) => setState(() => _searchQuery = value),
+                  items: [
+                    const DropdownMenuItem<String?>(
+                      value: null,
+                      child: Text('All Tenants'),
+                    ),
+                    ...sortedTenantIds.map((id) => DropdownMenuItem<String?>(
+                          value: id,
+                          child: Text(id),
+                        )),
+                  ],
+                  onChanged: (value) => setState(() => _selectedTenantId = value),
                 ),
               ),
               const SizedBox(width: 16),
@@ -1838,7 +1846,7 @@ class _BillingScreenState extends ConsumerState<BillingScreen>
             const SizedBox(height: 16),
             TextButton.icon(
               onPressed: () => setState(() {
-                _searchQuery = '';
+                _selectedTenantId = null;
                 _presetFilter = null;
                 _showOveragesOnly = false;
               }),
