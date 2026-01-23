@@ -87,6 +87,16 @@ class AuthHandlers {
       // Get session info to return role details
       final session = authService.verifyToken(token);
 
+      // Get license tier for tenant login response
+      String? licenseTier;
+      if (licenseService != null) {
+        try {
+          licenseTier = await licenseService!.getCurrentTier();
+        } catch (_) {
+          // Ignore license service errors
+        }
+      }
+
       return Response.ok(
         jsonEncode({
           'token': token,
@@ -95,6 +105,7 @@ class AuthHandlers {
           'role': session?.role.name ?? 'admin',
           if (session?.userId != null) 'user_id': session!.userId,
           if (session?.username != null) 'username': session!.username,
+          if (licenseTier != null) 'license_tier': licenseTier,
         }),
         headers: {'content-type': 'application/json'},
       );
@@ -254,10 +265,12 @@ class AuthHandlers {
     if (licenseService != null) {
       try {
         final status = await licenseService!.getLicenseStatus();
+        final tier = await licenseService!.getCurrentTier();
 
         responseData['license'] = {
           'status': status.name,
           'can_write': status == LicenseStatus.active,
+          'tier': tier,
         };
       } catch (_) {
         // License service error - don't block auth

@@ -21,13 +21,8 @@ class _LicenseBannerState extends ConsumerState<LicenseBanner> {
   @override
   void initState() {
     super.initState();
-    // Load license status on init
-    WidgetsBinding.instance.addPostFrameCallback((_) {
-      final authState = ref.read(authProvider);
-      if (authState.isSuperAdmin) {
-        ref.read(licenseProvider.notifier).loadLicenseStatus();
-      }
-    });
+    // License status is now loaded by auth_provider on any successful login.
+    // This initState no longer needs to trigger license loading.
   }
 
   @override

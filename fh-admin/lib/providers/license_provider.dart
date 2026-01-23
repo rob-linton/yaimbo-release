@@ -278,6 +278,18 @@ class LicenseNotifier extends StateNotifier<LicenseState> {
 
   LicenseNotifier(this.apiClient) : super(const LicenseState());
 
+  /// Set tier from session response (for non-super-admin users)
+  /// This is used when the full license endpoint is not accessible
+  void setTierFromSession(String tier) {
+    state = state.copyWith(
+      tier: tier,
+      isLoading: false,
+      // Infer status from tier - if we have a tier, license is active
+      status: LicenseStatusType.active,
+      hasLicense: tier != 'free',
+    );
+  }
+
   /// Load license status from /api/admin/license
   Future<void> loadLicenseStatus() async {
     state = state.copyWith(isLoading: true, error: null);

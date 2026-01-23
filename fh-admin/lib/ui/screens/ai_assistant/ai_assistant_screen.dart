@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../../providers/ai_assistant_provider.dart';
@@ -128,8 +129,19 @@ class _AiAssistantScreenState extends ConsumerState<AiAssistantScreen> {
     final tenantId = authState.isSuperAdmin ? 'default' : authState.tenantId;
     final isDark = Theme.of(context).brightness == Brightness.dark;
 
+    // Wait for license to load before checking tier
+    // tier == null means not yet loaded (different from 'free' tier)
+    if (licenseState.isLoading || licenseState.tier == null) {
+      return Scaffold(
+        backgroundColor: isDark ? AppTheme.darkBg : AppTheme.lightBg,
+        body: const Center(
+          child: CircularProgressIndicator(),
+        ),
+      );
+    }
+
     // Check tier access (Professional+ required)
-    final tier = licenseState.tier ?? 'free';
+    final tier = licenseState.tier;
     final hasAccess = ['professional', 'business', 'agency'].contains(tier);
 
     if (!hasAccess) {
@@ -714,19 +726,35 @@ class _AiAssistantScreenState extends ConsumerState<AiAssistantScreen> {
             const SizedBox(width: 16),
           ],
 
-          // Text input
+          // Text input (multi-line with Shift+Enter for new lines)
           Expanded(
-            child: TextField(
-              controller: _messageController,
-              focusNode: _focusNode,
-              decoration: const InputDecoration(
-                labelText: 'Message',
-                hintText: 'Ask about your WAF configuration...',
-                prefixIcon: Icon(Icons.chat_bubble_outline),
+            child: KeyboardListener(
+              focusNode: FocusNode(),
+              onKeyEvent: (event) {
+                // Handle Enter key: send if not Shift+Enter
+                if (event is KeyDownEvent &&
+                    event.logicalKey == LogicalKeyboardKey.enter &&
+                    !HardwareKeyboard.instance.isShiftPressed) {
+                  if (!state.isLoading && _messageController.text.trim().isNotEmpty) {
+                    _sendMessage(tenantId, _messageController.text);
+                  }
+                }
+              },
+              child: TextField(
+                controller: _messageController,
+                focusNode: _focusNode,
+                decoration: const InputDecoration(
+                  labelText: 'Message',
+                  hintText: 'Ask about your WAF configuration... (Shift+Enter for new line)',
+                  prefixIcon: Icon(Icons.chat_bubble_outline),
+                  alignLabelWithHint: true,
+                ),
+                minLines: 1,
+                maxLines: 10,
+                keyboardType: TextInputType.multiline,
+                textInputAction: TextInputAction.newline,
+                enabled: !state.isLoading,
               ),
-              textInputAction: TextInputAction.send,
-              onSubmitted: (_) => _sendMessage(tenantId, _messageController.text),
-              enabled: !state.isLoading,
             ),
           ),
 

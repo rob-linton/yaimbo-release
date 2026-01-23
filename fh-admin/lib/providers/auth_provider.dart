@@ -3,6 +3,7 @@ import 'dart:html' as html;
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../services/api_client.dart';
+import 'license_provider.dart';
 
 // Auth state
 class AuthState {
@@ -81,9 +82,23 @@ final apiClientProvider = Provider<ApiClient>((ref) {
 // Auth notifier
 class AuthNotifier extends StateNotifier<AuthState> {
   final ApiClient apiClient;
+  final Ref _ref;
 
-  AuthNotifier(this.apiClient) : super(const AuthState()) {
+  AuthNotifier(this.apiClient, this._ref) : super(const AuthState()) {
     _restoreSession();
+  }
+
+  /// Load license status after successful authentication
+  /// For super-admin, loads full license details from /api/admin/license
+  /// For tenants, uses the tier from the session response
+  void _loadLicenseStatus({bool isSuperAdmin = false, String? sessionTier}) {
+    if (isSuperAdmin) {
+      // Super-admin can access full license endpoint
+      _ref.read(licenseProvider.notifier).loadLicenseStatus();
+    } else {
+      // For tenants, set the tier from session response (default to 'free' if not provided)
+      _ref.read(licenseProvider.notifier).setTierFromSession(sessionTier ?? 'free');
+    }
   }
 
   Future<void> _restoreSession() async {
@@ -94,14 +109,22 @@ class AuthNotifier extends StateNotifier<AuthState> {
 
       try {
         final session = await apiClient.getSession();
+        final isSuperAdmin = session['is_super_admin'] as bool? ?? false;
+
+        // Extract tier from session's license info
+        final license = session['license'] as Map<String, dynamic>?;
+        final sessionTier = license?['tier'] as String?;
+
         state = AuthState(
           isAuthenticated: true,
           tenantId: session['tenant_id'] as String?,
-          isSuperAdmin: session['is_super_admin'] as bool? ?? false,
+          isSuperAdmin: isSuperAdmin,
           role: session['role'] as String?,
           userId: session['user_id'] as String?,
           username: session['username'] as String?,
         );
+        // Load license status after successful session restore
+        _loadLicenseStatus(isSuperAdmin: isSuperAdmin, sessionTier: sessionTier);
       } catch (e) {
         // Token invalid, clear it
         html.window.localStorage.remove('fh_admin_token');
@@ -117,6 +140,8 @@ class AuthNotifier extends StateNotifier<AuthState> {
     try {
       final result = await apiClient.loginTenant(tenantId, password);
       final token = result['token'] as String;
+      final isSuperAdmin = result['is_super_admin'] as bool? ?? false;
+      final licenseTier = result['license_tier'] as String?;
 
       // Store token
       html.window.localStorage['fh_admin_token'] = token;
@@ -125,11 +150,14 @@ class AuthNotifier extends StateNotifier<AuthState> {
       state = AuthState(
         isAuthenticated: true,
         tenantId: result['tenant_id'] as String?,
-        isSuperAdmin: result['is_super_admin'] as bool? ?? false,
+        isSuperAdmin: isSuperAdmin,
         role: result['role'] as String? ?? 'admin',
         userId: result['user_id'] as String?,
         username: result['username'] as String?,
       );
+
+      // Load license status after successful login
+      _loadLicenseStatus(isSuperAdmin: isSuperAdmin, sessionTier: licenseTier);
 
       return true;
     } catch (e) {
@@ -148,6 +176,7 @@ class AuthNotifier extends StateNotifier<AuthState> {
     try {
       final result = await apiClient.loginSuperAdminWithYaimbo(email, password);
       final token = result['token'] as String;
+      final isSuperAdmin = result['is_super_admin'] as bool? ?? false;
 
       // Store token
       html.window.localStorage['fh_admin_token'] = token;
@@ -156,9 +185,12 @@ class AuthNotifier extends StateNotifier<AuthState> {
       state = AuthState(
         isAuthenticated: true,
         tenantId: result['tenant_id'] as String?,
-        isSuperAdmin: result['is_super_admin'] as bool? ?? false,
+        isSuperAdmin: isSuperAdmin,
         role: 'admin', // Super admin always has admin role
       );
+
+      // Load license status after successful login (super-admin can access full endpoint)
+      _loadLicenseStatus(isSuperAdmin: isSuperAdmin);
 
       return true;
     } catch (e) {
@@ -177,6 +209,7 @@ class AuthNotifier extends StateNotifier<AuthState> {
     try {
       final result = await apiClient.loginUser(tenantId, username, password);
       final token = result['token'] as String;
+      final licenseTier = result['license_tier'] as String?;
 
       // Store token
       html.window.localStorage['fh_admin_token'] = token;
@@ -190,6 +223,9 @@ class AuthNotifier extends StateNotifier<AuthState> {
         userId: result['user_id'] as String?,
         username: result['username'] as String?,
       );
+
+      // Load license status after successful login (tenant users use session tier)
+      _loadLicenseStatus(isSuperAdmin: false, sessionTier: licenseTier);
 
       return true;
     } catch (e) {
@@ -235,6 +271,9 @@ class AuthNotifier extends StateNotifier<AuthState> {
       isSuperAdmin: true,
       role: 'admin',
     );
+
+    // Load license status after setup completes (super-admin can access full endpoint)
+    _loadLicenseStatus(isSuperAdmin: true);
   }
 
   Future<void> logout() async {
@@ -257,7 +296,7 @@ class AuthNotifier extends StateNotifier<AuthState> {
 // Auth provider
 final authProvider = StateNotifierProvider<AuthNotifier, AuthState>((ref) {
   final apiClient = ref.watch(apiClientProvider);
-  return AuthNotifier(apiClient);
+  return AuthNotifier(apiClient, ref);
 });
 
 // Convenience providers

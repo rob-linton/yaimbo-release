@@ -40,7 +40,16 @@ class ApiClient {
     String message;
     try {
       final body = jsonDecode(response.body) as Map<String, dynamic>;
-      message = body['error'] as String? ?? 'Unknown error';
+      // Prefer detailed 'message' field, fall back to 'error' code
+      final errorMessage = body['message'] as String?;
+      final errorCode = body['error'] as String?;
+      if (errorMessage != null && errorMessage.isNotEmpty) {
+        message = errorMessage;
+      } else if (errorCode != null) {
+        message = errorCode;
+      } else {
+        message = 'Unknown error';
+      }
     } catch (_) {
       message = response.body.isNotEmpty ? response.body : 'Unknown error';
     }
