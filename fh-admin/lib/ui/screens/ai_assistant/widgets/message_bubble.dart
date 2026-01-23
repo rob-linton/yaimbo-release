@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 
 import '../../../../providers/ai_assistant_provider.dart';
 import '../../../theme/app_theme.dart';
+import '../../../widgets/markdown/selectable_markdown.dart';
 
 /// Chat message bubble widget for displaying user and assistant messages.
 class MessageBubble extends StatelessWidget {
@@ -68,15 +69,11 @@ class MessageBubble extends StatelessWidget {
                 const SizedBox(height: 8),
               ],
 
-              // Message content
-              SelectableText(
-                message.content,
-                style: TextStyle(
-                  color: isUser
-                      ? Colors.white
-                      : (isDark ? AppTheme.darkText : AppTheme.lightText),
-                  height: 1.5,
-                ),
+              // Message content with markdown rendering
+              SelectableMarkdown(
+                data: message.content,
+                isDark: isDark,
+                isUserMessage: isUser,
               ),
 
               // Timestamp
