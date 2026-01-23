@@ -420,8 +420,36 @@ User request: $userMessage
       pendingActions.clear();
     }
 
-    // Store session state
-    await _saveSession(tenantId, sid, messages, pendingActions);
+    // Build proper chat messages for session storage (not Claude API messages)
+    final chatMessages = <Map<String, dynamic>>[];
+
+    // Add previous conversation history
+    if (conversationHistory != null) {
+      for (final msg in conversationHistory) {
+        chatMessages.add(msg.toJson());
+      }
+    }
+
+    // Add the new user message
+    chatMessages.add({
+      'role': 'user',
+      'content': userMessage,
+      'timestamp': DateTime.now().millisecondsSinceEpoch,
+    });
+
+    // Add the AI response
+    if (responseText.isNotEmpty || pendingActions.isNotEmpty) {
+      chatMessages.add({
+        'role': 'assistant',
+        'content': responseText,
+        'timestamp': DateTime.now().millisecondsSinceEpoch,
+        if (pendingActions.isNotEmpty)
+          'actions': pendingActions.map((a) => a.toJson()).toList(),
+      });
+    }
+
+    // Store session state with proper chat messages
+    await _saveSession(tenantId, sid, chatMessages, pendingActions);
 
     // Extract analysis if available
     AiAnalysis? analysis;
@@ -704,15 +732,44 @@ User request: $userMessage
       pendingActions.clear();
     }
 
-    // Save session
-    await _saveSession(tenantId, sid, messages, pendingActions);
+    // Build proper chat messages for session storage (not Claude API messages)
+    final responseText = textBuffer.toString();
+    final chatMessages = <Map<String, dynamic>>[];
+
+    // Add previous conversation history
+    if (conversationHistory != null) {
+      for (final msg in conversationHistory) {
+        chatMessages.add(msg.toJson());
+      }
+    }
+
+    // Add the new user message
+    chatMessages.add({
+      'role': 'user',
+      'content': userMessage,
+      'timestamp': DateTime.now().millisecondsSinceEpoch,
+    });
+
+    // Add the AI response
+    if (responseText.isNotEmpty || pendingActions.isNotEmpty) {
+      chatMessages.add({
+        'role': 'assistant',
+        'content': responseText,
+        'timestamp': DateTime.now().millisecondsSinceEpoch,
+        if (pendingActions.isNotEmpty)
+          'actions': pendingActions.map((a) => a.toJson()).toList(),
+      });
+    }
+
+    // Save session with proper chat messages
+    await _saveSession(tenantId, sid, chatMessages, pendingActions);
 
     // Yield completion with final response
     yield StreamEvent(
       type: StreamEventType.complete,
       data: {
         'session_id': sid,
-        'message': textBuffer.toString(),
+        'message': responseText,
         'pending_actions': pendingActions.map((a) => a.toJson()).toList(),
         'applied_actions': appliedActions.map((a) => a.toJson()).toList(),
         'usage': {

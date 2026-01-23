@@ -112,6 +112,14 @@ class PendingAction {
         'applied': applied,
       };
 
+  /// Generate a content-based key for deduplication (tool + sorted parameters)
+  String get contentKey {
+    final sortedParams = Map.fromEntries(
+      parameters.entries.toList()..sort((a, b) => a.key.compareTo(b.key)),
+    );
+    return '$tool:${sortedParams.toString()}';
+  }
+
   /// Get a human-readable description of the action
   String get description {
     switch (tool) {
@@ -228,6 +236,7 @@ class AiAssistantState {
   final List<ChatMessage> messages;
   final List<PendingAction> pendingActions;
   final bool isLoading;
+  final bool isLoadingSettings;
   final String? error;
   final String? sessionId;
   final AiAnalysis? lastAnalysis;
@@ -242,6 +251,7 @@ class AiAssistantState {
     this.messages = const [],
     this.pendingActions = const [],
     this.isLoading = false,
+    this.isLoadingSettings = true,
     this.error,
     this.sessionId,
     this.lastAnalysis,
@@ -257,6 +267,7 @@ class AiAssistantState {
     List<ChatMessage>? messages,
     List<PendingAction>? pendingActions,
     bool? isLoading,
+    bool? isLoadingSettings,
     String? error,
     String? sessionId,
     AiAnalysis? lastAnalysis,
@@ -271,6 +282,7 @@ class AiAssistantState {
       messages: messages ?? this.messages,
       pendingActions: pendingActions ?? this.pendingActions,
       isLoading: isLoading ?? this.isLoading,
+      isLoadingSettings: isLoadingSettings ?? this.isLoadingSettings,
       error: error,
       sessionId: sessionId ?? this.sessionId,
       lastAnalysis: lastAnalysis ?? this.lastAnalysis,
@@ -308,8 +320,9 @@ class AiAssistantNotifier extends StateNotifier<AiAssistantState> {
         isAvailable: available,
       );
 
-      // Restore last session after settings are loaded
-      if (restoreSession && available) {
+      // Only restore last session if we don't already have messages loaded
+      // This prevents re-populating actions when navigating away and back
+      if (restoreSession && available && state.messages.isEmpty) {
         await restoreLastSession();
       }
     } catch (e) {
@@ -337,9 +350,12 @@ class AiAssistantNotifier extends StateNotifier<AiAssistantState> {
           ?.map((m) => ChatMessage.fromJson(m as Map<String, dynamic>))
           .toList() ?? [];
 
-      final pendingActions = (sessionData['pending_actions'] as List?)
+      final rawPendingActions = (sessionData['pending_actions'] as List?)
           ?.map((a) => PendingAction.fromJson(a as Map<String, dynamic>))
           .toList() ?? [];
+
+      // Deduplicate actions from saved session (may contain duplicates)
+      final pendingActions = _deduplicateActions(rawPendingActions);
 
       if (messages.isEmpty) return false;
 
@@ -370,9 +386,11 @@ class AiAssistantNotifier extends StateNotifier<AiAssistantState> {
         hasApiKey: hasKey,
         apiKeyPreview: preview,
         isAvailable: available,
+        isLoadingSettings: false,
       );
     } catch (e) {
-      // Ignore errors for non-super-admin users
+      // Mark loading complete even on error
+      state = state.copyWith(isLoadingSettings: false);
     }
   }
 
@@ -429,11 +447,14 @@ class AiAssistantNotifier extends StateNotifier<AiAssistantState> {
 
       final sessionId = response['session_id'] as String?;
       final responseMessage = response['message'] as String? ?? 'No response';
-      final pendingActions = (response['pending_actions'] as List?)
+      final rawPendingActions = (response['pending_actions'] as List?)
               ?.map((a) => PendingAction.fromJson(a as Map<String, dynamic>))
               .toList() ??
           [];
       // Note: applied_actions is handled server-side in auto mode
+
+      // Deduplicate actions from the response itself (server may return duplicates)
+      final pendingActions = _deduplicateActions(rawPendingActions);
 
       AiAnalysis? analysis;
       if (response['analysis'] != null) {
@@ -447,13 +468,22 @@ class AiAssistantNotifier extends StateNotifier<AiAssistantState> {
         actions: pendingActions,
       );
 
+      // Merge new actions with existing unapplied actions
+      // Server returns only new actions from this turn, so we need to preserve existing ones
+      // Deduplicate by content (tool + parameters) to avoid showing the same action twice
+      final existingUnapplied = state.pendingActions.where((a) => !a.applied).toList();
+      final newContentKeys = pendingActions.map((a) => a.contentKey).toSet();
+      // Keep existing actions that aren't duplicates of new actions (by content, not just ID)
+      final preserved = existingUnapplied.where((a) => !newContentKeys.contains(a.contentKey)).toList();
+      final mergedActions = [...preserved, ...pendingActions];
+
       // Note: In auto mode, applied actions are already reflected in the response message
 
       state = state.copyWith(
         isLoading: false,
         sessionId: sessionId,
         messages: [...state.messages, assistantMessage],
-        pendingActions: pendingActions,
+        pendingActions: mergedActions,
         lastAnalysis: analysis,
       );
     } catch (e) {
@@ -619,8 +649,69 @@ class AiAssistantNotifier extends StateNotifier<AiAssistantState> {
       }
     }
 
-    state = const AiAssistantState();
-    await loadSettings(restoreSession: false); // Don't restore when explicitly clearing
+    // Reset session-related state but preserve settings (isAvailable, hasApiKey, etc.)
+    state = state.copyWith(
+      sessionId: null,
+      messages: [],
+      pendingActions: [],
+      isLoading: false,
+      error: null,
+      lastAnalysis: null,
+      wasSessionRestored: false,
+    );
+  }
+
+  /// Load a specific session by ID (for history navigation)
+  Future<void> loadSession(String sessionId) async {
+    try {
+      state = state.copyWith(isLoading: true, error: null);
+
+      final sessionData = await api.aiAssistantGetSession(tenantId, sessionId);
+
+      final messages = (sessionData['messages'] as List?)
+              ?.map((m) => ChatMessage.fromJson(m as Map<String, dynamic>))
+              .toList() ??
+          [];
+
+      final pendingActions = (sessionData['pending_actions'] as List?)
+              ?.map((a) => PendingAction.fromJson(a as Map<String, dynamic>))
+              .toList() ??
+          [];
+
+      state = state.copyWith(
+        sessionId: sessionId,
+        messages: messages,
+        pendingActions: pendingActions,
+        isLoading: false,
+      );
+    } catch (e) {
+      state = state.copyWith(
+        error: 'Failed to load session: $e',
+        isLoading: false,
+      );
+    }
+  }
+
+  /// Delete a session from history (without loading it)
+  Future<void> deleteSession(String sessionId) async {
+    try {
+      await api.aiAssistantClearSession(tenantId, sessionId);
+    } catch (_) {
+      // Ignore errors when deleting
+    }
+  }
+
+  /// Deduplicate actions by content (tool + parameters), keeping the first occurrence
+  List<PendingAction> _deduplicateActions(List<PendingAction> actions) {
+    final seen = <String>{};
+    final result = <PendingAction>[];
+    for (final action in actions) {
+      if (!seen.contains(action.contentKey)) {
+        seen.add(action.contentKey);
+        result.add(action);
+      }
+    }
+    return result;
   }
 
   /// Clear error
@@ -631,6 +722,73 @@ class AiAssistantNotifier extends StateNotifier<AiAssistantState> {
   /// Acknowledge that the session restore notification was shown
   void acknowledgeSessionRestore() {
     state = state.copyWith(wasSessionRestored: false);
+  }
+
+  /// Request the AI to generate actionable recommendations from the conversation
+  Future<void> generateActions() async {
+    if (state.messages.isEmpty) return;
+
+    state = state.copyWith(isLoading: true, error: null);
+
+    // Add a user message requesting actions
+    // Use explicit instructions to generate multiple pending actions at once
+    final requestMessage = ChatMessage.user(
+      'Based on our conversation, generate ALL recommended configuration changes as pending actions. '
+      'Create multiple tool calls in a single response for each recommendation you have. '
+      'Do NOT apply them automatically - create them as pending actions for me to review and apply.',
+    );
+
+    state = state.copyWith(
+      messages: [...state.messages, requestMessage],
+    );
+
+    try {
+      // Always use supervised mode for generateActions so actions are queued, not auto-applied
+      final response = await api.aiAssistantAnalyze(
+        tenantId,
+        message: requestMessage.content,
+        mode: 'supervised',  // Force supervised mode to queue actions for review
+        sessionId: state.sessionId,
+        history: state.messages.map((m) => m.toJson()).toList(),
+        model: state.selectedModel.id,
+      );
+
+      final sessionId = response['session_id'] as String?;
+      final responseMessage = response['message'] as String? ?? 'No response';
+      final rawPendingActions = (response['pending_actions'] as List?)
+              ?.map((a) => PendingAction.fromJson(a as Map<String, dynamic>))
+              .toList() ??
+          [];
+
+      // Deduplicate actions from the response itself (server may return duplicates)
+      final pendingActions = _deduplicateActions(rawPendingActions);
+
+      final assistantMessage = ChatMessage.assistant(
+        responseMessage,
+        actions: pendingActions,
+      );
+
+      // Merge new actions with existing unapplied actions
+      // Server returns only new actions from this turn, so we need to preserve existing ones
+      // Deduplicate by content (tool + parameters) to avoid showing the same action twice
+      final existingUnapplied = state.pendingActions.where((a) => !a.applied).toList();
+      final newContentKeys = pendingActions.map((a) => a.contentKey).toSet();
+      // Keep existing actions that aren't duplicates of new actions (by content, not just ID)
+      final preserved = existingUnapplied.where((a) => !newContentKeys.contains(a.contentKey)).toList();
+      final mergedActions = [...preserved, ...pendingActions];
+
+      state = state.copyWith(
+        isLoading: false,
+        sessionId: sessionId,
+        messages: [...state.messages, assistantMessage],
+        pendingActions: mergedActions,
+      );
+    } catch (e) {
+      state = state.copyWith(
+        isLoading: false,
+        error: e.toString(),
+      );
+    }
   }
 }
 

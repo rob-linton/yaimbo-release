@@ -6,6 +6,7 @@ import '../../../providers/ai_assistant_provider.dart';
 import '../../../providers/auth_provider.dart';
 import '../../../providers/license_provider.dart';
 import '../../../providers/tenant_provider.dart';
+import '../../../services/api_client.dart';
 import '../../theme/app_theme.dart';
 import 'widgets/message_bubble.dart';
 import 'widgets/action_card.dart';
@@ -103,7 +104,16 @@ class _AiAssistantScreenState extends ConsumerState<AiAssistantScreen> {
     } else if (authState.tenantId != null) {
       // For tenant users, use their tenant
       ref.read(aiAssistantProvider(authState.tenantId!).notifier).loadSettings();
+      ref.read(aiAssistantProvider(authState.tenantId!).notifier).loadAdminSettings();
     }
+
+    // Scroll to bottom after initial render if there are existing messages
+    // This handles returning to the view after navigating away
+    Future.delayed(const Duration(milliseconds: 100), () {
+      if (mounted) {
+        _scrollToBottom();
+      }
+    });
   }
 
   @override
@@ -214,6 +224,16 @@ class _AiAssistantScreenState extends ConsumerState<AiAssistantScreen> {
 
     final state = ref.watch(aiAssistantProvider(tenantId));
 
+    // Show loading while settings are being loaded (super-admin only)
+    if (authState.isSuperAdmin && state.isLoadingSettings) {
+      return Scaffold(
+        backgroundColor: isDark ? AppTheme.darkBg : AppTheme.lightBg,
+        body: const Center(
+          child: CircularProgressIndicator(),
+        ),
+      );
+    }
+
     // Listen for state changes
     ref.listen<AiAssistantState>(
       aiAssistantProvider(tenantId),
@@ -225,31 +245,10 @@ class _AiAssistantScreenState extends ConsumerState<AiAssistantScreen> {
           _scrollToBottom();
         }
 
-        // Show notification on session restoration
+        // Acknowledge session restoration silently (no snackbar)
         if (next.wasSessionRestored &&
             (previous == null || !previous.wasSessionRestored)) {
-          // Mark as acknowledged immediately to prevent re-showing
           ref.read(aiAssistantProvider(tenantId).notifier).acknowledgeSessionRestore();
-          ScaffoldMessenger.of(context).showSnackBar(
-            SnackBar(
-              content: const Row(
-                children: [
-                  Icon(Icons.restore, color: Colors.white, size: 18),
-                  SizedBox(width: 8),
-                  Text('Previous conversation restored'),
-                ],
-              ),
-              behavior: SnackBarBehavior.floating,
-              duration: const Duration(seconds: 3),
-              action: SnackBarAction(
-                label: 'Clear',
-                textColor: Colors.white,
-                onPressed: () {
-                  ref.read(aiAssistantProvider(tenantId).notifier).clearSession();
-                },
-              ),
-            ),
-          );
           _scrollToBottom();
         }
       },
@@ -293,6 +292,10 @@ class _AiAssistantScreenState extends ConsumerState<AiAssistantScreen> {
                       Expanded(
                         child: _buildChatArea(context, tenantId, state, isDark),
                       ),
+
+                      // Quick action chips (when conversation started)
+                      if (state.messages.isNotEmpty)
+                        _buildQuickActionChips(context, tenantId, state, isDark),
 
                       // Input bar
                       _buildInputBar(context, tenantId, state, isDark),
@@ -352,26 +355,10 @@ class _AiAssistantScreenState extends ConsumerState<AiAssistantScreen> {
             'AI Assistant',
             style: Theme.of(context).textTheme.headlineSmall,
           ),
-          const SizedBox(width: 8),
-          Container(
-            padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
-            decoration: BoxDecoration(
-              color: AppTheme.info.withAlpha(30),
-              borderRadius: BorderRadius.circular(4),
-            ),
-            child: Text(
-              'Beta',
-              style: TextStyle(
-                color: AppTheme.info,
-                fontSize: 11,
-                fontWeight: FontWeight.w600,
-              ),
-            ),
-          ),
 
-          // Tenant selector for super-admins
+          // Tenant selector for super-admins - prominent placement
           if (authState.isSuperAdmin) ...[
-            const SizedBox(width: 16),
+            const SizedBox(width: 24),
             _buildTenantSelector(context, isDark),
           ],
 
@@ -390,17 +377,6 @@ class _AiAssistantScreenState extends ConsumerState<AiAssistantScreen> {
           // Health score badge (if available)
           if (state.lastAnalysis?.healthScore != null)
             _buildHealthBadge(context, state.lastAnalysis!.healthScore!, isDark),
-
-          const SizedBox(width: 16),
-
-          // Clear session button
-          IconButton(
-            icon: const Icon(Icons.refresh),
-            tooltip: 'Clear conversation',
-            onPressed: state.sessionId != null
-                ? () => ref.read(aiAssistantProvider(tenantId).notifier).clearSession()
-                : null,
-          ),
         ],
       ),
     );
@@ -516,24 +492,31 @@ class _AiAssistantScreenState extends ConsumerState<AiAssistantScreen> {
 
     if (tenantsState.isLoading) {
       return Container(
-        width: 180,
-        padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+        padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 10),
         decoration: BoxDecoration(
-          color: isDark ? AppTheme.darkSurface : Colors.grey.shade100,
+          color: Theme.of(context).colorScheme.primaryContainer.withAlpha(100),
           borderRadius: BorderRadius.circular(8),
           border: Border.all(
-            color: isDark ? AppTheme.darkBorder : AppTheme.lightBorder,
+            color: Theme.of(context).colorScheme.primary.withAlpha(50),
+            width: 1.5,
           ),
         ),
-        child: const Row(
+        child: Row(
+          mainAxisSize: MainAxisSize.min,
           children: [
-            SizedBox(
+            Icon(
+              Icons.business,
+              size: 18,
+              color: Theme.of(context).colorScheme.primary,
+            ),
+            const SizedBox(width: 10),
+            const SizedBox(
               width: 14,
               height: 14,
               child: CircularProgressIndicator(strokeWidth: 2),
             ),
-            SizedBox(width: 8),
-            Text('Loading...', style: TextStyle(fontSize: 13)),
+            const SizedBox(width: 8),
+            const Text('Loading tenants...', style: TextStyle(fontSize: 14)),
           ],
         ),
       );
@@ -542,22 +525,23 @@ class _AiAssistantScreenState extends ConsumerState<AiAssistantScreen> {
     // Show error state with retry option if tenant list failed to load
     if (tenantsState.error != null) {
       return Container(
-        padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+        padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 10),
         decoration: BoxDecoration(
           color: AppTheme.error.withAlpha(20),
           borderRadius: BorderRadius.circular(8),
-          border: Border.all(color: AppTheme.error.withAlpha(50)),
+          border: Border.all(color: AppTheme.error.withAlpha(80), width: 1.5),
         ),
         child: Row(
           mainAxisSize: MainAxisSize.min,
           children: [
-            Icon(Icons.error_outline, size: 16, color: AppTheme.error),
+            Icon(Icons.error_outline, size: 18, color: AppTheme.error),
+            const SizedBox(width: 10),
+            const Text('Failed to load tenants',
+                style: TextStyle(fontSize: 14)),
             const SizedBox(width: 8),
-            const Text('Failed to load', style: TextStyle(fontSize: 13)),
-            const SizedBox(width: 4),
             InkWell(
               onTap: () => ref.read(tenantListProvider.notifier).loadTenants(),
-              child: Icon(Icons.refresh, size: 16, color: AppTheme.error),
+              child: Icon(Icons.refresh, size: 18, color: AppTheme.error),
             ),
           ],
         ),
@@ -565,53 +549,85 @@ class _AiAssistantScreenState extends ConsumerState<AiAssistantScreen> {
     }
 
     return Container(
-      padding: const EdgeInsets.symmetric(horizontal: 12),
+      padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 4),
       decoration: BoxDecoration(
-        color: isDark ? AppTheme.darkSurface : Colors.grey.shade100,
+        color: Theme.of(context).colorScheme.primaryContainer.withAlpha(100),
         borderRadius: BorderRadius.circular(8),
         border: Border.all(
-          color: isDark ? AppTheme.darkBorder : AppTheme.lightBorder,
+          color: Theme.of(context).colorScheme.primary.withAlpha(50),
+          width: 1.5,
         ),
       ),
-      child: DropdownButtonHideUnderline(
-        child: DropdownButton<String>(
-          value: _selectedTenantId,
-          isDense: true,
-          icon: const Icon(Icons.arrow_drop_down, size: 20),
-          items: [
-            // Default tenant always first with special icon
-            const DropdownMenuItem(
-              value: 'default',
-              child: Row(
-                mainAxisSize: MainAxisSize.min,
-                children: [
-                  Icon(Icons.admin_panel_settings, size: 16, color: Colors.blue),
-                  SizedBox(width: 8),
-                  Text('default', style: TextStyle(fontSize: 13)),
-                ],
-              ),
+      child: Row(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          Icon(
+            Icons.business,
+            size: 18,
+            color: Theme.of(context).colorScheme.primary,
+          ),
+          const SizedBox(width: 10),
+          Text(
+            'Tenant:',
+            style: TextStyle(
+              fontSize: 14,
+              fontWeight: FontWeight.w500,
+              color: Theme.of(context).colorScheme.primary,
             ),
-            // Other tenants
-            ...tenantsState.tenantIds
-                .where((id) => id != 'default')
-                .map((id) => DropdownMenuItem(
-                      value: id,
-                      child: Row(
-                        mainAxisSize: MainAxisSize.min,
-                        children: [
-                          const Icon(Icons.business, size: 16, color: Colors.grey),
-                          const SizedBox(width: 8),
-                          Text(id, style: const TextStyle(fontSize: 13)),
-                        ],
-                      ),
-                    )),
-          ],
-          onChanged: (value) {
-            if (value != null) {
-              _onTenantChanged(value);
-            }
-          },
-        ),
+          ),
+          const SizedBox(width: 4),
+          DropdownButtonHideUnderline(
+            child: DropdownButton<String>(
+              value: _selectedTenantId,
+              isDense: true,
+              icon: Icon(
+                Icons.arrow_drop_down,
+                size: 22,
+                color: Theme.of(context).colorScheme.primary,
+              ),
+              style: TextStyle(
+                fontSize: 14,
+                fontWeight: FontWeight.w600,
+                color: Theme.of(context).colorScheme.onSurface,
+              ),
+              items: [
+                // Default tenant always first with special icon
+                DropdownMenuItem(
+                  value: 'default',
+                  child: Row(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      Icon(Icons.admin_panel_settings, size: 18,
+                          color: Theme.of(context).colorScheme.primary),
+                      const SizedBox(width: 8),
+                      const Text('default'),
+                    ],
+                  ),
+                ),
+                // Other tenants
+                ...tenantsState.tenantIds
+                    .where((id) => id != 'default')
+                    .map((id) => DropdownMenuItem(
+                          value: id,
+                          child: Row(
+                            mainAxisSize: MainAxisSize.min,
+                            children: [
+                              const Icon(Icons.business,
+                                  size: 18, color: Colors.grey),
+                              const SizedBox(width: 8),
+                              Text(id),
+                            ],
+                          ),
+                        )),
+              ],
+              onChanged: (value) {
+                if (value != null) {
+                  _onTenantChanged(value);
+                }
+              },
+            ),
+          ),
+        ],
       ),
     );
   }
@@ -947,21 +963,22 @@ class _AiAssistantScreenState extends ConsumerState<AiAssistantScreen> {
       ),
       child: Row(
         children: [
-          // Quick action chips (when conversation started)
-          if (state.messages.isNotEmpty) ...[
-            ActionChip(
-              avatar: const Icon(Icons.analytics, size: 18),
-              label: const Text('Analyze'),
-              onPressed: () => _sendMessage(tenantId, 'Analyze my current WAF configuration'),
-            ),
-            const SizedBox(width: 8),
-            ActionChip(
-              avatar: const Icon(Icons.warning, size: 18),
-              label: const Text('False positives'),
-              onPressed: () => _sendMessage(tenantId, 'Help me reduce false positives'),
-            ),
-            const SizedBox(width: 16),
-          ],
+          // New Chat button
+          IconButton(
+            icon: const Icon(Icons.add_comment_outlined),
+            tooltip: 'New chat',
+            onPressed: () =>
+                ref.read(aiAssistantProvider(tenantId).notifier).clearSession(),
+          ),
+
+          // History button
+          IconButton(
+            icon: const Icon(Icons.history),
+            tooltip: 'Chat history',
+            onPressed: () => _showHistoryDialog(context, tenantId),
+          ),
+
+          const SizedBox(width: 8),
 
           // Text input (multi-line with Shift+Enter for new lines, up/down for history)
           Expanded(
@@ -1040,6 +1057,129 @@ class _AiAssistantScreenState extends ConsumerState<AiAssistantScreen> {
     );
   }
 
+  Widget _buildQuickActionChips(
+    BuildContext context,
+    String tenantId,
+    AiAssistantState state,
+    bool isDark,
+  ) {
+    // Define all available quick actions
+    final quickActions = [
+      (icon: Icons.analytics, label: 'Analyze config', prompt: 'Analyze my current WAF configuration'),
+      (icon: Icons.warning, label: 'False positives', prompt: 'Help me reduce false positives'),
+      (icon: Icons.speed, label: 'Performance', prompt: 'How can I improve WAF performance?'),
+      (icon: Icons.security, label: 'Security gaps', prompt: 'Are there any security gaps in my WAF configuration?'),
+      (icon: Icons.tune, label: 'Tune thresholds', prompt: 'Help me tune my WAF anomaly thresholds'),
+      (icon: Icons.rule, label: 'Rule suggestions', prompt: 'Suggest WAF rules I should enable or disable'),
+      (icon: Icons.bug_report, label: 'Recent blocks', prompt: 'Analyze my recent WAF blocks for issues'),
+      (icon: Icons.trending_up, label: 'Traffic patterns', prompt: 'What traffic patterns do you see in my WAF data?'),
+    ];
+
+    return Container(
+      padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 8),
+      decoration: BoxDecoration(
+        color: isDark ? AppTheme.darkSurface : AppTheme.lightSurface,
+        border: Border(
+          top: BorderSide(
+            color: isDark ? AppTheme.darkBorder : AppTheme.lightBorder,
+          ),
+        ),
+      ),
+      child: LayoutBuilder(
+        builder: (context, constraints) {
+          // Calculate how many chips fit on one line
+          // Reserve space for Generate Actions button at the end
+          // Button: icon (18) + spacing (6) + text (~56) + padding (24) + margin (8) ≈ 112px
+          const chipSpacing = 8.0;
+          const generateButtonWidth = 120.0;
+          final availableWidth = constraints.maxWidth - generateButtonWidth;
+
+          // Measure actual chip widths by calculating based on label length
+          // ActionChip has ~12px padding on each side, avatar 18px, spacing 8px between avatar and label
+          // Text is roughly 7-8px per character at default font size
+          List<double> chipWidths = quickActions.map((action) {
+            // avatar (18) + avatar-label spacing (8) + label text + horizontal padding (24)
+            return 18.0 + 8.0 + (action.label.length * 7.5) + 24.0;
+          }).toList();
+
+          // Calculate how many chips fit
+          double totalWidth = 0;
+          int chipCount = 0;
+          for (int i = 0; i < chipWidths.length; i++) {
+            final chipWidth = chipWidths[i] + (chipCount > 0 ? chipSpacing : 0);
+            if (totalWidth + chipWidth <= availableWidth) {
+              totalWidth += chipWidth;
+              chipCount++;
+            } else {
+              break;
+            }
+          }
+
+          // Ensure at least 1 chip is shown (or 0 if no space)
+          chipCount = chipCount.clamp(0, quickActions.length);
+
+          final visibleActions = quickActions.take(chipCount).toList();
+
+          return Row(
+            children: [
+              // Quick action chips in a flexible container
+              Expanded(
+                child: SingleChildScrollView(
+                  scrollDirection: Axis.horizontal,
+                  child: Row(
+                    children: visibleActions.map((action) {
+                      return Padding(
+                        padding: const EdgeInsets.only(right: chipSpacing),
+                        child: ActionChip(
+                          avatar: Icon(action.icon, size: 18),
+                          label: Text(action.label),
+                          onPressed: () => _sendMessage(tenantId, action.prompt),
+                        ),
+                      );
+                    }).toList(),
+                  ),
+                ),
+              ),
+              // Generate Actions button - fixed at right with accent outline
+              OutlinedButton(
+                onPressed: state.isLoading
+                    ? null
+                    : () => ref
+                        .read(aiAssistantProvider(tenantId).notifier)
+                        .generateActions(),
+                style: OutlinedButton.styleFrom(
+                  padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+                  visualDensity: VisualDensity.compact,
+                  side: BorderSide(
+                    color: Theme.of(context).colorScheme.primary,
+                    width: 1.5,
+                  ),
+                ),
+                child: Row(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    Icon(
+                      Icons.auto_fix_high,
+                      size: 18,
+                      color: Theme.of(context).colorScheme.primary,
+                    ),
+                    const SizedBox(width: 6),
+                    Text(
+                      'Generate',
+                      style: TextStyle(
+                        color: Theme.of(context).colorScheme.primary,
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+            ],
+          );
+        },
+      ),
+    );
+  }
+
   Widget _buildActionsPanel(
     BuildContext context,
     String tenantId,
@@ -1080,6 +1220,19 @@ class _AiAssistantScreenState extends ConsumerState<AiAssistantScreen> {
                       overflow: TextOverflow.ellipsis,
                     ),
                   ),
+                  // Generate more actions button
+                  IconButton(
+                    icon: const Icon(Icons.auto_fix_high, size: 18),
+                    tooltip: 'Generate more actions',
+                    onPressed: state.isLoading
+                        ? null
+                        : () => ref
+                            .read(aiAssistantProvider(tenantId).notifier)
+                            .generateActions(),
+                    padding: EdgeInsets.zero,
+                    constraints: const BoxConstraints(),
+                    visualDensity: VisualDensity.compact,
+                  ),
                 ],
               ),
               const SizedBox(height: 8),
@@ -1090,10 +1243,15 @@ class _AiAssistantScreenState extends ConsumerState<AiAssistantScreen> {
                       onPressed: () =>
                           ref.read(aiAssistantProvider(tenantId).notifier).rejectAllActions(),
                       style: OutlinedButton.styleFrom(
-                        padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+                        padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 8),
                         visualDensity: VisualDensity.compact,
+                        minimumSize: Size.zero,
+                        tapTargetSize: MaterialTapTargetSize.shrinkWrap,
                       ),
-                      child: const Text('Reject All'),
+                      child: const FittedBox(
+                        fit: BoxFit.scaleDown,
+                        child: Text('Reject All'),
+                      ),
                     ),
                   ),
                   const SizedBox(width: 8),
@@ -1102,10 +1260,15 @@ class _AiAssistantScreenState extends ConsumerState<AiAssistantScreen> {
                       onPressed: () =>
                           ref.read(aiAssistantProvider(tenantId).notifier).applyAllActions(),
                       style: FilledButton.styleFrom(
-                        padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+                        padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 8),
                         visualDensity: VisualDensity.compact,
+                        minimumSize: Size.zero,
+                        tapTargetSize: MaterialTapTargetSize.shrinkWrap,
                       ),
-                      child: const Text('Apply All'),
+                      child: const FittedBox(
+                        fit: BoxFit.scaleDown,
+                        child: Text('Apply All'),
+                      ),
                     ),
                   ),
                 ],
@@ -1461,5 +1624,257 @@ class _AiAssistantScreenState extends ConsumerState<AiAssistantScreen> {
         setState(() => _isSavingApiKey = false);
       }
     }
+  }
+
+  /// Show chat history dialog
+  void _showHistoryDialog(BuildContext context, String tenantId) {
+    final isDark = Theme.of(context).brightness == Brightness.dark;
+    final api = ref.read(apiClientProvider);
+
+    showDialog(
+      context: context,
+      builder: (dialogContext) => _ChatHistoryDialog(
+        tenantId: tenantId,
+        isDark: isDark,
+        api: api,
+        onSelectSession: (sessionId) {
+          Navigator.of(dialogContext).pop();
+          ref.read(aiAssistantProvider(tenantId).notifier).loadSession(sessionId);
+        },
+        onDeleteSession: (sessionId) async {
+          await ref.read(aiAssistantProvider(tenantId).notifier).deleteSession(sessionId);
+        },
+      ),
+    );
+  }
+}
+
+/// Dialog showing chat history for the AI Assistant
+class _ChatHistoryDialog extends StatefulWidget {
+  final String tenantId;
+  final bool isDark;
+  final ApiClient api;
+  final void Function(String sessionId) onSelectSession;
+  final Future<void> Function(String sessionId) onDeleteSession;
+
+  const _ChatHistoryDialog({
+    required this.tenantId,
+    required this.isDark,
+    required this.api,
+    required this.onSelectSession,
+    required this.onDeleteSession,
+  });
+
+  @override
+  State<_ChatHistoryDialog> createState() => _ChatHistoryDialogState();
+}
+
+class _ChatHistoryDialogState extends State<_ChatHistoryDialog> {
+  List<Map<String, dynamic>> _sessions = [];
+  bool _isLoading = true;
+  String? _error;
+
+  @override
+  void initState() {
+    super.initState();
+    _loadSessions();
+  }
+
+  Future<void> _loadSessions() async {
+    setState(() {
+      _isLoading = true;
+      _error = null;
+    });
+
+    try {
+      final response = await widget.api.aiAssistantListSessions(widget.tenantId);
+      final sessions = (response['sessions'] as List?)?.cast<Map<String, dynamic>>() ?? [];
+
+      if (mounted) {
+        setState(() {
+          _sessions = sessions;
+          _isLoading = false;
+        });
+      }
+    } catch (e) {
+      if (mounted) {
+        setState(() {
+          _error = e.toString();
+          _isLoading = false;
+        });
+      }
+    }
+  }
+
+  Future<void> _deleteSession(String sessionId) async {
+    await widget.onDeleteSession(sessionId);
+    setState(() {
+      _sessions.removeWhere((s) => s['id'] == sessionId);
+    });
+  }
+
+  String _formatTimestamp(int? timestamp) {
+    if (timestamp == null) return 'Unknown';
+    final date = DateTime.fromMillisecondsSinceEpoch(timestamp);
+    final now = DateTime.now();
+    final diff = now.difference(date);
+
+    if (diff.inDays == 0) {
+      // Today - show time
+      return 'Today, ${date.hour}:${date.minute.toString().padLeft(2, '0')}';
+    } else if (diff.inDays == 1) {
+      return 'Yesterday, ${date.hour}:${date.minute.toString().padLeft(2, '0')}';
+    } else if (diff.inDays < 7) {
+      final weekdays = ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun'];
+      return '${weekdays[date.weekday - 1]}, ${date.hour}:${date.minute.toString().padLeft(2, '0')}';
+    } else {
+      return '${date.month}/${date.day}/${date.year}';
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return AlertDialog(
+      title: Row(
+        children: [
+          Icon(
+            Icons.history,
+            color: Theme.of(context).colorScheme.primary,
+          ),
+          const SizedBox(width: 8),
+          const Text('Chat History'),
+          const Spacer(),
+          IconButton(
+            icon: const Icon(Icons.refresh, size: 20),
+            tooltip: 'Refresh',
+            onPressed: _loadSessions,
+          ),
+        ],
+      ),
+      content: SizedBox(
+        width: 450,
+        height: 400,
+        child: _isLoading
+            ? const Center(child: CircularProgressIndicator())
+            : _error != null
+                ? Center(
+                    child: Column(
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        Icon(Icons.error_outline, size: 48, color: AppTheme.error),
+                        const SizedBox(height: 8),
+                        Text('Error loading sessions'),
+                        const SizedBox(height: 4),
+                        Text(
+                          _error!,
+                          style: TextStyle(
+                            fontSize: 12,
+                            color: widget.isDark
+                                ? AppTheme.darkTextSecondary
+                                : AppTheme.lightTextSecondary,
+                          ),
+                        ),
+                      ],
+                    ),
+                  )
+                : _sessions.isEmpty
+                    ? Center(
+                        child: Column(
+                          mainAxisSize: MainAxisSize.min,
+                          children: [
+                            Icon(
+                              Icons.chat_bubble_outline,
+                              size: 48,
+                              color: widget.isDark
+                                  ? AppTheme.darkTextSecondary
+                                  : AppTheme.lightTextSecondary,
+                            ),
+                            const SizedBox(height: 8),
+                            Text(
+                              'No previous chats',
+                              style: TextStyle(
+                                color: widget.isDark
+                                    ? AppTheme.darkTextSecondary
+                                    : AppTheme.lightTextSecondary,
+                              ),
+                            ),
+                          ],
+                        ),
+                      )
+                    : ListView.separated(
+                        itemCount: _sessions.length,
+                        separatorBuilder: (_, __) => const Divider(height: 1),
+                        itemBuilder: (context, index) {
+                          final session = _sessions[index];
+                          final sessionId = session['id'] as String? ?? '';
+                          final messageCount = session['message_count'] as int? ?? 0;
+                          final lastActivity = session['last_activity'] as int?;
+                          final preview = session['preview'] as String?;
+
+                          return ListTile(
+                            onTap: () => widget.onSelectSession(sessionId),
+                            leading: CircleAvatar(
+                              backgroundColor: Theme.of(context)
+                                  .colorScheme
+                                  .primaryContainer,
+                              child: Icon(
+                                Icons.chat,
+                                size: 20,
+                                color: Theme.of(context).colorScheme.primary,
+                              ),
+                            ),
+                            title: Text(
+                              _formatTimestamp(lastActivity),
+                              style: const TextStyle(fontWeight: FontWeight.w500),
+                            ),
+                            subtitle: Column(
+                              crossAxisAlignment: CrossAxisAlignment.start,
+                              children: [
+                                Text(
+                                  '$messageCount message${messageCount == 1 ? '' : 's'}',
+                                  style: TextStyle(
+                                    fontSize: 12,
+                                    color: widget.isDark
+                                        ? AppTheme.darkTextSecondary
+                                        : AppTheme.lightTextSecondary,
+                                  ),
+                                ),
+                                if (preview != null && preview.isNotEmpty) ...[
+                                  const SizedBox(height: 2),
+                                  Text(
+                                    preview,
+                                    maxLines: 1,
+                                    overflow: TextOverflow.ellipsis,
+                                    style: TextStyle(
+                                      fontSize: 12,
+                                      fontStyle: FontStyle.italic,
+                                      color: widget.isDark
+                                          ? AppTheme.darkTextSecondary
+                                          : AppTheme.lightTextSecondary,
+                                    ),
+                                  ),
+                                ],
+                              ],
+                            ),
+                            trailing: IconButton(
+                              icon: Icon(
+                                Icons.delete_outline,
+                                size: 20,
+                                color: AppTheme.error.withAlpha(180),
+                              ),
+                              tooltip: 'Delete',
+                              onPressed: () => _deleteSession(sessionId),
+                            ),
+                          );
+                        },
+                      ),
+      ),
+      actions: [
+        TextButton(
+          onPressed: () => Navigator.of(context).pop(),
+          child: const Text('Close'),
+        ),
+      ],
+    );
   }
 }
