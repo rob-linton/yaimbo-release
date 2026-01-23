@@ -1165,6 +1165,19 @@ class ApiClient {
     return get('/api/tenants/$tenantId/ai-assistant/context');
   }
 
+  /// List all AI assistant sessions for a tenant
+  Future<Map<String, dynamic>> aiAssistantListSessions(String tenantId) async {
+    return get('/api/tenants/$tenantId/ai-assistant/sessions');
+  }
+
+  /// Get a specific AI assistant session
+  Future<Map<String, dynamic>> aiAssistantGetSession(
+    String tenantId,
+    String sessionId,
+  ) async {
+    return get('/api/tenants/$tenantId/ai-assistant/sessions/$sessionId');
+  }
+
   /// Get AI assistant status (super-admin)
   Future<Map<String, dynamic>> aiAssistantGetStatus() async {
     return get('/api/ai-assistant/status');

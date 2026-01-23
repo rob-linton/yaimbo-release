@@ -3182,7 +3182,7 @@ User request: $userMessage
     await redis.set(
       'fh:tenant:$tenantId:ai_assistant:sessions:$sessionId',
       jsonEncode(session),
-      expireSeconds: 3600, // 1 hour TTL
+      expireSeconds: 86400, // 24 hour TTL
     );
 
     // ignore: avoid_print

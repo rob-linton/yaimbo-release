@@ -235,6 +235,7 @@ class AiAssistantState {
   final bool hasApiKey;
   final String? apiKeyPreview;
   final AiModel selectedModel;
+  final bool wasSessionRestored;
 
   const AiAssistantState({
     this.mode = AiAssistantMode.plan,
@@ -248,6 +249,7 @@ class AiAssistantState {
     this.hasApiKey = false,
     this.apiKeyPreview,
     this.selectedModel = AiModel.sonnet,
+    this.wasSessionRestored = false,
   });
 
   AiAssistantState copyWith({
@@ -262,6 +264,7 @@ class AiAssistantState {
     bool? hasApiKey,
     String? apiKeyPreview,
     AiModel? selectedModel,
+    bool? wasSessionRestored,
   }) {
     return AiAssistantState(
       mode: mode ?? this.mode,
@@ -275,6 +278,7 @@ class AiAssistantState {
       hasApiKey: hasApiKey ?? this.hasApiKey,
       apiKeyPreview: apiKeyPreview ?? this.apiKeyPreview,
       selectedModel: selectedModel ?? this.selectedModel,
+      wasSessionRestored: wasSessionRestored ?? this.wasSessionRestored,
     );
   }
 }
@@ -287,8 +291,8 @@ class AiAssistantNotifier extends StateNotifier<AiAssistantState> {
   AiAssistantNotifier({required this.api, required this.tenantId})
       : super(const AiAssistantState());
 
-  /// Load initial settings
-  Future<void> loadSettings() async {
+  /// Load initial settings and optionally restore last session
+  Future<void> loadSettings({bool restoreSession = true}) async {
     try {
       final response = await api.aiAssistantGetSettings(tenantId);
 
@@ -303,8 +307,53 @@ class AiAssistantNotifier extends StateNotifier<AiAssistantState> {
         mode: mode,
         isAvailable: available,
       );
+
+      // Restore last session after settings are loaded
+      if (restoreSession && available) {
+        await restoreLastSession();
+      }
     } catch (e) {
       state = state.copyWith(error: e.toString());
+    }
+  }
+
+  /// Restore the most recent session if one exists
+  Future<bool> restoreLastSession() async {
+    try {
+      // List sessions (sorted by last_activity, newest first)
+      final response = await api.aiAssistantListSessions(tenantId);
+      final sessions = response['sessions'] as List? ?? [];
+
+      if (sessions.isEmpty) return false;
+
+      final mostRecent = sessions.first as Map<String, dynamic>;
+      final sessionId = mostRecent['id'] as String?;
+      if (sessionId == null) return false;
+
+      // Fetch full session data
+      final sessionData = await api.aiAssistantGetSession(tenantId, sessionId);
+
+      final messages = (sessionData['messages'] as List?)
+          ?.map((m) => ChatMessage.fromJson(m as Map<String, dynamic>))
+          .toList() ?? [];
+
+      final pendingActions = (sessionData['pending_actions'] as List?)
+          ?.map((a) => PendingAction.fromJson(a as Map<String, dynamic>))
+          .toList() ?? [];
+
+      if (messages.isEmpty) return false;
+
+      state = state.copyWith(
+        sessionId: sessionId,
+        messages: messages,
+        pendingActions: pendingActions,
+        wasSessionRestored: true,
+      );
+
+      return true;
+    } catch (e) {
+      // Silently fail - don't interrupt UX if restore fails
+      return false;
     }
   }
 
@@ -571,7 +620,7 @@ class AiAssistantNotifier extends StateNotifier<AiAssistantState> {
     }
 
     state = const AiAssistantState();
-    await loadSettings();
+    await loadSettings(restoreSession: false); // Don't restore when explicitly clearing
   }
 
   /// Clear error

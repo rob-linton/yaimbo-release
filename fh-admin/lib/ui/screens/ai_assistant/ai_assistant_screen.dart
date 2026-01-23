@@ -204,6 +204,37 @@ class _AiAssistantScreenState extends ConsumerState<AiAssistantScreen> {
 
     final state = ref.watch(aiAssistantProvider(tenantId));
 
+    // Listen for session restoration and show notification
+    ref.listen<AiAssistantState>(
+      aiAssistantProvider(tenantId),
+      (previous, next) {
+        if (next.wasSessionRestored &&
+            (previous == null || !previous.wasSessionRestored)) {
+          ScaffoldMessenger.of(context).showSnackBar(
+            SnackBar(
+              content: const Row(
+                children: [
+                  Icon(Icons.restore, color: Colors.white, size: 18),
+                  SizedBox(width: 8),
+                  Text('Previous conversation restored'),
+                ],
+              ),
+              behavior: SnackBarBehavior.floating,
+              duration: const Duration(seconds: 3),
+              action: SnackBarAction(
+                label: 'Clear',
+                textColor: Colors.white,
+                onPressed: () {
+                  ref.read(aiAssistantProvider(tenantId).notifier).clearSession();
+                },
+              ),
+            ),
+          );
+          _scrollToBottom();
+        }
+      },
+    );
+
     // Show API key setup view if not available AND user is super-admin
     if (!state.isAvailable && authState.isSuperAdmin) {
       return Scaffold(
