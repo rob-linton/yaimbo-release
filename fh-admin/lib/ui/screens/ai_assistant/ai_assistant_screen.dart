@@ -1734,41 +1734,53 @@ class _ChatHistoryDialogState extends State<_ChatHistoryDialog> {
 
   @override
   Widget build(BuildContext context) {
-    return AlertDialog(
-      title: Row(
-        children: [
-          Icon(
-            Icons.history,
-            color: Theme.of(context).colorScheme.primary,
-          ),
-          const SizedBox(width: 8),
-          const Text('Chat History'),
-          const Spacer(),
-          IconButton(
-            icon: const Icon(Icons.refresh, size: 20),
-            tooltip: 'Refresh',
-            onPressed: _loadSessions,
-          ),
-        ],
-      ),
-      content: SizedBox(
-        width: 450,
-        height: 400,
-        child: _isLoading
-            ? const Center(child: CircularProgressIndicator())
-            : _error != null
-                ? Center(
+    return Dialog(
+      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16)),
+      child: ConstrainedBox(
+        constraints: const BoxConstraints(maxWidth: 500, maxHeight: 550),
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            // Header
+            Container(
+              padding: const EdgeInsets.all(20),
+              decoration: BoxDecoration(
+                color: Theme.of(context).colorScheme.primaryContainer.withAlpha(50),
+                borderRadius: const BorderRadius.only(
+                  topLeft: Radius.circular(16),
+                  topRight: Radius.circular(16),
+                ),
+              ),
+              child: Row(
+                children: [
+                  Container(
+                    padding: const EdgeInsets.all(10),
+                    decoration: BoxDecoration(
+                      color: Theme.of(context).colorScheme.primary.withAlpha(20),
+                      borderRadius: BorderRadius.circular(12),
+                    ),
+                    child: Icon(
+                      Icons.history,
+                      color: Theme.of(context).colorScheme.primary,
+                      size: 24,
+                    ),
+                  ),
+                  const SizedBox(width: 16),
+                  Expanded(
                     child: Column(
-                      mainAxisSize: MainAxisSize.min,
+                      crossAxisAlignment: CrossAxisAlignment.start,
                       children: [
-                        Icon(Icons.error_outline, size: 48, color: AppTheme.error),
-                        const SizedBox(height: 8),
-                        Text('Error loading sessions'),
-                        const SizedBox(height: 4),
-                        Text(
-                          _error!,
+                        const Text(
+                          'Chat History',
                           style: TextStyle(
-                            fontSize: 12,
+                            fontSize: 18,
+                            fontWeight: FontWeight.w600,
+                          ),
+                        ),
+                        Text(
+                          '${_sessions.length} conversation${_sessions.length == 1 ? '' : 's'}',
+                          style: TextStyle(
+                            fontSize: 13,
                             color: widget.isDark
                                 ? AppTheme.darkTextSecondary
                                 : AppTheme.lightTextSecondary,
@@ -1776,105 +1788,286 @@ class _ChatHistoryDialogState extends State<_ChatHistoryDialog> {
                         ),
                       ],
                     ),
-                  )
-                : _sessions.isEmpty
-                    ? Center(
-                        child: Column(
-                          mainAxisSize: MainAxisSize.min,
-                          children: [
-                            Icon(
-                              Icons.chat_bubble_outline,
-                              size: 48,
-                              color: widget.isDark
-                                  ? AppTheme.darkTextSecondary
-                                  : AppTheme.lightTextSecondary,
-                            ),
-                            const SizedBox(height: 8),
-                            Text(
-                              'No previous chats',
-                              style: TextStyle(
-                                color: widget.isDark
-                                    ? AppTheme.darkTextSecondary
-                                    : AppTheme.lightTextSecondary,
-                              ),
-                            ),
-                          ],
-                        ),
-                      )
-                    : ListView.separated(
-                        itemCount: _sessions.length,
-                        separatorBuilder: (_, __) => const Divider(height: 1),
-                        itemBuilder: (context, index) {
-                          final session = _sessions[index];
-                          final sessionId = session['id'] as String? ?? '';
-                          final messageCount = session['message_count'] as int? ?? 0;
-                          final lastActivity = session['last_activity'] as int?;
-                          final preview = session['preview'] as String?;
+                  ),
+                  IconButton(
+                    icon: const Icon(Icons.refresh, size: 20),
+                    tooltip: 'Refresh',
+                    onPressed: _loadSessions,
+                  ),
+                  IconButton(
+                    icon: const Icon(Icons.close, size: 20),
+                    tooltip: 'Close',
+                    onPressed: () => Navigator.of(context).pop(),
+                  ),
+                ],
+              ),
+            ),
 
-                          return ListTile(
-                            onTap: () => widget.onSelectSession(sessionId),
-                            leading: CircleAvatar(
-                              backgroundColor: Theme.of(context)
-                                  .colorScheme
-                                  .primaryContainer,
-                              child: Icon(
-                                Icons.chat,
-                                size: 20,
-                                color: Theme.of(context).colorScheme.primary,
+            // Content
+            Flexible(
+              child: _isLoading
+                  ? const Center(
+                      child: Padding(
+                        padding: EdgeInsets.all(40),
+                        child: CircularProgressIndicator(),
+                      ),
+                    )
+                  : _error != null
+                      ? Padding(
+                          padding: const EdgeInsets.all(40),
+                          child: Column(
+                            mainAxisSize: MainAxisSize.min,
+                            children: [
+                              Icon(Icons.error_outline, size: 48, color: AppTheme.error),
+                              const SizedBox(height: 12),
+                              const Text(
+                                'Error loading history',
+                                style: TextStyle(fontWeight: FontWeight.w500),
                               ),
-                            ),
-                            title: Text(
-                              _formatTimestamp(lastActivity),
-                              style: const TextStyle(fontWeight: FontWeight.w500),
-                            ),
-                            subtitle: Column(
-                              crossAxisAlignment: CrossAxisAlignment.start,
-                              children: [
-                                Text(
-                                  '$messageCount message${messageCount == 1 ? '' : 's'}',
-                                  style: TextStyle(
-                                    fontSize: 12,
-                                    color: widget.isDark
-                                        ? AppTheme.darkTextSecondary
-                                        : AppTheme.lightTextSecondary,
-                                  ),
+                              const SizedBox(height: 4),
+                              Text(
+                                _error!,
+                                textAlign: TextAlign.center,
+                                style: TextStyle(
+                                  fontSize: 13,
+                                  color: widget.isDark
+                                      ? AppTheme.darkTextSecondary
+                                      : AppTheme.lightTextSecondary,
                                 ),
-                                if (preview != null && preview.isNotEmpty) ...[
-                                  const SizedBox(height: 2),
-                                  Text(
-                                    preview,
-                                    maxLines: 1,
-                                    overflow: TextOverflow.ellipsis,
-                                    style: TextStyle(
-                                      fontSize: 12,
-                                      fontStyle: FontStyle.italic,
+                              ),
+                            ],
+                          ),
+                        )
+                      : _sessions.isEmpty
+                          ? Padding(
+                              padding: const EdgeInsets.all(40),
+                              child: Column(
+                                mainAxisSize: MainAxisSize.min,
+                                children: [
+                                  Container(
+                                    padding: const EdgeInsets.all(20),
+                                    decoration: BoxDecoration(
+                                      color: widget.isDark
+                                          ? Colors.white.withAlpha(10)
+                                          : Colors.black.withAlpha(5),
+                                      shape: BoxShape.circle,
+                                    ),
+                                    child: Icon(
+                                      Icons.chat_bubble_outline,
+                                      size: 40,
                                       color: widget.isDark
                                           ? AppTheme.darkTextSecondary
                                           : AppTheme.lightTextSecondary,
                                     ),
                                   ),
+                                  const SizedBox(height: 16),
+                                  Text(
+                                    'No conversations yet',
+                                    style: TextStyle(
+                                      fontSize: 16,
+                                      fontWeight: FontWeight.w500,
+                                      color: widget.isDark
+                                          ? AppTheme.darkTextSecondary
+                                          : AppTheme.lightTextSecondary,
+                                    ),
+                                  ),
+                                  const SizedBox(height: 4),
+                                  Text(
+                                    'Start a new chat to see it here',
+                                    style: TextStyle(
+                                      fontSize: 13,
+                                      color: widget.isDark
+                                          ? AppTheme.darkTextSecondary.withAlpha(180)
+                                          : AppTheme.lightTextSecondary.withAlpha(180),
+                                    ),
+                                  ),
                                 ],
-                              ],
-                            ),
-                            trailing: IconButton(
-                              icon: Icon(
-                                Icons.delete_outline,
-                                size: 20,
-                                color: AppTheme.error.withAlpha(180),
                               ),
-                              tooltip: 'Delete',
-                              onPressed: () => _deleteSession(sessionId),
+                            )
+                          : ListView.builder(
+                              shrinkWrap: true,
+                              padding: const EdgeInsets.symmetric(vertical: 8),
+                              itemCount: _sessions.length,
+                              itemBuilder: (context, index) {
+                                final session = _sessions[index];
+                                final sessionId = session['id'] as String? ?? '';
+                                final messageCount = session['message_count'] as int? ?? 0;
+                                final lastActivity = session['last_activity'] as int?;
+                                final preview = session['preview'] as String?;
+
+                                return _buildSessionCard(
+                                  context,
+                                  sessionId: sessionId,
+                                  messageCount: messageCount,
+                                  lastActivity: lastActivity,
+                                  preview: preview,
+                                  isFirst: index == 0,
+                                );
+                              },
                             ),
-                          );
-                        },
-                      ),
-      ),
-      actions: [
-        TextButton(
-          onPressed: () => Navigator.of(context).pop(),
-          child: const Text('Close'),
+            ),
+          ],
         ),
-      ],
+      ),
+    );
+  }
+
+  Widget _buildSessionCard(
+    BuildContext context, {
+    required String sessionId,
+    required int messageCount,
+    required int? lastActivity,
+    required String? preview,
+    required bool isFirst,
+  }) {
+    return Padding(
+      padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 4),
+      child: Material(
+        color: Colors.transparent,
+        child: InkWell(
+          onTap: () => widget.onSelectSession(sessionId),
+          borderRadius: BorderRadius.circular(12),
+          child: Container(
+            padding: const EdgeInsets.all(14),
+            decoration: BoxDecoration(
+              color: isFirst
+                  ? Theme.of(context).colorScheme.primary.withAlpha(15)
+                  : (widget.isDark ? AppTheme.darkCard : AppTheme.lightCard),
+              borderRadius: BorderRadius.circular(12),
+              border: Border.all(
+                color: isFirst
+                    ? Theme.of(context).colorScheme.primary.withAlpha(50)
+                    : (widget.isDark ? AppTheme.darkBorder : AppTheme.lightBorder),
+              ),
+            ),
+            child: Row(
+              children: [
+                // Message count badge
+                Container(
+                  width: 44,
+                  height: 44,
+                  decoration: BoxDecoration(
+                    color: isFirst
+                        ? Theme.of(context).colorScheme.primary.withAlpha(30)
+                        : (widget.isDark
+                            ? Colors.white.withAlpha(10)
+                            : Colors.black.withAlpha(8)),
+                    borderRadius: BorderRadius.circular(10),
+                  ),
+                  child: Column(
+                    mainAxisAlignment: MainAxisAlignment.center,
+                    children: [
+                      Text(
+                        '$messageCount',
+                        style: TextStyle(
+                          fontSize: 16,
+                          fontWeight: FontWeight.w600,
+                          color: isFirst
+                              ? Theme.of(context).colorScheme.primary
+                              : null,
+                        ),
+                      ),
+                      Text(
+                        'msgs',
+                        style: TextStyle(
+                          fontSize: 9,
+                          color: widget.isDark
+                              ? AppTheme.darkTextSecondary
+                              : AppTheme.lightTextSecondary,
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+                const SizedBox(width: 14),
+
+                // Content
+                Expanded(
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Row(
+                        children: [
+                          if (isFirst)
+                            Container(
+                              padding: const EdgeInsets.symmetric(
+                                horizontal: 6,
+                                vertical: 2,
+                              ),
+                              margin: const EdgeInsets.only(right: 8),
+                              decoration: BoxDecoration(
+                                color: Theme.of(context).colorScheme.primary,
+                                borderRadius: BorderRadius.circular(4),
+                              ),
+                              child: const Text(
+                                'LATEST',
+                                style: TextStyle(
+                                  fontSize: 9,
+                                  fontWeight: FontWeight.w600,
+                                  color: Colors.white,
+                                ),
+                              ),
+                            ),
+                          Expanded(
+                            child: Text(
+                              _formatTimestamp(lastActivity),
+                              style: TextStyle(
+                                fontSize: 13,
+                                fontWeight: FontWeight.w500,
+                                color: isFirst
+                                    ? Theme.of(context).colorScheme.primary
+                                    : null,
+                              ),
+                            ),
+                          ),
+                        ],
+                      ),
+                      if (preview != null && preview.isNotEmpty) ...[
+                        const SizedBox(height: 4),
+                        Text(
+                          preview,
+                          maxLines: 2,
+                          overflow: TextOverflow.ellipsis,
+                          style: TextStyle(
+                            fontSize: 12,
+                            color: widget.isDark
+                                ? AppTheme.darkTextSecondary
+                                : AppTheme.lightTextSecondary,
+                          ),
+                        ),
+                      ] else ...[
+                        const SizedBox(height: 4),
+                        Text(
+                          'No preview available',
+                          style: TextStyle(
+                            fontSize: 12,
+                            fontStyle: FontStyle.italic,
+                            color: (widget.isDark
+                                    ? AppTheme.darkTextSecondary
+                                    : AppTheme.lightTextSecondary)
+                                .withAlpha(150),
+                          ),
+                        ),
+                      ],
+                    ],
+                  ),
+                ),
+
+                // Delete button
+                IconButton(
+                  icon: Icon(
+                    Icons.delete_outline,
+                    size: 20,
+                    color: AppTheme.error.withAlpha(150),
+                  ),
+                  tooltip: 'Delete conversation',
+                  onPressed: () => _deleteSession(sessionId),
+                ),
+              ],
+            ),
+          ),
+        ),
+      ),
     );
   }
 }

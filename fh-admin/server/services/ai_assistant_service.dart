@@ -7,6 +7,7 @@ import 'package:uuid/uuid.dart';
 
 import '../redis_service.dart';
 import '../models/ai_assistant_models.dart';
+import '../handlers/crs_handlers.dart' show applicationPresets;
 import 'ai_context_builder.dart';
 import 'ai_documentation_loader.dart';
 
@@ -2453,23 +2454,27 @@ User request: $userMessage
   Future<String> _applyPreset(String tenantId, Map<String, dynamic> params) async {
     final presetId = params['preset_id'] as String;
 
-    // Get preset definition
-    final presetJson = await redis.hget('fh:crs:presets', presetId);
-    if (presetJson == null) {
-      throw Exception('Preset not found: $presetId');
+    // Get preset definition from the applicationPresets constant
+    final preset = applicationPresets[presetId];
+    if (preset == null) {
+      throw Exception('Preset not found: $presetId. Available presets: ${applicationPresets.keys.join(', ')}');
     }
 
-    final preset = jsonDecode(presetJson) as Map<String, dynamic>;
-    final exclusions = (preset['exclusions'] as List?)?.cast<String>() ?? [];
-    final whitelist = (preset['whitelist'] as List?)?.cast<String>() ?? [];
+    // Apply performance tier
+    await redis.set('fh:tenant:$tenantId:crs:performance_tier', preset.recommendedTier);
 
-    // Apply exclusions
-    for (final ruleId in exclusions) {
+    // Apply enabled categories
+    for (final cat in preset.enabledCategories) {
+      await redis.sadd('fh:tenant:$tenantId:crs:categories', cat);
+    }
+
+    // Apply rule exclusions
+    for (final ruleId in preset.ruleExclusions) {
       await redis.sadd('fh:tenant:$tenantId:crs:exclusions', ruleId);
     }
 
-    // Apply whitelist
-    for (final path in whitelist) {
+    // Apply path whitelist
+    for (final path in preset.pathWhitelist) {
       await redis.sadd('fh:tenant:$tenantId:crs:whitelist', path);
     }
 
@@ -2481,7 +2486,7 @@ User request: $userMessage
     // Notify fh-client
     await _publishCrsUpdate(tenantId);
 
-    return 'Applied $presetId preset: ${exclusions.length} rule exclusions, ${whitelist.length} path whitelists';
+    return 'Applied ${preset.name} preset: ${preset.ruleExclusions.length} rule exclusions, ${preset.pathWhitelist.length} path whitelists, tier=${preset.recommendedTier}';
   }
 
   Future<String> _excludeRule(String tenantId, Map<String, dynamic> params) async {
@@ -3746,9 +3751,14 @@ User request: $userMessage
     // Add all new actions
     mergedPendingActions.addAll(pendingActions);
 
+    // Preserve existing messages if empty list passed (e.g., when applying actions)
+    final sessionMessages = messages.isEmpty && existing != null
+        ? existing.messages.map((m) => m.toJson()).toList()
+        : messages;
+
     final session = {
       'id': sessionId,
-      'messages': messages,
+      'messages': sessionMessages,
       'pending_actions': mergedPendingActions.map((a) => a.toJson()).toList(),
       'applied_results': appliedResults?.map((a) => a.toJson()).toList() ??
           existing?.appliedResults?.map((a) => a.toJson()).toList() ?? [],
@@ -3804,12 +3814,28 @@ User request: $userMessage
       if (data != null) {
         try {
           final json = jsonDecode(data) as Map<String, dynamic>;
+          final messages = json['messages'] as List? ?? [];
+
+          // Get preview from first user message
+          String? preview;
+          for (final msg in messages) {
+            if (msg is Map && msg['role'] == 'user') {
+              final content = msg['content'] as String? ?? '';
+              // Truncate to ~80 chars for preview
+              preview = content.length > 80
+                  ? '${content.substring(0, 80)}...'
+                  : content;
+              break;
+            }
+          }
+
           sessions.add({
             'id': json['id'],
             'started_at': json['started_at'],
             'last_activity': json['last_activity'],
-            'message_count': (json['messages'] as List?)?.length ?? 0,
+            'message_count': messages.length,
             'pending_count': (json['pending_actions'] as List?)?.length ?? 0,
+            'preview': preview,
           });
         } catch (_) {
           // Skip malformed sessions
