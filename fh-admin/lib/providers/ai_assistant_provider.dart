@@ -627,6 +627,11 @@ class AiAssistantNotifier extends StateNotifier<AiAssistantState> {
   void clearError() {
     state = state.copyWith(error: null);
   }
+
+  /// Acknowledge that the session restore notification was shown
+  void acknowledgeSessionRestore() {
+    state = state.copyWith(wasSessionRestored: false);
+  }
 }
 
 /// Provider for AI assistant state

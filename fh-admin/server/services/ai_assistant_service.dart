@@ -378,10 +378,10 @@ User request: $userMessage
     final textBlocks = content.where((c) => c['type'] == 'text').toList();
     final toolUseBlocks = content.where((c) => c['type'] == 'tool_use').toList();
 
-    // Extract text response
+    // Extract text response (empty string if AI only returned tool calls)
     final responseText = textBlocks.isNotEmpty
         ? textBlocks.map((t) => t['text']).join('\n')
-        : 'No response generated.';
+        : '';
 
     // Parse tool calls into pending actions
     final pendingActions = <PendingAction>[];

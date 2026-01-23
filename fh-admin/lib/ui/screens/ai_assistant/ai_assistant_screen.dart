@@ -5,6 +5,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import '../../../providers/ai_assistant_provider.dart';
 import '../../../providers/auth_provider.dart';
 import '../../../providers/license_provider.dart';
+import '../../../providers/tenant_provider.dart';
 import '../../theme/app_theme.dart';
 import 'widgets/message_bubble.dart';
 import 'widgets/action_card.dart';
@@ -30,6 +31,9 @@ class _AiAssistantScreenState extends ConsumerState<AiAssistantScreen> {
   final _scrollController = ScrollController();
   final _focusNode = FocusNode();
   bool _isSavingApiKey = false;
+
+  // Tenant selector for super-admins (null uses default logic)
+  String? _selectedTenantId;
 
   // Prompt history for up/down arrow navigation
   final List<String> _promptHistory = [];
@@ -89,13 +93,16 @@ class _AiAssistantScreenState extends ConsumerState<AiAssistantScreen> {
 
   void _initialize() {
     final authState = ref.read(authProvider);
-    final tenantId = authState.isSuperAdmin ? 'default' : authState.tenantId;
-    if (tenantId != null) {
-      ref.read(aiAssistantProvider(tenantId).notifier).loadSettings();
-      // Load admin settings for super-admin to get API key status
-      if (authState.isSuperAdmin) {
-        ref.read(aiAssistantProvider(tenantId).notifier).loadAdminSettings();
-      }
+
+    // For super-admins, load tenant list and default to 'default' tenant
+    if (authState.isSuperAdmin) {
+      _selectedTenantId = 'default';
+      ref.read(tenantListProvider.notifier).loadTenants();
+      ref.read(aiAssistantProvider('default').notifier).loadSettings();
+      ref.read(aiAssistantProvider('default').notifier).loadAdminSettings();
+    } else if (authState.tenantId != null) {
+      // For tenant users, use their tenant
+      ref.read(aiAssistantProvider(authState.tenantId!).notifier).loadSettings();
     }
   }
 
@@ -176,7 +183,10 @@ class _AiAssistantScreenState extends ConsumerState<AiAssistantScreen> {
   Widget build(BuildContext context) {
     final authState = ref.watch(authProvider);
     final licenseState = ref.watch(licenseProvider);
-    final tenantId = authState.isSuperAdmin ? 'default' : authState.tenantId;
+    // Super-admins use selected tenant, tenant users use their own tenant
+    final tenantId = authState.isSuperAdmin
+        ? (_selectedTenantId ?? 'default')
+        : authState.tenantId;
     final isDark = Theme.of(context).brightness == Brightness.dark;
 
     // Wait for license to load before checking tier
@@ -204,12 +214,22 @@ class _AiAssistantScreenState extends ConsumerState<AiAssistantScreen> {
 
     final state = ref.watch(aiAssistantProvider(tenantId));
 
-    // Listen for session restoration and show notification
+    // Listen for state changes
     ref.listen<AiAssistantState>(
       aiAssistantProvider(tenantId),
       (previous, next) {
+        // Scroll to bottom when messages change or loading state changes
+        if (previous != null &&
+            (previous.messages.length != next.messages.length ||
+             previous.isLoading != next.isLoading)) {
+          _scrollToBottom();
+        }
+
+        // Show notification on session restoration
         if (next.wasSessionRestored &&
             (previous == null || !previous.wasSessionRestored)) {
+          // Mark as acknowledged immediately to prevent re-showing
+          ref.read(aiAssistantProvider(tenantId).notifier).acknowledgeSessionRestore();
           ScaffoldMessenger.of(context).showSnackBar(
             SnackBar(
               content: const Row(
@@ -307,6 +327,8 @@ class _AiAssistantScreenState extends ConsumerState<AiAssistantScreen> {
     AiAssistantState state,
     bool isDark,
   ) {
+    final authState = ref.watch(authProvider);
+
     return Container(
       padding: const EdgeInsets.symmetric(horizontal: 24, vertical: 16),
       decoration: BoxDecoration(
@@ -346,6 +368,12 @@ class _AiAssistantScreenState extends ConsumerState<AiAssistantScreen> {
               ),
             ),
           ),
+
+          // Tenant selector for super-admins
+          if (authState.isSuperAdmin) ...[
+            const SizedBox(width: 16),
+            _buildTenantSelector(context, isDark),
+          ],
 
           const Spacer(),
 
@@ -466,6 +494,128 @@ class _AiAssistantScreenState extends ConsumerState<AiAssistantScreen> {
     );
   }
 
+  /// Handle tenant selection change (super-admin only)
+  void _onTenantChanged(String newTenantId) {
+    if (newTenantId == _selectedTenantId) return;
+
+    // Clear session from old tenant before switching
+    if (_selectedTenantId != null) {
+      ref.read(aiAssistantProvider(_selectedTenantId!).notifier).clearSession();
+    }
+
+    setState(() => _selectedTenantId = newTenantId);
+
+    // Load settings for new tenant
+    ref.read(aiAssistantProvider(newTenantId).notifier).loadSettings();
+    ref.read(aiAssistantProvider(newTenantId).notifier).loadAdminSettings();
+  }
+
+  /// Build tenant selector dropdown (super-admin only)
+  Widget _buildTenantSelector(BuildContext context, bool isDark) {
+    final tenantsState = ref.watch(tenantListProvider);
+
+    if (tenantsState.isLoading) {
+      return Container(
+        width: 180,
+        padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+        decoration: BoxDecoration(
+          color: isDark ? AppTheme.darkSurface : Colors.grey.shade100,
+          borderRadius: BorderRadius.circular(8),
+          border: Border.all(
+            color: isDark ? AppTheme.darkBorder : AppTheme.lightBorder,
+          ),
+        ),
+        child: const Row(
+          children: [
+            SizedBox(
+              width: 14,
+              height: 14,
+              child: CircularProgressIndicator(strokeWidth: 2),
+            ),
+            SizedBox(width: 8),
+            Text('Loading...', style: TextStyle(fontSize: 13)),
+          ],
+        ),
+      );
+    }
+
+    // Show error state with retry option if tenant list failed to load
+    if (tenantsState.error != null) {
+      return Container(
+        padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+        decoration: BoxDecoration(
+          color: AppTheme.error.withAlpha(20),
+          borderRadius: BorderRadius.circular(8),
+          border: Border.all(color: AppTheme.error.withAlpha(50)),
+        ),
+        child: Row(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            Icon(Icons.error_outline, size: 16, color: AppTheme.error),
+            const SizedBox(width: 8),
+            const Text('Failed to load', style: TextStyle(fontSize: 13)),
+            const SizedBox(width: 4),
+            InkWell(
+              onTap: () => ref.read(tenantListProvider.notifier).loadTenants(),
+              child: Icon(Icons.refresh, size: 16, color: AppTheme.error),
+            ),
+          ],
+        ),
+      );
+    }
+
+    return Container(
+      padding: const EdgeInsets.symmetric(horizontal: 12),
+      decoration: BoxDecoration(
+        color: isDark ? AppTheme.darkSurface : Colors.grey.shade100,
+        borderRadius: BorderRadius.circular(8),
+        border: Border.all(
+          color: isDark ? AppTheme.darkBorder : AppTheme.lightBorder,
+        ),
+      ),
+      child: DropdownButtonHideUnderline(
+        child: DropdownButton<String>(
+          value: _selectedTenantId,
+          isDense: true,
+          icon: const Icon(Icons.arrow_drop_down, size: 20),
+          items: [
+            // Default tenant always first with special icon
+            const DropdownMenuItem(
+              value: 'default',
+              child: Row(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  Icon(Icons.admin_panel_settings, size: 16, color: Colors.blue),
+                  SizedBox(width: 8),
+                  Text('default', style: TextStyle(fontSize: 13)),
+                ],
+              ),
+            ),
+            // Other tenants
+            ...tenantsState.tenantIds
+                .where((id) => id != 'default')
+                .map((id) => DropdownMenuItem(
+                      value: id,
+                      child: Row(
+                        mainAxisSize: MainAxisSize.min,
+                        children: [
+                          const Icon(Icons.business, size: 16, color: Colors.grey),
+                          const SizedBox(width: 8),
+                          Text(id, style: const TextStyle(fontSize: 13)),
+                        ],
+                      ),
+                    )),
+          ],
+          onChanged: (value) {
+            if (value != null) {
+              _onTenantChanged(value);
+            }
+          },
+        ),
+      ),
+    );
+  }
+
   Widget _buildHealthBadge(BuildContext context, int score, bool isDark) {
     Color color;
     if (score >= 80) {
@@ -535,9 +685,13 @@ class _AiAssistantScreenState extends ConsumerState<AiAssistantScreen> {
           return _buildErrorWidget(context, tenantId, state.error!, isDark);
         }
 
-        // Show message
+        // Show message (skip empty assistant messages)
         if (index < state.messages.length) {
           final message = state.messages[index];
+          // Skip empty messages (e.g., when AI only returned tool calls)
+          if (message.content.trim().isEmpty && message.role == 'assistant') {
+            return const SizedBox.shrink();
+          }
           return Padding(
             padding: const EdgeInsets.only(bottom: 16),
             child: MessageBubble(
@@ -811,10 +965,9 @@ class _AiAssistantScreenState extends ConsumerState<AiAssistantScreen> {
 
           // Text input (multi-line with Shift+Enter for new lines, up/down for history)
           Expanded(
-            child: KeyboardListener(
-              focusNode: FocusNode(),
-              onKeyEvent: (event) {
-                if (event is! KeyDownEvent) return;
+            child: Focus(
+              onKeyEvent: (node, event) {
+                if (event is! KeyDownEvent) return KeyEventResult.ignored;
 
                 // Handle Enter key: send if not Shift+Enter
                 if (event.logicalKey == LogicalKeyboardKey.enter &&
@@ -822,7 +975,7 @@ class _AiAssistantScreenState extends ConsumerState<AiAssistantScreen> {
                   if (!state.isLoading && _messageController.text.trim().isNotEmpty) {
                     _sendMessage(tenantId, _messageController.text);
                   }
-                  return;
+                  return KeyEventResult.handled; // Consume event to prevent newline
                 }
 
                 // Handle Up arrow: navigate to previous prompt (only on single line or at start)
@@ -832,8 +985,8 @@ class _AiAssistantScreenState extends ConsumerState<AiAssistantScreen> {
                   // Only navigate history if cursor is at start or text has no newlines
                   if (!text.contains('\n') || selection.baseOffset == 0) {
                     _navigateHistory(true);
+                    return KeyEventResult.handled;
                   }
-                  return;
                 }
 
                 // Handle Down arrow: navigate to next prompt (only on single line or at end)
@@ -843,9 +996,11 @@ class _AiAssistantScreenState extends ConsumerState<AiAssistantScreen> {
                   // Only navigate history if cursor is at end or text has no newlines
                   if (!text.contains('\n') || selection.baseOffset == text.length) {
                     _navigateHistory(false);
+                    return KeyEventResult.handled;
                   }
-                  return;
                 }
+
+                return KeyEventResult.ignored;
               },
               child: TextField(
                 controller: _messageController,

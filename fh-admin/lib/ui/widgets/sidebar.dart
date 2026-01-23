@@ -28,6 +28,7 @@ class SidebarItem {
 
 const sidebarItems = [
   SidebarItem(title: 'Dashboard', icon: Icons.dashboard, route: '/'),
+  SidebarItem(title: 'AI Assistant', icon: Icons.smart_toy, route: '/ai-assistant'),
   SidebarItem(title: 'Yaimbo Trust', icon: Icons.verified_user, route: '/trust'),
   SidebarItem(title: 'Tenants', icon: Icons.business, route: '/tenants', superAdminOnly: true),
   SidebarItem(title: 'Domains', icon: Icons.dns, route: '/domains'),
@@ -38,7 +39,6 @@ const sidebarItems = [
   SidebarItem(title: 'Bot Protection', icon: Icons.security, route: '/bot-protection'),
   SidebarItem(title: 'DoS Protection', icon: Icons.speed, route: '/dos-protection'),
   SidebarItem(title: 'OWASP Rules', icon: Icons.shield, route: '/owasp-rules'),
-  SidebarItem(title: 'AI Assistant', icon: Icons.smart_toy, route: '/ai-assistant'),
   SidebarItem(title: 'Audit Log', icon: Icons.history, route: '/audit'),
   SidebarItem(title: 'Billing', icon: Icons.receipt_long, route: '/billing', superAdminOnly: true),
   SidebarItem(title: 'Notifications', icon: Icons.notifications, route: '/notifications', superAdminOnly: true),
