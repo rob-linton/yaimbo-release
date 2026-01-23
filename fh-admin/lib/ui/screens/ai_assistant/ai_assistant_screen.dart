@@ -280,8 +280,8 @@ class _AiAssistantScreenState extends ConsumerState<AiAssistantScreen> {
                   ),
                 ),
 
-                // Pending actions panel (side)
-                if (state.pendingActions.isNotEmpty)
+                // Pending actions panel (side) - only show unapplied actions
+                if (state.pendingActions.any((a) => !a.applied))
                   Container(
                     width: 400,
                     decoration: BoxDecoration(
@@ -891,6 +891,9 @@ class _AiAssistantScreenState extends ConsumerState<AiAssistantScreen> {
     AiAssistantState state,
     bool isDark,
   ) {
+    // Filter to only show unapplied actions
+    final unappliedActions = state.pendingActions.where((a) => !a.applied).toList();
+
     return Column(
       children: [
         // Panel header
@@ -917,7 +920,7 @@ class _AiAssistantScreenState extends ConsumerState<AiAssistantScreen> {
                   const SizedBox(width: 8),
                   Expanded(
                     child: Text(
-                      'Pending Actions (${state.pendingActions.length})',
+                      'Pending Actions (${unappliedActions.length})',
                       style: Theme.of(context).textTheme.titleSmall,
                       overflow: TextOverflow.ellipsis,
                     ),
@@ -956,13 +959,13 @@ class _AiAssistantScreenState extends ConsumerState<AiAssistantScreen> {
           ),
         ),
 
-        // Action cards list
+        // Action cards list - only unapplied actions
         Expanded(
           child: ListView.builder(
             padding: const EdgeInsets.all(16),
-            itemCount: state.pendingActions.length,
+            itemCount: unappliedActions.length,
             itemBuilder: (context, index) {
-              final action = state.pendingActions[index];
+              final action = unappliedActions[index];
               return Padding(
                 padding: const EdgeInsets.only(bottom: 12),
                 child: ActionCard(

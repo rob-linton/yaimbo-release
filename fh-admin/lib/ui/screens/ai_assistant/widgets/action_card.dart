@@ -20,7 +20,12 @@ class ActionCard extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    final isApplied = action.applied;
+
     return Card(
+      color: isApplied
+          ? AppTheme.success.withAlpha(10)
+          : null,
       child: Padding(
         padding: const EdgeInsets.all(16),
         child: Column(
@@ -32,13 +37,17 @@ class ActionCard extends StatelessWidget {
                 Container(
                   padding: const EdgeInsets.all(8),
                   decoration: BoxDecoration(
-                    color: _getToolColor(action.tool).withAlpha(30),
+                    color: isApplied
+                        ? AppTheme.success.withAlpha(30)
+                        : _getToolColor(action.tool).withAlpha(30),
                     borderRadius: BorderRadius.circular(8),
                   ),
                   child: Icon(
-                    _getToolIcon(action.tool),
+                    isApplied ? Icons.check_circle : _getToolIcon(action.tool),
                     size: 20,
-                    color: _getToolColor(action.tool),
+                    color: isApplied
+                        ? AppTheme.success
+                        : _getToolColor(action.tool),
                   ),
                 ),
                 const SizedBox(width: 12),
@@ -57,6 +66,22 @@ class ActionCard extends StatelessWidget {
                     ],
                   ),
                 ),
+                if (isApplied)
+                  Container(
+                    padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
+                    decoration: BoxDecoration(
+                      color: AppTheme.success.withAlpha(30),
+                      borderRadius: BorderRadius.circular(4),
+                    ),
+                    child: Text(
+                      'Applied',
+                      style: TextStyle(
+                        color: AppTheme.success,
+                        fontSize: 12,
+                        fontWeight: FontWeight.w500,
+                      ),
+                    ),
+                  ),
               ],
             ),
 
@@ -75,8 +100,8 @@ class ActionCard extends StatelessWidget {
               style: Theme.of(context).textTheme.bodyMedium,
             ),
 
-            // Impact (if present)
-            if (action.impact != null) ...[
+            // Impact (if present and not applied)
+            if (action.impact != null && !isApplied) ...[
               const SizedBox(height: 12),
               Container(
                 padding: const EdgeInsets.all(12),
@@ -110,22 +135,23 @@ class ActionCard extends StatelessWidget {
 
             const SizedBox(height: 16),
 
-            // Action buttons
-            Row(
-              mainAxisAlignment: MainAxisAlignment.end,
-              children: [
-                OutlinedButton(
-                  onPressed: onReject,
-                  child: const Text('Reject'),
-                ),
-                const SizedBox(width: 8),
-                FilledButton.icon(
-                  onPressed: onApply,
-                  icon: const Icon(Icons.check, size: 18),
-                  label: const Text('Apply'),
-                ),
-              ],
-            ),
+            // Action buttons (hidden if already applied)
+            if (!isApplied)
+              Row(
+                mainAxisAlignment: MainAxisAlignment.end,
+                children: [
+                  OutlinedButton(
+                    onPressed: onReject,
+                    child: const Text('Reject'),
+                  ),
+                  const SizedBox(width: 8),
+                  FilledButton.icon(
+                    onPressed: onApply,
+                    icon: const Icon(Icons.check, size: 18),
+                    label: const Text('Apply'),
+                  ),
+                ],
+              ),
           ],
         ),
       ),
@@ -154,6 +180,28 @@ class ActionCard extends StatelessWidget {
         return Icons.block;
       case 'update_trust_config':
         return Icons.verified_user;
+      // Route Management Tools
+      case 'create_route':
+        return Icons.add_road;
+      case 'update_route':
+        return Icons.edit_road;
+      case 'delete_route':
+        return Icons.remove_road;
+      case 'toggle_route':
+        return Icons.toggle_on;
+      case 'update_upstream_weights':
+        return Icons.balance;
+      case 'reorder_routes':
+        return Icons.reorder;
+      // Domain Management Tools
+      case 'register_domain':
+        return Icons.domain_add;
+      case 'delete_domain':
+        return Icons.domain_disabled;
+      case 'request_tls_certificate':
+        return Icons.https;
+      case 'update_tls_mode':
+        return Icons.lock;
       default:
         return Icons.settings;
     }
@@ -181,6 +229,28 @@ class ActionCard extends StatelessWidget {
         return AppTheme.error;
       case 'update_trust_config':
         return AppTheme.success;
+      // Route Management Tools
+      case 'create_route':
+        return AppTheme.success;
+      case 'update_route':
+        return AppTheme.info;
+      case 'delete_route':
+        return AppTheme.error;
+      case 'toggle_route':
+        return AppTheme.warning;
+      case 'update_upstream_weights':
+        return AppTheme.info;
+      case 'reorder_routes':
+        return AppTheme.info;
+      // Domain Management Tools
+      case 'register_domain':
+        return AppTheme.success;
+      case 'delete_domain':
+        return AppTheme.error;
+      case 'request_tls_certificate':
+        return AppTheme.success;
+      case 'update_tls_mode':
+        return AppTheme.info;
       default:
         return AppTheme.primary;
     }
@@ -208,6 +278,28 @@ class ActionCard extends StatelessWidget {
         return 'Block IP Address';
       case 'update_trust_config':
         return 'Update Trust Config';
+      // Route Management Tools
+      case 'create_route':
+        return 'Create Route';
+      case 'update_route':
+        return 'Update Route';
+      case 'delete_route':
+        return 'Delete Route';
+      case 'toggle_route':
+        return 'Toggle Route';
+      case 'update_upstream_weights':
+        return 'Update Upstream Weights';
+      case 'reorder_routes':
+        return 'Reorder Routes';
+      // Domain Management Tools
+      case 'register_domain':
+        return 'Register Domain';
+      case 'delete_domain':
+        return 'Delete Domain';
+      case 'request_tls_certificate':
+        return 'Request TLS Certificate';
+      case 'update_tls_mode':
+        return 'Update TLS Mode';
       default:
         return tool.replaceAll('_', ' ').split(' ').map((s) =>
           s.isEmpty ? s : '${s[0].toUpperCase()}${s.substring(1)}'
@@ -238,6 +330,29 @@ class ActionCard extends StatelessWidget {
         return 'Block ${params['ip'] ?? 'IP'} for ${params['duration_hours'] ?? '?'}h';
       case 'update_trust_config':
         return 'Update trust system settings';
+      // Route Management Tools
+      case 'create_route':
+        return 'Create route ${params['host'] ?? ''}${params['path_prefix'] ?? ''}';
+      case 'update_route':
+        return 'Update route ${params['route_id'] ?? ''}';
+      case 'delete_route':
+        return 'Delete route ${params['route_id'] ?? ''}';
+      case 'toggle_route':
+        return '${params['enabled'] == true ? 'Enable' : 'Disable'} route ${params['route_id'] ?? ''}';
+      case 'update_upstream_weights':
+        return 'Update weights for route ${params['route_id'] ?? ''}';
+      case 'reorder_routes':
+        final priorities = params['route_priorities'] as List?;
+        return 'Reorder ${priorities?.length ?? 0} routes';
+      // Domain Management Tools
+      case 'register_domain':
+        return 'Register ${params['domain'] ?? 'domain'}';
+      case 'delete_domain':
+        return 'Delete ${params['domain'] ?? 'domain'}';
+      case 'request_tls_certificate':
+        return 'Request TLS for ${params['domain'] ?? 'domain'}';
+      case 'update_tls_mode':
+        return 'Set TLS mode to ${params['mode'] ?? '?'} for ${params['domain'] ?? 'domain'}';
       default:
         return params.toString();
     }

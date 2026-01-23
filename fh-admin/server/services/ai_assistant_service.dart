@@ -144,6 +144,18 @@ class AiAssistantService {
     'update_waf_phases',
     'update_performance_tier',
     'test_waf_rules',
+    // Route Management Tools
+    'create_route',
+    'update_route',
+    'delete_route',
+    'toggle_route',
+    'update_upstream_weights',
+    'reorder_routes',
+    // Domain Management Tools
+    'register_domain',
+    'delete_domain',
+    'request_tls_certificate',
+    'update_tls_mode',
   ];
 
   AiAssistantService({
@@ -2013,6 +2025,212 @@ User request: $userMessage
           'required': ['method', 'path'],
         },
       },
+      // ==================== Route Management Tools ====================
+      {
+        'name': 'create_route',
+        'description': 'Create a new route for traffic routing. Routes match requests by host and path prefix and forward to upstream servers.',
+        'input_schema': {
+          'type': 'object',
+          'properties': {
+            'host': {
+              'type': 'string',
+              'description': 'Host pattern to match. Use "*" for any host, "example.com" for exact match, "*.example.com" for wildcard subdomain.',
+            },
+            'path_prefix': {
+              'type': 'string',
+              'description': 'Path prefix to match (e.g., "/api", "/v1"). Must start with "/".',
+            },
+            'upstreams': {
+              'type': 'array',
+              'description': 'Backend servers to forward traffic to.',
+              'items': {
+                'type': 'object',
+                'properties': {
+                  'url': {'type': 'string', 'description': 'Server URL (e.g., "http://backend:8080")'},
+                  'weight': {'type': 'integer', 'description': 'Load balancing weight (1-100, default 100)'},
+                },
+                'required': ['url'],
+              },
+            },
+            'priority': {
+              'type': 'integer',
+              'description': 'Route priority (higher = matched first). Default 0.',
+            },
+            'health_check_path': {
+              'type': 'string',
+              'description': 'Optional path for health checks (e.g., "/health").',
+            },
+            'reason': {
+              'type': 'string',
+              'description': 'Explanation of why this route is being created.',
+            },
+          },
+          'required': ['host', 'path_prefix', 'upstreams', 'reason'],
+        },
+      },
+      {
+        'name': 'update_route',
+        'description': 'Update an existing route configuration.',
+        'input_schema': {
+          'type': 'object',
+          'properties': {
+            'route_id': {'type': 'string', 'description': 'ID of the route to update'},
+            'host': {'type': 'string', 'description': 'New host pattern (optional)'},
+            'path_prefix': {'type': 'string', 'description': 'New path prefix (optional)'},
+            'upstreams': {
+              'type': 'array',
+              'description': 'New upstream list (optional)',
+              'items': {
+                'type': 'object',
+                'properties': {
+                  'url': {'type': 'string'},
+                  'weight': {'type': 'integer'},
+                },
+                'required': ['url'],
+              },
+            },
+            'priority': {'type': 'integer', 'description': 'New priority (optional)'},
+            'health_check_path': {'type': 'string', 'description': 'New health check path (optional)'},
+            'enabled': {'type': 'boolean', 'description': 'Enable/disable route (optional)'},
+            'reason': {'type': 'string', 'description': 'Explanation of why this change is recommended'},
+          },
+          'required': ['route_id', 'reason'],
+        },
+      },
+      {
+        'name': 'delete_route',
+        'description': 'Delete a route. Use with caution - this will stop traffic from being routed.',
+        'input_schema': {
+          'type': 'object',
+          'properties': {
+            'route_id': {'type': 'string', 'description': 'ID of the route to delete'},
+            'reason': {'type': 'string', 'description': 'Explanation of why this route should be deleted'},
+          },
+          'required': ['route_id', 'reason'],
+        },
+      },
+      {
+        'name': 'toggle_route',
+        'description': 'Enable or disable a route without deleting it.',
+        'input_schema': {
+          'type': 'object',
+          'properties': {
+            'route_id': {'type': 'string', 'description': 'ID of the route'},
+            'enabled': {'type': 'boolean', 'description': 'True to enable, false to disable'},
+            'reason': {'type': 'string', 'description': 'Explanation of why this change is recommended'},
+          },
+          'required': ['route_id', 'enabled', 'reason'],
+        },
+      },
+      {
+        'name': 'update_upstream_weights',
+        'description': 'Adjust load balancing weights for a route\'s upstream servers.',
+        'input_schema': {
+          'type': 'object',
+          'properties': {
+            'route_id': {'type': 'string', 'description': 'ID of the route'},
+            'upstreams': {
+              'type': 'array',
+              'description': 'Upstream servers with updated weights',
+              'items': {
+                'type': 'object',
+                'properties': {
+                  'url': {'type': 'string'},
+                  'weight': {'type': 'integer', 'minimum': 1, 'maximum': 100},
+                },
+                'required': ['url', 'weight'],
+              },
+            },
+            'reason': {'type': 'string', 'description': 'Explanation of why weights should be adjusted'},
+          },
+          'required': ['route_id', 'upstreams', 'reason'],
+        },
+      },
+      {
+        'name': 'reorder_routes',
+        'description': 'Change route priorities to control matching order. Higher priority routes are matched first.',
+        'input_schema': {
+          'type': 'object',
+          'properties': {
+            'route_priorities': {
+              'type': 'array',
+              'description': 'List of route IDs with new priorities',
+              'items': {
+                'type': 'object',
+                'properties': {
+                  'route_id': {'type': 'string'},
+                  'priority': {'type': 'integer'},
+                },
+                'required': ['route_id', 'priority'],
+              },
+            },
+            'reason': {'type': 'string', 'description': 'Explanation of why routes should be reordered'},
+          },
+          'required': ['route_priorities', 'reason'],
+        },
+      },
+      // ==================== Domain Management Tools ====================
+      {
+        'name': 'register_domain',
+        'description': 'Register a new domain for this tenant. The domain must be verified via DNS before routes can use it.',
+        'input_schema': {
+          'type': 'object',
+          'properties': {
+            'domain': {
+              'type': 'string',
+              'description': 'Domain name to register (e.g., "api.example.com")',
+            },
+            'reason': {
+              'type': 'string',
+              'description': 'Explanation of why this domain is being registered',
+            },
+          },
+          'required': ['domain', 'reason'],
+        },
+      },
+      {
+        'name': 'delete_domain',
+        'description': 'Remove a domain from the tenant. Routes using this domain will stop working.',
+        'input_schema': {
+          'type': 'object',
+          'properties': {
+            'domain': {'type': 'string', 'description': 'Domain name to delete'},
+            'reason': {'type': 'string', 'description': 'Explanation of why this domain should be removed'},
+          },
+          'required': ['domain', 'reason'],
+        },
+      },
+      {
+        'name': 'request_tls_certificate',
+        'description': 'Request a TLS certificate via ACME (Let\'s Encrypt) for a domain.',
+        'input_schema': {
+          'type': 'object',
+          'properties': {
+            'domain': {'type': 'string', 'description': 'Domain name to get certificate for'},
+            'email': {'type': 'string', 'description': 'Contact email for ACME notifications'},
+            'staging': {'type': 'boolean', 'description': 'Use staging environment for testing (default: false)'},
+            'reason': {'type': 'string', 'description': 'Explanation of why TLS is being configured'},
+          },
+          'required': ['domain', 'email', 'reason'],
+        },
+      },
+      {
+        'name': 'update_tls_mode',
+        'description': 'Change the TLS mode for a domain.',
+        'input_schema': {
+          'type': 'object',
+          'properties': {
+            'domain': {'type': 'string', 'description': 'Domain name'},
+            'mode': {
+              'type': 'string',
+              'enum': ['off', 'acme', 'custom'],
+              'description': 'TLS mode: "off" (no TLS), "acme" (Let\'s Encrypt), "custom" (uploaded cert)',
+            },
+            'reason': {'type': 'string', 'description': 'Explanation of why TLS mode is being changed'},
+          },
+          'required': ['domain', 'mode', 'reason'],
+        },
+      },
     ];
   }
 
@@ -2135,6 +2353,38 @@ User request: $userMessage
 
       case 'test_waf_rules':
         return await _testWafRules(tenantId, action.parameters);
+
+      // Route Management
+      case 'create_route':
+        return await _createRoute(tenantId, action.parameters);
+
+      case 'update_route':
+        return await _updateRoute(tenantId, action.parameters);
+
+      case 'delete_route':
+        return await _deleteRoute(tenantId, action.parameters);
+
+      case 'toggle_route':
+        return await _toggleRoute(tenantId, action.parameters);
+
+      case 'update_upstream_weights':
+        return await _updateUpstreamWeights(tenantId, action.parameters);
+
+      case 'reorder_routes':
+        return await _reorderRoutes(tenantId, action.parameters);
+
+      // Domain Management
+      case 'register_domain':
+        return await _registerDomain(tenantId, action.parameters);
+
+      case 'delete_domain':
+        return await _deleteDomain(tenantId, action.parameters);
+
+      case 'request_tls_certificate':
+        return await _requestTlsCertificate(tenantId, action.parameters);
+
+      case 'update_tls_mode':
+        return await _updateTlsMode(tenantId, action.parameters);
 
       default:
         throw Exception('Unknown tool: ${action.tool}');
@@ -2917,6 +3167,276 @@ User request: $userMessage
           'Detected patterns: ${matchedPatterns.join(', ')}\n'
           'Note: Actual behavior depends on WAF configuration';
     }
+  }
+
+  // ==================== Route Management Tool Implementations ====================
+
+  Future<String> _createRoute(String tenantId, Map<String, dynamic> params) async {
+    final host = params['host'] as String;
+    final pathPrefix = params['path_prefix'] as String;
+    final upstreams = params['upstreams'] as List;
+    final priority = params['priority'] as int? ?? 0;
+    final healthCheckPath = params['health_check_path'] as String?;
+
+    // Validate path prefix
+    if (pathPrefix.startsWith('/_admin')) {
+      throw Exception('Path prefix cannot start with /_admin (reserved)');
+    }
+
+    // Generate route ID
+    final routeId = _uuid.v4();
+
+    final routeData = {
+      'host': host,
+      'path_prefix': pathPrefix,
+      'upstreams': upstreams.map((u) {
+        final upstream = u as Map<String, dynamic>;
+        return {
+          'url': upstream['url'],
+          'weight': upstream['weight'] ?? 100,
+        };
+      }).toList(),
+      'priority': priority,
+      'enabled': true,
+      if (healthCheckPath != null) 'health_check_path': healthCheckPath,
+    };
+
+    await redis.hset('fh:tenant:$tenantId:routes', routeId, jsonEncode(routeData));
+    await _publishRouteUpdate(tenantId, 'route_created', routeId);
+
+    params['route_id'] = routeId;  // For undo
+    return 'Created route $routeId: $host$pathPrefix → ${upstreams.length} upstream(s)';
+  }
+
+  Future<String> _updateRoute(String tenantId, Map<String, dynamic> params) async {
+    final routeId = params['route_id'] as String;
+
+    final existing = await redis.hget('fh:tenant:$tenantId:routes', routeId);
+    if (existing == null) {
+      throw Exception('Route $routeId not found');
+    }
+
+    final routeData = jsonDecode(existing) as Map<String, dynamic>;
+    params['original'] = Map<String, dynamic>.from(routeData);  // For undo
+
+    // Apply updates
+    if (params['host'] != null) routeData['host'] = params['host'];
+    if (params['path_prefix'] != null) {
+      if ((params['path_prefix'] as String).startsWith('/_admin')) {
+        throw Exception('Path prefix cannot start with /_admin');
+      }
+      routeData['path_prefix'] = params['path_prefix'];
+    }
+    if (params['upstreams'] != null) routeData['upstreams'] = params['upstreams'];
+    if (params['priority'] != null) routeData['priority'] = params['priority'];
+    if (params['health_check_path'] != null) routeData['health_check_path'] = params['health_check_path'];
+    if (params['enabled'] != null) routeData['enabled'] = params['enabled'];
+
+    await redis.hset('fh:tenant:$tenantId:routes', routeId, jsonEncode(routeData));
+    await _publishRouteUpdate(tenantId, 'route_updated', routeId);
+
+    return 'Updated route $routeId';
+  }
+
+  Future<String> _deleteRoute(String tenantId, Map<String, dynamic> params) async {
+    final routeId = params['route_id'] as String;
+
+    final existing = await redis.hget('fh:tenant:$tenantId:routes', routeId);
+    if (existing == null) {
+      throw Exception('Route $routeId not found');
+    }
+
+    params['original'] = jsonDecode(existing);  // For undo
+
+    await redis.hdel('fh:tenant:$tenantId:routes', routeId);
+    await _publishRouteUpdate(tenantId, 'route_deleted', routeId);
+
+    return 'Deleted route $routeId';
+  }
+
+  Future<String> _toggleRoute(String tenantId, Map<String, dynamic> params) async {
+    final routeId = params['route_id'] as String;
+    final enabled = params['enabled'] as bool;
+
+    final existing = await redis.hget('fh:tenant:$tenantId:routes', routeId);
+    if (existing == null) {
+      throw Exception('Route $routeId not found');
+    }
+
+    final routeData = jsonDecode(existing) as Map<String, dynamic>;
+    params['original_enabled'] = routeData['enabled'] ?? true;  // For undo
+
+    routeData['enabled'] = enabled;
+    await redis.hset('fh:tenant:$tenantId:routes', routeId, jsonEncode(routeData));
+    await _publishRouteUpdate(tenantId, 'route_updated', routeId);
+
+    return '${enabled ? 'Enabled' : 'Disabled'} route $routeId';
+  }
+
+  Future<String> _updateUpstreamWeights(String tenantId, Map<String, dynamic> params) async {
+    final routeId = params['route_id'] as String;
+    final upstreams = params['upstreams'] as List;
+
+    final existing = await redis.hget('fh:tenant:$tenantId:routes', routeId);
+    if (existing == null) {
+      throw Exception('Route $routeId not found');
+    }
+
+    final routeData = jsonDecode(existing) as Map<String, dynamic>;
+    params['original_upstreams'] = routeData['upstreams'];  // For undo
+
+    routeData['upstreams'] = upstreams;
+    await redis.hset('fh:tenant:$tenantId:routes', routeId, jsonEncode(routeData));
+    await _publishRouteUpdate(tenantId, 'route_updated', routeId);
+
+    return 'Updated upstream weights for route $routeId';
+  }
+
+  Future<String> _reorderRoutes(String tenantId, Map<String, dynamic> params) async {
+    final priorities = params['route_priorities'] as List;
+    final originalPriorities = <String, int>{};
+
+    for (final item in priorities) {
+      final entry = item as Map<String, dynamic>;
+      final routeId = entry['route_id'] as String;
+      final priority = entry['priority'] as int;
+
+      final existing = await redis.hget('fh:tenant:$tenantId:routes', routeId);
+      if (existing == null) continue;
+
+      final routeData = jsonDecode(existing) as Map<String, dynamic>;
+      originalPriorities[routeId] = routeData['priority'] as int? ?? 0;
+
+      routeData['priority'] = priority;
+      await redis.hset('fh:tenant:$tenantId:routes', routeId, jsonEncode(routeData));
+    }
+
+    params['original_priorities'] = originalPriorities;  // For undo
+    await _publishRouteUpdate(tenantId, 'routes_reordered', null);
+
+    return 'Reordered ${priorities.length} routes';
+  }
+
+  // ==================== Domain Management Tool Implementations ====================
+
+  Future<String> _registerDomain(String tenantId, Map<String, dynamic> params) async {
+    final domain = (params['domain'] as String).toLowerCase().trim();
+
+    // Check if domain exists
+    final existingOwner = await redis.get('fh:domain:$domain');
+    if (existingOwner != null) {
+      if (existingOwner == tenantId) {
+        return 'Domain $domain is already registered to this tenant';
+      }
+      throw Exception('Domain $domain is already registered to another tenant');
+    }
+
+    // Register domain
+    await redis.set('fh:domain:$domain', tenantId);
+    await redis.sadd('fh:tenant:$tenantId:domains', domain);
+    await _publishDomainUpdate(tenantId, 'domain_added', domain);
+
+    return 'Registered domain $domain. Please verify via DNS CNAME record.';
+  }
+
+  Future<String> _deleteDomain(String tenantId, Map<String, dynamic> params) async {
+    final domain = (params['domain'] as String).toLowerCase().trim();
+
+    // Verify ownership
+    final owner = await redis.get('fh:domain:$domain');
+    if (owner != tenantId) {
+      throw Exception('Domain $domain is not owned by this tenant');
+    }
+
+    // Store for undo
+    params['was_verified'] = await redis.sismember('fh:tenant:$tenantId:domains:verified', domain);
+
+    // Remove domain
+    await redis.del('fh:domain:$domain');
+    await redis.srem('fh:tenant:$tenantId:domains', domain);
+    await redis.srem('fh:tenant:$tenantId:domains:verified', domain);
+    // Clean up TLS keys
+    await redis.del('fh:domain:$domain:tls:mode');
+    await redis.del('fh:domain:$domain:tls:status');
+
+    await _publishDomainUpdate(tenantId, 'domain_removed', domain);
+
+    return 'Deleted domain $domain';
+  }
+
+  Future<String> _requestTlsCertificate(String tenantId, Map<String, dynamic> params) async {
+    final domain = (params['domain'] as String).toLowerCase().trim();
+    final email = params['email'] as String;
+    final staging = params['staging'] as bool? ?? false;
+
+    // Verify ownership
+    final owner = await redis.get('fh:domain:$domain');
+    if (owner != tenantId) {
+      throw Exception('Domain $domain is not owned by this tenant');
+    }
+
+    // Store original mode for undo
+    params['original_mode'] = await redis.get('fh:domain:$domain:tls:mode') ?? 'off';
+
+    // Set TLS config
+    await redis.set('fh:domain:$domain:tls:mode', 'acme');
+    await redis.set('fh:domain:$domain:tls:status', 'pending');
+    await redis.set('fh:domain:$domain:tls:acme:email', email);
+    await redis.set('fh:domain:$domain:tls:acme:staging', staging.toString());
+
+    // Publish ACME request to fh-client
+    await redis.publish('fh:routes:updates', jsonEncode({
+      'action': 'tls_acme_request',
+      'domain': domain,
+      'email': email,
+      'staging': staging,
+    }));
+
+    return 'Requested TLS certificate for $domain via ACME${staging ? ' (staging)' : ''}';
+  }
+
+  Future<String> _updateTlsMode(String tenantId, Map<String, dynamic> params) async {
+    final domain = (params['domain'] as String).toLowerCase().trim();
+    final mode = params['mode'] as String;
+
+    // Verify ownership
+    final owner = await redis.get('fh:domain:$domain');
+    if (owner != tenantId) {
+      throw Exception('Domain $domain is not owned by this tenant');
+    }
+
+    // Store original for undo
+    params['original_mode'] = await redis.get('fh:domain:$domain:tls:mode') ?? 'off';
+
+    await redis.set('fh:domain:$domain:tls:mode', mode);
+    if (mode == 'off') {
+      await redis.set('fh:domain:$domain:tls:status', 'not_configured');
+    }
+
+    await redis.publish('fh:routes:updates', jsonEncode({
+      'action': 'tls_updated',
+      'domain': domain,
+    }));
+
+    return 'Updated TLS mode for $domain to $mode';
+  }
+
+  // ==================== Route/Domain Pub/Sub Helpers ====================
+
+  Future<void> _publishRouteUpdate(String tenantId, String action, String? routeId) async {
+    await redis.publish('fh:routes:updates', jsonEncode({
+      'action': action,
+      'tenant_id': tenantId,
+      if (routeId != null) 'route_id': routeId,
+    }));
+  }
+
+  Future<void> _publishDomainUpdate(String tenantId, String action, String domain) async {
+    await redis.publish('fh:routes:updates', jsonEncode({
+      'action': action,
+      'domain': domain,
+      'tenant_id': tenantId,
+    }));
   }
 
   // ==================== Helper Methods ====================

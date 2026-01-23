@@ -3,13 +3,12 @@ import 'dart:io';
 /// Loads and caches documentation files for the AI assistant's system prompt.
 ///
 /// Documentation is loaded once at server startup and cached in memory.
-/// Optimized set: SYSTEM.md, API-AI.md, CRS.md, QUOTAS.md (~15K tokens total)
+/// Optimized set: SYSTEM.md (~500 tokens), CRS-AI.md (~500 tokens) = ~1K tokens total
+/// Removed: API-AI.md (redundant with tools), QUOTAS.md (not relevant to WAF)
 class AiDocumentationLoader {
   // Cached documentation content (optimized set)
   static String? _systemMd;
-  static String? _apiAiMd;
-  static String? _crsMd;
-  static String? _quotasMd;
+  static String? _crsAiMd;
 
   static bool _initialized = false;
 
@@ -32,25 +31,22 @@ class AiDocumentationLoader {
     print('[AI Docs] Loading documentation from $root');
 
     // Load optimized documentation files in parallel
+    // Only SYSTEM.md and CRS-AI.md are needed:
+    // - API-AI.md removed: 100% redundant with tool definitions and context JSON
+    // - QUOTAS.md removed: not relevant to WAF tuning
+    // - CRS.md replaced with CRS-AI.md: condensed to essential concepts
     final results = await Future.wait([
       _loadFile('$root/fh-admin/SYSTEM.md'),
-      _loadFile('$root/fh-admin/API-AI.md'),
-      _loadFile('$root/fh-client/CRS.md'),
-      _loadFile('$root/QUOTAS.md'),
+      _loadFile('$root/fh-admin/CRS-AI.md'),
     ]);
 
     _systemMd = results[0];
-    _apiAiMd = results[1];
-    _crsMd = results[2];
-    _quotasMd = results[3];
+    _crsAiMd = results[1];
 
     _initialized = true;
 
     // Log sizes for monitoring
-    final totalSize = (_systemMd?.length ?? 0) +
-        (_apiAiMd?.length ?? 0) +
-        (_crsMd?.length ?? 0) +
-        (_quotasMd?.length ?? 0);
+    final totalSize = (_systemMd?.length ?? 0) + (_crsAiMd?.length ?? 0);
 
     // ignore: avoid_print
     print('[AI Docs] Loaded ${(totalSize / 1024).toStringAsFixed(1)} KB of documentation (~${totalSize ~/ 4} tokens)');
@@ -144,35 +140,18 @@ In **auto mode**, you should:
 ''');
     }
 
-    // Add SYSTEM.md (operational guidance, safety guidelines, tools)
+    // Add SYSTEM.md (operational guidance, safety guidelines, common FP rules)
     if (_systemMd != null) {
       buffer.writeln('<system_guide>');
       buffer.writeln(_systemMd);
       buffer.writeln('</system_guide>\n');
     }
 
-    // Add API-AI.md (WAF-focused API endpoints)
-    if (_apiAiMd != null) {
-      buffer.writeln('## API Reference (WAF & Security)\n');
-      buffer.writeln('<api_reference>');
-      buffer.writeln(_apiAiMd);
-      buffer.writeln('</api_reference>\n');
-    }
-
-    // Add CRS.md (OWASP CRS implementation details)
-    if (_crsMd != null) {
-      buffer.writeln('## OWASP CRS Implementation\n');
-      buffer.writeln('<crs_implementation>');
-      buffer.writeln(_crsMd);
-      buffer.writeln('</crs_implementation>\n');
-    }
-
-    // Add QUOTAS.md (quota system)
-    if (_quotasMd != null) {
-      buffer.writeln('## Quotas and Billing\n');
-      buffer.writeln('<quotas>');
-      buffer.writeln(_quotasMd);
-      buffer.writeln('</quotas>\n');
+    // Add CRS-AI.md (condensed OWASP CRS concepts)
+    if (_crsAiMd != null) {
+      buffer.writeln('<crs_reference>');
+      buffer.writeln(_crsAiMd);
+      buffer.writeln('</crs_reference>\n');
     }
 
     return buffer.toString();
@@ -181,10 +160,7 @@ In **auto mode**, you should:
   /// Get estimated token count for the documentation.
   /// Rough estimate: 1 token ≈ 4 characters
   static int get estimatedTokens {
-    final totalChars = (_systemMd?.length ?? 0) +
-        (_apiAiMd?.length ?? 0) +
-        (_crsMd?.length ?? 0) +
-        (_quotasMd?.length ?? 0);
+    final totalChars = (_systemMd?.length ?? 0) + (_crsAiMd?.length ?? 0);
     return totalChars ~/ 4;
   }
 

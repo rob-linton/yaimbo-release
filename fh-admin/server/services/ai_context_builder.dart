@@ -45,6 +45,18 @@ class AiContextBuilder {
       _getCrsAutoBlockConfig(tenantId),   // 9
       _getEnabledPhases(tenantId),        // 10
       _getTrustConfig(tenantId),          // 11
+      _getRoutesAndDomains(tenantId),     // 12
+      // NEW: Traffic & attack analysis data sources
+      _getConnectionProfiles(tenantId),   // 13
+      _getConnectionGauges(tenantId),     // 14
+      _getActiveDosBlocks(tenantId),      // 15
+      _getTrustEvents(tenantId),          // 16
+      _getBotProtectionBlocks(tenantId),  // 17
+      _getRecentErrors(tenantId),         // 18
+      _getCrsPerformanceMetrics(tenantId), // 19
+      _getPeakMetrics(tenantId),          // 20
+      _getRouteHealthSummary(tenantId),   // 21
+      _getAuditTrail(tenantId),           // 22
     ]);
 
     final metricsSummary = results[0] as Map<String, dynamic>;
@@ -59,6 +71,18 @@ class AiContextBuilder {
     final crsAutoBlock = results[9] as Map<String, dynamic>;
     final enabledPhases = results[10] as List<String>;
     final trustConfig = results[11] as Map<String, dynamic>;
+    final routesAndDomains = results[12] as Map<String, dynamic>;
+    // NEW: Extract traffic & attack analysis results
+    final connectionProfiles = results[13] as Map<String, dynamic>;
+    final connectionGauges = results[14] as Map<String, dynamic>;
+    final activeDosBlocks = results[15] as Map<String, dynamic>;
+    final trustEvents = results[16] as Map<String, dynamic>;
+    final botProtectionBlocks = results[17] as Map<String, dynamic>;
+    final recentErrors = results[18] as List<Map<String, dynamic>>;
+    final crsPerformanceMetrics = results[19] as Map<String, dynamic>;
+    final peakMetrics = results[20] as Map<String, dynamic>;
+    final routeHealthSummary = results[21] as Map<String, dynamic>;
+    final auditTrail = results[22] as List<Map<String, dynamic>>;
 
     // Detect application type from blocked paths
     final appHints = _detectApplicationType(recentBlocks);
@@ -80,6 +104,31 @@ class AiContextBuilder {
       'blocklist': blocklist,
       'available_presets': availablePresets,
       'detected_application_hints': appHints,
+      'routes_and_domains': routesAndDomains,
+
+      // NEW: Traffic analysis context
+      'traffic_analysis': {
+        'connections': connectionProfiles,
+        'real_time': connectionGauges,
+        'peak': peakMetrics,
+        'recent_errors': recentErrors,
+      },
+
+      // NEW: Attack intelligence context
+      'attack_intelligence': {
+        'dos_blocks': activeDosBlocks,
+        'trust_events': trustEvents,
+        'bot_blocks': botProtectionBlocks,
+        'waf_performance': crsPerformanceMetrics,
+      },
+
+      // NEW: Infrastructure health context
+      'infrastructure_health': {
+        'routes': routeHealthSummary,
+      },
+
+      // NEW: Audit trail
+      'audit_trail': auditTrail,
     };
   }
 
@@ -600,5 +649,386 @@ class AiContextBuilder {
           ? 'low'
           : (fpIndicators.length > 3 ? 'high' : 'medium'),
     };
+  }
+
+  /// Get routes and domains configuration for AI context
+  Future<Map<String, dynamic>> _getRoutesAndDomains(String tenantId) async {
+    // Fetch routes from Redis HASH
+    final routesHash = await redis.hgetall('fh:tenant:$tenantId:routes');
+    final routes = <Map<String, dynamic>>[];
+
+    for (final entry in routesHash.entries) {
+      try {
+        final routeData = jsonDecode(entry.value) as Map<String, dynamic>;
+        // Fetch health status for this route
+        final healthKey = 'fh:tenant:$tenantId:routes:${entry.key}:health';
+        final healthJson = await redis.get(healthKey);
+        Map<String, dynamic>? health;
+        if (healthJson != null) {
+          try {
+            health = jsonDecode(healthJson) as Map<String, dynamic>;
+          } catch (_) {}
+        }
+
+        routes.add({
+          'id': entry.key,
+          'host': routeData['host'],
+          'path_prefix': routeData['path_prefix'],
+          'upstreams': routeData['upstreams'] ?? (routeData['upstream'] != null
+              ? [{'url': routeData['upstream'], 'weight': 100}]
+              : []),
+          'priority': routeData['priority'] ?? 0,
+          'enabled': routeData['enabled'] ?? true,
+          'health_check_path': routeData['health_check_path'],
+          'health_status': health?['overall_status'],
+        });
+      } catch (_) {}
+    }
+
+    // Sort by priority (highest first)
+    routes.sort((a, b) => (b['priority'] as int).compareTo(a['priority'] as int));
+
+    // Fetch domains
+    final domainList = await redis.smembers('fh:tenant:$tenantId:domains');
+    final verifiedDomains = await redis.smembers('fh:tenant:$tenantId:domains:verified');
+
+    final domains = <Map<String, dynamic>>[];
+    for (final domain in domainList.take(50)) {  // Limit for token optimization
+      final tlsMode = await redis.get('fh:domain:$domain:tls:mode');
+      final tlsStatus = await redis.get('fh:domain:$domain:tls:status');
+      final expiresAt = await redis.get('fh:domain:$domain:tls:expires_at');
+
+      domains.add({
+        'name': domain,
+        'verified': verifiedDomains.contains(domain),
+        'tls_mode': tlsMode ?? 'off',
+        'tls_status': tlsStatus ?? 'not_configured',
+        'cert_expires_at': expiresAt != null ? int.tryParse(expiresAt) : null,
+      });
+    }
+
+    return {
+      'routes': routes.take(30).toList(),  // Token optimization
+      'domains': domains,
+      'route_count': routes.length,
+      'domain_count': domainList.length,
+    };
+  }
+
+  // ========== NEW TRAFFIC & ATTACK ANALYSIS METHODS ==========
+
+  /// Get per-IP behavioral intelligence (top connections by requests/errors)
+  Future<Map<String, dynamic>> _getConnectionProfiles(String tenantId) async {
+    // Top IPs by request count
+    final topByRequests = await redis.zrevrangeWithScores(
+        'fh:tenant:$tenantId:metrics:ips:requests', 0, 9);
+
+    // Top IPs by error count
+    final topByErrors = await redis.zrevrangeWithScores(
+        'fh:tenant:$tenantId:metrics:ips:errors', 0, 9);
+
+    // Convert to maps for lookup
+    final requestsMap = <String, double>{};
+    for (final (ip, score) in topByRequests) {
+      requestsMap[ip] = score;
+    }
+    final errorsMap = <String, double>{};
+    for (final (ip, score) in topByErrors) {
+      errorsMap[ip] = score;
+    }
+
+    // Fetch behavioral profiles for top IPs
+    final profiles = <Map<String, dynamic>>[];
+    final seenIps = <String>{};
+
+    // Process all IPs from both lists
+    final allIps = {...requestsMap.keys, ...errorsMap.keys};
+    for (final ip in allIps) {
+      if (seenIps.contains(ip)) continue;
+      seenIps.add(ip);
+      if (profiles.length >= 10) break;
+
+      final profileJson = await redis.get(
+          'fh:tenant:$tenantId:metrics:ips:profile:$ip');
+      Map<String, dynamic>? profile;
+      if (profileJson != null) {
+        try {
+          profile = jsonDecode(profileJson) as Map<String, dynamic>;
+        } catch (_) {}
+      }
+
+      profiles.add({
+        'ip': _maskIp(ip),
+        'requests': requestsMap[ip]?.toInt() ?? 0,
+        'errors': errorsMap[ip]?.toInt() ?? 0,
+        if (profile != null) 'profile': profile,
+      });
+    }
+
+    final totalUniqueIps = await redis.zcard(
+        'fh:tenant:$tenantId:metrics:ips:requests');
+
+    return {
+      'top_connections': profiles,
+      'total_unique_ips': totalUniqueIps,
+    };
+  }
+
+  /// Get real-time connection counts (aggregated from all instances)
+  Future<Map<String, dynamic>> _getConnectionGauges(String tenantId) async {
+    // Scan for all instance connection gauges
+    final pattern = 'fh:tenant:$tenantId:metrics:instance:*:connections';
+    final keys = await redis.scan(pattern, count: 100);
+
+    int totalConnections = 0;
+    int totalWebsockets = 0;
+
+    for (final key in keys) {
+      final value = await redis.get(key);
+      if (value != null) {
+        totalConnections += int.tryParse(value) ?? 0;
+      }
+      // Also get websockets for same instance
+      final wsKey = key.replaceAll(':connections', ':websockets');
+      final wsValue = await redis.get(wsKey);
+      if (wsValue != null) {
+        totalWebsockets += int.tryParse(wsValue) ?? 0;
+      }
+    }
+
+    return {
+      'active_connections': totalConnections,
+      'active_websockets': totalWebsockets,
+      'instance_count': keys.length,
+    };
+  }
+
+  /// Get active DoS blocks with metadata and attack history
+  Future<Map<String, dynamic>> _getActiveDosBlocks(String tenantId) async {
+    final blockedIps = await redis.smembers('fh:tenant:$tenantId:dos:blocked');
+    final blocks = <Map<String, dynamic>>[];
+
+    for (final ip in blockedIps.take(20)) {
+      final meta = await redis.hgetall('fh:tenant:$tenantId:dos:blocked:meta:$ip');
+      blocks.add({
+        'ip': _maskIp(ip),
+        'reason': meta['reason'] ?? 'unknown',
+        'blocked_at': meta['blocked_at'] != null
+            ? int.tryParse(meta['blocked_at']!)
+            : null,
+        'expires_at': meta['expires_at'] != null
+            ? int.tryParse(meta['expires_at']!)
+            : null,
+        'penalty_level': meta['penalty_level'] != null
+            ? int.tryParse(meta['penalty_level']!)
+            : 0,
+      });
+    }
+
+    // Get attack history
+    final attacksJson = await redis.lrange(
+        'fh:tenant:$tenantId:dos:attacks:history', 0, 14);
+    final attacks = attacksJson.map((j) {
+      try {
+        final data = jsonDecode(j) as Map<String, dynamic>;
+        if (data['ip'] != null) data['ip'] = _maskIp(data['ip'] as String);
+        return data;
+      } catch (_) {
+        return null;
+      }
+    }).whereType<Map<String, dynamic>>().toList();
+
+    return {
+      'active_blocks': blocks,
+      'block_count': blockedIps.length,
+      'recent_attacks': attacks,
+    };
+  }
+
+  /// Get trust level transition events
+  Future<Map<String, dynamic>> _getTrustEvents(String tenantId) async {
+    final eventsJson = await redis.lrange(
+        'fh:tenant:$tenantId:trust:events', 0, 14);
+
+    final events = eventsJson.map((j) {
+      try {
+        return jsonDecode(j) as Map<String, dynamic>;
+      } catch (_) {
+        return null;
+      }
+    }).whereType<Map<String, dynamic>>().toList();
+
+    // Count by transition type
+    final promotions = events
+        .where((e) =>
+            (e['new_level'] as int? ?? 0) > (e['previous_level'] as int? ?? 0))
+        .length;
+    final demotions = events
+        .where((e) =>
+            (e['new_level'] as int? ?? 0) < (e['previous_level'] as int? ?? 0))
+        .length;
+
+    return {
+      'recent_events': events,
+      'promotions': promotions,
+      'demotions': demotions,
+    };
+  }
+
+  /// Get recent bot protection blocks
+  Future<Map<String, dynamic>> _getBotProtectionBlocks(String tenantId) async {
+    final blocksJson = await redis.lrange(
+        'fh:tenant:$tenantId:bot_protection:recent_blocks', 0, 14);
+
+    final blocks = blocksJson.map((j) {
+      try {
+        final data = jsonDecode(j) as Map<String, dynamic>;
+        if (data['ip'] != null) data['ip'] = _maskIp(data['ip'] as String);
+        return data;
+      } catch (_) {
+        return null;
+      }
+    }).whereType<Map<String, dynamic>>().toList();
+
+    final totalBlocked = await redis.get(
+            'fh:tenant:$tenantId:metrics:bot:total_blocked') ??
+        '0';
+
+    return {
+      'recent_blocks': blocks,
+      'total_blocked': int.tryParse(totalBlocked) ?? 0,
+    };
+  }
+
+  /// Get recent error details
+  Future<List<Map<String, dynamic>>> _getRecentErrors(String tenantId) async {
+    final errorsJson = await redis.lrange(
+        'fh:tenant:$tenantId:metrics:errors:recent', 0, 9);
+
+    return errorsJson.map((j) {
+      try {
+        final data = jsonDecode(j) as Map<String, dynamic>;
+        if (data['ip'] != null) data['ip'] = _maskIp(data['ip'] as String);
+        return data;
+      } catch (_) {
+        return null;
+      }
+    }).whereType<Map<String, dynamic>>().toList();
+  }
+
+  /// Get CRS/WAF performance metrics (top triggered/warned rules)
+  Future<Map<String, dynamic>> _getCrsPerformanceMetrics(String tenantId) async {
+    // Top triggered rules
+    final topRulesRaw = await redis.zrevrangeWithScores(
+        'fh:tenant:$tenantId:metrics:crs:top_rules', 0, 9);
+
+    // Top warned rules (for tuning)
+    final topWarnedRaw = await redis.zrevrangeWithScores(
+        'fh:tenant:$tenantId:metrics:crs:warned:top_rules', 0, 9);
+
+    // Score statistics
+    final scoreSum = await redis.get(
+            'fh:tenant:$tenantId:metrics:crs:score:sum') ??
+        '0';
+    final scoreCount = await redis.get(
+            'fh:tenant:$tenantId:metrics:crs:score:count') ??
+        '0';
+
+    final count = int.tryParse(scoreCount) ?? 0;
+    final sum = int.tryParse(scoreSum) ?? 0;
+    final avgScore = count > 0 ? (sum / count).toStringAsFixed(1) : '0';
+
+    // Convert tuples to maps
+    final topRules = <Map<String, dynamic>>[];
+    for (final (ruleId, score) in topRulesRaw) {
+      topRules.add({
+        'rule_id': ruleId,
+        'count': score.toInt(),
+      });
+    }
+
+    final topWarned = <Map<String, dynamic>>[];
+    for (final (ruleId, score) in topWarnedRaw) {
+      topWarned.add({
+        'rule_id': ruleId,
+        'count': score.toInt(),
+      });
+    }
+
+    return {
+      'top_triggered_rules': topRules,
+      'top_warned_rules': topWarned,
+      'average_score': avgScore,
+      'total_evaluations': count,
+    };
+  }
+
+  /// Get peak metrics for capacity planning
+  Future<Map<String, dynamic>> _getPeakMetrics(String tenantId) async {
+    final peakRps =
+        await redis.get('fh:tenant:$tenantId:metrics:peak_rps') ?? '0';
+
+    return {
+      'peak_rps': int.tryParse(peakRps) ?? 0,
+    };
+  }
+
+  /// Get route health summary (upstream status)
+  Future<Map<String, dynamic>> _getRouteHealthSummary(String tenantId) async {
+    final routesHash = await redis.hgetall('fh:tenant:$tenantId:routes');
+
+    int healthy = 0;
+    int degraded = 0;
+    int unhealthy = 0;
+    final issues = <Map<String, dynamic>>[];
+
+    for (final entry in routesHash.entries) {
+      final healthJson = await redis.get(
+          'fh:tenant:$tenantId:routes:${entry.key}:health');
+      if (healthJson == null) continue;
+
+      try {
+        final health = jsonDecode(healthJson) as Map<String, dynamic>;
+        final status = health['overall_status'] as String?;
+
+        if (status == 'healthy') {
+          healthy++;
+        } else if (status == 'degraded') {
+          degraded++;
+          issues.add({
+            'route_id': entry.key,
+            'status': status,
+            'upstreams': health['upstreams'],
+          });
+        } else {
+          unhealthy++;
+          issues.add({
+            'route_id': entry.key,
+            'status': status ?? 'unknown',
+            'upstreams': health['upstreams'],
+          });
+        }
+      } catch (_) {}
+    }
+
+    return {
+      'healthy': healthy,
+      'degraded': degraded,
+      'unhealthy': unhealthy,
+      'issues': issues.take(5).toList(),
+    };
+  }
+
+  /// Get audit trail (recent configuration changes)
+  Future<List<Map<String, dynamic>>> _getAuditTrail(String tenantId) async {
+    final auditJson = await redis.lrange('fh:tenant:$tenantId:audit', 0, 14);
+
+    return auditJson.map((j) {
+      try {
+        return jsonDecode(j) as Map<String, dynamic>;
+      } catch (_) {
+        return null;
+      }
+    }).whereType<Map<String, dynamic>>().toList();
   }
 }
