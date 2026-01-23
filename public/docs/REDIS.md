@@ -3700,6 +3700,11 @@ fh:
     │
     │ # Permanent IP Blocklist
     ├── blocklist                              # SET: Permanently blocked IPs
+    ├── blocklist:meta:{ip}                    # HASH: Block metadata
+    │   ├── reason                             # Why blocked
+    │   ├── blocked_at                         # Unix timestamp
+    │   ├── blocked_by                         # Who blocked (tenant_id or super-admin)
+    │   └── auto_expire                        # "true" for session blocks (with expires_at)
     │
     │ # Global IP Whitelist (bypasses ALL blocking)
     ├── whitelist                              # SET: Entries (ip:X, cidr:Y)

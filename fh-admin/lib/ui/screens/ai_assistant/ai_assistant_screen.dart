@@ -31,6 +31,11 @@ class _AiAssistantScreenState extends ConsumerState<AiAssistantScreen> {
   final _focusNode = FocusNode();
   bool _isSavingApiKey = false;
 
+  // Prompt history for up/down arrow navigation
+  final List<String> _promptHistory = [];
+  int _historyIndex = -1;
+  String _currentInput = ''; // Stores current input when navigating history
+
   /// Parse raw API error into user-friendly message
   String _parseErrorMessage(String rawError) {
     // Common Anthropic API error patterns
@@ -44,10 +49,10 @@ class _AiAssistantScreenState extends ConsumerState<AiAssistantScreen> {
       return 'Model not found. This may be a configuration issue. Please try again.';
     }
     if (rawError.contains('429') || rawError.contains('rate_limit')) {
-      return 'Rate limit exceeded. Please wait a moment and try again.';
+      return 'Rate limit exceeded after retries. Please wait 30 seconds and try again.';
     }
     if (rawError.contains('overloaded') || rawError.contains('529')) {
-      return 'Claude is currently overloaded. Please try again in a few moments.';
+      return 'Claude is currently overloaded after retries. Please try again in a minute.';
     }
     if (rawError.contains('500') || rawError.contains('internal')) {
       return 'Anthropic API encountered an error. Please try again.';
@@ -117,9 +122,54 @@ class _AiAssistantScreenState extends ConsumerState<AiAssistantScreen> {
 
   void _sendMessage(String tenantId, String message) {
     if (message.trim().isEmpty) return;
+
+    // Add to prompt history (avoid duplicates of the last entry)
+    final trimmedMessage = message.trim();
+    if (_promptHistory.isEmpty || _promptHistory.last != trimmedMessage) {
+      _promptHistory.add(trimmedMessage);
+    }
+    // Reset history navigation
+    _historyIndex = -1;
+    _currentInput = '';
+
     ref.read(aiAssistantProvider(tenantId).notifier).sendMessage(message);
     _messageController.clear();
     _scrollToBottom();
+  }
+
+  /// Navigate through prompt history with up/down arrows
+  void _navigateHistory(bool up) {
+    if (_promptHistory.isEmpty) return;
+
+    if (up) {
+      // Going up (older)
+      if (_historyIndex == -1) {
+        // Save current input before navigating
+        _currentInput = _messageController.text;
+        _historyIndex = _promptHistory.length - 1;
+      } else if (_historyIndex > 0) {
+        _historyIndex--;
+      }
+      _messageController.text = _promptHistory[_historyIndex];
+      _messageController.selection = TextSelection.fromPosition(
+        TextPosition(offset: _messageController.text.length),
+      );
+    } else {
+      // Going down (newer)
+      if (_historyIndex == -1) return; // Already at current input
+
+      if (_historyIndex < _promptHistory.length - 1) {
+        _historyIndex++;
+        _messageController.text = _promptHistory[_historyIndex];
+      } else {
+        // Return to current input
+        _historyIndex = -1;
+        _messageController.text = _currentInput;
+      }
+      _messageController.selection = TextSelection.fromPosition(
+        TextPosition(offset: _messageController.text.length),
+      );
+    }
   }
 
   @override
@@ -268,15 +318,15 @@ class _AiAssistantScreenState extends ConsumerState<AiAssistantScreen> {
 
           const Spacer(),
 
+          // Mode selector (moved left of model selector)
+          _buildModeSelector(context, tenantId, state, isDark),
+
+          const SizedBox(width: 12),
+
           // Model selector
           _buildModelSelector(context, tenantId, state, isDark),
 
-          const SizedBox(width: 16),
-
-          // Mode selector
-          _buildModeSelector(context, tenantId, state, isDark),
-
-          const SizedBox(width: 16),
+          const SizedBox(width: 12),
 
           // Health score badge (if available)
           if (state.lastAnalysis?.healthScore != null)
@@ -308,25 +358,27 @@ class _AiAssistantScreenState extends ConsumerState<AiAssistantScreen> {
         ButtonSegment(
           value: AiAssistantMode.plan,
           label: Text('Plan'),
-          icon: Icon(Icons.list_alt, size: 18),
+          icon: Icon(Icons.list_alt, size: 16),
         ),
         ButtonSegment(
           value: AiAssistantMode.ask,
           label: Text('Ask'),
-          icon: Icon(Icons.help_outline, size: 18),
+          icon: Icon(Icons.help_outline, size: 16),
         ),
         ButtonSegment(
           value: AiAssistantMode.auto,
           label: Text('Auto'),
-          icon: Icon(Icons.auto_awesome, size: 18),
+          icon: Icon(Icons.auto_awesome, size: 16),
         ),
       ],
       selected: {state.mode},
       onSelectionChanged: (modes) {
         ref.read(aiAssistantProvider(tenantId).notifier).setMode(modes.first);
       },
+      showSelectedIcon: false,
       style: ButtonStyle(
         visualDensity: VisualDensity.compact,
+        minimumSize: WidgetStatePropertyAll(Size(72, 36)),
       ),
     );
   }
@@ -726,18 +778,42 @@ class _AiAssistantScreenState extends ConsumerState<AiAssistantScreen> {
             const SizedBox(width: 16),
           ],
 
-          // Text input (multi-line with Shift+Enter for new lines)
+          // Text input (multi-line with Shift+Enter for new lines, up/down for history)
           Expanded(
             child: KeyboardListener(
               focusNode: FocusNode(),
               onKeyEvent: (event) {
+                if (event is! KeyDownEvent) return;
+
                 // Handle Enter key: send if not Shift+Enter
-                if (event is KeyDownEvent &&
-                    event.logicalKey == LogicalKeyboardKey.enter &&
+                if (event.logicalKey == LogicalKeyboardKey.enter &&
                     !HardwareKeyboard.instance.isShiftPressed) {
                   if (!state.isLoading && _messageController.text.trim().isNotEmpty) {
                     _sendMessage(tenantId, _messageController.text);
                   }
+                  return;
+                }
+
+                // Handle Up arrow: navigate to previous prompt (only on single line or at start)
+                if (event.logicalKey == LogicalKeyboardKey.arrowUp) {
+                  final text = _messageController.text;
+                  final selection = _messageController.selection;
+                  // Only navigate history if cursor is at start or text has no newlines
+                  if (!text.contains('\n') || selection.baseOffset == 0) {
+                    _navigateHistory(true);
+                  }
+                  return;
+                }
+
+                // Handle Down arrow: navigate to next prompt (only on single line or at end)
+                if (event.logicalKey == LogicalKeyboardKey.arrowDown) {
+                  final text = _messageController.text;
+                  final selection = _messageController.selection;
+                  // Only navigate history if cursor is at end or text has no newlines
+                  if (!text.contains('\n') || selection.baseOffset == text.length) {
+                    _navigateHistory(false);
+                  }
+                  return;
                 }
               },
               child: TextField(
@@ -745,12 +821,11 @@ class _AiAssistantScreenState extends ConsumerState<AiAssistantScreen> {
                 focusNode: _focusNode,
                 decoration: const InputDecoration(
                   labelText: 'Message',
-                  hintText: 'Ask about your WAF configuration... (Shift+Enter for new line)',
+                  hintText: 'Ask about your WAF configuration...',
                   prefixIcon: Icon(Icons.chat_bubble_outline),
-                  alignLabelWithHint: true,
                 ),
                 minLines: 1,
-                maxLines: 10,
+                maxLines: 5,
                 keyboardType: TextInputType.multiline,
                 textInputAction: TextInputAction.newline,
                 enabled: !state.isLoading,
@@ -789,7 +864,7 @@ class _AiAssistantScreenState extends ConsumerState<AiAssistantScreen> {
       children: [
         // Panel header
         Container(
-          padding: const EdgeInsets.all(16),
+          padding: const EdgeInsets.all(12),
           decoration: BoxDecoration(
             color: isDark ? AppTheme.darkSurface : AppTheme.lightSurface,
             border: Border(
@@ -798,30 +873,53 @@ class _AiAssistantScreenState extends ConsumerState<AiAssistantScreen> {
               ),
             ),
           ),
-          child: Row(
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
             children: [
-              Icon(
-                Icons.pending_actions,
-                color: AppTheme.warning,
-                size: 20,
+              Row(
+                children: [
+                  Icon(
+                    Icons.pending_actions,
+                    color: AppTheme.warning,
+                    size: 18,
+                  ),
+                  const SizedBox(width: 8),
+                  Expanded(
+                    child: Text(
+                      'Pending Actions (${state.pendingActions.length})',
+                      style: Theme.of(context).textTheme.titleSmall,
+                      overflow: TextOverflow.ellipsis,
+                    ),
+                  ),
+                ],
               ),
-              const SizedBox(width: 8),
-              Text(
-                'Pending Actions (${state.pendingActions.length})',
-                style: Theme.of(context).textTheme.titleMedium,
-              ),
-              const Spacer(),
-              OutlinedButton(
-                onPressed: () =>
-                    ref.read(aiAssistantProvider(tenantId).notifier).rejectAllActions(),
-                child: const Text('Reject All'),
-              ),
-              const SizedBox(width: 8),
-              FilledButton.icon(
-                onPressed: () =>
-                    ref.read(aiAssistantProvider(tenantId).notifier).applyAllActions(),
-                icon: const Icon(Icons.done_all),
-                label: const Text('Apply All'),
+              const SizedBox(height: 8),
+              Row(
+                children: [
+                  Expanded(
+                    child: OutlinedButton(
+                      onPressed: () =>
+                          ref.read(aiAssistantProvider(tenantId).notifier).rejectAllActions(),
+                      style: OutlinedButton.styleFrom(
+                        padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+                        visualDensity: VisualDensity.compact,
+                      ),
+                      child: const Text('Reject All'),
+                    ),
+                  ),
+                  const SizedBox(width: 8),
+                  Expanded(
+                    child: FilledButton(
+                      onPressed: () =>
+                          ref.read(aiAssistantProvider(tenantId).notifier).applyAllActions(),
+                      style: FilledButton.styleFrom(
+                        padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+                        visualDensity: VisualDensity.compact,
+                      ),
+                      child: const Text('Apply All'),
+                    ),
+                  ),
+                ],
               ),
             ],
           ),

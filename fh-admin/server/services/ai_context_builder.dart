@@ -32,12 +32,19 @@ class AiContextBuilder {
   Future<Map<String, dynamic>> build(String tenantId) async {
     // Gather all data in parallel for efficiency
     final results = await Future.wait([
-      _getMetricsSummary(tenantId),
-      _getCrsConfig(tenantId),
-      _getRecentBlocks(tenantId),
-      _getTrustStatus(tenantId),
-      _getDosStatus(tenantId),
-      _getBlockAnalysis(tenantId),
+      _getMetricsSummary(tenantId),       // 0
+      _getCrsConfig(tenantId),            // 1
+      _getRecentBlocks(tenantId),         // 2
+      _getTrustStatus(tenantId),          // 3
+      _getDosStatus(tenantId),            // 4
+      _getBlockAnalysis(tenantId),        // 5
+      // New data sources for complete tool coverage:
+      _getBotProtectionConfig(tenantId),  // 6
+      _getGlobalWhitelist(tenantId),      // 7
+      _getBlocklist(tenantId),            // 8
+      _getCrsAutoBlockConfig(tenantId),   // 9
+      _getEnabledPhases(tenantId),        // 10
+      _getTrustConfig(tenantId),          // 11
     ]);
 
     final metricsSummary = results[0] as Map<String, dynamic>;
@@ -46,6 +53,12 @@ class AiContextBuilder {
     final trustSystem = results[3] as Map<String, dynamic>;
     final dosStatus = results[4] as Map<String, dynamic>;
     final blockAnalysis = results[5] as Map<String, dynamic>;
+    final botProtection = results[6] as Map<String, dynamic>;
+    final globalWhitelist = results[7] as Map<String, dynamic>;
+    final blocklist = results[8] as Map<String, dynamic>;
+    final crsAutoBlock = results[9] as Map<String, dynamic>;
+    final enabledPhases = results[10] as List<String>;
+    final trustConfig = results[11] as Map<String, dynamic>;
 
     // Detect application type from blocked paths
     final appHints = _detectApplicationType(recentBlocks);
@@ -55,10 +68,16 @@ class AiContextBuilder {
       'timestamp': DateTime.now().toIso8601String(),
       'metrics_summary': metricsSummary,
       'waf_config': wafConfig,
-      'recent_blocks': recentBlocks.take(100).toList(),
+      'waf_phases': enabledPhases,
+      'waf_auto_block': crsAutoBlock,
+      'recent_blocks': recentBlocks.take(20).toList(),  // Reduced from 100 for token optimization
       'block_analysis': blockAnalysis,
       'trust_system': trustSystem,
+      'trust_config': trustConfig,
       'dos_status': dosStatus,
+      'bot_protection': botProtection,
+      'global_whitelist': globalWhitelist,
+      'blocklist': blocklist,
       'available_presets': availablePresets,
       'detected_application_hints': appHints,
     };
@@ -181,6 +200,22 @@ class AiContextBuilder {
     };
   }
 
+  /// Get detailed trust system configuration
+  Future<Map<String, dynamic>> _getTrustConfig(String tenantId) async {
+    final config = await redis.hgetall('fh:tenant:$tenantId:trust:config');
+    return {
+      'enabled': config['enabled'] == 'true',
+      'level_0_adjustment': int.tryParse(config['level_0_adjustment'] ?? '') ?? 3,
+      'level_1_adjustment': int.tryParse(config['level_1_adjustment'] ?? '') ?? 0,
+      'level_2_adjustment': int.tryParse(config['level_2_adjustment'] ?? '') ?? 5,
+      'level_3_adjustment': int.tryParse(config['level_3_adjustment'] ?? '') ?? -2,
+      'promote_threshold': int.tryParse(config['promote_threshold'] ?? '') ?? 100,
+      'recovery_cooldown_secs': int.tryParse(config['recovery_cooldown_secs'] ?? '') ?? 1800,
+      'behavioral_enabled': config['behavioral_enabled'] == 'true',
+      'cross_system_enabled': config['cross_system_enabled'] == 'true',
+    };
+  }
+
   /// Get trust level distribution stats
   Future<Map<String, dynamic>> _getTrustStats(String tenantId) async {
     // Scan for trust profile keys
@@ -227,13 +262,17 @@ class AiContextBuilder {
     };
   }
 
-  /// Get DoS protection status
+  /// Get DoS protection status with full configuration
   Future<Map<String, dynamic>> _getDosStatus(String tenantId) async {
     final configMap = await redis.hgetall('fh:tenant:$tenantId:dos:config');
 
     final mode = configMap['mode'] ?? 'block';
     final ipBurstLimit =
         int.tryParse(configMap['ip_burst_limit'] ?? '') ?? 100;
+    final ipSustainedLimit =
+        int.tryParse(configMap['ip_sustained_limit'] ?? '') ?? 1000;
+    final tenantLimit =
+        int.tryParse(configMap['tenant_limit'] ?? '') ?? 10000;
 
     // Get blocked IPs count
     final blockedIps = await redis.scard('fh:tenant:$tenantId:dos:blocked');
@@ -256,10 +295,90 @@ class AiContextBuilder {
       'threat_level': threatLevel,
       'blocked_ips': blockedIps,
       'config': {
+        'enabled': configMap['enabled'] != 'false',
         'mode': mode,
         'ip_burst_limit': ipBurstLimit,
+        'ip_sustained_limit': ipSustainedLimit,
+        'tenant_limit': tenantLimit,
+        'adaptive_enabled': configMap['adaptive_enabled'] == 'true',
+        'slowloris_enabled': configMap['slowloris_enabled'] == 'true',
+        'ddos_detection_enabled': configMap['ddos_detection_enabled'] == 'true',
+        'auto_block_threshold': int.tryParse(configMap['auto_block_threshold'] ?? '') ?? 5,
+        'auto_block_duration_secs': int.tryParse(configMap['auto_block_duration_secs'] ?? '') ?? 3600,
       },
     };
+  }
+
+  /// Get bot protection configuration
+  Future<Map<String, dynamic>> _getBotProtectionConfig(String tenantId) async {
+    final enabledCategories =
+        await redis.smembers('fh:tenant:$tenantId:bot_protection:categories');
+    final whitelist =
+        await redis.smembers('fh:tenant:$tenantId:bot_protection:whitelist');
+    final autoBlockConfig =
+        await redis.hgetall('fh:tenant:$tenantId:bot_protection:auto_block_config');
+
+    return {
+      'enabled_categories': enabledCategories.toList(),
+      'whitelist': whitelist.toList(),
+      'auto_block': {
+        'mode': autoBlockConfig['mode'] ?? 'off',
+        'threshold': int.tryParse(autoBlockConfig['threshold'] ?? '') ?? 25,
+        'duration_hours': int.tryParse(autoBlockConfig['duration_hours'] ?? '') ?? 24,
+        'reset_mode': autoBlockConfig['reset_mode'] ?? 'daily',
+      },
+    };
+  }
+
+  /// Get global whitelist entries
+  Future<Map<String, dynamic>> _getGlobalWhitelist(String tenantId) async {
+    final entries = await redis.smembers('fh:tenant:$tenantId:whitelist');
+    return {
+      'entries': entries.toList(),
+      'count': entries.length,
+    };
+  }
+
+  /// Get blocklist (permanent and session blocks)
+  Future<Map<String, dynamic>> _getBlocklist(String tenantId) async {
+    final allBlocked = await redis.smembers('fh:tenant:$tenantId:blocklist');
+    final sessionBlocks = <String>[];
+    final permanentBlocks = <String>[];
+
+    for (final ip in allBlocked) {
+      final meta = await redis.hgetall('fh:tenant:$tenantId:blocklist:meta:$ip');
+      if (meta['auto_expire'] == 'true') {
+        sessionBlocks.add(ip);
+      } else {
+        permanentBlocks.add(ip);
+      }
+    }
+
+    return {
+      'permanent': permanentBlocks,
+      'session': sessionBlocks,
+      'total': allBlocked.length,
+    };
+  }
+
+  /// Get CRS auto-block configuration
+  Future<Map<String, dynamic>> _getCrsAutoBlockConfig(String tenantId) async {
+    final config =
+        await redis.hgetall('fh:tenant:$tenantId:crs:auto_block_config');
+    return {
+      'mode': config['mode'] ?? 'off',
+      'threshold': int.tryParse(config['threshold'] ?? '') ?? 5,
+      'duration_hours': int.tryParse(config['duration_hours'] ?? '') ?? 24,
+      'reset_mode': config['reset_mode'] ?? 'daily',
+    };
+  }
+
+  /// Get enabled WAF phases
+  Future<List<String>> _getEnabledPhases(String tenantId) async {
+    final phases =
+        await redis.smembers('fh:tenant:$tenantId:crs:enabled_phases');
+    // Default to phases 1 and 2 if none set
+    return phases.isEmpty ? ['1', '2'] : phases.toList();
   }
 
   /// Analyze block patterns
@@ -291,9 +410,9 @@ class AiContextBuilder {
     }
 
     return {
-      'top_rules': _topN(ruleCount, 10),
-      'top_paths': _topN(pathCount, 10),
-      'top_ips': _topN(ipCount, 10),
+      'top_rules': _topN(ruleCount, 5),  // Reduced from 10 for token optimization
+      'top_paths': _topN(pathCount, 5),
+      'top_ips': _topN(ipCount, 5),
     };
   }
 

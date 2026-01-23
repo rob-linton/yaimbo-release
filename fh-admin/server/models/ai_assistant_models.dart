@@ -93,7 +93,9 @@ class ChatMessage {
     return ChatMessage(
       role: json['role'] as String,
       content: json['content'] as String,
-      timestamp: DateTime.fromMillisecondsSinceEpoch(json['timestamp'] as int),
+      timestamp: json['timestamp'] != null
+          ? DateTime.fromMillisecondsSinceEpoch(json['timestamp'] as int)
+          : DateTime.now(),
       actions: json['actions'] != null
           ? (json['actions'] as List)
               .map((a) => PendingAction.fromJson(a as Map<String, dynamic>))
@@ -280,6 +282,7 @@ class AiSession {
   });
 
   factory AiSession.fromJson(Map<String, dynamic> json) {
+    final now = DateTime.now();
     return AiSession(
       id: json['id'] as String,
       messages: (json['messages'] as List)
@@ -293,9 +296,12 @@ class AiSession {
               .map((a) => ActionResult.fromJson(a as Map<String, dynamic>))
               .toList()
           : null,
-      startedAt: DateTime.fromMillisecondsSinceEpoch(json['started_at'] as int),
-      lastActivity:
-          DateTime.fromMillisecondsSinceEpoch(json['last_activity'] as int),
+      startedAt: json['started_at'] != null
+          ? DateTime.fromMillisecondsSinceEpoch(json['started_at'] as int)
+          : now,
+      lastActivity: json['last_activity'] != null
+          ? DateTime.fromMillisecondsSinceEpoch(json['last_activity'] as int)
+          : now,
     );
   }
 

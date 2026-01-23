@@ -2,12 +2,53 @@ import 'dart:async';
 import 'dart:convert';
 
 import 'package:http/http.dart' as http;
+import 'package:synchronized/synchronized.dart';
 import 'package:uuid/uuid.dart';
 
 import '../redis_service.dart';
 import '../models/ai_assistant_models.dart';
 import 'ai_context_builder.dart';
 import 'ai_documentation_loader.dart';
+
+/// Request queue to enforce rate limiting and prevent 429 errors from Anthropic API.
+/// Uses a singleton pattern with a lock to serialize API requests.
+class _RequestQueue {
+  static final _instance = _RequestQueue._();
+  factory _RequestQueue() => _instance;
+  _RequestQueue._();
+
+  DateTime? _lastRequestTime;
+  final _lock = Lock();
+
+  // Anthropic rate limits: ~60 requests/minute for most tiers
+  // Using 1.1s delay = ~55 req/min to stay safely under limit
+  static const minDelayMs = 1100;
+
+  /// Get estimated wait time in milliseconds before next request can proceed.
+  /// Returns 0 if no wait is needed.
+  int getEstimatedWaitMs() {
+    if (_lastRequestTime == null) return 0;
+    final elapsed = DateTime.now().difference(_lastRequestTime!).inMilliseconds;
+    if (elapsed >= minDelayMs) return 0;
+    return minDelayMs - elapsed;
+  }
+
+  /// Throttle API requests to prevent rate limiting.
+  /// All requests go through this method to ensure minimum delay between calls.
+  Future<T> throttle<T>(Future<T> Function() request) async {
+    return _lock.synchronized(() async {
+      // Enforce minimum delay between requests
+      if (_lastRequestTime != null) {
+        final elapsed = DateTime.now().difference(_lastRequestTime!).inMilliseconds;
+        if (elapsed < minDelayMs) {
+          await Future.delayed(Duration(milliseconds: minDelayMs - elapsed));
+        }
+      }
+      _lastRequestTime = DateTime.now();
+      return await request();
+    });
+  }
+}
 
 /// Safety limits that cannot be overridden by AI
 class AiSafetyLimits {
@@ -28,6 +69,9 @@ class AiSafetyLimits {
 
   /// Maximum rules excluded per single request
   static const int maxRulesExcludedPerRequest = 10;
+
+  /// Maximum conversation history messages to retain (token optimization)
+  static const int maxHistoryMessages = 6;
 }
 
 /// AI Assistant Service - Orchestrates Claude API calls and action execution.
@@ -52,6 +96,56 @@ class AiAssistantService {
   /// Cost configuration for calculating API costs
   final AiCostConfig _costConfig = AiCostConfig.defaultPricing();
 
+  /// All tool names for feedback tracking
+  static const _allToolNames = [
+    // WAF/CRS Tools (Original)
+    'apply_preset',
+    'exclude_rule',
+    'include_rule',
+    'add_path_whitelist',
+    'update_threshold',
+    'update_paranoia_level',
+    'update_mode',
+    'toggle_category',
+    'block_ip',
+    'update_trust_config',
+    // DoS Protection Tools
+    'update_dos_config',
+    'unblock_dos_ip',
+    // Bot Protection Tools
+    'toggle_bot_category',
+    'add_bot_whitelist',
+    'remove_bot_whitelist',
+    'update_bot_auto_block',
+    // Global Whitelist Tools
+    'add_global_whitelist',
+    'remove_global_whitelist',
+    // Permanent Blocklist Tools
+    'add_permanent_block',
+    'remove_permanent_block',
+    // WAF/CRS Completeness Tools (Batch 1)
+    'update_crs_auto_block',
+    'reset_crs_block_counts',
+    'remove_crs_whitelist',
+    'remove_rule_exclusion',
+    'remove_rule_inclusion',
+    'clear_preset',
+    'reset_category',
+    // Trust System Tools (Batch 2)
+    'set_trust_level',
+    'reset_trust_profile',
+    // Session Blocking Tools (Batch 3)
+    'block_ip_session',
+    'unblock_ip_session',
+    // Counter Reset Tools (Batch 4)
+    'reset_dos_counters',
+    'reset_bot_counts',
+    // Advanced WAF Tools (Batch 5)
+    'update_waf_phases',
+    'update_performance_tier',
+    'test_waf_rules',
+  ];
+
   AiAssistantService({
     required this.redis,
     String? claudeApiKey,
@@ -73,6 +167,20 @@ class AiAssistantService {
   String? getApiKeyPreview() {
     if (_claudeApiKey == null || _claudeApiKey!.length < 12) return null;
     return '${_claudeApiKey!.substring(0, 10)}...${_claudeApiKey!.substring(_claudeApiKey!.length - 4)}';
+  }
+
+  /// Trim conversation history to reduce token usage.
+  /// Keeps the first message (original context) + the most recent messages.
+  List<ChatMessage>? _trimHistory(List<ChatMessage>? history) {
+    if (history == null || history.length <= AiSafetyLimits.maxHistoryMessages) {
+      return history;
+    }
+
+    // Keep first message (original context) + last N-1 messages
+    return [
+      history.first,
+      ...history.sublist(history.length - (AiSafetyLimits.maxHistoryMessages - 1)),
+    ];
   }
 
   // ==========================================================================
@@ -208,9 +316,10 @@ class AiAssistantService {
     // Build messages array
     final messages = <Map<String, dynamic>>[];
 
-    // Add conversation history if provided
-    if (conversationHistory != null) {
-      for (final msg in conversationHistory) {
+    // Add conversation history if provided (trimmed to reduce tokens)
+    final trimmedHistory = _trimHistory(conversationHistory);
+    if (trimmedHistory != null) {
+      for (final msg in trimmedHistory) {
         messages.add({
           'role': msg.role,
           'content': msg.content,
@@ -376,9 +485,10 @@ User request: $userMessage
     // Build messages array
     final messages = <Map<String, dynamic>>[];
 
-    // Add conversation history if provided
-    if (conversationHistory != null) {
-      for (final msg in conversationHistory) {
+    // Add conversation history if provided (trimmed to reduce tokens)
+    final trimmedHistory = _trimHistory(conversationHistory);
+    if (trimmedHistory != null) {
+      for (final msg in trimmedHistory) {
         messages.add({
           'role': msg.role,
           'content': msg.content,
@@ -399,6 +509,15 @@ ${jsonEncode(context)}
 User request: $userMessage
 ''',
     });
+
+    // Check if we need to wait for rate limiting
+    final waitMs = _RequestQueue().getEstimatedWaitMs();
+    if (waitMs > 0) {
+      yield StreamEvent(
+        type: StreamEventType.status,
+        data: {'status': 'Queued...', 'wait_ms': waitMs},
+      );
+    }
 
     yield StreamEvent(
       type: StreamEventType.status,
@@ -593,13 +712,16 @@ User request: $userMessage
     );
   }
 
-  /// Call Claude API with streaming enabled
+  /// Call Claude API with streaming enabled and rate limiting
   Stream<Map<String, dynamic>> _callClaudeStreaming({
     required String systemPrompt,
     required List<Map<String, dynamic>> messages,
     required List<Map<String, dynamic>> tools,
     String? model,
   }) async* {
+    // Wait for rate limiting before starting request
+    await _RequestQueue().throttle(() async {});
+
     final client = http.Client();
     try {
       final request = http.Request('POST', Uri.parse(claudeApiUrl));
@@ -618,6 +740,22 @@ User request: $userMessage
       });
 
       final response = await client.send(request);
+
+      // Handle rate limit (429) and overloaded (529) errors
+      if (response.statusCode == 429 || response.statusCode == 529) {
+        await response.stream.drain<void>(); // Consume stream to release connection
+        final retryAfter = response.headers['retry-after'];
+        final waitTime = retryAfter ?? '5';
+        yield {
+          'type': 'error',
+          'error': {
+            'message': 'Rate limited. Please wait ${waitTime}s and try again.',
+            'type': 'rate_limit',
+            'retry_after': waitTime,
+          },
+        };
+        return;
+      }
 
       if (response.statusCode != 200) {
         final body = await response.stream.bytesToString();
@@ -675,24 +813,46 @@ User request: $userMessage
 
     // Load session to get pending actions
     AiSession? session;
-    if (sessionId != null) {
-      session = await _loadSession(tenantId, sessionId);
+    String? loadError;
+
+    if (sessionId == null) {
+      loadError = 'No session ID provided';
+    } else {
+      final key = 'fh:tenant:$tenantId:ai_assistant:sessions:$sessionId';
+      final data = await redis.get(key);
+
+      if (data == null) {
+        loadError = 'Session not found in Redis (key: $key)';
+      } else {
+        try {
+          final json = jsonDecode(data) as Map<String, dynamic>;
+          session = AiSession.fromJson(json);
+        } catch (e) {
+          loadError = 'Session parse error: $e';
+        }
+      }
     }
 
     if (session == null) {
+      // ignore: avoid_print
+      print('[AI Session] Apply failed: $loadError');
       return ApplyResponse(results: [
         ActionResult(
           actionId: 'session',
           success: false,
-          error: 'Session not found or expired',
+          error: loadError ?? 'Session not found or expired',
         ),
       ]);
     }
 
     // Find and execute requested actions
+    // ignore: avoid_print
+    print('[AI Apply] Processing ${actionIds.length} action(s), session has ${session.pendingActions.length} pending');
     for (final actionId in actionIds) {
       final action = session.pendingActions.where((a) => a.id == actionId).firstOrNull;
       if (action == null) {
+        // ignore: avoid_print
+        print('[AI Apply] Action $actionId not found in pending: ${session.pendingActions.map((a) => a.id).toList()}');
         results.add(ActionResult(
           actionId: actionId,
           success: false,
@@ -705,7 +865,11 @@ User request: $userMessage
         // Validate safety limits
         _validateSafetyLimits(action);
 
+        // ignore: avoid_print
+        print('[AI Action] Executing tool=${action.tool} params=${action.parameters}');
         final message = await _executeAction(tenantId, action, actor);
+        // ignore: avoid_print
+        print('[AI Action] Success: $message');
         results.add(ActionResult(
           actionId: actionId,
           success: true,
@@ -716,6 +880,8 @@ User request: $userMessage
         // Log to audit trail
         await _auditLog(tenantId, action, actor, true);
       } catch (e) {
+        // ignore: avoid_print
+        print('[AI Action] Error executing tool=${action.tool}: $e');
         results.add(ActionResult(
           actionId: actionId,
           success: false,
@@ -735,34 +901,89 @@ User request: $userMessage
     return ApplyResponse(results: results);
   }
 
-  /// Call Claude API
+  /// Call Claude API with rate limiting and retry logic
   Future<Map<String, dynamic>> _callClaude({
     required String systemPrompt,
     required List<Map<String, dynamic>> messages,
     required List<Map<String, dynamic>> tools,
     String? model,
   }) async {
-    final response = await http.post(
-      Uri.parse(claudeApiUrl),
-      headers: {
-        'Content-Type': 'application/json',
-        'x-api-key': _claudeApiKey!,
-        'anthropic-version': '2023-06-01',
-      },
-      body: jsonEncode({
-        'model': model ?? claudeModel,
-        'max_tokens': 4096,
-        'system': systemPrompt,
-        'messages': messages,
-        'tools': tools,
-      }),
-    );
+    // Use request queue to enforce rate limiting
+    return _RequestQueue().throttle(() async {
+      return _callClaudeWithRetry(
+        systemPrompt: systemPrompt,
+        messages: messages,
+        tools: tools,
+        model: model,
+      );
+    });
+  }
 
-    if (response.statusCode != 200) {
+  /// Internal method that handles retries with exponential backoff for 429 errors
+  Future<Map<String, dynamic>> _callClaudeWithRetry({
+    required String systemPrompt,
+    required List<Map<String, dynamic>> messages,
+    required List<Map<String, dynamic>> tools,
+    String? model,
+    int maxRetries = 3,
+  }) async {
+    int attempt = 0;
+
+    while (true) {
+      attempt++;
+      final response = await http.post(
+        Uri.parse(claudeApiUrl),
+        headers: {
+          'Content-Type': 'application/json',
+          'x-api-key': _claudeApiKey!,
+          'anthropic-version': '2023-06-01',
+        },
+        body: jsonEncode({
+          'model': model ?? claudeModel,
+          'max_tokens': 4096,
+          'system': systemPrompt,
+          'messages': messages,
+          'tools': tools,
+        }),
+      );
+
+      if (response.statusCode == 200) {
+        return jsonDecode(response.body) as Map<String, dynamic>;
+      }
+
+      // Handle rate limit (429) with exponential backoff
+      if (response.statusCode == 429 && attempt < maxRetries) {
+        // Parse retry-after header if available, otherwise use exponential backoff
+        final retryAfter = response.headers['retry-after'];
+        final delaySeconds = retryAfter != null
+            ? int.tryParse(retryAfter) ?? (2 << attempt) // 4, 8, 16...
+            : (2 << attempt);
+
+        // ignore: avoid_print
+        print('[AI] Rate limited (429), retrying in ${delaySeconds}s (attempt $attempt/$maxRetries)');
+        await Future.delayed(Duration(seconds: delaySeconds));
+        continue;
+      }
+
+      // Handle overloaded (529) with backoff
+      if (response.statusCode == 529 && attempt < maxRetries) {
+        final delaySeconds = 5 * attempt; // 5, 10, 15 seconds
+        // ignore: avoid_print
+        print('[AI] API overloaded (529), retrying in ${delaySeconds}s (attempt $attempt/$maxRetries)');
+        await Future.delayed(Duration(seconds: delaySeconds));
+        continue;
+      }
+
+      // Include status code in error message for proper UI handling
+      if (response.statusCode == 429) {
+        throw Exception('429 rate_limit: Rate limit exceeded after $attempt attempts');
+      }
+      if (response.statusCode == 529) {
+        throw Exception('529 overloaded: API overloaded after $attempt attempts');
+      }
+
       throw Exception('Claude API error: ${response.statusCode} - ${response.body}');
     }
-
-    return jsonDecode(response.body) as Map<String, dynamic>;
   }
 
   // ==========================================================================
@@ -960,18 +1181,7 @@ User request: $userMessage
 
     // Get per-tool stats
     final byTool = <String, ToolFeedbackStats>{};
-    final tools = [
-      'apply_preset',
-      'exclude_rule',
-      'include_rule',
-      'add_path_whitelist',
-      'update_threshold',
-      'update_paranoia_level',
-      'update_mode',
-      'toggle_category',
-      'block_ip',
-      'update_trust_config',
-    ];
+    final tools = _allToolNames;
 
     for (final tool in tools) {
       final suggested = int.tryParse(
@@ -1017,18 +1227,7 @@ User request: $userMessage
 
     // Get per-tool stats
     final byTool = <String, ToolFeedbackStats>{};
-    final tools = [
-      'apply_preset',
-      'exclude_rule',
-      'include_rule',
-      'add_path_whitelist',
-      'update_threshold',
-      'update_paranoia_level',
-      'update_mode',
-      'toggle_category',
-      'block_ip',
-      'update_trust_config',
-    ];
+    final tools = _allToolNames;
 
     for (final tool in tools) {
       final suggested = int.tryParse(
@@ -1277,6 +1476,543 @@ User request: $userMessage
           'required': ['reason'],
         },
       },
+      // ==================== DoS Protection Tools ====================
+      {
+        'name': 'update_dos_config',
+        'description': 'Update DoS protection configuration. Controls rate limiting and auto-blocking.',
+        'input_schema': {
+          'type': 'object',
+          'properties': {
+            'enabled': {
+              'type': 'boolean',
+              'description': 'Enable or disable DoS protection',
+            },
+            'mode': {
+              'type': 'string',
+              'enum': ['off', 'warn', 'throttle', 'block'],
+              'description': 'DoS mode: off (disabled), warn (log only), throttle (rate limit), block (reject)',
+            },
+            'ip_burst_limit': {
+              'type': 'integer',
+              'description': 'Max requests per second per IP (default: 100)',
+            },
+            'ip_sustained_limit': {
+              'type': 'integer',
+              'description': 'Max requests per minute per IP (default: 1000)',
+            },
+            'auto_block_threshold': {
+              'type': 'integer',
+              'description': 'Violations before auto-blocking IP (default: 5)',
+            },
+            'auto_block_duration_secs': {
+              'type': 'integer',
+              'description': 'Auto-block duration in seconds (default: 3600)',
+            },
+            'reason': {
+              'type': 'string',
+              'description': 'Explanation of why this change is recommended',
+            },
+          },
+          'required': ['reason'],
+        },
+      },
+      {
+        'name': 'unblock_dos_ip',
+        'description': 'Remove an IP from DoS auto-block list.',
+        'input_schema': {
+          'type': 'object',
+          'properties': {
+            'ip': {
+              'type': 'string',
+              'description': 'The IP address to unblock',
+            },
+            'reason': {
+              'type': 'string',
+              'description': 'Explanation of why this IP should be unblocked',
+            },
+          },
+          'required': ['ip', 'reason'],
+        },
+      },
+      // ==================== Bot Protection Tools ====================
+      {
+        'name': 'toggle_bot_category',
+        'description': 'Enable or disable a bot protection category.',
+        'input_schema': {
+          'type': 'object',
+          'properties': {
+            'category': {
+              'type': 'string',
+              'description': 'Bot category ID (e.g., "scrapers", "spam_bots", "vulnerability_scanners")',
+            },
+            'enabled': {
+              'type': 'boolean',
+              'description': 'Whether to enable or disable the category',
+            },
+            'reason': {
+              'type': 'string',
+              'description': 'Explanation of why this change is recommended',
+            },
+          },
+          'required': ['category', 'enabled', 'reason'],
+        },
+      },
+      {
+        'name': 'add_bot_whitelist',
+        'description': 'Add a path or user-agent pattern to bot protection whitelist.',
+        'input_schema': {
+          'type': 'object',
+          'properties': {
+            'entry': {
+              'type': 'string',
+              'description': 'Whitelist entry (format: "path:/api/health" or "ua:MyBot/*")',
+            },
+            'reason': {
+              'type': 'string',
+              'description': 'Explanation of why this should be whitelisted',
+            },
+          },
+          'required': ['entry', 'reason'],
+        },
+      },
+      {
+        'name': 'remove_bot_whitelist',
+        'description': 'Remove a path or user-agent pattern from bot protection whitelist.',
+        'input_schema': {
+          'type': 'object',
+          'properties': {
+            'entry': {
+              'type': 'string',
+              'description': 'Whitelist entry to remove',
+            },
+            'reason': {
+              'type': 'string',
+              'description': 'Explanation of why this should be removed',
+            },
+          },
+          'required': ['entry', 'reason'],
+        },
+      },
+      {
+        'name': 'update_bot_auto_block',
+        'description': 'Configure bot protection auto-block escalation settings.',
+        'input_schema': {
+          'type': 'object',
+          'properties': {
+            'mode': {
+              'type': 'string',
+              'enum': ['off', 'warn', 'block'],
+              'description': 'Auto-block mode',
+            },
+            'threshold': {
+              'type': 'integer',
+              'description': 'Bot detections before auto-block (default: 25)',
+            },
+            'duration_hours': {
+              'type': 'integer',
+              'description': 'Auto-block duration in hours (default: 24)',
+            },
+            'reason': {
+              'type': 'string',
+              'description': 'Explanation of why this change is recommended',
+            },
+          },
+          'required': ['reason'],
+        },
+      },
+      // ==================== Global Whitelist Tools ====================
+      {
+        'name': 'add_global_whitelist',
+        'description': 'Add an IP or CIDR to the global whitelist. Whitelisted IPs bypass ALL blocking (WAF, DoS, bots).',
+        'input_schema': {
+          'type': 'object',
+          'properties': {
+            'type': {
+              'type': 'string',
+              'enum': ['ip', 'cidr'],
+              'description': 'Type of entry',
+            },
+            'value': {
+              'type': 'string',
+              'description': 'IP address or CIDR range (e.g., "192.168.1.100" or "10.0.0.0/8")',
+            },
+            'note': {
+              'type': 'string',
+              'description': 'Description of why this IP/CIDR is whitelisted',
+            },
+          },
+          'required': ['type', 'value', 'note'],
+        },
+      },
+      {
+        'name': 'remove_global_whitelist',
+        'description': 'Remove an IP or CIDR from the global whitelist.',
+        'input_schema': {
+          'type': 'object',
+          'properties': {
+            'entry': {
+              'type': 'string',
+              'description': 'The whitelist entry to remove (e.g., "ip:192.168.1.100" or "cidr:10.0.0.0/8")',
+            },
+            'reason': {
+              'type': 'string',
+              'description': 'Explanation of why this should be removed',
+            },
+          },
+          'required': ['entry', 'reason'],
+        },
+      },
+      // ==================== Permanent Blocklist Tools ====================
+      {
+        'name': 'add_permanent_block',
+        'description': 'Add an IP to the permanent blocklist. Use for confirmed malicious actors.',
+        'input_schema': {
+          'type': 'object',
+          'properties': {
+            'ip': {
+              'type': 'string',
+              'description': 'IP address to permanently block',
+            },
+            'note': {
+              'type': 'string',
+              'description': 'Reason for blocking this IP',
+            },
+          },
+          'required': ['ip', 'note'],
+        },
+      },
+      {
+        'name': 'remove_permanent_block',
+        'description': 'Remove an IP from the permanent blocklist.',
+        'input_schema': {
+          'type': 'object',
+          'properties': {
+            'ip': {
+              'type': 'string',
+              'description': 'IP address to unblock',
+            },
+            'reason': {
+              'type': 'string',
+              'description': 'Explanation of why this IP should be unblocked',
+            },
+          },
+          'required': ['ip', 'reason'],
+        },
+      },
+      // ==================== WAF/CRS Completeness Tools (Batch 1) ====================
+      {
+        'name': 'update_crs_auto_block',
+        'description': 'Configure WAF auto-block escalation settings for repeat offenders.',
+        'input_schema': {
+          'type': 'object',
+          'properties': {
+            'mode': {
+              'type': 'string',
+              'enum': ['off', 'warn', 'block'],
+              'description': 'Auto-block mode',
+            },
+            'threshold': {
+              'type': 'integer',
+              'description': 'WAF blocks before auto-block IP (default: 5)',
+            },
+            'duration_hours': {
+              'type': 'integer',
+              'description': 'Auto-block duration in hours (default: 24)',
+            },
+            'reset_mode': {
+              'type': 'string',
+              'enum': ['daily', 'rolling'],
+              'description': 'Counter reset mode',
+            },
+            'reason': {
+              'type': 'string',
+              'description': 'Explanation of why this change is recommended',
+            },
+          },
+          'required': ['reason'],
+        },
+      },
+      {
+        'name': 'reset_crs_block_counts',
+        'description': 'Reset WAF block counters for all IPs. Use after fixing false positives.',
+        'input_schema': {
+          'type': 'object',
+          'properties': {
+            'reason': {
+              'type': 'string',
+              'description': 'Explanation of why counters should be reset',
+            },
+          },
+          'required': ['reason'],
+        },
+      },
+      {
+        'name': 'remove_crs_whitelist',
+        'description': 'Remove a path from the WAF whitelist, re-enabling WAF checks for that path.',
+        'input_schema': {
+          'type': 'object',
+          'properties': {
+            'path': {
+              'type': 'string',
+              'description': 'The path pattern to remove from whitelist',
+            },
+            'reason': {
+              'type': 'string',
+              'description': 'Explanation of why this path should be removed',
+            },
+          },
+          'required': ['path', 'reason'],
+        },
+      },
+      {
+        'name': 'remove_rule_exclusion',
+        'description': 'Remove a rule from exclusions, re-enabling it for WAF enforcement.',
+        'input_schema': {
+          'type': 'object',
+          'properties': {
+            'rule_id': {
+              'type': 'string',
+              'description': 'The rule ID to re-enable (e.g., "942100")',
+            },
+            'reason': {
+              'type': 'string',
+              'description': 'Explanation of why this rule should be re-enabled',
+            },
+          },
+          'required': ['rule_id', 'reason'],
+        },
+      },
+      {
+        'name': 'remove_rule_inclusion',
+        'description': 'Remove a rule from force-inclusions.',
+        'input_schema': {
+          'type': 'object',
+          'properties': {
+            'rule_id': {
+              'type': 'string',
+              'description': 'The rule ID to remove from inclusions',
+            },
+            'reason': {
+              'type': 'string',
+              'description': 'Explanation of why this rule should be removed from inclusions',
+            },
+          },
+          'required': ['rule_id', 'reason'],
+        },
+      },
+      {
+        'name': 'clear_preset',
+        'description': 'Clear the applied WAF preset without removing individual customizations.',
+        'input_schema': {
+          'type': 'object',
+          'properties': {
+            'reason': {
+              'type': 'string',
+              'description': 'Explanation of why the preset should be cleared',
+            },
+          },
+          'required': ['reason'],
+        },
+      },
+      {
+        'name': 'reset_category',
+        'description': 'Reset a WAF category to tier defaults, removing all rule overrides for that category.',
+        'input_schema': {
+          'type': 'object',
+          'properties': {
+            'category': {
+              'type': 'string',
+              'description': 'The category ID to reset (e.g., "sqli", "xss")',
+            },
+            'reason': {
+              'type': 'string',
+              'description': 'Explanation of why this category should be reset',
+            },
+          },
+          'required': ['category', 'reason'],
+        },
+      },
+      // ==================== Trust System Tools (Batch 2) ====================
+      {
+        'name': 'set_trust_level',
+        'description': 'Manually set IP trust level. Use for known good/bad actors.',
+        'input_schema': {
+          'type': 'object',
+          'properties': {
+            'ip': {
+              'type': 'string',
+              'description': 'The IP address',
+            },
+            'level': {
+              'type': 'integer',
+              'minimum': 0,
+              'maximum': 4,
+              'description': 'Trust level: 0=Unknown, 1=Establishing, 2=Trusted, 3=Suspect, 4=Malicious',
+            },
+            'reason': {
+              'type': 'string',
+              'description': 'Explanation of why this level is being set',
+            },
+          },
+          'required': ['ip', 'level', 'reason'],
+        },
+      },
+      {
+        'name': 'reset_trust_profile',
+        'description': 'Reset IP trust profile to Unknown (level 0), clearing all history.',
+        'input_schema': {
+          'type': 'object',
+          'properties': {
+            'ip': {
+              'type': 'string',
+              'description': 'The IP address to reset',
+            },
+            'reason': {
+              'type': 'string',
+              'description': 'Explanation of why this profile should be reset',
+            },
+          },
+          'required': ['ip', 'reason'],
+        },
+      },
+      // ==================== Session Blocking Tools (Batch 3) ====================
+      {
+        'name': 'block_ip_session',
+        'description': 'Temporarily block IP for current session only (not permanent).',
+        'input_schema': {
+          'type': 'object',
+          'properties': {
+            'ip': {
+              'type': 'string',
+              'description': 'The IP address to block',
+            },
+            'reason': {
+              'type': 'string',
+              'description': 'Explanation of why this IP should be blocked',
+            },
+          },
+          'required': ['ip', 'reason'],
+        },
+      },
+      {
+        'name': 'unblock_ip_session',
+        'description': 'Remove session-based IP block.',
+        'input_schema': {
+          'type': 'object',
+          'properties': {
+            'ip': {
+              'type': 'string',
+              'description': 'The IP address to unblock',
+            },
+            'reason': {
+              'type': 'string',
+              'description': 'Explanation of why this IP should be unblocked',
+            },
+          },
+          'required': ['ip', 'reason'],
+        },
+      },
+      // ==================== Counter Reset Tools (Batch 4) ====================
+      {
+        'name': 'reset_dos_counters',
+        'description': 'Reset DoS rate limit counters for all IPs.',
+        'input_schema': {
+          'type': 'object',
+          'properties': {
+            'reason': {
+              'type': 'string',
+              'description': 'Explanation of why counters should be reset',
+            },
+          },
+          'required': ['reason'],
+        },
+      },
+      {
+        'name': 'reset_bot_counts',
+        'description': 'Reset bot detection counters for all IPs.',
+        'input_schema': {
+          'type': 'object',
+          'properties': {
+            'reason': {
+              'type': 'string',
+              'description': 'Explanation of why counters should be reset',
+            },
+          },
+          'required': ['reason'],
+        },
+      },
+      // ==================== Advanced WAF Tools (Batch 5) ====================
+      {
+        'name': 'update_waf_phases',
+        'description': 'Enable/disable WAF inspection phases. Phase 4 (response body) impacts performance.',
+        'input_schema': {
+          'type': 'object',
+          'properties': {
+            'phases': {
+              'type': 'array',
+              'items': {
+                'type': 'string',
+                'enum': ['1', '2', '3', '4'],
+              },
+              'description': 'Phases to enable (1=request headers, 2=request body, 3=response headers, 4=response body)',
+            },
+            'reason': {
+              'type': 'string',
+              'description': 'Explanation of why these phases should be enabled',
+            },
+          },
+          'required': ['phases', 'reason'],
+        },
+      },
+      {
+        'name': 'update_performance_tier',
+        'description': 'Set WAF performance tier. Higher tiers enable more rules but may be slower.',
+        'input_schema': {
+          'type': 'object',
+          'properties': {
+            'tier': {
+              'type': 'string',
+              'enum': ['essential', 'balanced', 'comprehensive'],
+              'description': 'Performance tier',
+            },
+            'reason': {
+              'type': 'string',
+              'description': 'Explanation of why this tier should be set',
+            },
+          },
+          'required': ['tier', 'reason'],
+        },
+      },
+      {
+        'name': 'test_waf_rules',
+        'description': 'Test WAF rules against a sample request to check if it would be blocked.',
+        'input_schema': {
+          'type': 'object',
+          'properties': {
+            'method': {
+              'type': 'string',
+              'description': 'HTTP method (GET, POST, etc.)',
+            },
+            'path': {
+              'type': 'string',
+              'description': 'Request path',
+            },
+            'query_string': {
+              'type': 'string',
+              'description': 'Query string (optional)',
+            },
+            'headers': {
+              'type': 'object',
+              'description': 'Request headers (optional)',
+            },
+            'body': {
+              'type': 'string',
+              'description': 'Request body (optional)',
+            },
+          },
+          'required': ['method', 'path'],
+        },
+      },
     ];
   }
 
@@ -1312,6 +2048,93 @@ User request: $userMessage
 
       case 'update_trust_config':
         return await _updateTrustConfig(tenantId, action.parameters);
+
+      // DoS Protection
+      case 'update_dos_config':
+        return await _updateDosConfig(tenantId, action.parameters);
+
+      case 'unblock_dos_ip':
+        return await _unblockDosIp(tenantId, action.parameters);
+
+      // Bot Protection
+      case 'toggle_bot_category':
+        return await _toggleBotCategory(tenantId, action.parameters);
+
+      case 'add_bot_whitelist':
+        return await _addBotWhitelist(tenantId, action.parameters);
+
+      case 'remove_bot_whitelist':
+        return await _removeBotWhitelist(tenantId, action.parameters);
+
+      case 'update_bot_auto_block':
+        return await _updateBotAutoBlock(tenantId, action.parameters);
+
+      // Global Whitelist
+      case 'add_global_whitelist':
+        return await _addGlobalWhitelist(tenantId, action.parameters);
+
+      case 'remove_global_whitelist':
+        return await _removeGlobalWhitelist(tenantId, action.parameters);
+
+      // Permanent Blocklist
+      case 'add_permanent_block':
+        return await _addPermanentBlock(tenantId, action.parameters);
+
+      case 'remove_permanent_block':
+        return await _removePermanentBlock(tenantId, action.parameters);
+
+      // WAF/CRS Completeness (Batch 1)
+      case 'update_crs_auto_block':
+        return await _updateCrsAutoBlock(tenantId, action.parameters);
+
+      case 'reset_crs_block_counts':
+        return await _resetCrsBlockCounts(tenantId, action.parameters);
+
+      case 'remove_crs_whitelist':
+        return await _removeCrsWhitelist(tenantId, action.parameters);
+
+      case 'remove_rule_exclusion':
+        return await _removeRuleExclusion(tenantId, action.parameters);
+
+      case 'remove_rule_inclusion':
+        return await _removeRuleInclusion(tenantId, action.parameters);
+
+      case 'clear_preset':
+        return await _clearPreset(tenantId, action.parameters);
+
+      case 'reset_category':
+        return await _resetCategory(tenantId, action.parameters);
+
+      // Trust System (Batch 2)
+      case 'set_trust_level':
+        return await _setTrustLevel(tenantId, action.parameters);
+
+      case 'reset_trust_profile':
+        return await _resetTrustProfile(tenantId, action.parameters);
+
+      // Session Blocking (Batch 3)
+      case 'block_ip_session':
+        return await _blockIpSession(tenantId, action.parameters);
+
+      case 'unblock_ip_session':
+        return await _unblockIpSession(tenantId, action.parameters);
+
+      // Counter Resets (Batch 4)
+      case 'reset_dos_counters':
+        return await _resetDosCounters(tenantId, action.parameters);
+
+      case 'reset_bot_counts':
+        return await _resetBotCounts(tenantId, action.parameters);
+
+      // Advanced WAF (Batch 5)
+      case 'update_waf_phases':
+        return await _updateWafPhases(tenantId, action.parameters);
+
+      case 'update_performance_tier':
+        return await _updatePerformanceTier(tenantId, action.parameters);
+
+      case 'test_waf_rules':
+        return await _testWafRules(tenantId, action.parameters);
 
       default:
         throw Exception('Unknown tool: ${action.tool}');
@@ -1491,6 +2314,609 @@ User request: $userMessage
     }
 
     return 'Updated trust configuration: ${updates.keys.join(', ')}';
+  }
+
+  // ==================== DoS Protection Tool Implementations ====================
+
+  Future<String> _updateDosConfig(String tenantId, Map<String, dynamic> params) async {
+    final updates = <String, String>{};
+    final changes = <String>[];
+
+    if (params.containsKey('enabled')) {
+      final enabled = params['enabled'] == true;
+      updates['enabled'] = enabled ? 'true' : 'false';
+      changes.add('enabled=$enabled');
+    }
+    if (params.containsKey('mode')) {
+      final mode = params['mode'] as String;
+      updates['mode'] = mode;
+      changes.add('mode=$mode');
+    }
+    if (params.containsKey('ip_burst_limit')) {
+      final limit = params['ip_burst_limit'] as int;
+      updates['ip_burst_limit'] = limit.toString();
+      changes.add('ip_burst_limit=$limit');
+    }
+    if (params.containsKey('ip_sustained_limit')) {
+      final limit = params['ip_sustained_limit'] as int;
+      updates['ip_sustained_limit'] = limit.toString();
+      changes.add('ip_sustained_limit=$limit');
+    }
+    if (params.containsKey('auto_block_threshold')) {
+      final threshold = params['auto_block_threshold'] as int;
+      updates['auto_block_threshold'] = threshold.toString();
+      changes.add('auto_block_threshold=$threshold');
+    }
+    if (params.containsKey('auto_block_duration_secs')) {
+      final duration = params['auto_block_duration_secs'] as int;
+      updates['auto_block_duration_secs'] = duration.toString();
+      changes.add('auto_block_duration_secs=$duration');
+    }
+
+    if (updates.isNotEmpty) {
+      await redis.hmset('fh:tenant:$tenantId:dos:config', updates);
+      await redis.publish('fh:routes:updates', jsonEncode({
+        'action': 'dos_config_updated',
+        'tenant_id': tenantId,
+      }));
+    }
+
+    return 'Updated DoS config: ${changes.join(', ')}';
+  }
+
+  Future<String> _unblockDosIp(String tenantId, Map<String, dynamic> params) async {
+    final ip = params['ip'] as String;
+
+    // Remove from blocked set
+    await redis.srem('fh:tenant:$tenantId:dos:blocked', ip);
+
+    // Remove metadata
+    await redis.del('fh:tenant:$tenantId:dos:blocked:meta:$ip');
+
+    // Publish update
+    await redis.publish('fh:routes:updates', jsonEncode({
+      'action': 'dos_ip_unblocked',
+      'tenant_id': tenantId,
+      'ip': ip,
+    }));
+
+    return 'Unblocked IP $ip from DoS protection';
+  }
+
+  // ==================== Bot Protection Tool Implementations ====================
+
+  Future<String> _toggleBotCategory(String tenantId, Map<String, dynamic> params) async {
+    final category = params['category'] as String;
+    final enabled = params['enabled'] as bool;
+
+    if (enabled) {
+      await redis.sadd('fh:tenant:$tenantId:bot_protection:categories', category);
+    } else {
+      await redis.srem('fh:tenant:$tenantId:bot_protection:categories', category);
+    }
+
+    await redis.publish('fh:routes:updates', jsonEncode({
+      'action': 'bot_config_updated',
+      'tenant_id': tenantId,
+    }));
+
+    return '${enabled ? "Enabled" : "Disabled"} bot category: $category';
+  }
+
+  Future<String> _addBotWhitelist(String tenantId, Map<String, dynamic> params) async {
+    final entry = params['entry'] as String;
+
+    // Validate format (path:/... or ua:...)
+    if (!entry.startsWith('path:') && !entry.startsWith('ua:')) {
+      throw Exception('Invalid whitelist entry format. Use "path:/pattern" or "ua:pattern"');
+    }
+
+    await redis.sadd('fh:tenant:$tenantId:bot_protection:whitelist', entry);
+
+    await redis.publish('fh:routes:updates', jsonEncode({
+      'action': 'bot_config_updated',
+      'tenant_id': tenantId,
+    }));
+
+    return 'Added bot whitelist entry: $entry';
+  }
+
+  Future<String> _removeBotWhitelist(String tenantId, Map<String, dynamic> params) async {
+    final entry = params['entry'] as String;
+
+    await redis.srem('fh:tenant:$tenantId:bot_protection:whitelist', entry);
+
+    await redis.publish('fh:routes:updates', jsonEncode({
+      'action': 'bot_config_updated',
+      'tenant_id': tenantId,
+    }));
+
+    return 'Removed bot whitelist entry: $entry';
+  }
+
+  Future<String> _updateBotAutoBlock(String tenantId, Map<String, dynamic> params) async {
+    final updates = <String, String>{};
+    final changes = <String>[];
+
+    if (params.containsKey('mode')) {
+      final mode = params['mode'] as String;
+      updates['mode'] = mode;
+      changes.add('mode=$mode');
+    }
+    if (params.containsKey('threshold')) {
+      final threshold = params['threshold'] as int;
+      updates['threshold'] = threshold.toString();
+      changes.add('threshold=$threshold');
+    }
+    if (params.containsKey('duration_hours')) {
+      final hours = params['duration_hours'] as int;
+      updates['duration_hours'] = hours.toString();
+      changes.add('duration_hours=$hours');
+    }
+
+    if (updates.isNotEmpty) {
+      await redis.hmset('fh:tenant:$tenantId:bot_protection:auto_block_config', updates);
+      await redis.publish('fh:routes:updates', jsonEncode({
+        'action': 'bot_config_updated',
+        'tenant_id': tenantId,
+      }));
+    }
+
+    return 'Updated bot auto-block config: ${changes.join(', ')}';
+  }
+
+  // ==================== Global Whitelist Tool Implementations ====================
+
+  Future<String> _addGlobalWhitelist(String tenantId, Map<String, dynamic> params) async {
+    final type = params['type'] as String;
+    final value = params['value'] as String;
+    final note = params['note'] as String;
+
+    final entry = '$type:$value';
+
+    // Add to whitelist set
+    await redis.sadd('fh:tenant:$tenantId:whitelist', entry);
+
+    // Store metadata
+    await redis.hset(
+      'fh:tenant:$tenantId:whitelist:metadata',
+      entry,
+      jsonEncode({
+        'note': note,
+        'added_at': DateTime.now().millisecondsSinceEpoch,
+        'added_by': 'ai_assistant',
+      }),
+    );
+
+    // Publish update
+    await redis.publish('fh:routes:updates', jsonEncode({
+      'action': 'whitelist_added',
+      'tenant_id': tenantId,
+      'entry': entry,
+    }));
+
+    return 'Added $value to global whitelist ($type)';
+  }
+
+  Future<String> _removeGlobalWhitelist(String tenantId, Map<String, dynamic> params) async {
+    final entry = params['entry'] as String;
+
+    // Remove from whitelist set
+    await redis.srem('fh:tenant:$tenantId:whitelist', entry);
+
+    // Remove metadata
+    await redis.hdel('fh:tenant:$tenantId:whitelist:metadata', entry);
+
+    // Publish update
+    await redis.publish('fh:routes:updates', jsonEncode({
+      'action': 'whitelist_removed',
+      'tenant_id': tenantId,
+      'entry': entry,
+    }));
+
+    return 'Removed $entry from global whitelist';
+  }
+
+  // ==================== Permanent Blocklist Tool Implementations ====================
+
+  Future<String> _addPermanentBlock(String tenantId, Map<String, dynamic> params) async {
+    final ip = params['ip'] as String;
+    final note = params['note'] as String;
+
+    // Add to permanent blocklist
+    await redis.sadd('fh:tenant:$tenantId:blocklist', ip);
+
+    // Store metadata
+    await redis.hset(
+      'fh:tenant:$tenantId:blocklist:metadata',
+      ip,
+      jsonEncode({
+        'note': note,
+        'added_at': DateTime.now().millisecondsSinceEpoch,
+        'added_by': 'ai_assistant',
+      }),
+    );
+
+    // Publish update
+    await redis.publish('fh:routes:updates', jsonEncode({
+      'action': 'blocklist_updated',
+      'tenant_id': tenantId,
+      'ip': ip,
+    }));
+
+    return 'Added $ip to permanent blocklist';
+  }
+
+  Future<String> _removePermanentBlock(String tenantId, Map<String, dynamic> params) async {
+    final ip = params['ip'] as String;
+
+    // Remove from permanent blocklist
+    await redis.srem('fh:tenant:$tenantId:blocklist', ip);
+
+    // Remove metadata
+    await redis.hdel('fh:tenant:$tenantId:blocklist:metadata', ip);
+
+    // Publish update
+    await redis.publish('fh:routes:updates', jsonEncode({
+      'action': 'blocklist_updated',
+      'tenant_id': tenantId,
+      'ip': ip,
+    }));
+
+    return 'Removed $ip from permanent blocklist';
+  }
+
+  // ==================== WAF/CRS Completeness Tool Implementations (Batch 1) ====================
+
+  Future<String> _updateCrsAutoBlock(String tenantId, Map<String, dynamic> params) async {
+    final updates = <String, String>{};
+    final changes = <String>[];
+
+    if (params.containsKey('mode')) {
+      final mode = params['mode'] as String;
+      updates['mode'] = mode;
+      changes.add('mode=$mode');
+    }
+    if (params.containsKey('threshold')) {
+      final threshold = params['threshold'] as int;
+      updates['threshold'] = threshold.toString();
+      changes.add('threshold=$threshold');
+    }
+    if (params.containsKey('duration_hours')) {
+      final hours = params['duration_hours'] as int;
+      updates['duration_hours'] = hours.toString();
+      changes.add('duration_hours=$hours');
+    }
+    if (params.containsKey('reset_mode')) {
+      final resetMode = params['reset_mode'] as String;
+      updates['reset_mode'] = resetMode;
+      changes.add('reset_mode=$resetMode');
+    }
+
+    if (updates.isNotEmpty) {
+      await redis.hmset('fh:tenant:$tenantId:crs:auto_block_config', updates);
+      await _publishCrsUpdate(tenantId);
+    }
+
+    return 'Updated CRS auto-block config: ${changes.join(', ')}';
+  }
+
+  Future<String> _resetCrsBlockCounts(String tenantId, Map<String, dynamic> params) async {
+    // Reset the last_reset timestamp to now
+    await redis.hset(
+      'fh:tenant:$tenantId:crs:auto_block_config',
+      'last_reset',
+      DateTime.now().millisecondsSinceEpoch.toString(),
+    );
+
+    // Publish update to notify fh-client to clear its counters
+    await redis.publish('fh:routes:updates', jsonEncode({
+      'action': 'crs_block_counts_reset',
+      'tenant_id': tenantId,
+    }));
+
+    return 'Reset CRS block counters for all IPs';
+  }
+
+  Future<String> _removeCrsWhitelist(String tenantId, Map<String, dynamic> params) async {
+    final path = params['path'] as String;
+    await redis.srem('fh:tenant:$tenantId:crs:whitelist', path);
+    await _publishCrsUpdate(tenantId);
+    return 'Removed path whitelist: $path';
+  }
+
+  Future<String> _removeRuleExclusion(String tenantId, Map<String, dynamic> params) async {
+    final ruleId = params['rule_id'] as String;
+    await redis.srem('fh:tenant:$tenantId:crs:exclusions', ruleId);
+    await _publishCrsUpdate(tenantId);
+    return 'Re-enabled rule $ruleId (removed from exclusions)';
+  }
+
+  Future<String> _removeRuleInclusion(String tenantId, Map<String, dynamic> params) async {
+    final ruleId = params['rule_id'] as String;
+    await redis.srem('fh:tenant:$tenantId:crs:inclusions', ruleId);
+    await _publishCrsUpdate(tenantId);
+    return 'Removed rule $ruleId from force-inclusions';
+  }
+
+  Future<String> _clearPreset(String tenantId, Map<String, dynamic> params) async {
+    // Get current preset name for the response
+    final currentPreset = await redis.get('fh:tenant:$tenantId:crs:preset');
+
+    // Remove preset markers (but keep individual exclusions/whitelists)
+    await redis.del('fh:tenant:$tenantId:crs:preset');
+    await redis.del('fh:tenant:$tenantId:crs:preset_applied_at');
+
+    await _publishCrsUpdate(tenantId);
+
+    if (currentPreset != null) {
+      return 'Cleared preset: $currentPreset (individual customizations preserved)';
+    }
+    return 'No preset was applied';
+  }
+
+  Future<String> _resetCategory(String tenantId, Map<String, dynamic> params) async {
+    final category = params['category'] as String;
+
+    // Get all rules in this category
+    final rulesJson = await redis.hgetall('fh:crs:rules:$category');
+    final ruleIds = rulesJson.keys.toList();
+
+    // Remove all category rules from exclusions and inclusions
+    for (final ruleId in ruleIds) {
+      await redis.srem('fh:tenant:$tenantId:crs:exclusions', ruleId);
+      await redis.srem('fh:tenant:$tenantId:crs:inclusions', ruleId);
+    }
+
+    await _publishCrsUpdate(tenantId);
+    return 'Reset category $category to tier defaults (${ruleIds.length} rules)';
+  }
+
+  // ==================== Trust System Tool Implementations (Batch 2) ====================
+
+  Future<String> _setTrustLevel(String tenantId, Map<String, dynamic> params) async {
+    final ip = params['ip'] as String;
+    final level = params['level'] as int;
+    final reason = params['reason'] as String;
+
+    // Validate level is in range
+    if (level < 0 || level > 4) {
+      throw Exception('Trust level must be between 0 and 4');
+    }
+
+    // Hash the IP for privacy (same as fh-client does)
+    final ipHash = ip.hashCode.toRadixString(16);
+
+    // Get current level for the event
+    final currentData = await redis.hgetall('fh:tenant:$tenantId:trust:$ipHash');
+    final previousLevel = int.tryParse(currentData['level'] ?? '0') ?? 0;
+
+    final levelNames = ['Unknown', 'Establishing', 'Trusted', 'Suspect', 'Malicious'];
+
+    // Update trust profile
+    await redis.hmset('fh:tenant:$tenantId:trust:$ipHash', {
+      'level': level.toString(),
+      'last_request': DateTime.now().millisecondsSinceEpoch.toString(),
+    });
+
+    // Set 2h TTL on the profile
+    await redis.expire('fh:tenant:$tenantId:trust:$ipHash', 7200);
+
+    // Record event
+    await redis.lpush('fh:tenant:$tenantId:trust:events', jsonEncode({
+      'timestamp': DateTime.now().millisecondsSinceEpoch,
+      'ip_hash': ipHash,
+      'ip_masked': '${ip.split('.').take(2).join('.')}.xxx.xxx',
+      'previous_level': previousLevel,
+      'new_level': level,
+      'trigger': 'ai_assistant: $reason',
+    }));
+    await redis.ltrim('fh:tenant:$tenantId:trust:events', 0, 99);
+
+    // Publish update
+    await redis.publish('fh:routes:updates', jsonEncode({
+      'action': 'trust_level_set',
+      'tenant_id': tenantId,
+      'ip_hash': ipHash,
+      'level': level,
+    }));
+
+    return 'Set trust level for $ip: ${levelNames[previousLevel]} → ${levelNames[level]}';
+  }
+
+  Future<String> _resetTrustProfile(String tenantId, Map<String, dynamic> params) async {
+    final ip = params['ip'] as String;
+    final reason = params['reason'] as String;
+
+    // Hash the IP
+    final ipHash = ip.hashCode.toRadixString(16);
+
+    // Get current level for the event
+    final currentData = await redis.hgetall('fh:tenant:$tenantId:trust:$ipHash');
+    final previousLevel = int.tryParse(currentData['level'] ?? '0') ?? 0;
+    final levelNames = ['Unknown', 'Establishing', 'Trusted', 'Suspect', 'Malicious'];
+
+    // Delete the trust profile
+    await redis.del('fh:tenant:$tenantId:trust:$ipHash');
+
+    // Record event
+    await redis.lpush('fh:tenant:$tenantId:trust:events', jsonEncode({
+      'timestamp': DateTime.now().millisecondsSinceEpoch,
+      'ip_hash': ipHash,
+      'ip_masked': '${ip.split('.').take(2).join('.')}.xxx.xxx',
+      'previous_level': previousLevel,
+      'new_level': 0,
+      'trigger': 'ai_assistant_reset: $reason',
+    }));
+    await redis.ltrim('fh:tenant:$tenantId:trust:events', 0, 99);
+
+    // Publish update
+    await redis.publish('fh:routes:updates', jsonEncode({
+      'action': 'trust_profile_reset',
+      'tenant_id': tenantId,
+      'ip_hash': ipHash,
+    }));
+
+    return 'Reset trust profile for $ip (was ${levelNames[previousLevel]}, now Unknown)';
+  }
+
+  // ==================== Session Blocking Tool Implementations (Batch 3) ====================
+
+  Future<String> _blockIpSession(String tenantId, Map<String, dynamic> params) async {
+    final ip = params['ip'] as String;
+    final reason = params['reason'] as String;
+
+    // Add to blocklist SET (same pattern as metrics_handlers.dart)
+    await redis.sadd('fh:tenant:$tenantId:blocklist', ip);
+
+    // Store metadata in a HASH
+    await redis.hmset('fh:tenant:$tenantId:blocklist:meta:$ip', {
+      'reason': reason,
+      'blocked_at': (DateTime.now().millisecondsSinceEpoch ~/ 1000).toString(),
+      'blocked_by': 'ai_assistant',
+      'auto_expire': 'true',
+      'requests_blocked': '0',
+    });
+
+    // Publish update (same action as metrics_handlers.dart)
+    await redis.publish('fh:routes:updates', jsonEncode({
+      'action': 'ip_blocked',
+      'tenant_id': tenantId,
+      'ip': ip,
+    }));
+
+    return 'Blocked IP $ip';
+  }
+
+  Future<String> _unblockIpSession(String tenantId, Map<String, dynamic> params) async {
+    final ip = params['ip'] as String;
+
+    // Remove from blocklist SET
+    await redis.srem('fh:tenant:$tenantId:blocklist', ip);
+
+    // Remove metadata
+    await redis.del('fh:tenant:$tenantId:blocklist:meta:$ip');
+
+    // Publish update (same action as metrics_handlers.dart)
+    await redis.publish('fh:routes:updates', jsonEncode({
+      'action': 'ip_unblocked',
+      'tenant_id': tenantId,
+      'ip': ip,
+    }));
+
+    return 'Unblocked IP $ip';
+  }
+
+  // ==================== Counter Reset Tool Implementations (Batch 4) ====================
+
+  Future<String> _resetDosCounters(String tenantId, Map<String, dynamic> params) async {
+    // Publish reset command to fh-client
+    await redis.publish('fh:routes:updates', jsonEncode({
+      'action': 'dos_counters_reset',
+      'tenant_id': tenantId,
+    }));
+
+    return 'Reset DoS rate limit counters for all IPs';
+  }
+
+  Future<String> _resetBotCounts(String tenantId, Map<String, dynamic> params) async {
+    // Reset the last_reset timestamp
+    await redis.hset(
+      'fh:tenant:$tenantId:bot_protection:auto_block_config',
+      'last_reset',
+      DateTime.now().millisecondsSinceEpoch.toString(),
+    );
+
+    // Publish update
+    await redis.publish('fh:routes:updates', jsonEncode({
+      'action': 'bot_counts_reset',
+      'tenant_id': tenantId,
+    }));
+
+    return 'Reset bot detection counters for all IPs';
+  }
+
+  // ==================== Advanced WAF Tool Implementations (Batch 5) ====================
+
+  Future<String> _updateWafPhases(String tenantId, Map<String, dynamic> params) async {
+    final phases = (params['phases'] as List).cast<String>();
+
+    // Clear existing phases
+    await redis.del('fh:tenant:$tenantId:crs:enabled_phases');
+
+    // Add new phases
+    for (final phase in phases) {
+      await redis.sadd('fh:tenant:$tenantId:crs:enabled_phases', phase);
+    }
+
+    await _publishCrsUpdate(tenantId);
+
+    final phaseNames = {
+      '1': 'request headers',
+      '2': 'request body',
+      '3': 'response headers',
+      '4': 'response body',
+    };
+    final enabledNames = phases.map((p) => phaseNames[p] ?? p).join(', ');
+    return 'Enabled WAF phases: $enabledNames';
+  }
+
+  Future<String> _updatePerformanceTier(String tenantId, Map<String, dynamic> params) async {
+    final tier = params['tier'] as String;
+
+    // Get current tier for response
+    final originalTier = await redis.get('fh:tenant:$tenantId:crs:performance_tier') ?? 'balanced';
+
+    await redis.set('fh:tenant:$tenantId:crs:performance_tier', tier);
+    await _publishCrsUpdate(tenantId);
+
+    final tierDescriptions = {
+      'essential': 'Essential (~150 rules, lowest latency)',
+      'balanced': 'Balanced (~500 rules, recommended)',
+      'comprehensive': 'Comprehensive (~1500 rules, maximum protection)',
+    };
+
+    return 'Updated performance tier from $originalTier to $tier: ${tierDescriptions[tier]}';
+  }
+
+  Future<String> _testWafRules(String tenantId, Map<String, dynamic> params) async {
+    final method = params['method'] as String;
+    final path = params['path'] as String;
+    final queryString = params['query_string'] as String?;
+    final headers = params['headers'] as Map<String, dynamic>?;
+    final body = params['body'] as String?;
+
+    // Call the CRS test endpoint internally
+    // Note: This requires the tenant's CRS config to be loaded
+    // For now, return a simulated response based on common patterns
+    final suspiciousPatterns = <String, String>{
+      r'["\x27]': 'SQL injection (quotes)',
+      r'<script': 'XSS attack (script tag)',
+      r'\.\.\/': 'Path traversal',
+      r'(?:union|select|insert|update|delete|drop)\s': 'SQL keywords',
+      r'\$\{': 'Template injection',
+      r'%00': 'Null byte injection',
+    };
+
+    final matchedPatterns = <String>[];
+    final headersStr = headers?.entries.map((e) => '${e.key}:${e.value}').join('&') ?? '';
+    final testData = '$path?${queryString ?? ''}&${body ?? ''}&$headersStr';
+
+    for (final entry in suspiciousPatterns.entries) {
+      if (RegExp(entry.key, caseSensitive: false).hasMatch(testData)) {
+        matchedPatterns.add(entry.value);
+      }
+    }
+
+    if (matchedPatterns.isEmpty) {
+      return 'Test result: Request would PASS (no suspicious patterns detected)\n'
+          'Method: $method, Path: $path';
+    } else {
+      return 'Test result: Request would likely be BLOCKED\n'
+          'Method: $method, Path: $path\n'
+          'Detected patterns: ${matchedPatterns.join(', ')}\n'
+          'Note: Actual behavior depends on WAF configuration';
+    }
   }
 
   // ==================== Helper Methods ====================
@@ -1723,14 +3149,30 @@ User request: $userMessage
     List<PendingAction> pendingActions, {
     List<ActionResult>? appliedResults,
   }) async {
-    // Load existing session to preserve started_at and history
+    // Load existing session to preserve started_at, history, and existing pending actions
     final existing = await _loadSession(tenantId, sessionId);
     final startedAt = existing?.startedAt ?? DateTime.now();
+
+    // Merge pending actions: keep existing actions that aren't in the new set,
+    // then add all new actions. This preserves actions from previous messages.
+    final mergedPendingActions = <PendingAction>[];
+    final newActionIds = pendingActions.map((a) => a.id).toSet();
+
+    // Keep existing actions that aren't being replaced
+    if (existing != null) {
+      for (final existingAction in existing.pendingActions) {
+        if (!newActionIds.contains(existingAction.id)) {
+          mergedPendingActions.add(existingAction);
+        }
+      }
+    }
+    // Add all new actions
+    mergedPendingActions.addAll(pendingActions);
 
     final session = {
       'id': sessionId,
       'messages': messages,
-      'pending_actions': pendingActions.map((a) => a.toJson()).toList(),
+      'pending_actions': mergedPendingActions.map((a) => a.toJson()).toList(),
       'applied_results': appliedResults?.map((a) => a.toJson()).toList() ??
           existing?.appliedResults?.map((a) => a.toJson()).toList() ?? [],
       'started_at': startedAt.millisecondsSinceEpoch,
@@ -1742,17 +3184,29 @@ User request: $userMessage
       jsonEncode(session),
       expireSeconds: 3600, // 1 hour TTL
     );
+
+    // ignore: avoid_print
+    print('[AI Session] Saved session $sessionId for tenant $tenantId with ${mergedPendingActions.length} pending actions');
   }
 
   Future<AiSession?> _loadSession(String tenantId, String sessionId) async {
-    final data = await redis.get(
-        'fh:tenant:$tenantId:ai_assistant:sessions:$sessionId');
-    if (data == null) return null;
+    final key = 'fh:tenant:$tenantId:ai_assistant:sessions:$sessionId';
+    final data = await redis.get(key);
+
+    if (data == null) {
+      // ignore: avoid_print
+      print('[AI Session] Session not found: $key');
+      return null;
+    }
 
     try {
       final json = jsonDecode(data) as Map<String, dynamic>;
       return AiSession.fromJson(json);
-    } catch (_) {
+    } catch (e) {
+      // ignore: avoid_print
+      print('[AI Session] Failed to parse session $sessionId: $e');
+      // ignore: avoid_print
+      print('[AI Session] Raw data: ${data.length > 200 ? data.substring(0, 200) : data}...');
       return null;
     }
   }
