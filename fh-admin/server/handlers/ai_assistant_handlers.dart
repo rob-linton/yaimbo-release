@@ -800,6 +800,53 @@ class AiAssistantHandlers {
     }
   }
 
+  /// PUT /api/tenants/{id}/ai-assistant/sessions/{sessionId}/actions
+  /// Update pending actions for a session (used when rejecting actions)
+  Future<Response> updateSessionActions(
+      Request request, String tenantId, String sessionId) async {
+    // ignore: avoid_print
+    print('[AI Handler] updateSessionActions: tenant=$tenantId, session=$sessionId');
+
+    final aiCheck = await _checkAiAccess(request, tenantId);
+    if (aiCheck != null) {
+      // ignore: avoid_print
+      print('[AI Handler] Access check failed');
+      return aiCheck;
+    }
+
+    try {
+      final body = await request.readAsString();
+      final data = jsonDecode(body) as Map<String, dynamic>;
+      final pendingActions = data['pending_actions'] as List<dynamic>;
+
+      // ignore: avoid_print
+      print('[AI Handler] Updating to ${pendingActions.length} pending actions');
+
+      await aiService.updateSessionActions(
+        tenantId,
+        sessionId,
+        pendingActions.cast<Map<String, dynamic>>(),
+      );
+
+      // ignore: avoid_print
+      print('[AI Handler] Update successful');
+
+      return Response.ok(
+        jsonEncode({'success': true}),
+        headers: {'content-type': 'application/json'},
+      );
+    } catch (e) {
+      // ignore: avoid_print
+      print('[AI Handler] Error: $e');
+      return Response(500,
+          body: jsonEncode({
+            'error': 'update_session_actions_failed',
+            'message': e.toString(),
+          }),
+          headers: {'content-type': 'application/json'});
+    }
+  }
+
   // ==================== Phase 3: Usage & Cost Tracking Endpoints ====================
 
   /// GET /api/tenants/{id}/ai-assistant/usage

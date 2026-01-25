@@ -1178,6 +1178,18 @@ class ApiClient {
     return get('/api/tenants/$tenantId/ai-assistant/sessions/$sessionId');
   }
 
+  /// Update pending actions for a session (used when rejecting actions)
+  Future<void> aiAssistantUpdateSessionActions(
+    String tenantId,
+    String sessionId,
+    List<Map<String, dynamic>> pendingActions,
+  ) async {
+    await put(
+      '/api/tenants/$tenantId/ai-assistant/sessions/$sessionId/actions',
+      {'pending_actions': pendingActions},
+    );
+  }
+
   /// Get AI assistant status (super-admin)
   Future<Map<String, dynamic>> aiAssistantGetStatus() async {
     return get('/api/ai-assistant/status');

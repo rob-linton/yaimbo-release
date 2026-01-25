@@ -587,6 +587,7 @@ Future<void> startServer(ServerConfig config) async {
   protectedRouter.get('/api/tenants/<id>/ai-assistant/context', aiAssistantHandlers.getContext);
   protectedRouter.get('/api/tenants/<id>/ai-assistant/sessions', aiAssistantHandlers.listSessions);
   protectedRouter.get('/api/tenants/<id>/ai-assistant/sessions/<sessionId>', aiAssistantHandlers.getSession);
+  protectedRouter.put('/api/tenants/<id>/ai-assistant/sessions/<sessionId>/actions', aiAssistantHandlers.updateSessionActions);
   protectedRouter.get('/api/tenants/<id>/ai-assistant/proactive/status', aiAssistantHandlers.getProactiveStatus);
   protectedRouter.put('/api/tenants/<id>/ai-assistant/proactive/settings', aiAssistantHandlers.updateProactiveSettings);
   protectedRouter.post('/api/tenants/<id>/ai-assistant/proactive/trigger', aiAssistantHandlers.triggerProactiveAnalysis);

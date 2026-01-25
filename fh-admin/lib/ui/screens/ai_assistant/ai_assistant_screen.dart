@@ -364,8 +364,9 @@ class _AiAssistantScreenState extends ConsumerState<AiAssistantScreen> {
 
           const Spacer(),
 
-          // Mode selector (moved left of model selector)
-          _buildModeSelector(context, tenantId, state, isDark),
+          // Mode selector - HIDDEN for now, may restore in future
+          // The Plan and Auto modes are not currently useful, defaulting to Ask mode
+          // _buildModeSelector(context, tenantId, state, isDark),
 
           const SizedBox(width: 12),
 
@@ -382,6 +383,9 @@ class _AiAssistantScreenState extends ConsumerState<AiAssistantScreen> {
     );
   }
 
+  // HIDDEN: Mode selector widget - not currently displayed in UI
+  // May restore in the future when Plan/Auto modes become useful
+  // ignore: unused_element
   Widget _buildModeSelector(
     BuildContext context,
     String tenantId,
@@ -484,6 +488,13 @@ class _AiAssistantScreenState extends ConsumerState<AiAssistantScreen> {
     // Load settings for new tenant
     ref.read(aiAssistantProvider(newTenantId).notifier).loadSettings();
     ref.read(aiAssistantProvider(newTenantId).notifier).loadAdminSettings();
+
+    // Scroll to bottom after tenant switch (allow time for messages to load)
+    Future.delayed(const Duration(milliseconds: 150), () {
+      if (mounted) {
+        _scrollToBottom();
+      }
+    });
   }
 
   /// Build tenant selector dropdown (super-admin only)

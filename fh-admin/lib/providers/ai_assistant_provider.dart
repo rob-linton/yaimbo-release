@@ -247,7 +247,7 @@ class AiAssistantState {
   final bool wasSessionRestored;
 
   const AiAssistantState({
-    this.mode = AiAssistantMode.plan,
+    this.mode = AiAssistantMode.ask,
     this.messages = const [],
     this.pendingActions = const [],
     this.isLoading = false,
@@ -627,16 +627,53 @@ class AiAssistantNotifier extends StateNotifier<AiAssistantState> {
     }
   }
 
-  /// Reject a pending action (remove from list)
-  void rejectAction(PendingAction action) {
+  /// Reject a pending action (remove from list and persist)
+  Future<void> rejectAction(PendingAction action) async {
     final updatedActions =
         state.pendingActions.where((a) => a.id != action.id).toList();
     state = state.copyWith(pendingActions: updatedActions);
+
+    // Persist the change to Redis
+    if (state.sessionId != null) {
+      try {
+        await api.aiAssistantUpdateSessionActions(
+          tenantId,
+          state.sessionId!,
+          updatedActions.map((a) => a.toJson()).toList(),
+        );
+      } catch (_) {
+        // Ignore errors - local state is already updated
+      }
+    }
   }
 
   /// Reject all pending actions
-  void rejectAllActions() {
+  Future<void> rejectAllActions() async {
+    // ignore: avoid_print
+    print('[AI Provider] rejectAllActions: sessionId=${state.sessionId}, pendingCount=${state.pendingActions.length}');
+
     state = state.copyWith(pendingActions: []);
+
+    // Persist the change to Redis
+    if (state.sessionId != null) {
+      try {
+        // ignore: avoid_print
+        print('[AI Provider] Calling API to update session actions to empty list');
+        await api.aiAssistantUpdateSessionActions(
+          tenantId,
+          state.sessionId!,
+          [],
+        );
+        // ignore: avoid_print
+        print('[AI Provider] API call completed successfully');
+      } catch (e) {
+        // ignore: avoid_print
+        print('[AI Provider] API call failed: $e');
+      }
+    } else {
+      // ignore: avoid_print
+      print('[AI Provider] No session ID, skipping API call');
+    }
   }
 
   /// Clear the conversation

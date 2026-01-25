@@ -3771,9 +3771,39 @@ User request: $userMessage
       jsonEncode(session),
       expireSeconds: 86400, // 24 hour TTL
     );
+  }
+
+  /// Update the pending actions for a session (used when rejecting actions)
+  Future<void> updateSessionActions(
+    String tenantId,
+    String sessionId,
+    List<Map<String, dynamic>> pendingActions,
+  ) async {
+    final key = 'fh:tenant:$tenantId:ai_assistant:sessions:$sessionId';
 
     // ignore: avoid_print
-    print('[AI Session] Saved session $sessionId for tenant $tenantId with ${mergedPendingActions.length} pending actions');
+    print('[AI Session] updateSessionActions called: tenant=$tenantId, session=$sessionId, actions=${pendingActions.length}');
+
+    // Get existing session
+    final sessionJson = await redis.get(key);
+    if (sessionJson == null) {
+      // ignore: avoid_print
+      print('[AI Session] Session not found in Redis: $key');
+      return;
+    }
+
+    final session = jsonDecode(sessionJson) as Map<String, dynamic>;
+    final previousCount = (session['pending_actions'] as List?)?.length ?? 0;
+
+    // Replace pending_actions entirely (not merge)
+    session['pending_actions'] = pendingActions;
+    session['last_activity'] = DateTime.now().millisecondsSinceEpoch;
+
+    // Save back with TTL
+    await redis.set(key, jsonEncode(session), expireSeconds: 86400);
+
+    // ignore: avoid_print
+    print('[AI Session] Updated pending_actions: $previousCount -> ${pendingActions.length}');
   }
 
   Future<AiSession?> _loadSession(String tenantId, String sessionId) async {
