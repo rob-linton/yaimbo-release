@@ -1,6 +1,9 @@
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
+import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
+
+import '../../providers/ai_drawer_provider.dart';
 
 /// Global keyboard shortcuts handler
 class KeyboardShortcuts extends StatelessWidget {
@@ -43,6 +46,12 @@ class KeyboardShortcuts extends StatelessWidget {
         // Help
         LogicalKeySet(LogicalKeyboardKey.shift, LogicalKeyboardKey.slash):
             const ShowHelpIntent(),
+
+        // AI drawer toggle (Ctrl+/ or Cmd+/)
+        LogicalKeySet(LogicalKeyboardKey.control, LogicalKeyboardKey.slash):
+            const ToggleAiDrawerIntent(),
+        LogicalKeySet(LogicalKeyboardKey.meta, LogicalKeyboardKey.slash):
+            const ToggleAiDrawerIntent(),
       },
       child: Actions(
         actions: <Type, Action<Intent>>{
@@ -50,6 +59,7 @@ class KeyboardShortcuts extends StatelessWidget {
           SearchIntent: SearchAction(),
           DismissIntent: DismissAction(),
           ShowHelpIntent: ShowHelpAction(),
+          ToggleAiDrawerIntent: ToggleAiDrawerAction(),
         },
         child: child,
       ),
@@ -131,6 +141,24 @@ class ShowHelpAction extends Action<ShowHelpIntent> {
         context: context,
         builder: (context) => const KeyboardShortcutsHelp(),
       );
+    }
+  }
+}
+
+/// Intent for toggling the AI drawer
+class ToggleAiDrawerIntent extends Intent {
+  const ToggleAiDrawerIntent();
+}
+
+/// Action for toggling the AI drawer
+class ToggleAiDrawerAction extends Action<ToggleAiDrawerIntent> {
+  @override
+  void invoke(ToggleAiDrawerIntent intent) {
+    final context = primaryFocus?.context;
+    if (context != null) {
+      // Find the ProviderScope and toggle the drawer
+      final container = ProviderScope.containerOf(context, listen: false);
+      container.read(aiDrawerProvider.notifier).toggle();
     }
   }
 }
@@ -261,6 +289,7 @@ class KeyboardShortcutsHelp extends StatelessWidget {
           mainAxisSize: MainAxisSize.min,
           children: [
             _ShortcutRow('$modifier + K', 'Command palette'),
+            _ShortcutRow('$modifier + /', 'Toggle AI Assistant drawer'),
             _ShortcutRow('$modifier + D', 'Go to Dashboard'),
             _ShortcutRow('$modifier + T', 'Go to Tenants'),
             _ShortcutRow('$modifier + R', 'Go to Routes'),

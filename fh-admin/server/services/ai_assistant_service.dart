@@ -304,6 +304,7 @@ class AiAssistantService {
     String? sessionId,
     List<ChatMessage>? conversationHistory,
     String? preferredModel,
+    Map<String, dynamic>? screenContext,
   }) async {
     if (!isAvailable) {
       throw Exception('AI Assistant not configured - CLAUDE_API_KEY not set');
@@ -320,8 +321,10 @@ class AiAssistantService {
       forceModel: preferredModel != null,
     );
 
-    // Build context from Redis
-    final context = await _contextBuilder.build(tenantId);
+    // Build context from Redis - use focused context if screen context provided
+    final context = screenContext != null
+        ? await _contextBuilder.buildFocused(tenantId, screenContext: screenContext)
+        : await _contextBuilder.build(tenantId);
 
     // Build system prompt with documentation
     final systemPrompt = AiDocumentationLoader.buildSystemPrompt(mode: mode.name);

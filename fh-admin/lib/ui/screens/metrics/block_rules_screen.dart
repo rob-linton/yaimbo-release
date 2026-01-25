@@ -4,6 +4,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import '../../../providers/auth_provider.dart';
 import '../../../providers/config_provider.dart';
 import '../../../providers/metrics_provider.dart';
+import '../../../providers/screen_context_provider.dart';
 import '../../../providers/tenant_provider.dart';
 import '../../../providers/whitelist_provider.dart';
 import '../../theme/app_theme.dart';
@@ -185,8 +186,28 @@ class _BlockRulesScreenState extends ConsumerState<BlockRulesScreen> {
         setState(() => _selectedTenantId = authState.tenantId);
         // Also load GeoIP status for regular users
         ref.read(geoIpProvider.notifier).load();
+        _updateScreenContext();
       }
     });
+  }
+
+  @override
+  void dispose() {
+    ref.read(screenContextProvider.notifier).clearContext();
+    super.dispose();
+  }
+
+  void _updateScreenContext() {
+    if (_selectedTenantId == null) return;
+    ref.read(screenContextProvider.notifier).setContext(
+      ScreenContext(
+        screenType: ScreenType.blockRules,
+        tenantId: _selectedTenantId!,
+        focusData: {
+          'filter_type': _filterType?.name,
+        },
+      ),
+    );
   }
 
   @override
@@ -552,6 +573,7 @@ class _BlockRulesScreenState extends ConsumerState<BlockRulesScreen> {
                       }).toList(),
                       onChanged: (value) {
                         setState(() => _selectedTenantId = value);
+                        _updateScreenContext();
                       },
                     ),
             ),

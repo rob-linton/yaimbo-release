@@ -35,6 +35,8 @@ import 'ui/widgets/sidebar.dart';
 import 'ui/widgets/tls_warning_banner.dart';
 import 'ui/widgets/license_banner.dart';
 import 'ui/widgets/update_banner.dart';
+import 'ui/widgets/ai_drawer/ai_drawer.dart';
+import 'providers/ai_drawer_provider.dart';
 
 // Theme mode provider
 final themeModeProvider = StateProvider<ThemeMode>((ref) => ThemeMode.dark);
@@ -316,117 +318,186 @@ class _SplashScreen extends StatelessWidget {
   }
 }
 
-class MainShell extends ConsumerWidget {
+class MainShell extends ConsumerStatefulWidget {
   final Widget child;
 
   const MainShell({super.key, required this.child});
 
   @override
-  Widget build(BuildContext context, WidgetRef ref) {
+  ConsumerState<MainShell> createState() => _MainShellState();
+}
+
+class _MainShellState extends ConsumerState<MainShell> {
+  // Breakpoints for responsive behavior
+  static const double _narrowBreakpoint = 800.0;
+  static const double _mediumBreakpoint = 1200.0;
+
+  @override
+  Widget build(BuildContext context) {
     final isCollapsed = ref.watch(sidebarCollapsedProvider);
     final isDark = Theme.of(context).brightness == Brightness.dark;
+    final drawerState = ref.watch(aiDrawerProvider);
 
-    return Scaffold(
-      body: Row(
+    return LayoutBuilder(
+      builder: (context, constraints) {
+        final screenWidth = constraints.maxWidth;
+
+        // Auto-close drawer on very narrow screens
+        if (screenWidth < _narrowBreakpoint && drawerState.isOpen) {
+          // Schedule for after build to avoid setState during build
+          WidgetsBinding.instance.addPostFrameCallback((_) {
+            ref.read(aiDrawerProvider.notifier).close();
+          });
+        }
+
+        // Adjust drawer width based on screen size
+        final targetWidth = _calculateDrawerWidth(screenWidth);
+        if (drawerState.width != targetWidth) {
+          WidgetsBinding.instance.addPostFrameCallback((_) {
+            ref.read(aiDrawerProvider.notifier).setWidth(targetWidth);
+          });
+        }
+
+        // Hide the AI toggle button on narrow screens
+        final showAiButton = screenWidth >= _narrowBreakpoint;
+
+        return Scaffold(
+      body: Stack(
         children: [
-          // Sidebar
-          Sidebar(
-            isCollapsed: isCollapsed,
-            onToggle: () {
-              ref.read(sidebarCollapsedProvider.notifier).state = !isCollapsed;
-            },
-          ),
+          // Main layout row
+          Row(
+            children: [
+              // Sidebar
+              Sidebar(
+                isCollapsed: isCollapsed,
+                onToggle: () {
+                  ref.read(sidebarCollapsedProvider.notifier).state = !isCollapsed;
+                },
+              ),
 
-          // Main content
-          Expanded(
-            child: Column(
-              children: [
-                // Top bar
-                Container(
-                  height: 64,
-                  padding: const EdgeInsets.symmetric(horizontal: 24),
-                  decoration: BoxDecoration(
-                    color: isDark ? AppTheme.darkSurface : AppTheme.lightSurface,
-                    border: Border(
-                      bottom: BorderSide(
-                        color: isDark ? AppTheme.darkBorder : AppTheme.lightBorder,
+              // Main content (shrinks when drawer is open)
+              Expanded(
+                child: Column(
+                  children: [
+                    // Top bar
+                    Container(
+                      height: 64,
+                      padding: const EdgeInsets.symmetric(horizontal: 24),
+                      decoration: BoxDecoration(
+                        color: isDark ? AppTheme.darkSurface : AppTheme.lightSurface,
+                        border: Border(
+                          bottom: BorderSide(
+                            color: isDark ? AppTheme.darkBorder : AppTheme.lightBorder,
+                          ),
+                        ),
+                      ),
+                      child: Row(
+                        children: [
+                          // Breadcrumb / Page title could go here
+                          const Spacer(),
+
+                          // AI Assistant toggle (when drawer is closed and screen is wide enough)
+                          if (!drawerState.isOpen && showAiButton)
+                            IconButton(
+                              icon: const Icon(Icons.smart_toy),
+                              onPressed: () {
+                                ref.read(aiDrawerProvider.notifier).open();
+                              },
+                              tooltip: 'Open AI Assistant (Ctrl+/)',
+                            ),
+
+                          const SizedBox(width: 8),
+
+                          // Theme toggle
+                          IconButton(
+                            icon: Icon(
+                              isDark ? Icons.light_mode : Icons.dark_mode,
+                            ),
+                            onPressed: () {
+                              ref.read(themeModeProvider.notifier).state =
+                                  isDark ? ThemeMode.light : ThemeMode.dark;
+                            },
+                            tooltip: isDark ? 'Light mode' : 'Dark mode',
+                          ),
+
+                          const SizedBox(width: 8),
+
+                          // Connection status
+                          Container(
+                            padding: const EdgeInsets.symmetric(
+                              horizontal: 12,
+                              vertical: 6,
+                            ),
+                            decoration: BoxDecoration(
+                              color: AppTheme.success.withAlpha(25),
+                              borderRadius: BorderRadius.circular(20),
+                            ),
+                            child: Row(
+                              mainAxisSize: MainAxisSize.min,
+                              children: [
+                                Container(
+                                  width: 8,
+                                  height: 8,
+                                  decoration: const BoxDecoration(
+                                    color: AppTheme.success,
+                                    shape: BoxShape.circle,
+                                  ),
+                                ),
+                                const SizedBox(width: 8),
+                                const Text(
+                                  'Connected',
+                                  style: TextStyle(
+                                    color: AppTheme.success,
+                                    fontWeight: FontWeight.w500,
+                                    fontSize: 13,
+                                  ),
+                                ),
+                              ],
+                            ),
+                          ),
+                        ],
                       ),
                     ),
-                  ),
-                  child: Row(
-                    children: [
-                      // Breadcrumb / Page title could go here
-                      const Spacer(),
 
-                      // Theme toggle
-                      IconButton(
-                        icon: Icon(
-                          isDark ? Icons.light_mode : Icons.dark_mode,
-                        ),
-                        onPressed: () {
-                          ref.read(themeModeProvider.notifier).state =
-                              isDark ? ThemeMode.light : ThemeMode.dark;
-                        },
-                        tooltip: isDark ? 'Light mode' : 'Dark mode',
-                      ),
+                    // TLS warning banner (shown when no TLS configured)
+                    const TlsWarningBanner(),
 
-                      const SizedBox(width: 8),
+                    // License banner (shown for trial/expired licenses)
+                    const LicenseBanner(),
 
-                      // Connection status
-                      Container(
-                        padding: const EdgeInsets.symmetric(
-                          horizontal: 12,
-                          vertical: 6,
-                        ),
-                        decoration: BoxDecoration(
-                          color: AppTheme.success.withAlpha(25),
-                          borderRadius: BorderRadius.circular(20),
-                        ),
-                        child: Row(
-                          mainAxisSize: MainAxisSize.min,
-                          children: [
-                            Container(
-                              width: 8,
-                              height: 8,
-                              decoration: const BoxDecoration(
-                                color: AppTheme.success,
-                                shape: BoxShape.circle,
-                              ),
-                            ),
-                            const SizedBox(width: 8),
-                            const Text(
-                              'Connected',
-                              style: TextStyle(
-                                color: AppTheme.success,
-                                fontWeight: FontWeight.w500,
-                                fontSize: 13,
-                              ),
-                            ),
-                          ],
-                        ),
-                      ),
-                    ],
-                  ),
+                    // Update banner (shown when new version available)
+                    const UpdateBanner(),
+
+                    // Page content
+                    Expanded(
+                      child: widget.child,
+                    ),
+                  ],
                 ),
+              ),
 
-                // TLS warning banner (shown when no TLS configured)
-                const TlsWarningBanner(),
-
-                // License banner (shown for trial/expired licenses)
-                const LicenseBanner(),
-
-                // Update banner (shown when new version available)
-                const UpdateBanner(),
-
-                // Page content
-                Expanded(
-                  child: child,
-                ),
-              ],
-            ),
+              // AI Drawer (right side)
+              const AiDrawer(),
+            ],
           ),
         ],
       ),
     );
+      },
+    );
+  }
+
+  /// Calculate optimal drawer width based on screen width.
+  double _calculateDrawerWidth(double screenWidth) {
+    if (screenWidth < _narrowBreakpoint) {
+      // On narrow screens, drawer takes full width (but will be auto-closed)
+      return AiDrawerState.minWidth;
+    } else if (screenWidth < _mediumBreakpoint) {
+      // On medium screens, use minimum width
+      return AiDrawerState.minWidth;
+    } else {
+      // On large screens, use default width
+      return AiDrawerState.defaultWidth;
+    }
   }
 }

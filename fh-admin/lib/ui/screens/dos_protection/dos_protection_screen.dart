@@ -3,6 +3,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../../providers/auth_provider.dart';
 import '../../../providers/dos_protection_provider.dart';
+import '../../../providers/screen_context_provider.dart';
 import '../../../providers/tenant_provider.dart';
 import '../../theme/app_theme.dart';
 import '../../widgets/floating_label_field.dart';
@@ -27,14 +28,38 @@ class _DosProtectionScreenState extends ConsumerState<DosProtectionScreen> {
       } else if (authState.tenantId != null) {
         setState(() => _selectedTenantId = authState.tenantId);
         ref.read(dosProtectionProvider(authState.tenantId!).notifier).loadAll();
+        _updateScreenContext(authState.tenantId!);
       }
     });
+  }
+
+  @override
+  void dispose() {
+    // Clear screen context when leaving
+    ref.read(screenContextProvider.notifier).clearContext();
+    super.dispose();
+  }
+
+  void _updateScreenContext(String tenantId) {
+    final dosState = ref.read(dosProtectionProvider(tenantId));
+    ref.read(screenContextProvider.notifier).setContext(
+      ScreenContext(
+        screenType: ScreenType.dosProtection,
+        tenantId: tenantId,
+        focusData: {
+          'mode': dosState.config?.mode ?? 'unknown',
+          'blocked_count': dosState.blockedIps.length,
+          'threat_level': dosState.status?.threatLevel ?? 'normal',
+        },
+      ),
+    );
   }
 
   void _onTenantChanged(String? tenantId) {
     setState(() => _selectedTenantId = tenantId);
     if (tenantId != null) {
       ref.read(dosProtectionProvider(tenantId).notifier).loadAll();
+      _updateScreenContext(tenantId);
     }
   }
 

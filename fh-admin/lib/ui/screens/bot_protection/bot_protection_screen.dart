@@ -4,6 +4,7 @@ import 'package:intl/intl.dart';
 
 import '../../../providers/auth_provider.dart';
 import '../../../providers/bot_protection_provider.dart';
+import '../../../providers/screen_context_provider.dart';
 import '../../../providers/tenant_provider.dart';
 import '../../theme/app_theme.dart';
 import 'category_details.dart';
@@ -39,14 +40,38 @@ class _BotProtectionScreenState extends ConsumerState<BotProtectionScreen> {
       } else if (authState.tenantId != null) {
         setState(() => _selectedTenantId = authState.tenantId);
         ref.read(botProtectionProvider(authState.tenantId!).notifier).load();
+        _updateScreenContext();
       }
     });
+  }
+
+  @override
+  void dispose() {
+    ref.read(screenContextProvider.notifier).clearContext();
+    super.dispose();
+  }
+
+  void _updateScreenContext() {
+    if (_selectedTenantId == null) return;
+    final botState = ref.read(botProtectionProvider(_selectedTenantId!));
+    ref.read(screenContextProvider.notifier).setContext(
+      ScreenContext(
+        screenType: ScreenType.botProtection,
+        tenantId: _selectedTenantId!,
+        focusData: {
+          'enabled_categories': botState.enabledCategories.length,
+          'total_blocks': botState.totalBlocks,
+          'auto_block_mode': botState.autoBlockConfig.mode,
+        },
+      ),
+    );
   }
 
   void _onTenantChanged(String? tenantId) {
     setState(() => _selectedTenantId = tenantId);
     if (tenantId != null) {
       ref.read(botProtectionProvider(tenantId).notifier).load();
+      _updateScreenContext();
     }
   }
 

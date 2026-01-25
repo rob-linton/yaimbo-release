@@ -4,6 +4,7 @@ import 'package:go_router/go_router.dart';
 
 import '../../../providers/auth_provider.dart';
 import '../../../providers/metrics_provider.dart';
+import '../../../providers/screen_context_provider.dart';
 import '../../../providers/tenant_provider.dart';
 import '../../../providers/trust_provider.dart';
 import '../../theme/app_theme.dart';
@@ -60,16 +61,33 @@ class _ConnectionsScreenState extends ConsumerState<ConnectionsScreen> {
         setState(() => _selectedTenantId = authState.tenantId);
         _loadConnections();
         _startAutoRefresh();
+        _updateScreenContext();
       }
     });
   }
 
   @override
   void dispose() {
+    ref.read(screenContextProvider.notifier).clearContext();
     _stopAutoRefresh();
     _scrollController.removeListener(_onScroll);
     _scrollController.dispose();
     super.dispose();
+  }
+
+  void _updateScreenContext() {
+    if (_selectedTenantId == null) return;
+    final connectionsState = ref.read(connectionsProvider(_selectedTenantId!));
+    ref.read(screenContextProvider.notifier).setContext(
+      ScreenContext(
+        screenType: ScreenType.connections,
+        tenantId: _selectedTenantId!,
+        focusData: {
+          'connection_count': connectionsState.connections.length,
+          'has_filters': _filterAutoBlocked || _filterNearThreshold || _filterHighBotActivity,
+        },
+      ),
+    );
   }
 
   void _onScroll() {
@@ -389,6 +407,7 @@ class _ConnectionsScreenState extends ConsumerState<ConnectionsScreen> {
                         if (value != null) {
                           _loadConnections();
                           _startAutoRefresh();
+                          _updateScreenContext();
                         }
                       },
                     ),

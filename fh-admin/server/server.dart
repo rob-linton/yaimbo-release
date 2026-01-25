@@ -30,6 +30,8 @@ import 'handlers/version_handlers.dart';
 import 'handlers/billing_handlers.dart';
 import 'handlers/notification_handlers.dart';
 import 'handlers/ai_assistant_handlers.dart';
+import 'handlers/ai_alert_handlers.dart';
+import 'services/ai_alert_service.dart';
 import 'middleware/cors_middleware.dart';
 import 'services/ai_assistant_service.dart';
 import 'services/ai_documentation_loader.dart';
@@ -49,6 +51,7 @@ import 'services/metrics_stream_service.dart';
 import 'services/quota_service.dart';
 import 'services/quota_alert_service.dart';
 import 'services/billing_service.dart';
+import 'services/ai_alert_monitor.dart';
 
 class ServerConfig {
   final String redisUrl;
@@ -253,9 +256,21 @@ Future<void> startServer(ServerConfig config) async {
     claudeApiKey: claudeApiKey,
   );
 
+  // Create AI Alert service and handlers
+  final aiAlertService = AiAlertService(redis: redisService);
+
   final proactiveMonitorService = ProactiveMonitorService(
     redis: redisService,
     claudeApiKey: claudeApiKey,
+    alertService: aiAlertService,
+    emailService: yaimboEmailService,
+  );
+
+  // Create AI Alert Monitor for real-time checks (every 5 minutes)
+  final aiAlertMonitor = AiAlertMonitor(
+    redis: redisService,
+    alertService: aiAlertService,
+    emailService: yaimboEmailService,
   );
 
   final aiAssistantHandlers = AiAssistantHandlers(
@@ -264,6 +279,14 @@ Future<void> startServer(ServerConfig config) async {
     aiService: aiService,
     licenseService: licenseService,
     proactiveService: proactiveMonitorService,
+  );
+
+  final aiAlertHandlers = AiAlertHandlers(
+    redisService: redisService,
+    authService: authService,
+    alertService: aiAlertService,
+    licenseService: licenseService,
+    emailService: yaimboEmailService,
   );
 
   // Initialize GeoIP state (reset stale loading states from crashed sessions)
@@ -608,6 +631,20 @@ Future<void> startServer(ServerConfig config) async {
   protectedRouter.get('/api/admin/ai/settings', aiAssistantHandlers.getAiAdminSettings);
   protectedRouter.put('/api/admin/ai/settings', aiAssistantHandlers.updateAiAdminSettings);
 
+  // AI Assistant Alert routes (Professional+ tier)
+  protectedRouter.get('/api/tenants/<id>/ai-assistant/alerts', aiAlertHandlers.getAlerts);
+  protectedRouter.put('/api/tenants/<id>/ai-assistant/alerts/config', aiAlertHandlers.updateConfig);
+  protectedRouter.get('/api/tenants/<id>/ai-assistant/alerts/rules', aiAlertHandlers.listRules);
+  protectedRouter.post('/api/tenants/<id>/ai-assistant/alerts/rules', aiAlertHandlers.createRule);
+  protectedRouter.put('/api/tenants/<id>/ai-assistant/alerts/rules/<ruleId>', aiAlertHandlers.updateRule);
+  protectedRouter.delete('/api/tenants/<id>/ai-assistant/alerts/rules/<ruleId>', aiAlertHandlers.deleteRule);
+  protectedRouter.post('/api/tenants/<id>/ai-assistant/alerts/rules/<ruleId>/toggle', aiAlertHandlers.toggleRule);
+  protectedRouter.post('/api/tenants/<id>/ai-assistant/alerts/test', aiAlertHandlers.sendTestAlert);
+  protectedRouter.get('/api/tenants/<id>/ai-assistant/alerts/history', aiAlertHandlers.getHistory);
+  protectedRouter.get('/api/tenants/<id>/ai-assistant/alerts/recipients', aiAlertHandlers.getRecipients);
+  protectedRouter.put('/api/tenants/<id>/ai-assistant/alerts/recipients', aiAlertHandlers.updateRecipients);
+  protectedRouter.post('/api/tenants/<id>/ai-assistant/alerts/seed-defaults', aiAlertHandlers.seedDefaults);
+
   // Billing routes (super-admin + Agency tier only)
   protectedRouter.get('/api/billing/config', billingHandlers.getConfig);
   protectedRouter.put('/api/billing/config', billingHandlers.updateConfig);
@@ -780,6 +817,7 @@ Future<void> startServer(ServerConfig config) async {
   quotaAlertService.start();
   licenseScheduler.start();
   proactiveMonitorService.start(); // AI proactive monitoring (daily)
+  aiAlertMonitor.start(); // AI real-time alert checks (every 5 minutes)
 
   if (config.autoOpen) {
     final url = 'http://localhost:${server.port}';
@@ -799,6 +837,7 @@ Future<void> startServer(ServerConfig config) async {
     quotaAlertService.stop();
     licenseScheduler.stop();
     proactiveMonitorService.stop();
+    aiAlertMonitor.stop();
     rateLimiter.dispose();
     metricsStreamService.dispose();
     await redisService.close();

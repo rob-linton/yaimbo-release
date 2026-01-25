@@ -339,6 +339,40 @@ class YaimboEmailService {
     );
   }
 
+  /// Send AI Assistant alert email
+  ///
+  /// Sends notifications when AI monitoring detects issues.
+  /// Used for health score drops, attacks, false positives, etc.
+  Future<EmailSendResult> sendAiAlert({
+    required String toEmail,
+    required String tenantId,
+    required String tenantName,
+    required String severity, // 'info', 'warning', 'critical'
+    required String alertType, // e.g., 'health_score_drop', 'attack_detected'
+    required String title,
+    required String message,
+    Map<String, dynamic>? triggerData,
+    List<Map<String, dynamic>>? recommendedActions,
+    String? dashboardUrl,
+  }) async {
+    return await _sendEmail(
+      type: 'ai_alert',
+      to: toEmail,
+      data: {
+        'tenant_id': tenantId,
+        'tenant_name': tenantName,
+        'severity': severity,
+        'alert_type': alertType,
+        'title': title,
+        'message': message,
+        'trigger_data': triggerData,
+        'recommended_actions': recommendedActions,
+        'dashboard_url': dashboardUrl,
+        'timestamp': DateTime.now().toIso8601String(),
+      },
+    );
+  }
+
   /// Clear quota email sent flags for a tenant
   ///
   /// Call when quota warning is cleared (usage drops below threshold)

@@ -8,6 +8,7 @@ import '../../../providers/license_provider.dart';
 import '../../../providers/tenant_provider.dart';
 import '../../../services/api_client.dart';
 import '../../theme/app_theme.dart';
+import 'alerts_tab.dart';
 import 'widgets/message_bubble.dart';
 import 'widgets/action_card.dart';
 import 'widgets/thinking_indicator.dart';
@@ -26,12 +27,16 @@ class AiAssistantScreen extends ConsumerStatefulWidget {
   ConsumerState<AiAssistantScreen> createState() => _AiAssistantScreenState();
 }
 
-class _AiAssistantScreenState extends ConsumerState<AiAssistantScreen> {
+class _AiAssistantScreenState extends ConsumerState<AiAssistantScreen>
+    with SingleTickerProviderStateMixin {
   final _messageController = TextEditingController();
   final _apiKeyController = TextEditingController();
   final _scrollController = ScrollController();
   final _focusNode = FocusNode();
   bool _isSavingApiKey = false;
+
+  // Tab controller for Chat/Alerts tabs
+  late TabController _tabController;
 
   // Tenant selector for super-admins (null uses default logic)
   String? _selectedTenantId;
@@ -87,6 +92,7 @@ class _AiAssistantScreenState extends ConsumerState<AiAssistantScreen> {
   @override
   void initState() {
     super.initState();
+    _tabController = TabController(length: 2, vsync: this);
     WidgetsBinding.instance.addPostFrameCallback((_) {
       _initialize();
     });
@@ -118,6 +124,7 @@ class _AiAssistantScreenState extends ConsumerState<AiAssistantScreen> {
 
   @override
   void dispose() {
+    _tabController.dispose();
     _messageController.dispose();
     _apiKeyController.dispose();
     _scrollController.dispose();
@@ -273,49 +280,62 @@ class _AiAssistantScreenState extends ConsumerState<AiAssistantScreen> {
       backgroundColor: isDark ? AppTheme.darkBg : AppTheme.lightBg,
       body: Column(
         children: [
-          // Header
+          // Header with tabs
           _buildHeader(context, tenantId, state, isDark),
 
-          // API key banner for super-admin (when key is configured)
-          if (authState.isSuperAdmin) _buildApiKeyBanner(context, tenantId, state, isDark),
+          // API key banner for super-admin (when key is configured) - only on Chat tab
+          if (authState.isSuperAdmin && _tabController.index == 0)
+            _buildApiKeyBanner(context, tenantId, state, isDark),
 
-          // Main content
+          // Main content - TabBarView
           Expanded(
-            child: Row(
+            child: TabBarView(
+              controller: _tabController,
               children: [
-                // Chat area (main)
-                Expanded(
-                  flex: 3,
-                  child: Column(
-                    children: [
-                      // Messages
-                      Expanded(
-                        child: _buildChatArea(context, tenantId, state, isDark),
-                      ),
+                // Chat tab
+                Row(
+                  children: [
+                    // Chat area (main)
+                    Expanded(
+                      flex: 3,
+                      child: Column(
+                        children: [
+                          // Messages
+                          Expanded(
+                            child: _buildChatArea(context, tenantId, state, isDark),
+                          ),
 
-                      // Quick action chips (when conversation started)
-                      if (state.messages.isNotEmpty)
-                        _buildQuickActionChips(context, tenantId, state, isDark),
+                          // Quick action chips (when conversation started)
+                          if (state.messages.isNotEmpty)
+                            _buildQuickActionChips(context, tenantId, state, isDark),
 
-                      // Input bar
-                      _buildInputBar(context, tenantId, state, isDark),
-                    ],
-                  ),
-                ),
-
-                // Pending actions panel (side) - only show unapplied actions
-                if (state.pendingActions.any((a) => !a.applied))
-                  Container(
-                    width: 400,
-                    decoration: BoxDecoration(
-                      border: Border(
-                        left: BorderSide(
-                          color: isDark ? AppTheme.darkBorder : AppTheme.lightBorder,
-                        ),
+                          // Input bar
+                          _buildInputBar(context, tenantId, state, isDark),
+                        ],
                       ),
                     ),
-                    child: _buildActionsPanel(context, tenantId, state, isDark),
-                  ),
+
+                    // Pending actions panel (side) - only show unapplied actions
+                    if (state.pendingActions.any((a) => !a.applied))
+                      Container(
+                        width: 400,
+                        decoration: BoxDecoration(
+                          border: Border(
+                            left: BorderSide(
+                              color: isDark ? AppTheme.darkBorder : AppTheme.lightBorder,
+                            ),
+                          ),
+                        ),
+                        child: _buildActionsPanel(context, tenantId, state, isDark),
+                      ),
+                  ],
+                ),
+
+                // Alerts tab
+                AlertsTab(
+                  tenantId: tenantId,
+                  isDark: isDark,
+                ),
               ],
             ),
           ),
@@ -333,7 +353,6 @@ class _AiAssistantScreenState extends ConsumerState<AiAssistantScreen> {
     final authState = ref.watch(authProvider);
 
     return Container(
-      padding: const EdgeInsets.symmetric(horizontal: 24, vertical: 16),
       decoration: BoxDecoration(
         color: isDark ? AppTheme.darkSurface : AppTheme.lightSurface,
         border: Border(
@@ -342,42 +361,76 @@ class _AiAssistantScreenState extends ConsumerState<AiAssistantScreen> {
           ),
         ),
       ),
-      child: Row(
+      child: Column(
+        mainAxisSize: MainAxisSize.min,
         children: [
-          // Title
-          Icon(
-            Icons.smart_toy,
-            size: 28,
-            color: Theme.of(context).colorScheme.primary,
+          // Top row: Title, tenant selector, controls
+          Padding(
+            padding: const EdgeInsets.symmetric(horizontal: 24, vertical: 16),
+            child: Row(
+              children: [
+                // Title
+                Icon(
+                  Icons.smart_toy,
+                  size: 28,
+                  color: Theme.of(context).colorScheme.primary,
+                ),
+                const SizedBox(width: 12),
+                Text(
+                  'AI Assistant',
+                  style: Theme.of(context).textTheme.headlineSmall,
+                ),
+
+                // Tenant selector for super-admins - prominent placement
+                if (authState.isSuperAdmin) ...[
+                  const SizedBox(width: 24),
+                  _buildTenantSelector(context, isDark),
+                ],
+
+                const Spacer(),
+
+                // Model selector (only show on Chat tab)
+                if (_tabController.index == 0) ...[
+                  _buildModelSelector(context, tenantId, state, isDark),
+                  const SizedBox(width: 12),
+                ],
+
+                // Health score badge (if available)
+                if (state.lastAnalysis?.healthScore != null)
+                  _buildHealthBadge(context, state.lastAnalysis!.healthScore!, isDark),
+              ],
+            ),
           ),
-          const SizedBox(width: 12),
-          Text(
-            'AI Assistant',
-            style: Theme.of(context).textTheme.headlineSmall,
+
+          // Tab bar
+          TabBar(
+            controller: _tabController,
+            onTap: (_) => setState(() {}), // Rebuild to update header controls
+            tabs: const [
+              Tab(
+                child: Row(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    Icon(Icons.chat, size: 18),
+                    SizedBox(width: 8),
+                    Text('Chat'),
+                  ],
+                ),
+              ),
+              Tab(
+                child: Row(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    Icon(Icons.notifications, size: 18),
+                    SizedBox(width: 8),
+                    Text('Alerts'),
+                  ],
+                ),
+              ),
+            ],
+            indicatorSize: TabBarIndicatorSize.label,
+            labelPadding: const EdgeInsets.symmetric(horizontal: 24),
           ),
-
-          // Tenant selector for super-admins - prominent placement
-          if (authState.isSuperAdmin) ...[
-            const SizedBox(width: 24),
-            _buildTenantSelector(context, isDark),
-          ],
-
-          const Spacer(),
-
-          // Mode selector - HIDDEN for now, may restore in future
-          // The Plan and Auto modes are not currently useful, defaulting to Ask mode
-          // _buildModeSelector(context, tenantId, state, isDark),
-
-          const SizedBox(width: 12),
-
-          // Model selector
-          _buildModelSelector(context, tenantId, state, isDark),
-
-          const SizedBox(width: 12),
-
-          // Health score badge (if available)
-          if (state.lastAnalysis?.healthScore != null)
-            _buildHealthBadge(context, state.lastAnalysis!.healthScore!, isDark),
         ],
       ),
     );

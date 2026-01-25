@@ -6,6 +6,7 @@ import 'package:go_router/go_router.dart';
 import '../../providers/auth_provider.dart';
 import '../../providers/tenant_branding_provider.dart';
 import '../../providers/notification_provider.dart';
+import '../../providers/pending_actions_badge_provider.dart';
 import '../../version.dart';
 import '../theme/app_theme.dart';
 import 'profile_dialog.dart';
@@ -450,6 +451,35 @@ class _SidebarState extends ConsumerState<Sidebar> {
         loading: () => navItem,
         error: (_, __) => navItem,
       );
+    }
+
+    // Add red dot badge for AI Assistant when there are pending actions from automated alerts
+    if (item.route == '/ai-assistant') {
+      final badgeState = ref.watch(pendingActionsBadgeProvider);
+      if (badgeState.showBadge) {
+        return Stack(
+          clipBehavior: Clip.none,
+          children: [
+            navItem,
+            Positioned(
+              right: isCollapsed ? 8 : 20,
+              top: 8,
+              child: Container(
+                width: 10,
+                height: 10,
+                decoration: BoxDecoration(
+                  color: AppTheme.error,
+                  shape: BoxShape.circle,
+                  border: Border.all(
+                    color: isDark ? AppTheme.darkSurface : AppTheme.lightSurface,
+                    width: 2,
+                  ),
+                ),
+              ),
+            ),
+          ],
+        );
+      }
     }
 
     return navItem;

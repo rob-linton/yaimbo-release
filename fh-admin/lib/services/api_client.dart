@@ -1103,6 +1103,7 @@ class ApiClient {
     String? sessionId,
     List<Map<String, dynamic>>? history,
     String? model,
+    Map<String, dynamic>? screenContext,
   }) async {
     return post('/api/tenants/$tenantId/ai-assistant/analyze', {
       'message': message,
@@ -1110,6 +1111,7 @@ class ApiClient {
       if (sessionId != null) 'session_id': sessionId,
       if (history != null) 'history': history,
       if (model != null) 'model': model,
+      if (screenContext != null) 'screen_context': screenContext,
     });
   }
 
@@ -1205,5 +1207,107 @@ class ApiClient {
     return put('/api/admin/ai/settings', {
       if (apiKey != null) 'api_key': apiKey,
     });
+  }
+
+  // ============================================
+  // AI Assistant Alerts
+  // ============================================
+
+  /// Get full alert state (config, recipients, rules, history)
+  Future<Map<String, dynamic>> getAiAlerts(String tenantId) async {
+    return get('/api/tenants/$tenantId/ai-assistant/alerts');
+  }
+
+  /// Update alert configuration
+  Future<Map<String, dynamic>> updateAiAlertConfig(
+    String tenantId, {
+    required bool enabled,
+    required bool includeSuperAdmin,
+    required String minSeverity,
+    required int cooldownHours,
+    required String digestMode,
+  }) async {
+    return put('/api/tenants/$tenantId/ai-assistant/alerts/config', {
+      'enabled': enabled,
+      'include_super_admin': includeSuperAdmin,
+      'min_severity': minSeverity,
+      'cooldown_hours': cooldownHours,
+      'digest_mode': digestMode,
+    });
+  }
+
+  /// Get alert rules
+  Future<Map<String, dynamic>> getAiAlertRules(String tenantId) async {
+    return get('/api/tenants/$tenantId/ai-assistant/alerts/rules');
+  }
+
+  /// Create an alert rule
+  Future<Map<String, dynamic>> createAiAlertRule(
+    String tenantId,
+    Map<String, dynamic> rule,
+  ) async {
+    return post('/api/tenants/$tenantId/ai-assistant/alerts/rules', rule);
+  }
+
+  /// Update an alert rule
+  Future<Map<String, dynamic>> updateAiAlertRule(
+    String tenantId,
+    String ruleId,
+    Map<String, dynamic> rule,
+  ) async {
+    return put('/api/tenants/$tenantId/ai-assistant/alerts/rules/$ruleId', rule);
+  }
+
+  /// Delete an alert rule
+  Future<Map<String, dynamic>> deleteAiAlertRule(
+    String tenantId,
+    String ruleId,
+  ) async {
+    return delete('/api/tenants/$tenantId/ai-assistant/alerts/rules/$ruleId');
+  }
+
+  /// Toggle an alert rule's enabled state
+  Future<Map<String, dynamic>> toggleAiAlertRule(
+    String tenantId,
+    String ruleId,
+  ) async {
+    return post('/api/tenants/$tenantId/ai-assistant/alerts/rules/$ruleId/toggle', {});
+  }
+
+  /// Send a test alert
+  Future<Map<String, dynamic>> sendTestAiAlert(String tenantId) async {
+    return post('/api/tenants/$tenantId/ai-assistant/alerts/test', {});
+  }
+
+  /// Get alert history
+  Future<Map<String, dynamic>> getAiAlertHistory(
+    String tenantId, {
+    int limit = 100,
+    int offset = 0,
+  }) async {
+    return get('/api/tenants/$tenantId/ai-assistant/alerts/history', queryParams: {
+      'limit': limit.toString(),
+      'offset': offset.toString(),
+    });
+  }
+
+  /// Get alert recipients
+  Future<Map<String, dynamic>> getAiAlertRecipients(String tenantId) async {
+    return get('/api/tenants/$tenantId/ai-assistant/alerts/recipients');
+  }
+
+  /// Update alert recipients
+  Future<Map<String, dynamic>> updateAiAlertRecipients(
+    String tenantId,
+    List<String> recipients,
+  ) async {
+    return put('/api/tenants/$tenantId/ai-assistant/alerts/recipients', {
+      'recipients': recipients,
+    });
+  }
+
+  /// Seed default alert rules (super-admin only)
+  Future<Map<String, dynamic>> seedAiAlertDefaults(String tenantId) async {
+    return post('/api/tenants/$tenantId/ai-assistant/alerts/seed-defaults', {});
   }
 }

@@ -7,6 +7,8 @@ import '../redis_service.dart';
 import '../models/ai_assistant_models.dart';
 import 'ai_context_builder.dart';
 import 'ai_documentation_loader.dart';
+import 'ai_alert_service.dart';
+import 'yaimbo_email_service.dart';
 
 /// Proactive monitoring service for AI-powered WAF health analysis.
 ///
@@ -25,6 +27,8 @@ class ProactiveMonitorService {
   final String claudeModel = 'claude-sonnet-4-20250514';
 
   final AiContextBuilder _contextBuilder;
+  final AiAlertService? _alertService;
+  final YaimboEmailService? _emailService;
 
   Timer? _scheduledTimer;
   bool _isRunning = false;
@@ -32,7 +36,11 @@ class ProactiveMonitorService {
   ProactiveMonitorService({
     required this.redis,
     this.claudeApiKey,
-  }) : _contextBuilder = AiContextBuilder(redis);
+    AiAlertService? alertService,
+    YaimboEmailService? emailService,
+  })  : _contextBuilder = AiContextBuilder(redis),
+        _alertService = alertService,
+        _emailService = emailService;
 
   /// Check if proactive monitoring is available
   bool get isAvailable => claudeApiKey != null && claudeApiKey!.isNotEmpty;
@@ -188,9 +196,222 @@ Only report issues that actually need attention. An empty issues array is fine i
 
       // Create notifications for critical/warning issues
       await _createNotifications(tenantId, result);
+
+      // Check alert rules and send emails if configured
+      await _checkAlertRules(tenantId, result);
     }
 
     return result;
+  }
+
+  /// Check alert rules against analysis results and send emails
+  Future<void> _checkAlertRules(
+    String tenantId,
+    ProactiveAnalysisResult result,
+  ) async {
+    if (_alertService == null) return;
+
+    // Check if alerts are enabled for this tenant
+    final enabled = await _alertService.isEnabled(tenantId);
+    if (!enabled) return;
+
+    // Get enabled rules
+    final rules = await _alertService.getRules(tenantId);
+    final enabledRules = rules.where((r) => r.enabled).toList();
+    if (enabledRules.isEmpty) return;
+
+    // Build metrics map from analysis result
+    final summary = result.metricsSummary;
+    final metrics = <String, dynamic>{
+      'health_score': result.healthScore,
+      'blocks_24h': summary.blocks24h,
+    };
+
+    // Convert false positive estimate to percentage
+    switch (summary.falsePositiveEstimate) {
+      case 'high':
+        metrics['estimated_fp_rate'] = 50;
+        break;
+      case 'medium':
+        metrics['estimated_fp_rate'] = 25;
+        break;
+      default:
+        metrics['estimated_fp_rate'] = 5;
+    }
+
+    // Convert attack likelihood to boolean
+    metrics['attack_active'] =
+        summary.attackLikelihood == 'active' || summary.attackLikelihood == 'likely';
+
+    // Get config for severity filter
+    final config = await _alertService.getConfig(tenantId);
+    final recipients = await _alertService.getRecipients(tenantId);
+
+    // Get tenant info
+    final tenantMeta = await redis.hgetall('fh:tenant:$tenantId:metadata');
+    final tenantName = tenantMeta['company_name'] ?? tenantId;
+
+    // Check each rule
+    for (final rule in enabledRules) {
+      // Only check health score and false positive rules from proactive analysis
+      if (rule.type != AlertType.healthScoreDrop &&
+          rule.type != AlertType.falsePositiveSurge) {
+        continue;
+      }
+
+      // Check if rule condition is met
+      final currentValue = metrics[rule.conditions.metric];
+      if (currentValue == null) continue;
+
+      final triggered = rule.conditions.evaluate(currentValue);
+      if (!triggered) continue;
+
+      // Check severity meets minimum threshold
+      if (rule.severity.index < config.minSeverity.index) continue;
+
+      // Check cooldown
+      final inCooldown = await _alertService.isInCooldown(tenantId, rule.id);
+      if (inCooldown) continue;
+
+      // Rule triggered! Send alert
+      await _sendAlertForRule(
+        tenantId,
+        tenantName,
+        rule,
+        result,
+        metrics,
+        recipients,
+        config,
+      );
+    }
+  }
+
+  /// Send alert email for a triggered rule
+  Future<void> _sendAlertForRule(
+    String tenantId,
+    String tenantName,
+    AlertRule rule,
+    ProactiveAnalysisResult result,
+    Map<String, dynamic> metrics,
+    List<String> recipients,
+    AlertConfig config,
+  ) async {
+    // Build alert message
+    final message = _buildAlertMessage(rule, result, metrics);
+
+    // Record alert sent (start cooldown)
+    await _alertService!.recordAlertSent(
+      tenantId,
+      rule.id,
+      cooldownHours: rule.cooldownHours,
+    );
+
+    // Add to history
+    final historyEntry = AlertHistoryEntry(
+      id: '${DateTime.now().millisecondsSinceEpoch}_${rule.id}',
+      ruleId: rule.id,
+      ruleName: rule.name,
+      severity: rule.severity,
+      message: message,
+      recipients: recipients,
+      sentAt: DateTime.now().millisecondsSinceEpoch,
+      triggerData: {
+        'health_score': result.healthScore,
+        'issues_count': result.issues.length,
+        'metric': rule.conditions.metric,
+        'current_value': metrics[rule.conditions.metric],
+        'threshold': rule.conditions.value,
+      },
+    );
+    await _alertService.addToHistory(tenantId, historyEntry);
+
+    // Send emails
+    if (_emailService != null && recipients.isNotEmpty) {
+      final recommendedActions = result.issues
+          .where((i) => i.suggestedAction != null)
+          .map((i) => {
+                'action': i.summary,
+                'description': i.suggestedAction!,
+              })
+          .toList();
+
+      for (final email in recipients) {
+        try {
+          await _emailService.sendAiAlert(
+            toEmail: email,
+            tenantId: tenantId,
+            tenantName: tenantName,
+            severity: rule.severity.name,
+            alertType: rule.type.toJsonString(),
+            title: rule.name,
+            message: message,
+            triggerData: {
+              'health_score': result.healthScore,
+              'issues': result.issues.map((i) => i.toJson()).toList(),
+            },
+            recommendedActions: recommendedActions,
+          );
+        } catch (e) {
+          // ignore: avoid_print
+          print('[Proactive Monitor] Failed to send email to $email: $e');
+        }
+      }
+
+      // Also send to super-admin if configured
+      if (config.includeSuperAdmin) {
+        final adminEmail = await redis.get('fh:account:email');
+        if (adminEmail != null && !recipients.contains(adminEmail)) {
+          try {
+            await _emailService.sendAiAlert(
+              toEmail: adminEmail,
+              tenantId: tenantId,
+              tenantName: tenantName,
+              severity: rule.severity.name,
+              alertType: rule.type.toJsonString(),
+              title: rule.name,
+              message: message,
+              triggerData: {
+                'health_score': result.healthScore,
+                'issues': result.issues.map((i) => i.toJson()).toList(),
+              },
+              recommendedActions: recommendedActions,
+            );
+          } catch (e) {
+            // ignore: avoid_print
+            print('[Proactive Monitor] Failed to send email to super-admin: $e');
+          }
+        }
+      }
+    }
+
+    // ignore: avoid_print
+    print('[Proactive Monitor] Alert sent for tenant $tenantId: ${rule.name}');
+  }
+
+  /// Build human-readable alert message from analysis result
+  String _buildAlertMessage(
+    AlertRule rule,
+    ProactiveAnalysisResult result,
+    Map<String, dynamic> metrics,
+  ) {
+    switch (rule.type) {
+      case AlertType.healthScoreDrop:
+        final score = result.healthScore;
+        final issueCount = result.issues.length;
+        if (issueCount > 0) {
+          return 'WAF health score is $score% with $issueCount issue(s) detected. '
+              'Top issue: ${result.issues.first.summary}';
+        }
+        return 'WAF health score dropped to $score%. Review configuration.';
+
+      case AlertType.falsePositiveSurge:
+        final rate = metrics['estimated_fp_rate'] ?? 0;
+        return 'AI analysis estimates a $rate% false positive rate. '
+            'Review recent WAF blocks for legitimate traffic being blocked.';
+
+      default:
+        return rule.description;
+    }
   }
 
   /// Build system prompt for proactive analysis

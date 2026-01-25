@@ -6,6 +6,7 @@ import 'package:intl/intl.dart';
 
 import '../../../providers/auth_provider.dart';
 import '../../../providers/crs_provider.dart';
+import '../../../providers/screen_context_provider.dart';
 import '../../../providers/tenant_provider.dart';
 import '../../theme/app_theme.dart';
 import 'crs_rule_details.dart';
@@ -50,6 +51,7 @@ class _OwaspRulesScreenState extends ConsumerState<OwaspRulesScreen> {
       } else if (authState.tenantId != null) {
         setState(() => _selectedTenantId = authState.tenantId);
         ref.read(crsConfigProvider(authState.tenantId!).notifier).load();
+        _updateScreenContext(authState.tenantId!);
       }
     });
   }
@@ -58,6 +60,8 @@ class _OwaspRulesScreenState extends ConsumerState<OwaspRulesScreen> {
   void dispose() {
     _scrollController.dispose();
     _globalSearchController.dispose();
+    // Clear screen context when leaving
+    ref.read(screenContextProvider.notifier).clearContext();
     super.dispose();
   }
 
@@ -65,7 +69,26 @@ class _OwaspRulesScreenState extends ConsumerState<OwaspRulesScreen> {
     setState(() => _selectedTenantId = tenantId);
     if (tenantId != null) {
       ref.read(crsConfigProvider(tenantId).notifier).load();
+      _updateScreenContext(tenantId);
     }
+  }
+
+  void _updateScreenContext(String tenantId) {
+    final crsState = ref.read(crsConfigProvider(tenantId));
+    ref.read(screenContextProvider.notifier).setContext(
+      ScreenContext(
+        screenType: ScreenType.owaspRules,
+        tenantId: tenantId,
+        focusData: {
+          'mode': crsState.mode.name,
+          'paranoia_level': crsState.paranoiaLevel,
+          'anomaly_threshold': crsState.anomalyThreshold,
+          'performance_tier': crsState.performanceTier.name,
+          'enabled_categories_count': crsState.categories.where((c) => c.enabled).length,
+          'exclusions_count': crsState.exclusions.length,
+        },
+      ),
+    );
   }
 
   /// Helper to check if a rule matches a search query

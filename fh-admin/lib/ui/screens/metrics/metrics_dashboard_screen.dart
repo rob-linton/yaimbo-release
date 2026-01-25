@@ -5,6 +5,7 @@ import 'package:go_router/go_router.dart';
 import '../../../providers/auth_provider.dart';
 import '../../../providers/global_metrics_provider.dart';
 import '../../../providers/metrics_provider.dart';
+import '../../../providers/screen_context_provider.dart';
 import '../../../providers/tenant_provider.dart';
 import '../../theme/app_theme.dart';
 import '../../widgets/stat_card.dart';
@@ -53,6 +54,28 @@ class _MetricsDashboardScreenState
       setState(() => _selectedTenantId = authState.tenantId);
       _loadTenantMetrics();
     }
+    _updateScreenContext();
+  }
+
+  @override
+  void dispose() {
+    ref.read(screenContextProvider.notifier).clearContext();
+    super.dispose();
+  }
+
+  void _updateScreenContext() {
+    final effectiveTenantId = _isGlobalSelected ? 'global' : _selectedTenantId;
+    if (effectiveTenantId == null) return;
+
+    ref.read(screenContextProvider.notifier).setContext(
+      ScreenContext(
+        screenType: ScreenType.metrics,
+        tenantId: effectiveTenantId,
+        focusData: {
+          'view': _isGlobalSelected ? 'global' : 'tenant',
+        },
+      ),
+    );
   }
 
   bool get _isGlobalSelected => _selectedTenantId == _globalSelection;
@@ -77,6 +100,7 @@ class _MetricsDashboardScreenState
     } else {
       _loadTenantMetrics();
     }
+    _updateScreenContext();
   }
 
   @override

@@ -423,7 +423,8 @@ class AiAssistantNotifier extends StateNotifier<AiAssistantState> {
   }
 
   /// Send a message to the AI assistant
-  Future<void> sendMessage(String message) async {
+  /// Optionally include screen context for focused analysis
+  Future<void> sendMessage(String message, {Map<String, dynamic>? screenContext}) async {
     if (message.trim().isEmpty) return;
 
     state = state.copyWith(
@@ -443,6 +444,7 @@ class AiAssistantNotifier extends StateNotifier<AiAssistantState> {
         sessionId: state.sessionId,
         history: state.messages.map((m) => m.toJson()).toList(),
         model: state.selectedModel.id,
+        screenContext: screenContext,
       );
 
       final sessionId = response['session_id'] as String?;

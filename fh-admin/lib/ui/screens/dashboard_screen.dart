@@ -4,6 +4,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import '../../models/metrics_tick.dart';
 import '../../providers/auth_provider.dart';
 import '../../providers/metrics_provider.dart';
+import '../../providers/screen_context_provider.dart';
 import '../../providers/tenant_provider.dart';
 import '../widgets/ai_health_card.dart';
 import '../widgets/flowing_time_series_chart.dart';
@@ -77,6 +78,7 @@ class _DashboardScreenState extends ConsumerState<DashboardScreen> {
 
     // Connect to metrics stream
     _connectToMetrics();
+    _updateScreenContext();
   }
 
   String get _effectiveTenantId =>
@@ -100,10 +102,12 @@ class _DashboardScreenState extends ConsumerState<DashboardScreen> {
       _selectedTenantId = tenantId;
     });
     _connectToMetrics();
+    _updateScreenContext();
   }
 
   @override
   void dispose() {
+    ref.read(screenContextProvider.notifier).clearContext();
     // Delay disconnect to avoid modifying provider state during widget tree disposal
     final notifier = _currentNotifier;
     _currentNotifier = null;
@@ -111,6 +115,18 @@ class _DashboardScreenState extends ConsumerState<DashboardScreen> {
       Future(() => notifier.disconnect());
     }
     super.dispose();
+  }
+
+  void _updateScreenContext() {
+    ref.read(screenContextProvider.notifier).setContext(
+      ScreenContext(
+        screenType: ScreenType.dashboard,
+        tenantId: _selectedTenantId ?? 'global',
+        focusData: {
+          'view': _selectedTenantId == null ? 'global' : 'tenant',
+        },
+      ),
+    );
   }
 
   @override

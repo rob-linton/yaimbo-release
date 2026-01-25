@@ -154,6 +154,7 @@ class AnalyzeRequest {
   final String? sessionId;
   final List<ChatMessage>? history;
   final String? model;
+  final Map<String, dynamic>? screenContext;
 
   AnalyzeRequest({
     required this.message,
@@ -161,6 +162,7 @@ class AnalyzeRequest {
     this.sessionId,
     this.history,
     this.model,
+    this.screenContext,
   });
 
   factory AnalyzeRequest.fromJson(Map<String, dynamic> json) {
@@ -178,6 +180,7 @@ class AnalyzeRequest {
               .toList()
           : null,
       model: json['model'] as String?,
+      screenContext: json['screen_context'] as Map<String, dynamic>?,
     );
   }
 }

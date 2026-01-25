@@ -131,6 +131,7 @@ class AiAssistantHandlers {
         sessionId: analyzeRequest.sessionId,
         conversationHistory: analyzeRequest.history,
         preferredModel: analyzeRequest.model,
+        screenContext: analyzeRequest.screenContext,
       );
 
       // Log to history

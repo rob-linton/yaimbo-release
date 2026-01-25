@@ -132,6 +132,275 @@ class AiContextBuilder {
     };
   }
 
+  /// Build focused context based on screen type for the AI drawer.
+  /// This reduces token usage by only including context relevant to the current screen.
+  Future<Map<String, dynamic>> buildFocused(
+    String tenantId, {
+    Map<String, dynamic>? screenContext,
+  }) async {
+    // If no screen context, return minimal context
+    if (screenContext == null) {
+      return await _buildMinimalContext(tenantId);
+    }
+
+    final screenType = screenContext['screen_type'] as String?;
+    final focusData = screenContext['focus_data'] as Map<String, dynamic>? ?? {};
+
+    switch (screenType) {
+      case 'dos_protection':
+        return await _buildDosContext(tenantId, focusData);
+      case 'owasp_rules':
+        return await _buildWafContext(tenantId, focusData);
+      case 'routes':
+      case 'route_detail':
+      case 'route_editor':
+        return await _buildRoutesContext(tenantId, focusData);
+      case 'domains':
+      case 'domain_detail':
+        return await _buildDomainsContext(tenantId, focusData);
+      case 'bot_protection':
+        return await _buildBotContext(tenantId, focusData);
+      case 'trust':
+        return await _buildTrustContext(tenantId, focusData);
+      case 'connections':
+      case 'block_rules':
+        return await _buildConnectionsContext(tenantId, focusData);
+      case 'metrics':
+      case 'metrics_wall':
+        return await _buildMetricsContext(tenantId, focusData);
+      case 'dashboard':
+        return await _buildDashboardContext(tenantId, focusData);
+      default:
+        // For unknown screen types, return minimal context
+        return await _buildMinimalContext(tenantId);
+    }
+  }
+
+  /// Build minimal context for general queries
+  Future<Map<String, dynamic>> _buildMinimalContext(String tenantId) async {
+    final metrics = await _getMetricsSummary(tenantId);
+    final wafConfig = await _getCrsConfig(tenantId);
+
+    return {
+      'tenant_id': tenantId,
+      'timestamp': DateTime.now().toIso8601String(),
+      'context_type': 'minimal',
+      'metrics_summary': metrics,
+      'waf_config': wafConfig,
+    };
+  }
+
+  /// Build DoS protection focused context
+  Future<Map<String, dynamic>> _buildDosContext(
+    String tenantId,
+    Map<String, dynamic> focusData,
+  ) async {
+    final results = await Future.wait([
+      _getDosStatus(tenantId),
+      _getActiveDosBlocks(tenantId),
+      _getMetricsSummary(tenantId),
+      _getConnectionProfiles(tenantId),
+    ]);
+
+    return {
+      'tenant_id': tenantId,
+      'timestamp': DateTime.now().toIso8601String(),
+      'context_type': 'dos_protection',
+      'focus_data': focusData,
+      'dos_status': results[0],
+      'active_blocks': results[1],
+      'metrics_summary': results[2],
+      'connection_profiles': results[3],
+    };
+  }
+
+  /// Build WAF/OWASP focused context
+  Future<Map<String, dynamic>> _buildWafContext(
+    String tenantId,
+    Map<String, dynamic> focusData,
+  ) async {
+    final results = await Future.wait([
+      _getCrsConfig(tenantId),
+      _getRecentBlocks(tenantId),
+      _getBlockAnalysis(tenantId),
+      _getCrsAutoBlockConfig(tenantId),
+      _getEnabledPhases(tenantId),
+      _getCrsPerformanceMetrics(tenantId),
+    ]);
+
+    final recentBlocks = results[1] as List<Map<String, dynamic>>;
+    final appHints = _detectApplicationType(recentBlocks);
+
+    return {
+      'tenant_id': tenantId,
+      'timestamp': DateTime.now().toIso8601String(),
+      'context_type': 'waf',
+      'focus_data': focusData,
+      'waf_config': results[0],
+      'recent_blocks': recentBlocks.take(30).toList(),
+      'block_analysis': results[2],
+      'waf_auto_block': results[3],
+      'waf_phases': results[4],
+      'waf_performance': results[5],
+      'detected_application_hints': appHints,
+      'available_presets': availablePresets,
+    };
+  }
+
+  /// Build routes focused context
+  Future<Map<String, dynamic>> _buildRoutesContext(
+    String tenantId,
+    Map<String, dynamic> focusData,
+  ) async {
+    final results = await Future.wait([
+      _getRoutesAndDomains(tenantId),
+      _getRouteHealthSummary(tenantId),
+      _getMetricsSummary(tenantId),
+    ]);
+
+    return {
+      'tenant_id': tenantId,
+      'timestamp': DateTime.now().toIso8601String(),
+      'context_type': 'routes',
+      'focus_data': focusData,
+      'routes_and_domains': results[0],
+      'route_health': results[1],
+      'metrics_summary': results[2],
+    };
+  }
+
+  /// Build domains focused context
+  Future<Map<String, dynamic>> _buildDomainsContext(
+    String tenantId,
+    Map<String, dynamic> focusData,
+  ) async {
+    final routesAndDomains = await _getRoutesAndDomains(tenantId);
+
+    return {
+      'tenant_id': tenantId,
+      'timestamp': DateTime.now().toIso8601String(),
+      'context_type': 'domains',
+      'focus_data': focusData,
+      'routes_and_domains': routesAndDomains,
+    };
+  }
+
+  /// Build bot protection focused context
+  Future<Map<String, dynamic>> _buildBotContext(
+    String tenantId,
+    Map<String, dynamic> focusData,
+  ) async {
+    final results = await Future.wait([
+      _getBotProtectionConfig(tenantId),
+      _getBotProtectionBlocks(tenantId),
+      _getMetricsSummary(tenantId),
+    ]);
+
+    return {
+      'tenant_id': tenantId,
+      'timestamp': DateTime.now().toIso8601String(),
+      'context_type': 'bot_protection',
+      'focus_data': focusData,
+      'bot_protection': results[0],
+      'bot_blocks': results[1],
+      'metrics_summary': results[2],
+    };
+  }
+
+  /// Build trust system focused context
+  Future<Map<String, dynamic>> _buildTrustContext(
+    String tenantId,
+    Map<String, dynamic> focusData,
+  ) async {
+    final results = await Future.wait([
+      _getTrustStatus(tenantId),
+      _getTrustConfig(tenantId),
+      _getTrustEvents(tenantId),
+    ]);
+
+    return {
+      'tenant_id': tenantId,
+      'timestamp': DateTime.now().toIso8601String(),
+      'context_type': 'trust',
+      'focus_data': focusData,
+      'trust_system': results[0],
+      'trust_config': results[1],
+      'trust_events': results[2],
+    };
+  }
+
+  /// Build connections focused context
+  Future<Map<String, dynamic>> _buildConnectionsContext(
+    String tenantId,
+    Map<String, dynamic> focusData,
+  ) async {
+    final results = await Future.wait([
+      _getConnectionProfiles(tenantId),
+      _getConnectionGauges(tenantId),
+      _getBlocklist(tenantId),
+      _getGlobalWhitelist(tenantId),
+    ]);
+
+    return {
+      'tenant_id': tenantId,
+      'timestamp': DateTime.now().toIso8601String(),
+      'context_type': 'connections',
+      'focus_data': focusData,
+      'connections': results[0],
+      'real_time': results[1],
+      'blocklist': results[2],
+      'global_whitelist': results[3],
+    };
+  }
+
+  /// Build metrics focused context
+  Future<Map<String, dynamic>> _buildMetricsContext(
+    String tenantId,
+    Map<String, dynamic> focusData,
+  ) async {
+    final results = await Future.wait([
+      _getMetricsSummary(tenantId),
+      _getPeakMetrics(tenantId),
+      _getRecentErrors(tenantId),
+      _getConnectionGauges(tenantId),
+    ]);
+
+    return {
+      'tenant_id': tenantId,
+      'timestamp': DateTime.now().toIso8601String(),
+      'context_type': 'metrics',
+      'focus_data': focusData,
+      'metrics_summary': results[0],
+      'peak_metrics': results[1],
+      'recent_errors': results[2],
+      'real_time': results[3],
+    };
+  }
+
+  /// Build dashboard focused context
+  Future<Map<String, dynamic>> _buildDashboardContext(
+    String tenantId,
+    Map<String, dynamic> focusData,
+  ) async {
+    final results = await Future.wait([
+      _getMetricsSummary(tenantId),
+      _getCrsConfig(tenantId),
+      _getDosStatus(tenantId),
+      _getRouteHealthSummary(tenantId),
+    ]);
+
+    return {
+      'tenant_id': tenantId,
+      'timestamp': DateTime.now().toIso8601String(),
+      'context_type': 'dashboard',
+      'focus_data': focusData,
+      'metrics_summary': results[0],
+      'waf_config': results[1],
+      'dos_status': results[2],
+      'route_health': results[3],
+    };
+  }
+
   /// Get metrics summary for the tenant
   Future<Map<String, dynamic>> _getMetricsSummary(String tenantId) async {
     // Get total requests

@@ -7,6 +7,7 @@ import 'package:go_router/go_router.dart';
 import '../../../models/tenant.dart';
 import '../../../providers/auth_provider.dart';
 import '../../../providers/route_provider.dart';
+import '../../../providers/screen_context_provider.dart';
 import '../../../providers/tenant_provider.dart';
 import '../../theme/app_theme.dart';
 import '../../widgets/confirmation_dialog.dart';
@@ -38,6 +39,7 @@ class _RouteListScreenState extends ConsumerState<RouteListScreen> {
         setState(() => _selectedTenantId = authState.tenantId);
         ref.read(routeListProvider(_selectedTenantId!).notifier).loadRoutes();
         _startHealthRefresh(_selectedTenantId!);
+        _updateScreenContext(_selectedTenantId!);
       }
     });
   }
@@ -45,7 +47,26 @@ class _RouteListScreenState extends ConsumerState<RouteListScreen> {
   @override
   void dispose() {
     _healthRefreshTimer?.cancel();
+    // Clear screen context when leaving
+    ref.read(screenContextProvider.notifier).clearContext();
     super.dispose();
+  }
+
+  void _updateScreenContext(String tenantId) {
+    final routeState = ref.read(routeListProvider(tenantId));
+    final healthState = ref.read(routeHealthProvider(tenantId));
+    ref.read(screenContextProvider.notifier).setContext(
+      ScreenContext(
+        screenType: ScreenType.routes,
+        tenantId: tenantId,
+        focusData: {
+          'route_count': routeState.routes.length,
+          'has_unhealthy_upstreams': healthState.healthByRoute.values.any(
+            (h) => h.overallStatus != 'healthy',
+          ),
+        },
+      ),
+    );
   }
 
   void _startHealthRefresh(String tenantId) {
@@ -167,6 +188,7 @@ class _RouteListScreenState extends ConsumerState<RouteListScreen> {
                           setState(() => _selectedTenantId = value);
                           ref.read(routeListProvider(value).notifier).loadRoutes();
                           _startHealthRefresh(value);
+                          _updateScreenContext(value);
                         }
                       },
                     ),
