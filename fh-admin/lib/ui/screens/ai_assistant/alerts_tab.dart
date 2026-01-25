@@ -912,11 +912,13 @@ class _AlertsTabState extends ConsumerState<AlertsTab>
 
   Widget _buildHistoryTab(AiAlertsState state) {
     // Load history if not yet loaded
-    WidgetsBinding.instance.addPostFrameCallback((_) {
-      if (state.recentHistory.isEmpty) {
+    if (!state.historyLoaded) {
+      WidgetsBinding.instance.addPostFrameCallback((_) {
         ref.read(aiAlertsProvider(widget.tenantId).notifier).loadHistory();
-      }
-    });
+      });
+      // Show loading indicator while fetching
+      return const Center(child: CircularProgressIndicator());
+    }
 
     if (state.recentHistory.isEmpty) {
       return Center(

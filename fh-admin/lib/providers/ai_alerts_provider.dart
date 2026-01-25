@@ -351,6 +351,7 @@ class AiAlertsState {
   final List<AlertRule> rules;
   final List<AlertHistoryEntry> recentHistory;
   final int pendingActionsCount;
+  final bool historyLoaded;
 
   AiAlertsState({
     this.isLoading = false,
@@ -360,6 +361,7 @@ class AiAlertsState {
     this.rules = const [],
     this.recentHistory = const [],
     this.pendingActionsCount = 0,
+    this.historyLoaded = false,
   }) : config = config ?? AlertConfig();
 
   AiAlertsState copyWith({
@@ -370,6 +372,7 @@ class AiAlertsState {
     List<AlertRule>? rules,
     List<AlertHistoryEntry>? recentHistory,
     int? pendingActionsCount,
+    bool? historyLoaded,
   }) {
     return AiAlertsState(
       isLoading: isLoading ?? this.isLoading,
@@ -379,6 +382,7 @@ class AiAlertsState {
       rules: rules ?? this.rules,
       recentHistory: recentHistory ?? this.recentHistory,
       pendingActionsCount: pendingActionsCount ?? this.pendingActionsCount,
+      historyLoaded: historyLoaded ?? this.historyLoaded,
     );
   }
 
@@ -587,6 +591,9 @@ class AiAlertsNotifier extends StateNotifier<AiAlertsState> {
 
   /// Load more history
   Future<void> loadHistory({int limit = 100, int offset = 0}) async {
+    // Prevent duplicate loads
+    if (state.historyLoaded && offset == 0) return;
+
     try {
       final result = await _api.getAiAlertHistory(
         _tenantId,
@@ -600,15 +607,21 @@ class AiAlertsNotifier extends StateNotifier<AiAlertsState> {
           [];
 
       if (offset == 0) {
-        state = state.copyWith(recentHistory: historyList);
+        state = state.copyWith(recentHistory: historyList, historyLoaded: true);
       } else {
         state = state.copyWith(
           recentHistory: [...state.recentHistory, ...historyList],
         );
       }
     } catch (e) {
-      state = state.copyWith(error: e.toString());
+      state = state.copyWith(error: e.toString(), historyLoaded: true);
     }
+  }
+
+  /// Force refresh history (resets historyLoaded flag)
+  Future<void> refreshHistory() async {
+    state = state.copyWith(historyLoaded: false);
+    await loadHistory();
   }
 
   /// Seed default rules (super-admin only)
