@@ -268,49 +268,57 @@ class _DashboardScreenState extends ConsumerState<DashboardScreen> {
       mainAxisAlignment: MainAxisAlignment.spaceBetween,
       children: [
         // Left side: Tenant selector or tenant name
-        Row(
-          children: [
-            if (authState.isSuperAdmin) ...[
-              // Super admin: dropdown to select tenant
-              _buildTenantDropdown(),
-            ] else ...[
-              // Tenant user: show tenant name
-              Container(
-                padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
-                decoration: BoxDecoration(
-                  color: Colors.grey[850],
-                  borderRadius: BorderRadius.circular(8),
-                ),
-                child: Row(
-                  children: [
-                    const Icon(Icons.apartment, size: 16, color: Colors.grey),
-                    const SizedBox(width: 8),
-                    Text(
-                      authState.tenantId ?? 'Unknown',
-                      style: const TextStyle(
-                        color: Colors.white,
-                        fontWeight: FontWeight.w500,
+        Flexible(
+          child: Row(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              if (authState.isSuperAdmin) ...[
+                // Super admin: dropdown to select tenant
+                _buildTenantDropdown(),
+              ] else ...[
+                // Tenant user: show tenant name
+                Container(
+                  padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
+                  decoration: BoxDecoration(
+                    color: Colors.grey[850],
+                    borderRadius: BorderRadius.circular(8),
+                  ),
+                  child: Row(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      const Icon(Icons.apartment, size: 16, color: Colors.grey),
+                      const SizedBox(width: 8),
+                      Text(
+                        authState.tenantId ?? 'Unknown',
+                        style: const TextStyle(
+                          color: Colors.white,
+                          fontWeight: FontWeight.w500,
+                        ),
                       ),
+                    ],
+                  ),
+                ),
+              ],
+              const SizedBox(width: 16),
+              // Last update time
+              if (metricsState.lastTickTime != null)
+                Flexible(
+                  child: Text(
+                    'Last update: ${_formatTime(metricsState.lastTickTime!)}',
+                    style: TextStyle(
+                      color: metricsState.isStale ? Colors.amber : Colors.grey,
+                      fontSize: 12,
                     ),
-                  ],
+                    overflow: TextOverflow.ellipsis,
+                  ),
                 ),
-              ),
             ],
-            const SizedBox(width: 16),
-            // Last update time
-            if (metricsState.lastTickTime != null)
-              Text(
-                'Last update: ${_formatTime(metricsState.lastTickTime!)}',
-                style: TextStyle(
-                  color: metricsState.isStale ? Colors.amber : Colors.grey,
-                  fontSize: 12,
-                ),
-              ),
-          ],
+          ),
         ),
 
         // Right side: Timeframe selector + Connection status
         Row(
+          mainAxisSize: MainAxisSize.min,
           children: [
             _buildTimeframeSelector(),
             const SizedBox(width: 16),
@@ -486,11 +494,14 @@ class _DashboardScreenState extends ConsumerState<DashboardScreen> {
             children: [
               Icon(icon, size: 16, color: displayColor),
               const SizedBox(width: 8),
-              Text(
-                label,
-                style: TextStyle(
-                  color: Colors.grey[400],
-                  fontSize: 12,
+              Flexible(
+                child: Text(
+                  label,
+                  style: TextStyle(
+                    color: Colors.grey[400],
+                    fontSize: 12,
+                  ),
+                  overflow: TextOverflow.ellipsis,
                 ),
               ),
             ],
@@ -557,11 +568,14 @@ class _DashboardScreenState extends ConsumerState<DashboardScreen> {
                 color: isStale ? Colors.grey : Colors.blue,
               ),
               const SizedBox(width: 8),
-              Text(
-                'Status Codes',
-                style: TextStyle(
-                  color: Colors.grey[400],
-                  fontSize: 12,
+              Flexible(
+                child: Text(
+                  'Status Codes',
+                  style: TextStyle(
+                    color: Colors.grey[400],
+                    fontSize: 12,
+                  ),
+                  overflow: TextOverflow.ellipsis,
                 ),
               ),
             ],

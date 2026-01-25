@@ -761,6 +761,7 @@ class RealTimeMetricsNotifier extends StateNotifier<RealTimeMetricsState> {
   StreamSubscription<MetricsTick>? _tickSubscription;
   StreamSubscription<MetricsConnectionState>? _stateSubscription;
   Timer? _staleCheckTimer;
+  bool _disposed = false; // Our own flag to prevent race conditions
 
   RealTimeMetricsNotifier({
     required this.baseUrl,
@@ -781,8 +782,8 @@ class RealTimeMetricsNotifier extends StateNotifier<RealTimeMetricsState> {
 
     // Listen to connection state changes
     _stateSubscription = _streamService!.connectionStateStream.listen((connState) {
-      // Double-check mounted before state update (race condition protection)
-      if (!mounted) return;
+      // Use our own _disposed flag - more reliable than mounted for race conditions
+      if (_disposed) return;
       state = state.copyWith(connectionState: connState);
     });
 
@@ -794,14 +795,11 @@ class RealTimeMetricsNotifier extends StateNotifier<RealTimeMetricsState> {
   }
 
   void _onTick(MetricsTick tick) {
-    // Guard against updates after disposal - check twice for race conditions
-    if (!mounted) return;
+    // Use our own _disposed flag - more reliable than mounted for race conditions
+    if (_disposed) return;
 
     // Add tick to the ring buffer
     state.tickBuffer.add(tick);
-
-    // Double-check mounted before state update (race condition protection)
-    if (!mounted) return;
 
     // Update state with latest tick
     state = state.copyWith(
@@ -814,14 +812,13 @@ class RealTimeMetricsNotifier extends StateNotifier<RealTimeMetricsState> {
   void _startStaleCheckTimer() {
     _staleCheckTimer?.cancel();
     _staleCheckTimer = Timer.periodic(const Duration(seconds: 1), (_) {
-      if (!mounted) return;
+      // Use our own _disposed flag - more reliable than mounted for race conditions
+      if (_disposed) return;
 
       if (state.lastTickTime != null) {
         final elapsed = DateTime.now().difference(state.lastTickTime!);
         final shouldBeStale = elapsed > MetricsStreamService.staleThreshold;
         if (shouldBeStale != state.isStale) {
-          // Double-check mounted before state update (race condition protection)
-          if (!mounted) return;
           state = state.copyWith(isStale: shouldBeStale);
         }
       }
@@ -854,8 +851,9 @@ class RealTimeMetricsNotifier extends StateNotifier<RealTimeMetricsState> {
 
   @override
   void dispose() {
-    // Cancel subscriptions FIRST before super.dispose() sets mounted = false
-    // This prevents race conditions where stream events arrive during disposal
+    // Set disposed flag FIRST to prevent any pending callbacks from updating state
+    _disposed = true;
+    // Then cancel subscriptions
     _tickSubscription?.cancel();
     _tickSubscription = null;
     _stateSubscription?.cancel();
