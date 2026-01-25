@@ -781,6 +781,7 @@ class RealTimeMetricsNotifier extends StateNotifier<RealTimeMetricsState> {
 
     // Listen to connection state changes
     _stateSubscription = _streamService!.connectionStateStream.listen((connState) {
+      // Double-check mounted before state update (race condition protection)
       if (!mounted) return;
       state = state.copyWith(connectionState: connState);
     });
@@ -793,11 +794,14 @@ class RealTimeMetricsNotifier extends StateNotifier<RealTimeMetricsState> {
   }
 
   void _onTick(MetricsTick tick) {
-    // Guard against updates after disposal
+    // Guard against updates after disposal - check twice for race conditions
     if (!mounted) return;
 
     // Add tick to the ring buffer
     state.tickBuffer.add(tick);
+
+    // Double-check mounted before state update (race condition protection)
+    if (!mounted) return;
 
     // Update state with latest tick
     state = state.copyWith(
@@ -816,6 +820,8 @@ class RealTimeMetricsNotifier extends StateNotifier<RealTimeMetricsState> {
         final elapsed = DateTime.now().difference(state.lastTickTime!);
         final shouldBeStale = elapsed > MetricsStreamService.staleThreshold;
         if (shouldBeStale != state.isStale) {
+          // Double-check mounted before state update (race condition protection)
+          if (!mounted) return;
           state = state.copyWith(isStale: shouldBeStale);
         }
       }
@@ -848,7 +854,16 @@ class RealTimeMetricsNotifier extends StateNotifier<RealTimeMetricsState> {
 
   @override
   void dispose() {
-    disconnect();
+    // Cancel subscriptions FIRST before super.dispose() sets mounted = false
+    // This prevents race conditions where stream events arrive during disposal
+    _tickSubscription?.cancel();
+    _tickSubscription = null;
+    _stateSubscription?.cancel();
+    _stateSubscription = null;
+    _staleCheckTimer?.cancel();
+    _staleCheckTimer = null;
+    _streamService?.disconnect();
+    _streamService = null;
     super.dispose();
   }
 }
