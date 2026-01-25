@@ -32,6 +32,9 @@ class _DashboardScreenState extends ConsumerState<DashboardScreen> {
   /// Current metrics notifier (stored for safe disposal)
   RealTimeMetricsNotifier? _currentNotifier;
 
+  /// Screen context notifier (cached for safe disposal)
+  ScreenContextNotifier? _screenContextNotifier;
+
   /// Selected timeframe for chart display (number of points)
   int _displayPoints = 120; // Default 2 minutes
 
@@ -52,6 +55,8 @@ class _DashboardScreenState extends ConsumerState<DashboardScreen> {
   @override
   void initState() {
     super.initState();
+    // Cache the screen context notifier for safe disposal
+    _screenContextNotifier = ref.read(screenContextProvider.notifier);
     WidgetsBinding.instance.addPostFrameCallback((_) {
       _initialize();
     });
@@ -107,13 +112,11 @@ class _DashboardScreenState extends ConsumerState<DashboardScreen> {
 
   @override
   void dispose() {
-    ref.read(screenContextProvider.notifier).clearContext();
-    // Delay disconnect to avoid modifying provider state during widget tree disposal
-    final notifier = _currentNotifier;
+    // Use cached notifier - ref.read() is invalid after widget disposal
+    _screenContextNotifier?.clearContext();
+    // Disconnect synchronously - the notifier's _disposed flag prevents state updates
+    _currentNotifier?.disconnect();
     _currentNotifier = null;
-    if (notifier != null) {
-      Future(() => notifier.disconnect());
-    }
     super.dispose();
   }
 
