@@ -53,7 +53,7 @@ class _ThinkingIndicatorState extends State<ThinkingIndicator>
           mainAxisSize: MainAxisSize.min,
           children: [
             Icon(
-              Icons.smart_toy,
+              Icons.auto_awesome,
               size: 16,
               color: Theme.of(context).colorScheme.primary,
             ),

@@ -96,7 +96,7 @@ class _DrawerChatAreaState extends ConsumerState<DrawerChatArea> {
                 borderRadius: BorderRadius.circular(16),
               ),
               child: Icon(
-                Icons.smart_toy,
+                Icons.auto_awesome,
                 size: 32,
                 color: AppTheme.primary,
               ),

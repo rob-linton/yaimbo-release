@@ -371,7 +371,7 @@ class _AiAssistantScreenState extends ConsumerState<AiAssistantScreen>
               children: [
                 // Title
                 Icon(
-                  Icons.smart_toy,
+                  Icons.auto_awesome,
                   size: 28,
                   color: Theme.of(context).colorScheme.primary,
                 ),
@@ -878,7 +878,7 @@ class _AiAssistantScreenState extends ConsumerState<AiAssistantScreen>
           mainAxisAlignment: MainAxisAlignment.center,
           children: [
             Icon(
-              Icons.smart_toy_outlined,
+              Icons.auto_awesome_outlined,
               size: 64,
               color: Theme.of(context).colorScheme.primary.withAlpha(100),
             ),

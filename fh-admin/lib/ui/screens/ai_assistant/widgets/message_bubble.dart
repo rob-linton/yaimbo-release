@@ -77,7 +77,7 @@ class _MessageBubbleState extends State<MessageBubble> {
                       Row(
                         children: [
                           Icon(
-                            Icons.smart_toy,
+                            Icons.auto_awesome,
                             size: 16,
                             color: Theme.of(context).colorScheme.primary,
                           ),

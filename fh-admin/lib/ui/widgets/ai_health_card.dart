@@ -183,7 +183,7 @@ class _AiHealthCardState extends ConsumerState<AiHealthCard> {
                 Row(
                   children: [
                     Icon(
-                      Icons.smart_toy,
+                      Icons.auto_awesome,
                       color: _getHealthColor(healthState.healthScore),
                       size: 18,
                     ),
@@ -371,7 +371,7 @@ class _AiHealthCardState extends ConsumerState<AiHealthCard> {
           Row(
             children: [
               Icon(
-                Icons.smart_toy,
+                Icons.auto_awesome,
                 color: isDark ? Colors.white38 : AppTheme.lightTextSecondary,
                 size: 18,
               ),

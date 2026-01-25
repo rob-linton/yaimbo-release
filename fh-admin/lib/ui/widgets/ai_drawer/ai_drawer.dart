@@ -159,7 +159,7 @@ class _AiDrawerState extends ConsumerState<AiDrawer>
       child: Row(
         children: [
           Icon(
-            Icons.smart_toy,
+            Icons.auto_awesome,
             color: Theme.of(context).colorScheme.primary,
             size: 24,
           ),

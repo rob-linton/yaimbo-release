@@ -242,7 +242,7 @@ class _ModelSelector extends ConsumerWidget {
           child: Row(
             children: [
               Icon(
-                isSelected ? Icons.check : Icons.smart_toy,
+                isSelected ? Icons.check : Icons.auto_awesome,
                 size: 16,
                 color: isSelected
                     ? Theme.of(context).colorScheme.primary
@@ -288,7 +288,7 @@ class _ModelSelector extends ConsumerWidget {
           mainAxisSize: MainAxisSize.min,
           children: [
             Icon(
-              Icons.smart_toy,
+              Icons.auto_awesome,
               size: 14,
               color: isDark
                   ? AppTheme.darkTextSecondary

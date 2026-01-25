@@ -29,7 +29,7 @@ class SidebarItem {
 
 const sidebarItems = [
   SidebarItem(title: 'Dashboard', icon: Icons.dashboard, route: '/'),
-  SidebarItem(title: 'AI Assistant', icon: Icons.smart_toy, route: '/ai-assistant'),
+  SidebarItem(title: 'AI Assistant', icon: Icons.auto_awesome, route: '/ai-assistant'),
   SidebarItem(title: 'Yaimbo Trust', icon: Icons.verified_user, route: '/trust'),
   SidebarItem(title: 'Tenants', icon: Icons.business, route: '/tenants', superAdminOnly: true),
   SidebarItem(title: 'Domains', icon: Icons.dns, route: '/domains'),

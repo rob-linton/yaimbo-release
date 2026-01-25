@@ -48,7 +48,7 @@ class AiFabButton extends ConsumerWidget {
           child: AnimatedSwitcher(
             duration: const Duration(milliseconds: 200),
             child: Icon(
-              drawerState.isOpen ? Icons.close : Icons.smart_toy,
+              drawerState.isOpen ? Icons.close : Icons.auto_awesome,
               key: ValueKey(drawerState.isOpen),
             ),
           ),
@@ -95,7 +95,7 @@ class AiFabButtonInline extends ConsumerWidget {
       child: AnimatedSwitcher(
         duration: const Duration(milliseconds: 200),
         child: Icon(
-          drawerState.isOpen ? Icons.close : Icons.smart_toy,
+          drawerState.isOpen ? Icons.close : Icons.auto_awesome,
           key: ValueKey(drawerState.isOpen),
         ),
       ),

@@ -92,7 +92,7 @@ class DrawerContextBar extends StatelessWidget {
       case ScreenType.owaspRules:
         return Icons.security;
       case ScreenType.aiAssistant:
-        return Icons.psychology;
+        return Icons.auto_awesome;
       case ScreenType.settings:
         return Icons.settings;
       case ScreenType.audit:

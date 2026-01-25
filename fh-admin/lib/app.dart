@@ -398,15 +398,44 @@ class _MainShellState extends ConsumerState<MainShell> {
 
                           // AI Assistant toggle (when drawer is closed and screen is wide enough)
                           if (!drawerState.isOpen && showAiButton)
-                            IconButton(
-                              icon: const Icon(Icons.smart_toy),
-                              onPressed: () {
-                                ref.read(aiDrawerProvider.notifier).open();
-                              },
-                              tooltip: 'Open AI Assistant (Ctrl+/)',
+                            Padding(
+                              padding: const EdgeInsets.only(right: 8),
+                              child: Material(
+                                color: Theme.of(context).colorScheme.primary,
+                                borderRadius: BorderRadius.circular(8),
+                                child: InkWell(
+                                  onTap: () {
+                                    ref.read(aiDrawerProvider.notifier).open();
+                                  },
+                                  borderRadius: BorderRadius.circular(8),
+                                  child: Container(
+                                    padding: const EdgeInsets.symmetric(
+                                      horizontal: 12,
+                                      vertical: 8,
+                                    ),
+                                    child: Row(
+                                      mainAxisSize: MainAxisSize.min,
+                                      children: [
+                                        Icon(
+                                          Icons.auto_awesome,
+                                          size: 18,
+                                          color: Theme.of(context).colorScheme.onPrimary,
+                                        ),
+                                        const SizedBox(width: 6),
+                                        Text(
+                                          'AI Assistant',
+                                          style: TextStyle(
+                                            color: Theme.of(context).colorScheme.onPrimary,
+                                            fontWeight: FontWeight.w600,
+                                            fontSize: 13,
+                                          ),
+                                        ),
+                                      ],
+                                    ),
+                                  ),
+                                ),
+                              ),
                             ),
-
-                          const SizedBox(width: 8),
 
                           // Theme toggle
                           IconButton(
