@@ -29,9 +29,6 @@ class _DashboardScreenState extends ConsumerState<DashboardScreen> {
   /// Track if we've initialized
   bool _initialized = false;
 
-  /// Screen context notifier (cached for safe disposal)
-  ScreenContextNotifier? _screenContextNotifier;
-
   /// Selected timeframe for chart display (number of points)
   int _displayPoints = 120; // Default 2 minutes
 
@@ -52,8 +49,6 @@ class _DashboardScreenState extends ConsumerState<DashboardScreen> {
   @override
   void initState() {
     super.initState();
-    // Cache the screen context notifier for safe disposal
-    _screenContextNotifier = ref.read(screenContextProvider.notifier);
     WidgetsBinding.instance.addPostFrameCallback((_) {
       _initialize();
     });
@@ -99,11 +94,9 @@ class _DashboardScreenState extends ConsumerState<DashboardScreen> {
 
   @override
   void dispose() {
-    // Clear screen context using cached notifier reference
-    // This is safe because we're not modifying the provider state,
-    // just calling a method on the notifier we cached in initState
-    _screenContextNotifier?.clearContext();
-    _screenContextNotifier = null;
+    // Don't call clearContext() here - it modifies provider state which is
+    // not allowed during widget tree teardown. The screen context will be
+    // updated when the user navigates to another screen anyway.
     super.dispose();
   }
 

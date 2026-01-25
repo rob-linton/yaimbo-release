@@ -827,6 +827,10 @@ class RealTimeMetricsNotifier extends StateNotifier<RealTimeMetricsState> {
 
   /// Disconnect from the WebSocket
   void disconnect() {
+    // Set disposed flag FIRST to prevent any queued stream callbacks from updating state
+    // This is critical because stream events may already be queued in the microtask queue
+    _disposed = true;
+
     _tickSubscription?.cancel();
     _tickSubscription = null;
     _stateSubscription?.cancel();
@@ -836,12 +840,7 @@ class RealTimeMetricsNotifier extends StateNotifier<RealTimeMetricsState> {
     _streamService?.disconnect();
     _streamService = null;
 
-    // Only update state if not disposed (StateNotifier doesn't have 'mounted')
-    if (!_disposed) {
-      state = state.copyWith(
-        connectionState: MetricsConnectionState.disconnected,
-      );
-    }
+    // Don't update state here - we're already disposed
   }
 
   /// Manually trigger a reconnection attempt
