@@ -29,9 +29,6 @@ class _DashboardScreenState extends ConsumerState<DashboardScreen> {
   /// Track if we've initialized
   bool _initialized = false;
 
-  /// Current metrics notifier (stored for safe disposal)
-  RealTimeMetricsNotifier? _currentNotifier;
-
   /// Screen context notifier (cached for safe disposal)
   ScreenContextNotifier? _screenContextNotifier;
 
@@ -81,42 +78,32 @@ class _DashboardScreenState extends ConsumerState<DashboardScreen> {
       });
     }
 
-    // Connect to metrics stream
-    _connectToMetrics();
+    // Metrics connection is now automatic via autoDispose.family provider
+    // Just update the screen context
     _updateScreenContext();
   }
 
   String get _effectiveTenantId =>
       _selectedTenantId ?? globalMetricsTenantId;
 
-  void _connectToMetrics() {
-    _currentNotifier = ref.read(realTimeMetricsProvider(_effectiveTenantId).notifier);
-    _currentNotifier!.connect();
-  }
-
-  void _disconnectFromMetrics() {
-    _currentNotifier?.disconnect();
-    _currentNotifier = null;
-  }
-
   void _onTenantSelected(String? tenantId) {
     if (tenantId == _selectedTenantId) return;
 
-    _disconnectFromMetrics();
+    // Just update state - the autoDispose provider handles connect/disconnect
+    // automatically when we watch a different tenantId
     setState(() {
       _selectedTenantId = tenantId;
     });
-    _connectToMetrics();
     _updateScreenContext();
   }
 
   @override
   void dispose() {
-    // Use cached notifier - ref.read() is invalid after widget disposal
+    // Clear screen context using cached notifier reference
+    // This is safe because we're not modifying the provider state,
+    // just calling a method on the notifier we cached in initState
     _screenContextNotifier?.clearContext();
-    // Disconnect synchronously - the notifier's _disposed flag prevents state updates
-    _currentNotifier?.disconnect();
-    _currentNotifier = null;
+    _screenContextNotifier = null;
     super.dispose();
   }
 

@@ -836,8 +836,8 @@ class RealTimeMetricsNotifier extends StateNotifier<RealTimeMetricsState> {
     _streamService?.disconnect();
     _streamService = null;
 
-    // Only update state if still mounted
-    if (mounted) {
+    // Only update state if not disposed (StateNotifier doesn't have 'mounted')
+    if (!_disposed) {
       state = state.copyWith(
         connectionState: MetricsConnectionState.disconnected,
       );
@@ -868,22 +868,36 @@ class RealTimeMetricsNotifier extends StateNotifier<RealTimeMetricsState> {
 
 /// Provider for real-time metrics streaming
 ///
+/// This provider uses autoDispose.family to automatically manage lifecycle:
+/// - Auto-connects when first listener subscribes
+/// - Auto-disconnects when all listeners are gone
+/// - No manual connect()/disconnect() needed in widgets
+///
 /// Usage:
 /// ```dart
-/// final realTimeMetrics = ref.watch(realTimeMetricsProvider(tenantId));
-/// final notifier = ref.read(realTimeMetricsProvider(tenantId).notifier);
-/// notifier.connect();
+/// final metricsState = ref.watch(realTimeMetricsProvider(tenantId));
+/// // Connection is automatic - no need to call connect()
 /// ```
-final realTimeMetricsProvider = StateNotifierProvider.family<
+final realTimeMetricsProvider = StateNotifierProvider.autoDispose.family<
     RealTimeMetricsNotifier, RealTimeMetricsState, String>(
   (ref, tenantId) {
     final apiClient = ref.watch(apiClientProvider);
 
-    return RealTimeMetricsNotifier(
+    final notifier = RealTimeMetricsNotifier(
       baseUrl: apiClient.baseUrl,
       token: apiClient.token ?? '',
       tenantId: tenantId,
     );
+
+    // Auto-connect when provider is created (first listener subscribes)
+    notifier.connect();
+
+    // Auto-disconnect when provider is disposed (no more listeners)
+    ref.onDispose(() {
+      notifier.disconnect();
+    });
+
+    return notifier;
   },
 );
 

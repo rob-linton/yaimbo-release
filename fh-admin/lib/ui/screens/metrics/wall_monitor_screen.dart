@@ -45,17 +45,15 @@ class _WallMonitorScreenState extends ConsumerState<WallMonitorScreen> {
   void initState() {
     super.initState();
     _startCursorHideTimer();
-
-    // Connect to real-time metrics
-    WidgetsBinding.instance.addPostFrameCallback((_) {
-      ref.read(realTimeMetricsProvider(widget.tenantId).notifier).connect();
-    });
+    // Metrics connection is now automatic via autoDispose.family provider
+    // No need to manually call connect() - it happens when we watch the provider
   }
 
   @override
   void dispose() {
     _cursorTimer?.cancel();
-    ref.read(realTimeMetricsProvider(widget.tenantId).notifier).disconnect();
+    // No need to manually disconnect - autoDispose provider handles cleanup
+    // when this widget unmounts and no other listeners remain
     super.dispose();
   }
 
