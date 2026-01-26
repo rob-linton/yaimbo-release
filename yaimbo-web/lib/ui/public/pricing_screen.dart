@@ -127,6 +127,7 @@ class _PricingScreenState extends ConsumerState<PricingScreen> {
                               ],
                               excludedFeatures: [
                                 'API access',
+                                'AI Assistant',
                               ],
                               ctaText: 'Get Started Free',
                               isPopular: false,
@@ -150,6 +151,7 @@ class _PricingScreenState extends ConsumerState<PricingScreen> {
                               ],
                               excludedFeatures: [
                                 'API access',
+                                'AI Assistant',
                               ],
                               ctaText: 'Start Personal',
                               isPopular: false,
@@ -171,6 +173,7 @@ class _PricingScreenState extends ConsumerState<PricingScreen> {
                                 'Full REST API access',
                                 'Multi-tenant management',
                                 'API-driven automation',
+                                'AI-powered security assistant',
                               ],
                               ctaText: 'Start Professional',
                               isPopular: true,
@@ -245,6 +248,7 @@ class _PricingScreenState extends ConsumerState<PricingScreen> {
                           ],
                           excludedFeatures: [
                             'API access',
+                            'AI Assistant',
                           ],
                           ctaText: 'Get Started Free',
                           isPopular: false,
@@ -265,6 +269,7 @@ class _PricingScreenState extends ConsumerState<PricingScreen> {
                           ],
                           excludedFeatures: [
                             'API access',
+                            'AI Assistant',
                           ],
                           ctaText: 'Start Personal',
                           isPopular: false,
@@ -283,6 +288,7 @@ class _PricingScreenState extends ConsumerState<PricingScreen> {
                             'Full REST API access',
                             'Multi-tenant management',
                             'API-driven automation',
+                            'AI-powered security assistant',
                           ],
                           ctaText: 'Start Professional',
                           isPopular: true,
@@ -678,6 +684,7 @@ class _PricingScreenState extends ConsumerState<PricingScreen> {
                 _buildTableRow(theme, 'Bot Blocking', ['✓', '✓', '✓', '✓', '✓']),
                 _buildTableRow(theme, 'Load Balancing', ['✓', '✓', '✓', '✓', '✓']),
                 _buildTableRow(theme, 'Custom TLS', ['✓', '✓', '✓', '✓', '✓']),
+                _buildTableRow(theme, 'AI Assistant', ['✗', '✗', '✓', '✓', '✓']),
                 _buildTableRow(theme, 'RPS Management (Requests/sec)', ['✗', '✗', '✗', '✗', '✓']),
               ],
             ),

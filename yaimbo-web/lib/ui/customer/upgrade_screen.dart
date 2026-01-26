@@ -90,6 +90,7 @@ const List<PricingPlan> _plans = [
       '10 domains',
       '2 tenants',
       'Full REST API access',
+      'AI-powered security assistant',
       'Priority support',
     ],
   ),
@@ -105,6 +106,7 @@ const List<PricingPlan> _plans = [
       '50 domains',
       '5 tenants',
       'Full REST API access',
+      'AI-powered security assistant',
       'Priority support',
       'Custom integrations',
     ],
@@ -123,6 +125,7 @@ const List<PricingPlan> _plans = [
       'Unlimited domains',
       'Unlimited tenants',
       'Full REST API access',
+      'AI-powered security assistant',
       'Priority support',
       'White-label reselling',
       'Usage-based billing',
@@ -862,6 +865,11 @@ class _UpgradeScreenState extends ConsumerState<UpgradeScreen> {
       _ComparisonFeature(
         name: 'REST API Access',
         icon: Icons.api,
+        values: [false, false, true, true, true],
+      ),
+      _ComparisonFeature(
+        name: 'AI Assistant',
+        icon: Icons.psychology,
         values: [false, false, true, true, true],
       ),
       _ComparisonFeature(

@@ -518,6 +518,12 @@ class HomeScreen extends StatelessWidget {
         title: 'DoS Protection',
         description: 'Rate limiting and burst detection with adaptive blocking.',
       ),
+      _FeatureItem(
+        icon: Icons.psychology,
+        title: 'AI Assistant',
+        description:
+            'Intelligent security recommendations powered by AI. (Professional+)',
+      ),
     ];
 
     return Container(

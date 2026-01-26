@@ -143,6 +143,22 @@ class FeaturesScreen extends StatelessWidget {
               reversed: true,
               widget: const _ShieldDefenseWidget(),
             ),
+            _buildFeatureSection(
+              context,
+              title: 'AI Security Assistant',
+              description:
+                  'Get intelligent, AI-powered recommendations for WAF configuration and threat analysis. Available on Professional tier and above.',
+              features: [
+                'AI-powered WAF rule recommendations',
+                'Intelligent threat analysis',
+                'Proactive security monitoring',
+                'Automated false positive detection',
+                'Email alerts for security issues',
+              ],
+              icon: Icons.psychology,
+              reversed: false,
+              widget: const _AiAssistantWidget(),
+            ),
           ],
         ),
       ),
@@ -2761,4 +2777,331 @@ class _DosParticlePainter extends CustomPainter {
 
   @override
   bool shouldRepaint(_DosParticlePainter oldDelegate) => true;
+}
+
+// =============================================================================
+// 7. AI ASSISTANT WIDGET - AI Security Assistant
+// =============================================================================
+
+class _AiAssistantWidget extends StatefulWidget {
+  const _AiAssistantWidget();
+
+  @override
+  State<_AiAssistantWidget> createState() => _AiAssistantWidgetState();
+}
+
+class _AiAssistantWidgetState extends State<_AiAssistantWidget>
+    with SingleTickerProviderStateMixin {
+  late AnimationController _pulseController;
+  Timer? _messageTimer;
+  int _currentMessageIndex = 0;
+  bool _isAnalyzing = true;
+  double _healthScore = 87;
+
+  static const _messages = [
+    'Analyzing WAF configuration...',
+    'Checking for false positives...',
+    'Reviewing threat patterns...',
+    'Optimizing rule exclusions...',
+    'Generating recommendations...',
+  ];
+
+  static const _recommendations = [
+    (icon: Icons.lightbulb, text: 'Consider excluding rule 942100 for /api/search', severity: 'info'),
+    (icon: Icons.warning_amber, text: 'High block rate on XSS rules - review paths', severity: 'warning'),
+    (icon: Icons.check_circle, text: 'DoS protection optimally configured', severity: 'success'),
+    (icon: Icons.trending_up, text: 'Traffic patterns stable - no anomalies', severity: 'success'),
+  ];
+
+  @override
+  void initState() {
+    super.initState();
+    _pulseController = AnimationController(
+      vsync: this,
+      duration: const Duration(milliseconds: 1500),
+    )..repeat(reverse: true);
+
+    _startMessageCycle();
+  }
+
+  void _startMessageCycle() {
+    _messageTimer = Timer.periodic(const Duration(seconds: 2), (_) {
+      setState(() {
+        _currentMessageIndex = (_currentMessageIndex + 1) % _messages.length;
+        if (_currentMessageIndex == 0) {
+          _isAnalyzing = !_isAnalyzing;
+          if (!_isAnalyzing) {
+            _healthScore = 85 + (DateTime.now().millisecond % 10);
+          }
+        }
+      });
+    });
+  }
+
+  @override
+  void dispose() {
+    _pulseController.dispose();
+    _messageTimer?.cancel();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final isDark = Theme.of(context).brightness == Brightness.dark;
+    final aiPurple = const Color(0xFF8B5CF6);
+
+    return Container(
+      decoration: BoxDecoration(
+        gradient: LinearGradient(
+          begin: Alignment.topLeft,
+          end: Alignment.bottomRight,
+          colors: isDark
+              ? [const Color(0xFF0F172A), const Color(0xFF1E293B)]
+              : [const Color(0xFFF8FAFC), const Color(0xFFE2E8F0)],
+        ),
+        borderRadius: BorderRadius.circular(16),
+        border: Border.all(
+          color: isDark
+              ? Colors.white.withAlpha(10)
+              : Colors.black.withAlpha(8),
+        ),
+      ),
+      child: ClipRRect(
+        borderRadius: BorderRadius.circular(16),
+        child: Stack(
+          children: [
+            // Background pattern
+            Positioned.fill(
+              child: CustomPaint(
+                painter: _AiBackgroundPainter(isDark: isDark),
+              ),
+            ),
+
+            // Main content
+            Padding(
+              padding: const EdgeInsets.all(16),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  // Header with AI brain icon
+                  Row(
+                    children: [
+                      AnimatedBuilder(
+                        animation: _pulseController,
+                        builder: (context, child) {
+                          final glow = _pulseController.value;
+                          return Container(
+                            padding: const EdgeInsets.all(8),
+                            decoration: BoxDecoration(
+                              color: aiPurple.withAlpha(isDark ? 40 : 25),
+                              borderRadius: BorderRadius.circular(10),
+                              boxShadow: [
+                                BoxShadow(
+                                  color: aiPurple.withAlpha((20 + glow * 30).toInt()),
+                                  blurRadius: 8 + glow * 4,
+                                  spreadRadius: 1,
+                                ),
+                              ],
+                            ),
+                            child: Icon(
+                              Icons.psychology,
+                              color: aiPurple,
+                              size: 24,
+                            ),
+                          );
+                        },
+                      ),
+                      const SizedBox(width: 12),
+                      Expanded(
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            Text(
+                              'AI Security Assistant',
+                              style: TextStyle(
+                                fontSize: 14,
+                                fontWeight: FontWeight.bold,
+                                color: isDark ? Colors.white : Colors.black87,
+                              ),
+                            ),
+                            const SizedBox(height: 2),
+                            AnimatedSwitcher(
+                              duration: const Duration(milliseconds: 300),
+                              child: Text(
+                                _isAnalyzing
+                                    ? _messages[_currentMessageIndex]
+                                    : 'Analysis complete',
+                                key: ValueKey(_isAnalyzing ? _currentMessageIndex : -1),
+                                style: TextStyle(
+                                  fontSize: 11,
+                                  color: isDark
+                                      ? Colors.white.withAlpha(150)
+                                      : Colors.black54,
+                                ),
+                              ),
+                            ),
+                          ],
+                        ),
+                      ),
+                      // Health score badge
+                      Container(
+                        padding: const EdgeInsets.symmetric(
+                          horizontal: 10,
+                          vertical: 4,
+                        ),
+                        decoration: BoxDecoration(
+                          color: const Color(0xFF10B981).withAlpha(isDark ? 30 : 20),
+                          borderRadius: BorderRadius.circular(12),
+                          border: Border.all(
+                            color: const Color(0xFF10B981).withAlpha(50),
+                          ),
+                        ),
+                        child: Row(
+                          mainAxisSize: MainAxisSize.min,
+                          children: [
+                            Icon(
+                              Icons.favorite,
+                              size: 12,
+                              color: const Color(0xFF10B981),
+                            ),
+                            const SizedBox(width: 4),
+                            Text(
+                              '${_healthScore.toInt()}%',
+                              style: const TextStyle(
+                                fontSize: 11,
+                                fontWeight: FontWeight.bold,
+                                color: Color(0xFF10B981),
+                              ),
+                            ),
+                          ],
+                        ),
+                      ),
+                    ],
+                  ),
+
+                  const SizedBox(height: 16),
+
+                  // Recommendations list
+                  Expanded(
+                    child: AnimatedOpacity(
+                      opacity: _isAnalyzing ? 0.5 : 1.0,
+                      duration: const Duration(milliseconds: 300),
+                      child: ListView.separated(
+                        physics: const NeverScrollableScrollPhysics(),
+                        itemCount: _recommendations.length,
+                        separatorBuilder: (_, __) => const SizedBox(height: 8),
+                        itemBuilder: (context, index) {
+                          final rec = _recommendations[index];
+                          final color = switch (rec.severity) {
+                            'warning' => const Color(0xFFF59E0B),
+                            'success' => const Color(0xFF10B981),
+                            _ => const Color(0xFF3B82F6),
+                          };
+
+                          return Container(
+                            padding: const EdgeInsets.symmetric(
+                              horizontal: 10,
+                              vertical: 8,
+                            ),
+                            decoration: BoxDecoration(
+                              color: color.withAlpha(isDark ? 20 : 12),
+                              borderRadius: BorderRadius.circular(8),
+                              border: Border.all(color: color.withAlpha(30)),
+                            ),
+                            child: Row(
+                              children: [
+                                Icon(rec.icon, size: 16, color: color),
+                                const SizedBox(width: 8),
+                                Expanded(
+                                  child: Text(
+                                    rec.text,
+                                    style: TextStyle(
+                                      fontSize: 11,
+                                      color: isDark
+                                          ? Colors.white.withAlpha(200)
+                                          : Colors.black87,
+                                    ),
+                                  ),
+                                ),
+                              ],
+                            ),
+                          );
+                        },
+                      ),
+                    ),
+                  ),
+
+                  // Professional+ badge
+                  Container(
+                    padding: const EdgeInsets.symmetric(
+                      horizontal: 8,
+                      vertical: 4,
+                    ),
+                    decoration: BoxDecoration(
+                      color: aiPurple.withAlpha(isDark ? 30 : 20),
+                      borderRadius: BorderRadius.circular(6),
+                    ),
+                    child: Text(
+                      'Professional+ tier',
+                      style: TextStyle(
+                        fontSize: 10,
+                        fontWeight: FontWeight.w600,
+                        color: aiPurple,
+                      ),
+                    ),
+                  ),
+                ],
+              ),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+}
+
+class _AiBackgroundPainter extends CustomPainter {
+  final bool isDark;
+
+  _AiBackgroundPainter({required this.isDark});
+
+  @override
+  void paint(Canvas canvas, Size size) {
+    final paint = Paint()
+      ..color = (isDark ? Colors.white : Colors.black).withAlpha(5)
+      ..style = PaintingStyle.stroke
+      ..strokeWidth = 1;
+
+    // Draw subtle grid pattern
+    const spacing = 30.0;
+    for (double x = 0; x < size.width; x += spacing) {
+      canvas.drawLine(
+        Offset(x, 0),
+        Offset(x, size.height),
+        paint,
+      );
+    }
+    for (double y = 0; y < size.height; y += spacing) {
+      canvas.drawLine(
+        Offset(0, y),
+        Offset(size.width, y),
+        paint,
+      );
+    }
+
+    // Draw a few "neural network" connection dots
+    final dotPaint = Paint()
+      ..color = const Color(0xFF8B5CF6).withAlpha(isDark ? 30 : 20)
+      ..style = PaintingStyle.fill;
+
+    final random = math.Random(42); // Fixed seed for consistency
+    for (int i = 0; i < 8; i++) {
+      final x = random.nextDouble() * size.width;
+      final y = random.nextDouble() * size.height;
+      canvas.drawCircle(Offset(x, y), 3, dotPaint);
+    }
+  }
+
+  @override
+  bool shouldRepaint(_AiBackgroundPainter oldDelegate) => false;
 }

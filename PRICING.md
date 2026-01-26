@@ -52,6 +52,7 @@ For small teams needing automation and multi-tenant management.
 - Everything in Personal
 - Full REST API access for automation & CI/CD
 - Multi-tenant management
+- AI-powered security assistant
 
 ---
 
@@ -69,6 +70,7 @@ For growing agencies and larger deployments.
 - Everything in Professional
 - 5 tenants for client separation
 - 50 domains
+- AI-powered security assistant
 
 ---
 
@@ -87,6 +89,7 @@ For web agencies, MSPs, and hosting companies. Pay only for what you use.
 - Unlimited tenants (billed monthly based on usage)
 - Unlimited domains per tenant
 - Per-tenant RPS management for customer throttling
+- AI-powered security assistant
 - Reseller-friendly licensing
 
 ---
@@ -105,6 +108,7 @@ For web agencies, MSPs, and hosting companies. Pay only for what you use.
 | **Load Balancing** | ✓ | ✓ | ✓ | ✓ | ✓ |
 | **Health Checks** | ✓ | ✓ | ✓ | ✓ | ✓ |
 | **WebSocket Support** | ✓ | ✓ | ✓ | ✓ | ✓ |
+| **AI Assistant** | ✗ | ✗ | ✓ | ✓ | ✓ |
 | **RPS Management** | — | — | — | — | ✓ |
 
 > **Note**: Per-tenant quota management (RPS limits, bandwidth limits, quota presets) is only available for Agency tier. All other tiers use shared global license limits.
@@ -139,6 +143,9 @@ Full REST API for:
 - Custom integrations
 
 Free and Personal tiers use the admin dashboard only.
+
+### What is the AI Assistant?
+The AI Assistant (Professional tier and above) provides intelligent security recommendations for your WAF configuration. It analyzes your traffic patterns, suggests rule optimizations, detects potential false positives, and can send proactive email alerts when it identifies security concerns.
 
 ### Is there a trial period?
 No trial needed — the Free tier is fully functional forever. Upgrade when you need more scale.
