@@ -1,0 +1,96 @@
+/**
+ * Test data factories for E2E tests.
+ */
+
+export interface TestTenant {
+  id: string;
+  password: string;
+  email?: string;
+  companyName?: string;
+}
+
+export interface TestDomain {
+  domain: string;
+  tenantId: string;
+}
+
+export interface TestRoute {
+  id: string;
+  host: string;
+  pathPrefix: string;
+  upstream: string;
+  priority?: number;
+}
+
+export interface TestUser {
+  username: string;
+  password: string;
+  role: 'admin' | 'operator';
+}
+
+/**
+ * Generate a unique test tenant ID
+ */
+export function generateTenantId(prefix = 'test'): string {
+  return `${prefix}-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`;
+}
+
+/**
+ * Generate a unique test domain
+ */
+export function generateDomain(tenantId: string): string {
+  return `${tenantId}.test.example.com`;
+}
+
+/**
+ * Default test tenant for most tests
+ */
+export const defaultTestTenant: TestTenant = {
+  id: 'test-tenant',
+  password: 'test123',
+  email: 'test@example.com',
+  companyName: 'Test Company',
+};
+
+/**
+ * Super admin credentials (for yaimbo-web linked accounts)
+ */
+export const superAdminCredentials = {
+  email: process.env.TEST_ADMIN_EMAIL || 'admin@example.com',
+  password: process.env.TEST_ADMIN_PASSWORD || 'AdminPassword123',
+};
+
+/**
+ * Team member credentials
+ */
+export const teamMemberCredentials: TestUser = {
+  username: 'testuser',
+  password: 'user123',
+  role: 'operator',
+};
+
+/**
+ * Sample route configuration
+ */
+export const sampleRoute: TestRoute = {
+  id: 'test-route',
+  host: '*.test.com',
+  pathPrefix: '/api',
+  upstream: 'http://localhost:3000',
+  priority: 100,
+};
+
+/**
+ * Sample route with multiple upstreams
+ */
+export const loadBalancedRoute: TestRoute & { upstreams: Array<{ url: string; weight: number }> } = {
+  id: 'lb-route',
+  host: 'api.test.com',
+  pathPrefix: '/',
+  upstream: 'http://localhost:3001', // Primary
+  upstreams: [
+    { url: 'http://localhost:3001', weight: 2 },
+    { url: 'http://localhost:3002', weight: 1 },
+  ],
+  priority: 50,
+};

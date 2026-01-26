@@ -640,43 +640,49 @@ class _SetupWizardScreenState extends ConsumerState<SetupWizardScreen> {
           const SizedBox(height: 24),
 
           // Email field
-          TextFormField(
-            controller: _emailController,
-            decoration: const InputDecoration(
-              labelText: 'Email',
-              hintText: 'your@email.com',
-              prefixIcon: Icon(Icons.email),
+          Semantics(
+            identifier: 'setup-email-input',
+            child: TextFormField(
+              controller: _emailController,
+              decoration: const InputDecoration(
+                labelText: 'Email',
+                hintText: 'your@email.com',
+                prefixIcon: Icon(Icons.email),
+              ),
+              keyboardType: TextInputType.emailAddress,
+              validator: (value) {
+                if (value == null || value.isEmpty) return 'Please enter your email';
+                final emailRegex = RegExp(r'^[\w-\.]+@([\w-]+\.)+[\w-]{2,4}$');
+                if (!emailRegex.hasMatch(value)) return 'Please enter a valid email';
+                return null;
+              },
             ),
-            keyboardType: TextInputType.emailAddress,
-            validator: (value) {
-              if (value == null || value.isEmpty) return 'Please enter your email';
-              final emailRegex = RegExp(r'^[\w-\.]+@([\w-]+\.)+[\w-]{2,4}$');
-              if (!emailRegex.hasMatch(value)) return 'Please enter a valid email';
-              return null;
-            },
           ),
           const SizedBox(height: 16),
 
           // Password field
-          TextFormField(
-            controller: _passwordController,
-            decoration: InputDecoration(
-              labelText: 'Password',
-              hintText: _isLoginMode ? 'Your password' : 'Minimum 12 characters',
-              prefixIcon: const Icon(Icons.lock),
-              suffixIcon: IconButton(
-                icon: Icon(_obscurePassword ? Icons.visibility_off : Icons.visibility),
-                onPressed: () => setState(() => _obscurePassword = !_obscurePassword),
+          Semantics(
+            identifier: 'setup-password-input',
+            child: TextFormField(
+              controller: _passwordController,
+              decoration: InputDecoration(
+                labelText: 'Password',
+                hintText: _isLoginMode ? 'Your password' : 'Minimum 12 characters',
+                prefixIcon: const Icon(Icons.lock),
+                suffixIcon: IconButton(
+                  icon: Icon(_obscurePassword ? Icons.visibility_off : Icons.visibility),
+                  onPressed: () => setState(() => _obscurePassword = !_obscurePassword),
+                ),
               ),
+              obscureText: _obscurePassword,
+              validator: (value) {
+                if (value == null || value.isEmpty) return 'Please enter a password';
+                if (!_isLoginMode && value.length < 12) {
+                  return 'Password must be at least 12 characters';
+                }
+                return null;
+              },
             ),
-            obscureText: _obscurePassword,
-            validator: (value) {
-              if (value == null || value.isEmpty) return 'Please enter a password';
-              if (!_isLoginMode && value.length < 12) {
-                return 'Password must be at least 12 characters';
-              }
-              return null;
-            },
           ),
           const SizedBox(height: 24),
 
@@ -708,15 +714,18 @@ class _SetupWizardScreenState extends ConsumerState<SetupWizardScreen> {
           Row(
             children: [
               Expanded(
-                child: FilledButton(
-                  onPressed: setupStatus.isLoading ? null : _handleYaimboAuth,
-                  child: setupStatus.isLoading
-                      ? const SizedBox(
-                          height: 20,
-                          width: 20,
-                          child: CircularProgressIndicator(strokeWidth: 2, color: Colors.white),
-                        )
-                      : Text(_isLoginMode ? 'Login' : 'Create Account'),
+                child: Semantics(
+                  identifier: _isLoginMode ? 'setup-login-button' : 'setup-create-account-button',
+                  child: FilledButton(
+                    onPressed: setupStatus.isLoading ? null : _handleYaimboAuth,
+                    child: setupStatus.isLoading
+                        ? const SizedBox(
+                            height: 20,
+                            width: 20,
+                            child: CircularProgressIndicator(strokeWidth: 2, color: Colors.white),
+                          )
+                        : Text(_isLoginMode ? 'Login' : 'Create Account'),
+                  ),
                 ),
               ),
             ],
@@ -781,20 +790,23 @@ class _SetupWizardScreenState extends ConsumerState<SetupWizardScreen> {
           const SizedBox(height: 24),
 
           // Domain input
-          TextFormField(
-            initialValue: _tlsDomain,
-            decoration: const InputDecoration(
-              labelText: 'Domain Name',
-              hintText: 'e.g., proxy.example.com',
-              prefixIcon: Icon(Icons.language),
+          Semantics(
+            identifier: 'setup-domain-input',
+            child: TextFormField(
+              initialValue: _tlsDomain,
+              decoration: const InputDecoration(
+                labelText: 'Domain Name',
+                hintText: 'e.g., proxy.example.com',
+                prefixIcon: Icon(Icons.language),
+              ),
+              onChanged: (v) => setState(() {
+                _tlsDomain = v;
+                _dnsVerified = false;
+                _certificateIssued = false;
+                _certError = null;
+                _certSuccess = null;
+              }),
             ),
-            onChanged: (v) => setState(() {
-              _tlsDomain = v;
-              _dnsVerified = false;
-              _certificateIssued = false;
-              _certError = null;
-              _certSuccess = null;
-            }),
           ),
           const SizedBox(height: 16),
 
@@ -1058,33 +1070,39 @@ class _SetupWizardScreenState extends ConsumerState<SetupWizardScreen> {
           // Buttons
           Row(
             children: [
-              OutlinedButton.icon(
-                onPressed: _checkingDns || _tlsDomain.isEmpty ? null : _checkDns,
-                icon: _checkingDns
-                    ? const SizedBox(
-                        width: 16,
-                        height: 16,
-                        child: CircularProgressIndicator(strokeWidth: 2),
-                      )
-                    : const Icon(Icons.refresh, size: 18),
-                label: Text(_dnsVerified ? 'Re-check DNS' : 'Check DNS'),
+              Semantics(
+                identifier: 'setup-check-dns-button',
+                child: OutlinedButton.icon(
+                  onPressed: _checkingDns || _tlsDomain.isEmpty ? null : _checkDns,
+                  icon: _checkingDns
+                      ? const SizedBox(
+                          width: 16,
+                          height: 16,
+                          child: CircularProgressIndicator(strokeWidth: 2),
+                        )
+                      : const Icon(Icons.refresh, size: 18),
+                  label: Text(_dnsVerified ? 'Re-check DNS' : 'Check DNS'),
+                ),
               ),
               const SizedBox(width: 12),
-              FilledButton.icon(
-                onPressed: _requestingCert || !_dnsVerified || setupStatus.accountEmail == null
-                    ? null
-                    : _requestCertificate,
-                icon: _requestingCert
-                    ? const SizedBox(
-                        width: 16,
-                        height: 16,
-                        child: CircularProgressIndicator(
-                          strokeWidth: 2,
-                          color: Colors.white,
-                        ),
-                      )
-                    : const Icon(Icons.lock, size: 18),
-                label: const Text('Get Certificate'),
+              Semantics(
+                identifier: 'setup-get-cert-button',
+                child: FilledButton.icon(
+                  onPressed: _requestingCert || !_dnsVerified || setupStatus.accountEmail == null
+                      ? null
+                      : _requestCertificate,
+                  icon: _requestingCert
+                      ? const SizedBox(
+                          width: 16,
+                          height: 16,
+                          child: CircularProgressIndicator(
+                            strokeWidth: 2,
+                            color: Colors.white,
+                          ),
+                        )
+                      : const Icon(Icons.lock, size: 18),
+                  label: const Text('Get Certificate'),
+                ),
               ),
             ],
           ),
@@ -1436,15 +1454,18 @@ class _SetupWizardScreenState extends ConsumerState<SetupWizardScreen> {
                           padding: const EdgeInsets.only(top: 24),
                           child: Row(
                             children: [
-                              ElevatedButton(
-                                onPressed: continueDisabled ? null : details.onStepContinue,
-                                child: setupStatus.isLoading
-                                    ? const SizedBox(
-                                        height: 20,
-                                        width: 20,
-                                        child: CircularProgressIndicator(strokeWidth: 2, color: Colors.white),
-                                      )
-                                    : Text(buttonText),
+                              Semantics(
+                                identifier: _currentStep == 2 ? 'setup-complete-button' : 'setup-continue-button',
+                                child: ElevatedButton(
+                                  onPressed: continueDisabled ? null : details.onStepContinue,
+                                  child: setupStatus.isLoading
+                                      ? const SizedBox(
+                                          height: 20,
+                                          width: 20,
+                                          child: CircularProgressIndicator(strokeWidth: 2, color: Colors.white),
+                                        )
+                                      : Text(buttonText),
+                                ),
                               ),
                               if (_currentStep > 0 && !setupStatus.isLoading) ...[
                                 const SizedBox(width: 12),

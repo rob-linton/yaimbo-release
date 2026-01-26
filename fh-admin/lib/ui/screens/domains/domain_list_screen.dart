@@ -72,10 +72,13 @@ class _DomainListScreenState extends ConsumerState<DomainListScreen> {
                 ),
               ),
               if (authState.hasWriteAccess)
-                FilledButton.icon(
-                  onPressed: () => _showAddDomainDialog(authState.isSuperAdmin),
-                  icon: const Icon(Icons.add),
-                  label: const Text('Add Domain'),
+                Semantics(
+                  identifier: 'domains-add-button',
+                  child: FilledButton.icon(
+                    onPressed: () => _showAddDomainDialog(authState.isSuperAdmin),
+                    icon: const Icon(Icons.add),
+                    label: const Text('Add Domain'),
+                  ),
                 ),
             ],
           ),
@@ -90,25 +93,28 @@ class _DomainListScreenState extends ConsumerState<DomainListScreen> {
                   // Search
                   Expanded(
                     flex: 2,
-                    child: TextField(
-                      controller: _searchController,
-                      decoration: InputDecoration(
-                        labelText: 'Search',
-                        hintText: 'Search domains...',
-                        prefixIcon: const Icon(Icons.search),
-                        suffixIcon: _searchController.text.isNotEmpty
-                            ? IconButton(
-                                icon: const Icon(Icons.clear),
-                                onPressed: () {
-                                  _searchController.clear();
-                                  ref.read(domainListProvider.notifier).setSearchQuery('');
-                                },
-                              )
-                            : null,
+                    child: Semantics(
+                      identifier: 'domains-search-input',
+                      child: TextField(
+                        controller: _searchController,
+                        decoration: InputDecoration(
+                          labelText: 'Search',
+                          hintText: 'Search domains...',
+                          prefixIcon: const Icon(Icons.search),
+                          suffixIcon: _searchController.text.isNotEmpty
+                              ? IconButton(
+                                  icon: const Icon(Icons.clear),
+                                  onPressed: () {
+                                    _searchController.clear();
+                                    ref.read(domainListProvider.notifier).setSearchQuery('');
+                                  },
+                                )
+                              : null,
+                        ),
+                        onChanged: (value) {
+                          ref.read(domainListProvider.notifier).setSearchQuery(value);
+                        },
                       ),
-                      onChanged: (value) {
-                        ref.read(domainListProvider.notifier).setSearchQuery(value);
-                      },
                     ),
                   ),
                   const SizedBox(width: 16),
@@ -509,8 +515,10 @@ class _DomainRow extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    return Container(
-      padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
+    return Semantics(
+      identifier: 'domain-row-${domain.name}',
+      child: Container(
+        padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
       decoration: BoxDecoration(
         border: Border(
           bottom: BorderSide(
@@ -645,6 +653,7 @@ class _DomainRow extends StatelessWidget {
             ),
           ),
         ],
+      ),
       ),
     );
   }

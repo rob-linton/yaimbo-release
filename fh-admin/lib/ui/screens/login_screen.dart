@@ -117,26 +117,32 @@ class _LoginScreenState extends ConsumerState<LoginScreen> {
                           Row(
                             children: [
                               Expanded(
-                                child: _LoginModeButton(
-                                  icon: Icons.business,
-                                  label: 'Tenant Login',
-                                  isSelected: !_isSuperAdmin,
-                                  onTap: () {
-                                    setState(() => _isSuperAdmin = false);
-                                    ref.read(authProvider.notifier).clearError();
-                                  },
+                                child: Semantics(
+                                  identifier: 'login-tenant-tab',
+                                  child: _LoginModeButton(
+                                    icon: Icons.business,
+                                    label: 'Tenant Login',
+                                    isSelected: !_isSuperAdmin,
+                                    onTap: () {
+                                      setState(() => _isSuperAdmin = false);
+                                      ref.read(authProvider.notifier).clearError();
+                                    },
+                                  ),
                                 ),
                               ),
                               const SizedBox(width: 12),
                               Expanded(
-                                child: _LoginModeButton(
-                                  icon: Icons.admin_panel_settings,
-                                  label: 'Super Admin',
-                                  isSelected: _isSuperAdmin,
-                                  onTap: () {
-                                    setState(() => _isSuperAdmin = true);
-                                    ref.read(authProvider.notifier).clearError();
-                                  },
+                                child: Semantics(
+                                  identifier: 'login-super-admin-tab',
+                                  child: _LoginModeButton(
+                                    icon: Icons.admin_panel_settings,
+                                    label: 'Super Admin',
+                                    isSelected: _isSuperAdmin,
+                                    onTap: () {
+                                      setState(() => _isSuperAdmin = true);
+                                      ref.read(authProvider.notifier).clearError();
+                                    },
+                                  ),
                                 ),
                               ),
                             ],
@@ -145,76 +151,85 @@ class _LoginScreenState extends ConsumerState<LoginScreen> {
 
                           // Super Admin: Email field
                           if (_isSuperAdmin) ...[
-                            TextFormField(
-                              controller: _emailController,
-                              decoration: const InputDecoration(
-                                labelText: 'Email',
-                                hintText: 'Enter your Yaimbo account email',
-                                prefixIcon: Icon(Icons.email),
+                            Semantics(
+                              identifier: 'login-email-input',
+                              child: TextFormField(
+                                controller: _emailController,
+                                decoration: const InputDecoration(
+                                  labelText: 'Email',
+                                  hintText: 'Enter your Yaimbo account email',
+                                  prefixIcon: Icon(Icons.email),
+                                ),
+                                keyboardType: TextInputType.emailAddress,
+                                validator: (value) {
+                                  if (_isSuperAdmin && (value == null || value.isEmpty)) {
+                                    return 'Please enter your email';
+                                  }
+                                  final emailRegex = RegExp(r'^[\w-\.]+@([\w-]+\.)+[\w-]{2,4}$');
+                                  if (_isSuperAdmin && !emailRegex.hasMatch(value ?? '')) {
+                                    return 'Please enter a valid email';
+                                  }
+                                  return null;
+                                },
+                                textInputAction: TextInputAction.next,
                               ),
-                              keyboardType: TextInputType.emailAddress,
-                              validator: (value) {
-                                if (_isSuperAdmin && (value == null || value.isEmpty)) {
-                                  return 'Please enter your email';
-                                }
-                                final emailRegex = RegExp(r'^[\w-\.]+@([\w-]+\.)+[\w-]{2,4}$');
-                                if (_isSuperAdmin && !emailRegex.hasMatch(value ?? '')) {
-                                  return 'Please enter a valid email';
-                                }
-                                return null;
-                              },
-                              textInputAction: TextInputAction.next,
                             ),
                             const SizedBox(height: 16),
                           ],
 
                           // Tenant ID field (hidden for super admin)
                           if (!_isSuperAdmin) ...[
-                            TextFormField(
-                              controller: _tenantIdController,
-                              decoration: const InputDecoration(
-                                labelText: 'Tenant ID',
-                                hintText: 'Enter your tenant ID',
-                                prefixIcon: Icon(Icons.business),
+                            Semantics(
+                              identifier: 'login-tenant-id-input',
+                              child: TextFormField(
+                                controller: _tenantIdController,
+                                decoration: const InputDecoration(
+                                  labelText: 'Tenant ID',
+                                  hintText: 'Enter your tenant ID',
+                                  prefixIcon: Icon(Icons.business),
+                                ),
+                                validator: (value) {
+                                  if (value == null || value.isEmpty) {
+                                    return 'Please enter your tenant ID';
+                                  }
+                                  return null;
+                                },
+                                textInputAction: TextInputAction.next,
                               ),
-                              validator: (value) {
-                                if (value == null || value.isEmpty) {
-                                  return 'Please enter your tenant ID';
-                                }
-                                return null;
-                              },
-                              textInputAction: TextInputAction.next,
                             ),
                             const SizedBox(height: 16),
 
                             // Team member toggle
-                            InkWell(
-                              onTap: () {
-                                setState(() => _isTeamMember = !_isTeamMember);
-                                ref.read(authProvider.notifier).clearError();
-                              },
-                              borderRadius: BorderRadius.circular(8),
-                              child: Padding(
-                                padding: const EdgeInsets.symmetric(vertical: 8),
-                                child: Row(
-                                  children: [
-                                    SizedBox(
-                                      width: 24,
-                                      height: 24,
-                                      child: Checkbox(
-                                        value: _isTeamMember,
-                                        onChanged: (value) {
-                                          setState(() => _isTeamMember = value ?? false);
-                                          ref.read(authProvider.notifier).clearError();
-                                        },
+                            Semantics(
+                              identifier: 'login-team-member-checkbox',
+                              child: InkWell(
+                                onTap: () {
+                                  setState(() => _isTeamMember = !_isTeamMember);
+                                  ref.read(authProvider.notifier).clearError();
+                                },
+                                borderRadius: BorderRadius.circular(8),
+                                child: Padding(
+                                  padding: const EdgeInsets.symmetric(vertical: 8),
+                                  child: Row(
+                                    children: [
+                                      SizedBox(
+                                        width: 24,
+                                        height: 24,
+                                        child: Checkbox(
+                                          value: _isTeamMember,
+                                          onChanged: (value) {
+                                            setState(() => _isTeamMember = value ?? false);
+                                            ref.read(authProvider.notifier).clearError();
+                                          },
+                                        ),
                                       ),
-                                    ),
-                                    const SizedBox(width: 8),
-                                    Text(
-                                      'Login as team member',
-                                      style: Theme.of(context).textTheme.bodyMedium,
-                                    ),
-                                  ],
+                                      const SizedBox(width: 8),
+                                      Text(
+                                        'Login as team member',
+                                        style: Theme.of(context).textTheme.bodyMedium,
+                                      ),
+                                    ],
+                                  ),
                                 ),
                               ),
                             ),
@@ -222,55 +237,61 @@ class _LoginScreenState extends ConsumerState<LoginScreen> {
                             // Username field (shown for team members)
                             if (_isTeamMember) ...[
                               const SizedBox(height: 8),
-                              TextFormField(
-                                controller: _usernameController,
-                                decoration: const InputDecoration(
-                                  labelText: 'Username',
-                                  hintText: 'Enter your username',
-                                  prefixIcon: Icon(Icons.person),
+                              Semantics(
+                                identifier: 'login-username-input',
+                                child: TextFormField(
+                                  controller: _usernameController,
+                                  decoration: const InputDecoration(
+                                    labelText: 'Username',
+                                    hintText: 'Enter your username',
+                                    prefixIcon: Icon(Icons.person),
+                                  ),
+                                  validator: (value) {
+                                    if (_isTeamMember && (value == null || value.isEmpty)) {
+                                      return 'Please enter your username';
+                                    }
+                                    return null;
+                                  },
+                                  textInputAction: TextInputAction.next,
                                 ),
-                                validator: (value) {
-                                  if (_isTeamMember && (value == null || value.isEmpty)) {
-                                    return 'Please enter your username';
-                                  }
-                                  return null;
-                                },
-                                textInputAction: TextInputAction.next,
                               ),
                             ],
                             const SizedBox(height: 16),
                           ],
 
                           // Password field
-                          TextFormField(
-                            controller: _passwordController,
-                            decoration: InputDecoration(
-                              labelText: 'Password',
-                              hintText: _isSuperAdmin
-                                  ? 'Enter your Yaimbo account password'
-                                  : 'Enter your password',
-                              prefixIcon: const Icon(Icons.lock),
-                              suffixIcon: IconButton(
-                                icon: Icon(
-                                  _obscurePassword
-                                      ? Icons.visibility_off
-                                      : Icons.visibility,
+                          Semantics(
+                            identifier: 'login-password-input',
+                            child: TextFormField(
+                              controller: _passwordController,
+                              decoration: InputDecoration(
+                                labelText: 'Password',
+                                hintText: _isSuperAdmin
+                                    ? 'Enter your Yaimbo account password'
+                                    : 'Enter your password',
+                                prefixIcon: const Icon(Icons.lock),
+                                suffixIcon: IconButton(
+                                  icon: Icon(
+                                    _obscurePassword
+                                        ? Icons.visibility_off
+                                        : Icons.visibility,
+                                  ),
+                                  onPressed: () {
+                                    setState(() {
+                                      _obscurePassword = !_obscurePassword;
+                                    });
+                                  },
                                 ),
-                                onPressed: () {
-                                  setState(() {
-                                    _obscurePassword = !_obscurePassword;
-                                  });
-                                },
                               ),
+                              obscureText: _obscurePassword,
+                              validator: (value) {
+                                if (value == null || value.isEmpty) {
+                                  return 'Please enter your password';
+                                }
+                                return null;
+                              },
+                              onFieldSubmitted: (_) => _handleLogin(),
                             ),
-                            obscureText: _obscurePassword,
-                            validator: (value) {
-                              if (value == null || value.isEmpty) {
-                                return 'Please enter your password';
-                              }
-                              return null;
-                            },
-                            onFieldSubmitted: (_) => _handleLogin(),
                           ),
 
                           // Super Admin: Forgot password and create account links
@@ -304,48 +325,54 @@ class _LoginScreenState extends ConsumerState<LoginScreen> {
 
                           // Error message
                           if (authState.error != null) ...[
-                            Container(
-                              padding: const EdgeInsets.all(12),
-                              decoration: BoxDecoration(
-                                color: AppTheme.error.withAlpha(25),
-                                borderRadius: BorderRadius.circular(8),
-                                border: Border.all(
-                                  color: AppTheme.error.withAlpha(50),
+                            Semantics(
+                              identifier: 'login-error-message',
+                              child: Container(
+                                padding: const EdgeInsets.all(12),
+                                decoration: BoxDecoration(
+                                  color: AppTheme.error.withAlpha(25),
+                                  borderRadius: BorderRadius.circular(8),
+                                  border: Border.all(
+                                    color: AppTheme.error.withAlpha(50),
+                                  ),
                                 ),
-                              ),
-                              child: Row(
-                                children: [
-                                  const Icon(
-                                    Icons.error_outline,
-                                    color: AppTheme.error,
-                                    size: 20,
-                                  ),
-                                  const SizedBox(width: 8),
-                                  Expanded(
-                                    child: Text(
-                                      authState.error!.replaceAll('ApiException(401): ', ''),
-                                      style: const TextStyle(color: AppTheme.error),
+                                child: Row(
+                                  children: [
+                                    const Icon(
+                                      Icons.error_outline,
+                                      color: AppTheme.error,
+                                      size: 20,
                                     ),
-                                  ),
-                                ],
+                                    const SizedBox(width: 8),
+                                    Expanded(
+                                      child: Text(
+                                        authState.error!.replaceAll('ApiException(401): ', ''),
+                                        style: const TextStyle(color: AppTheme.error),
+                                      ),
+                                    ),
+                                  ],
+                                ),
                               ),
                             ),
                             const SizedBox(height: 16),
                           ],
 
                           // Login button
-                          ElevatedButton(
-                            onPressed: authState.isLoading ? null : _handleLogin,
-                            child: authState.isLoading
-                                ? const SizedBox(
-                                    height: 20,
-                                    width: 20,
-                                    child: CircularProgressIndicator(
-                                      strokeWidth: 2,
-                                      color: Colors.white,
-                                    ),
-                                  )
-                                : const Text('Sign In'),
+                          Semantics(
+                            identifier: 'login-submit-button',
+                            child: ElevatedButton(
+                              onPressed: authState.isLoading ? null : _handleLogin,
+                              child: authState.isLoading
+                                  ? const SizedBox(
+                                      height: 20,
+                                      width: 20,
+                                      child: CircularProgressIndicator(
+                                        strokeWidth: 2,
+                                        color: Colors.white,
+                                      ),
+                                    )
+                                  : const Text('Sign In'),
+                            ),
                           ),
                         ],
                       ),

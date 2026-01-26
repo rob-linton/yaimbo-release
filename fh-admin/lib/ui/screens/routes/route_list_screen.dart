@@ -123,10 +123,13 @@ class _RouteListScreenState extends ConsumerState<RouteListScreen> {
                 ),
               ),
               if (_selectedTenantId != null && authState.hasWriteAccess)
-                FilledButton.icon(
-                  onPressed: () => _showRouteEditor(null),
-                  icon: const Icon(Icons.add),
-                  label: const Text('Create Route'),
+                Semantics(
+                  identifier: 'routes-create-button',
+                  child: FilledButton.icon(
+                    onPressed: () => _showRouteEditor(null),
+                    icon: const Icon(Icons.add),
+                    label: const Text('Create Route'),
+                  ),
                 ),
             ],
           ),
@@ -499,9 +502,11 @@ class _RouteRow extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    return Container(
-      padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
-      decoration: BoxDecoration(
+    return Semantics(
+      identifier: 'route-row-${route.id}',
+      child: Container(
+        padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
+        decoration: BoxDecoration(
         color: isDark ? AppTheme.darkSurface : AppTheme.lightSurface,
         border: Border(
           bottom: BorderSide(
@@ -663,6 +668,7 @@ class _RouteRow extends StatelessWidget {
             ),
           ),
         ],
+      ),
       ),
     );
   }

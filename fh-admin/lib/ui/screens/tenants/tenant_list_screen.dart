@@ -72,10 +72,13 @@ class _TenantListScreenState extends ConsumerState<TenantListScreen> {
                 ),
               ),
               if (authState.isSuperAdmin && ref.watch(licenseProvider).hasTenantLicensing)
-                FilledButton.icon(
-                  onPressed: () => context.go('/tenants/create'),
-                  icon: const Icon(Icons.add),
-                  label: const Text('Create Tenant'),
+                Semantics(
+                  identifier: 'tenants-create-button',
+                  child: FilledButton.icon(
+                    onPressed: () => context.go('/tenants/create'),
+                    icon: const Icon(Icons.add),
+                    label: const Text('Create Tenant'),
+                  ),
                 ),
             ],
           ),
@@ -90,29 +93,32 @@ class _TenantListScreenState extends ConsumerState<TenantListScreen> {
                   // Search field
                   Expanded(
                     flex: 2,
-                    child: TextField(
-                      controller: _searchController,
-                      decoration: InputDecoration(
-                        labelText: 'Search',
-                        hintText: 'Search by tenant ID...',
-                        prefixIcon: const Icon(Icons.search),
-                        suffixIcon: _searchController.text.isNotEmpty
-                            ? IconButton(
-                                icon: const Icon(Icons.clear),
-                                onPressed: () {
-                                  _searchController.clear();
-                                  ref
-                                      .read(tenantListProvider.notifier)
-                                      .setSearchQuery('');
-                                },
-                              )
-                            : null,
+                    child: Semantics(
+                      identifier: 'tenants-search-input',
+                      child: TextField(
+                        controller: _searchController,
+                        decoration: InputDecoration(
+                          labelText: 'Search',
+                          hintText: 'Search by tenant ID...',
+                          prefixIcon: const Icon(Icons.search),
+                          suffixIcon: _searchController.text.isNotEmpty
+                              ? IconButton(
+                                  icon: const Icon(Icons.clear),
+                                  onPressed: () {
+                                    _searchController.clear();
+                                    ref
+                                        .read(tenantListProvider.notifier)
+                                        .setSearchQuery('');
+                                  },
+                                )
+                              : null,
+                        ),
+                        onChanged: (value) {
+                          ref
+                              .read(tenantListProvider.notifier)
+                              .setSearchQuery(value);
+                        },
                       ),
-                      onChanged: (value) {
-                        ref
-                            .read(tenantListProvider.notifier)
-                            .setSearchQuery(value);
-                      },
                     ),
                   ),
                   const SizedBox(width: 16),
@@ -363,10 +369,12 @@ class _TenantRow extends ConsumerWidget {
       });
     }
 
-    return InkWell(
-      onTap: () => context.go('/tenants/$tenantId'),
-      child: Container(
-        padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
+    return Semantics(
+      identifier: 'tenant-row-$tenantId',
+      child: InkWell(
+        onTap: () => context.go('/tenants/$tenantId'),
+        child: Container(
+          padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
         decoration: BoxDecoration(
           border: Border(
             bottom: BorderSide(
@@ -470,6 +478,7 @@ class _TenantRow extends ConsumerWidget {
             ),
           ],
         ),
+      ),
       ),
     );
   }
