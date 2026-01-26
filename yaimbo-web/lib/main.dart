@@ -108,7 +108,7 @@ class _YaimboWebAppState extends ConsumerState<YaimboWebApp> {
         debugShowCheckedModeBanner: false,
         theme: _buildLightTheme(),
         darkTheme: _buildDarkTheme(),
-        themeMode: ThemeMode.system,
+        themeMode: ThemeMode.dark,
         home: ComingSoonScreen(
           onBypassGranted: _onBypassGranted,
         ),
@@ -122,7 +122,7 @@ class _YaimboWebAppState extends ConsumerState<YaimboWebApp> {
       debugShowCheckedModeBanner: false,
       theme: _buildLightTheme(),
       darkTheme: _buildDarkTheme(),
-      themeMode: ThemeMode.system,
+      themeMode: ThemeMode.dark,
       routerConfig: router,
       builder: (context, child) {
         // Show splash screen overlay while initializing
