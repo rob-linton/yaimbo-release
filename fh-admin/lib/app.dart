@@ -24,6 +24,7 @@ import 'ui/screens/dos_protection/dos_protection_screen.dart';
 import 'ui/screens/trust/trust_screen.dart';
 import 'ui/screens/owasp/owasp_rules_screen.dart';
 import 'ui/screens/ai_assistant/ai_assistant_screen.dart';
+import 'ui/screens/ai_alerts/ai_alerts_screen.dart';
 import 'ui/screens/settings/settings_screen.dart';
 import 'ui/screens/settings/audit_log_screen.dart';
 import 'ui/screens/billing/billing_screen.dart';
@@ -191,6 +192,10 @@ final routerProvider = Provider<GoRouter>((ref) {
           GoRoute(
             path: '/ai-assistant',
             builder: (context, state) => const AiAssistantScreen(),
+          ),
+          GoRoute(
+            path: '/ai-alerts',
+            builder: (context, state) => const AiAlertsScreen(),
           ),
           GoRoute(
             path: '/settings',
