@@ -113,6 +113,22 @@ class InstanceHandlers {
           );
           break;
 
+        case 'ai_alert':
+          emailSent = await _sendAiAlert(
+            toEmail: toEmail,
+            tenantId: emailData['tenant_id'] as String?,
+            tenantName: emailData['tenant_name'] as String?,
+            severity: emailData['severity'] as String?,
+            alertType: emailData['alert_type'] as String?,
+            title: emailData['title'] as String?,
+            message: emailData['message'] as String?,
+            triggerData: emailData['trigger_data'] as Map<String, dynamic>?,
+            recommendedActions: (emailData['recommended_actions'] as List<dynamic>?)
+                ?.cast<Map<String, dynamic>>(),
+            dashboardUrl: emailData['dashboard_url'] as String?,
+          );
+          break;
+
         default:
           return _errorResponse(400, 'Unknown email type: $emailType');
       }
@@ -237,6 +253,37 @@ class InstanceHandlers {
       paymentTerms: paymentTerms,
       paymentInstructions: paymentInstructions,
       footerNotes: footerNotes,
+      dashboardUrl: dashboardUrl,
+    );
+  }
+
+  /// Send AI alert email (relay from fh-admin)
+  Future<bool> _sendAiAlert({
+    required String toEmail,
+    required String? tenantId,
+    required String? tenantName,
+    required String? severity,
+    required String? alertType,
+    required String? title,
+    required String? message,
+    Map<String, dynamic>? triggerData,
+    List<Map<String, dynamic>>? recommendedActions,
+    String? dashboardUrl,
+  }) async {
+    if (title == null || message == null) {
+      return false;
+    }
+
+    return await emailService.sendAiAlert(
+      toEmail: toEmail,
+      tenantId: tenantId ?? 'unknown',
+      tenantName: tenantName ?? tenantId ?? 'Unknown Tenant',
+      severity: severity ?? 'info',
+      alertType: alertType ?? 'general',
+      title: title,
+      message: message,
+      triggerData: triggerData,
+      recommendedActions: recommendedActions,
       dashboardUrl: dashboardUrl,
     );
   }

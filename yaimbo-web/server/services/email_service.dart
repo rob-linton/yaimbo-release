@@ -791,6 +791,267 @@ If you didn't request this password reset, you can safely ignore this email.
     );
   }
 
+  /// Send AI alert email (relay from fh-admin)
+  /// Used for AI Assistant notifications (health drops, attacks, false positives, etc.)
+  Future<bool> sendAiAlert({
+    required String toEmail,
+    required String tenantId,
+    required String tenantName,
+    required String severity, // 'info', 'warning', 'critical'
+    required String alertType, // e.g., 'health_score_drop', 'attack_detected', 'test_alert'
+    required String title,
+    required String message,
+    Map<String, dynamic>? triggerData,
+    List<Map<String, dynamic>>? recommendedActions,
+    String? dashboardUrl,
+  }) async {
+    final subject = _getAiAlertSubject(severity, title, tenantName);
+
+    final htmlBody = _buildAiAlertHtml(
+      tenantId: tenantId,
+      tenantName: tenantName,
+      severity: severity,
+      alertType: alertType,
+      title: title,
+      message: message,
+      triggerData: triggerData,
+      recommendedActions: recommendedActions,
+      dashboardUrl: dashboardUrl,
+    );
+
+    final textBody = _buildAiAlertText(
+      tenantId: tenantId,
+      tenantName: tenantName,
+      severity: severity,
+      alertType: alertType,
+      title: title,
+      message: message,
+      triggerData: triggerData,
+      recommendedActions: recommendedActions,
+      dashboardUrl: dashboardUrl,
+    );
+
+    return _sendEmail(
+      to: toEmail,
+      subject: subject,
+      htmlBody: htmlBody,
+      textBody: textBody,
+    );
+  }
+
+  String _getAiAlertSubject(String severity, String title, String tenantName) {
+    final prefix = severity == 'critical'
+        ? '[CRITICAL] '
+        : severity == 'warning'
+            ? '[Warning] '
+            : '';
+    return '$prefix$title - $tenantName';
+  }
+
+  String _getAiAlertHeaderColor(String severity) {
+    switch (severity) {
+      case 'critical':
+        return '#e53e3e'; // red
+      case 'warning':
+        return '#ed8936'; // orange
+      default:
+        return '#667eea'; // blue (info)
+    }
+  }
+
+  String _formatAlertType(String alertType) {
+    // Convert snake_case to Title Case
+    return alertType
+        .replaceAll('_', ' ')
+        .split(' ')
+        .map((word) => word.isNotEmpty
+            ? '${word[0].toUpperCase()}${word.substring(1)}'
+            : '')
+        .join(' ');
+  }
+
+  String _buildAiAlertHtml({
+    required String tenantId,
+    required String tenantName,
+    required String severity,
+    required String alertType,
+    required String title,
+    required String message,
+    Map<String, dynamic>? triggerData,
+    List<Map<String, dynamic>>? recommendedActions,
+    String? dashboardUrl,
+  }) {
+    final headerColor = _getAiAlertHeaderColor(severity);
+    final severityDisplay = severity[0].toUpperCase() + severity.substring(1);
+    final alertTypeDisplay = _formatAlertType(alertType);
+    final now = DateTime.now();
+
+    // Build recommended actions HTML if present
+    String actionsHtml = '';
+    if (recommendedActions != null && recommendedActions.isNotEmpty) {
+      final actionItems = recommendedActions.map((action) {
+        final actionTitle = action['title'] as String? ?? 'Action';
+        final actionDesc = action['description'] as String? ?? '';
+        return '''
+          <li style="margin: 10px 0;">
+            <strong>$actionTitle</strong>
+            ${actionDesc.isNotEmpty ? '<br><span style="color: #666;">$actionDesc</span>' : ''}
+          </li>''';
+      }).join('\n');
+
+      actionsHtml = '''
+    <div style="background: #f0f7ff; padding: 20px; border-radius: 8px; margin: 20px 0;">
+      <h3 style="margin: 0 0 10px 0; font-size: 14px; color: #333;">RECOMMENDED ACTIONS</h3>
+      <ul style="margin: 0; padding-left: 20px;">
+$actionItems
+      </ul>
+    </div>''';
+    }
+
+    // Build trigger data section if present
+    String triggerHtml = '';
+    if (triggerData != null && triggerData.isNotEmpty) {
+      final triggerItems = triggerData.entries.map((e) {
+        final key = e.key.replaceAll('_', ' ');
+        final keyDisplay = key[0].toUpperCase() + key.substring(1);
+        return '''
+        <tr>
+          <td style="padding: 6px 0; color: #666; font-size: 13px;">$keyDisplay</td>
+          <td style="padding: 6px 0; font-size: 13px;">${e.value}</td>
+        </tr>''';
+      }).join('\n');
+
+      triggerHtml = '''
+    <div style="background: #f5f5f5; padding: 15px; border-radius: 8px; margin: 20px 0;">
+      <h4 style="margin: 0 0 10px 0; font-size: 12px; color: #666; text-transform: uppercase;">Alert Details</h4>
+      <table style="width: 100%; border-collapse: collapse;">
+$triggerItems
+      </table>
+    </div>''';
+    }
+
+    // Build dashboard button if URL provided
+    final dashboardButton = dashboardUrl != null && dashboardUrl.isNotEmpty
+        ? '''
+    <p style="text-align: center; margin: 25px 0;">
+      <a href="$dashboardUrl" style="display: inline-block; background: #667eea; color: white; padding: 12px 24px; text-decoration: none; border-radius: 6px; font-weight: 600;">View in Dashboard</a>
+    </p>'''
+        : '';
+
+    return '''
+<!DOCTYPE html>
+<html>
+<head>
+  <meta charset="UTF-8">
+</head>
+<body style="font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif; line-height: 1.6; color: #333; max-width: 600px; margin: 0 auto; padding: 20px;">
+  <div style="background-color: $headerColor; padding: 30px; border-radius: 8px 8px 0 0;">
+    <table style="width: 100%;">
+      <tr>
+        <td>
+          <p style="margin: 0 0 5px 0; font-size: 12px; color: #ffffff !important; text-transform: uppercase; -webkit-text-fill-color: #ffffff;">$severityDisplay Alert</p>
+          <h1 style="margin: 0; font-size: 22px; color: #ffffff !important; -webkit-text-fill-color: #ffffff;">$title</h1>
+        </td>
+        <td style="text-align: right; vertical-align: top;">
+          <p style="margin: 0; font-size: 12px; color: #ffffff !important; -webkit-text-fill-color: #ffffff;">$alertTypeDisplay</p>
+        </td>
+      </tr>
+    </table>
+  </div>
+
+  <div style="background: #f9f9f9; padding: 30px; border-radius: 0 0 8px 8px;">
+    <!-- Tenant Info -->
+    <div style="margin-bottom: 20px; padding-bottom: 15px; border-bottom: 1px solid #eee;">
+      <p style="margin: 0; font-size: 12px; color: #666;">Tenant</p>
+      <p style="margin: 5px 0 0 0; font-weight: bold;">$tenantName</p>
+      <p style="margin: 2px 0 0 0; font-size: 12px; color: #999;">$tenantId</p>
+    </div>
+
+    <!-- Message -->
+    <div style="background: white; padding: 20px; border-radius: 8px; margin: 20px 0; border-left: 4px solid $headerColor;">
+      <p style="margin: 0; white-space: pre-wrap;">$message</p>
+    </div>
+
+$triggerHtml
+$actionsHtml
+$dashboardButton
+
+    <p style="margin: 20px 0 0 0; font-size: 12px; color: #666; text-align: center;">
+      Alert generated at ${_formatDateTime(now)}
+    </p>
+  </div>
+
+  <div style="text-align: center; margin-top: 20px; color: #666; font-size: 12px;">
+    <p style="margin: 0;">This alert was sent by Yaimbo AI Assistant.</p>
+    <p style="margin: 5px 0 0 0;">&copy; ${now.year} Yaimbo. All rights reserved.</p>
+  </div>
+</body>
+</html>
+''';
+  }
+
+  String _buildAiAlertText({
+    required String tenantId,
+    required String tenantName,
+    required String severity,
+    required String alertType,
+    required String message,
+    required String title,
+    Map<String, dynamic>? triggerData,
+    List<Map<String, dynamic>>? recommendedActions,
+    String? dashboardUrl,
+  }) {
+    final severityDisplay = severity.toUpperCase();
+    final alertTypeDisplay = _formatAlertType(alertType);
+    final now = DateTime.now();
+
+    String triggerText = '';
+    if (triggerData != null && triggerData.isNotEmpty) {
+      final items = triggerData.entries.map((e) {
+        final key = e.key.replaceAll('_', ' ');
+        final keyDisplay = key[0].toUpperCase() + key.substring(1);
+        return '  $keyDisplay: ${e.value}';
+      }).join('\n');
+      triggerText = '\nAlert Details:\n$items\n';
+    }
+
+    String actionsText = '';
+    if (recommendedActions != null && recommendedActions.isNotEmpty) {
+      final items = recommendedActions.map((action) {
+        final actionTitle = action['title'] as String? ?? 'Action';
+        final actionDesc = action['description'] as String? ?? '';
+        return '  - $actionTitle${actionDesc.isNotEmpty ? ': $actionDesc' : ''}';
+      }).join('\n');
+      actionsText = '\nRecommended Actions:\n$items\n';
+    }
+
+    final dashboardText = dashboardUrl != null && dashboardUrl.isNotEmpty
+        ? '\nView in Dashboard: $dashboardUrl\n'
+        : '';
+
+    return '''
+[$severityDisplay] $title
+$alertTypeDisplay
+
+Tenant: $tenantName ($tenantId)
+
+$message
+$triggerText$actionsText$dashboardText
+Alert generated at ${_formatDateTime(now)}
+
+This alert was sent by Yaimbo AI Assistant.
+
+(c) ${now.year} Yaimbo. All rights reserved.
+''';
+  }
+
+  String _formatDateTime(DateTime dt) {
+    final months = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
+    final hour = dt.hour.toString().padLeft(2, '0');
+    final minute = dt.minute.toString().padLeft(2, '0');
+    return '${months[dt.month - 1]} ${dt.day}, ${dt.year} at $hour:$minute UTC';
+  }
+
   // ============== End Relay Email Methods ==============
 
   /// Send expiry warning email
