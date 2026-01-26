@@ -1,9 +1,12 @@
 import 'package:flutter/material.dart';
+import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:http/http.dart' as http;
 import 'dart:convert';
 import 'package:web/web.dart' as web;
 
-class ComingSoonScreen extends StatefulWidget {
+import '../../providers/auth_provider.dart';
+
+class ComingSoonScreen extends ConsumerStatefulWidget {
   final VoidCallback onBypassGranted;
 
   const ComingSoonScreen({
@@ -12,10 +15,10 @@ class ComingSoonScreen extends StatefulWidget {
   });
 
   @override
-  State<ComingSoonScreen> createState() => _ComingSoonScreenState();
+  ConsumerState<ComingSoonScreen> createState() => _ComingSoonScreenState();
 }
 
-class _ComingSoonScreenState extends State<ComingSoonScreen> {
+class _ComingSoonScreenState extends ConsumerState<ComingSoonScreen> {
   final _emailController = TextEditingController();
   final _formKey = GlobalKey<FormState>();
   bool _isSubmitting = false;
@@ -38,8 +41,9 @@ class _ComingSoonScreenState extends State<ComingSoonScreen> {
     });
 
     try {
+      final api = ref.read(apiServiceProvider);
       final response = await http.post(
-        Uri.parse('/api/early-access/signup'),
+        Uri.parse('${api.baseUrl}/api/early-access/signup'),
         headers: {'Content-Type': 'application/json'},
         body: jsonEncode({'email': _emailController.text.trim()}),
       );
