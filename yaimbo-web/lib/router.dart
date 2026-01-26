@@ -24,6 +24,7 @@ import 'ui/public/docs/metrics_docs_screen.dart';
 import 'ui/public/docs/connections_docs_screen.dart';
 import 'ui/public/docs/blocklists_docs_screen.dart';
 import 'ui/public/docs/audit_docs_screen.dart';
+import 'ui/public/docs/ai_assistant_docs_screen.dart';
 import 'ui/auth/login_screen.dart';
 import 'ui/auth/register_screen.dart';
 import 'ui/auth/verification_pending_screen.dart';
@@ -219,6 +220,11 @@ final routerProvider = Provider<GoRouter>((ref) {
             path: 'audit',
             name: 'docs-audit',
             builder: (context, state) => const AuditDocsScreen(),
+          ),
+          GoRoute(
+            path: 'ai-assistant',
+            name: 'docs-ai-assistant',
+            builder: (context, state) => const AiAssistantDocsScreen(),
           ),
         ],
       ),

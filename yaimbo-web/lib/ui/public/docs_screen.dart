@@ -234,6 +234,64 @@ class DocsScreen extends StatelessWidget {
               ),
             ),
 
+            // AI & Intelligence Section
+            Container(
+              width: double.infinity,
+              padding: EdgeInsets.symmetric(
+                horizontal: isWide ? 80 : 24,
+                vertical: 60,
+              ),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Row(
+                    children: [
+                      Icon(Icons.psychology, color: theme.colorScheme.primary),
+                      const SizedBox(width: 12),
+                      Text(
+                        'AI & Intelligence',
+                        style: theme.textTheme.headlineMedium?.copyWith(
+                          fontWeight: FontWeight.bold,
+                        ),
+                      ),
+                      const SizedBox(width: 12),
+                      Container(
+                        padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
+                        decoration: BoxDecoration(
+                          color: theme.colorScheme.primary.withAlpha(25),
+                          borderRadius: BorderRadius.circular(12),
+                        ),
+                        child: Text(
+                          'Professional+',
+                          style: theme.textTheme.bodySmall?.copyWith(
+                            color: theme.colorScheme.primary,
+                            fontWeight: FontWeight.w600,
+                          ),
+                        ),
+                      ),
+                    ],
+                  ),
+                  const SizedBox(height: 8),
+                  Text(
+                    'AI-powered security analysis and configuration assistance',
+                    style: theme.textTheme.bodyLarge?.copyWith(
+                      color: theme.colorScheme.onSurface.withAlpha(180),
+                    ),
+                  ),
+                  const SizedBox(height: 32),
+                  _buildDocCard(
+                    context,
+                    icon: Icons.psychology,
+                    title: 'AI Security Assistant',
+                    description: 'Intelligent WAF configuration with automated analysis, '
+                        'false positive detection, and proactive monitoring powered by Claude.',
+                    highlights: ['3 operation modes', 'Proactive alerts', 'Auto-tuning'],
+                    path: '/docs/ai-assistant',
+                  ),
+                ],
+              ),
+            ),
+
             // Core Features Section
             Container(
               width: double.infinity,
