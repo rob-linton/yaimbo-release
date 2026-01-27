@@ -843,4 +843,60 @@ export class RedisHelper {
   async keys(pattern: string): Promise<string[]> {
     return this.redis.keys(pattern);
   }
+
+  /**
+   * Check if a member exists in a set
+   */
+  async sismember(key: string, member: string): Promise<number> {
+    return this.redis.sismember(key, member);
+  }
+
+  /**
+   * Get cardinality (size) of a set
+   */
+  async scard(key: string): Promise<number> {
+    return this.redis.scard(key);
+  }
+
+  /**
+   * Push to the left of a list
+   */
+  async lpush(key: string, ...values: string[]): Promise<number> {
+    return this.redis.lpush(key, ...values);
+  }
+
+  /**
+   * Remove elements from a list
+   */
+  async lrem(key: string, count: number, value: string): Promise<number> {
+    return this.redis.lrem(key, count, value);
+  }
+
+  /**
+   * Increment a key
+   */
+  async incr(key: string): Promise<number> {
+    return this.redis.incr(key);
+  }
+
+  /**
+   * Decrement a key
+   */
+  async decr(key: string): Promise<number> {
+    return this.redis.decr(key);
+  }
+
+  /**
+   * Get a hash field
+   */
+  async hget(key: string, field: string): Promise<string | null> {
+    return this.redis.hget(key, field);
+  }
+
+  /**
+   * Increment by a specific value
+   */
+  async incrby(key: string, increment: number): Promise<number> {
+    return this.redis.incrby(key, increment);
+  }
 }

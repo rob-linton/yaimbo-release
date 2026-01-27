@@ -244,7 +244,7 @@ test.describe('Auth API', () => {
       // Create a new client and authenticate with API key
       const apiKeyClient = new FhAdminApiClient();
       await apiKeyClient.init();
-      apiKeyClient.setApiKey(key);
+      apiKeyClient.setApiKey(key!);
 
       // Should be able to access admin endpoints
       const profile = await apiKeyClient.getAdminProfile();

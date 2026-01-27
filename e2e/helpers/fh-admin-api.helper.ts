@@ -461,7 +461,13 @@ export class FhAdminApiClient {
     await this.request<void>('DELETE', `/api/domains/${encodeURIComponent(domain)}`);
   }
 
-  async initiateDomainVerification(domain: string): Promise<{ token: string; instructions: string }> {
+  async initiateDomainVerification(domain: string): Promise<{
+    domain: string;
+    verification_token: string;
+    cname_record: string;
+    cname_target: string;
+    instructions: string;
+  }> {
     return this.request('POST', `/api/domains/${encodeURIComponent(domain)}/verify`);
   }
 
@@ -479,7 +485,7 @@ export class FhAdminApiClient {
   // DNS
   // --------------------------------------------------------------------------
 
-  async getServerIp(): Promise<{ ip: string }> {
+  async getServerIp(): Promise<{ server_ip: string; message: string }> {
     return this.request('GET', '/api/dns/server-ip');
   }
 
