@@ -9,21 +9,24 @@
 
 export interface AuthResponse {
   token: string;
-  session_type: 'tenant' | 'super_admin' | 'team_member';
+  is_super_admin: boolean;
   tenant_id?: string;
   email?: string;
   username?: string;
   role?: string;
+  license_tier?: string;
 }
 
 export interface SessionResponse {
-  valid: boolean;
-  session_type: 'tenant' | 'super_admin' | 'team_member';
   tenant_id?: string;
-  email?: string;
-  username?: string;
+  is_super_admin: boolean;
   role?: string;
   expires_at?: number;
+  license?: {
+    status: string;
+    can_write: boolean;
+    tier: string;
+  };
 }
 
 export interface SetupStatus {
@@ -360,8 +363,8 @@ export class FhAdminApiClient {
   // Tenant Management
   // --------------------------------------------------------------------------
 
-  async listTenants(): Promise<Tenant[]> {
-    const response = await this.request<{ tenants: Tenant[] }>('GET', '/api/tenants');
+  async listTenants(): Promise<string[]> {
+    const response = await this.request<{ tenants: string[] }>('GET', '/api/tenants');
     return response.tenants;
   }
 
@@ -468,7 +471,7 @@ export class FhAdminApiClient {
 
   async transferDomain(domain: string, toTenantId: string): Promise<void> {
     await this.request<void>('POST', `/api/domains/${encodeURIComponent(domain)}/transfer`, {
-      to_tenant_id: toTenantId,
+      tenant_id: toTenantId,
     });
   }
 
@@ -562,15 +565,29 @@ export class FhAdminApiClient {
   }
 
   async createRoute(tenantId: string, route: Omit<Route, 'id'>): Promise<Route> {
-    return this.request<Route>('POST', `/api/tenants/${tenantId}/routes`, route);
+    const response = await this.request<{ created: boolean; route: Route }>(
+      'POST',
+      `/api/tenants/${tenantId}/routes`,
+      route
+    );
+    return response.route;
   }
 
   async getRoute(tenantId: string, routeId: string): Promise<Route> {
-    return this.request<Route>('GET', `/api/tenants/${tenantId}/routes/${routeId}`);
+    const response = await this.request<{ route: Route }>(
+      'GET',
+      `/api/tenants/${tenantId}/routes/${routeId}`
+    );
+    return response.route;
   }
 
   async updateRoute(tenantId: string, routeId: string, route: Partial<Route>): Promise<Route> {
-    return this.request<Route>('PUT', `/api/tenants/${tenantId}/routes/${routeId}`, route);
+    const response = await this.request<{ route: Route; updated: boolean }>(
+      'PUT',
+      `/api/tenants/${tenantId}/routes/${routeId}`,
+      route
+    );
+    return response.route;
   }
 
   async deleteRoute(tenantId: string, routeId: string): Promise<void> {
@@ -578,11 +595,11 @@ export class FhAdminApiClient {
   }
 
   async getRoutesHealth(tenantId: string): Promise<RouteHealth[]> {
-    const response = await this.request<{ routes: RouteHealth[] }>(
+    const response = await this.request<{ health: RouteHealth[] }>(
       'GET',
       `/api/tenants/${tenantId}/routes/health`
     );
-    return response.routes;
+    return response.health;
   }
 
   async getRouteHealth(tenantId: string, routeId: string): Promise<RouteHealth> {
@@ -594,7 +611,7 @@ export class FhAdminApiClient {
 
   async reorderRoutes(tenantId: string, routeIds: string[]): Promise<void> {
     await this.request<void>('POST', `/api/tenants/${tenantId}/routes/reorder`, {
-      route_ids: routeIds,
+      order: routeIds,
     });
   }
 
@@ -602,16 +619,24 @@ export class FhAdminApiClient {
   // Configuration
   // --------------------------------------------------------------------------
 
-  async getGlobalDefaults(): Promise<Record<string, unknown>> {
-    return this.request('GET', '/api/config/defaults');
+  async getGlobalDefaults(): Promise<Record<string, string>> {
+    const response = await this.request<{ defaults: Record<string, string> }>(
+      'GET',
+      '/api/config/defaults'
+    );
+    return response.defaults;
   }
 
   async updateGlobalDefaults(config: Record<string, unknown>): Promise<void> {
     await this.request<void>('PUT', '/api/config/defaults', config);
   }
 
-  async getGlobalDosDefaults(): Promise<DosConfig> {
-    return this.request('GET', '/api/config/dos-defaults');
+  async getGlobalDosDefaults(): Promise<Record<string, string>> {
+    const response = await this.request<{ defaults: Record<string, string> }>(
+      'GET',
+      '/api/config/dos-defaults'
+    );
+    return response.defaults;
   }
 
   async updateGlobalDosDefaults(config: Partial<DosConfig>): Promise<void> {
@@ -626,8 +651,12 @@ export class FhAdminApiClient {
     await this.request<void>('PUT', '/api/config/quota-presets', presets);
   }
 
-  async getTenantConfig(tenantId: string): Promise<Record<string, unknown>> {
-    return this.request('GET', `/api/tenants/${tenantId}/config`);
+  async getTenantConfig(tenantId: string): Promise<Record<string, string>> {
+    const response = await this.request<{ config: Record<string, string> }>(
+      'GET',
+      `/api/tenants/${tenantId}/config`
+    );
+    return response.config;
   }
 
   async updateTenantConfig(tenantId: string, config: Record<string, unknown>): Promise<void> {
@@ -643,7 +672,11 @@ export class FhAdminApiClient {
   }
 
   async getTenantMetadata(tenantId: string): Promise<Record<string, string>> {
-    return this.request('GET', `/api/tenants/${tenantId}/metadata`);
+    const response = await this.request<{ metadata: Record<string, string> }>(
+      'GET',
+      `/api/tenants/${tenantId}/metadata`
+    );
+    return response.metadata;
   }
 
   async updateTenantMetadata(tenantId: string, metadata: Record<string, string>): Promise<void> {
@@ -724,6 +757,63 @@ export class FhAdminApiClient {
 
   async revokeAdminApiKey(keyId: string): Promise<void> {
     await this.request<void>('DELETE', `/api/admin/apikeys/${keyId}`);
+  }
+
+  // --------------------------------------------------------------------------
+  // Admin Profile
+  // --------------------------------------------------------------------------
+
+  async getAdminProfile(): Promise<{ email: string }> {
+    return this.request<{ email: string }>('GET', '/api/admin/profile');
+  }
+
+  async updateAdminProfile(data: { email: string }): Promise<{ email: string }> {
+    return this.request<{ email: string }>('PUT', '/api/admin/profile', data);
+  }
+
+  async changeAdminPassword(currentPassword: string, newPassword: string): Promise<void> {
+    await this.request<void>('PUT', '/api/admin/password', {
+      current_password: currentPassword,
+      new_password: newPassword,
+    });
+  }
+
+  // --------------------------------------------------------------------------
+  // Instance Access List
+  // --------------------------------------------------------------------------
+
+  async listAccessUsers(): Promise<Array<{
+    customer_id: string;
+    email: string;
+    added_at: string;
+    added_by: string;
+  }>> {
+    const response = await this.request<{ users: unknown[] }>('GET', '/api/admin/access');
+    return response.users as Array<{
+      customer_id: string;
+      email: string;
+      added_at: string;
+      added_by: string;
+    }>;
+  }
+
+  async addAccessUser(customerId: string, email: string): Promise<void> {
+    await this.request<void>('POST', '/api/admin/access', { customer_id: customerId, email });
+  }
+
+  async removeAccessUser(customerId: string): Promise<void> {
+    await this.request<void>('DELETE', `/api/admin/access/${customerId}`);
+  }
+
+  async lookupPortalUser(email: string): Promise<{ customer_id: string; email: string } | null> {
+    try {
+      return await this.request<{ customer_id: string; email: string }>(
+        'GET',
+        `/api/admin/access/lookup?email=${encodeURIComponent(email)}`
+      );
+    } catch {
+      return null;
+    }
   }
 
   // --------------------------------------------------------------------------
@@ -1282,11 +1372,11 @@ export class FhAdminApiClient {
     actor: string;
     details: Record<string, unknown>;
   }>> {
-    const response = await this.request<{ events: unknown[] }>(
+    const response = await this.request<{ audit: unknown[] }>(
       'GET',
       `/api/tenants/${tenantId}/audit`
     );
-    return response.events as Array<{
+    return response.audit as Array<{
       timestamp: number;
       action: string;
       actor: string;
