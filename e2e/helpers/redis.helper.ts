@@ -323,4 +323,524 @@ export class RedisHelper {
   async exists(key: string): Promise<boolean> {
     return (await this.redis.exists(key)) === 1;
   }
+
+  // ==========================================================================
+  // API Key Management
+  // ==========================================================================
+
+  /**
+   * Create a tenant API key
+   */
+  async createApiKey(tenantId: string, name: string): Promise<{ keyId: string; key: string }> {
+    const keyId = `key-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`;
+    const key = `fh_key_${Math.random().toString(36).slice(2)}${Math.random().toString(36).slice(2)}`;
+    const keyHash = await this.hashApiKey(key);
+
+    // Add to tenant's API keys
+    await this.redis.sadd(`fh:tenant:${tenantId}:apikeys`, keyId);
+    await this.redis.hset(`fh:tenant:${tenantId}:apikey:${keyId}`, {
+      name,
+      created_at: Date.now().toString(),
+      key_hash: keyHash,
+    });
+
+    // Reverse lookup
+    await this.redis.set(`fh:apikey:${keyHash}`, tenantId);
+
+    return { keyId, key };
+  }
+
+  /**
+   * Create a super-admin API key
+   */
+  async createSuperAdminApiKey(name: string): Promise<{ keyId: string; key: string }> {
+    const keyId = `key-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`;
+    const key = `fh_admin_${Math.random().toString(36).slice(2)}${Math.random().toString(36).slice(2)}`;
+    const keyHash = await this.hashApiKey(key);
+
+    // Add to admin API keys
+    await this.redis.sadd('fh:admin:apikeys', keyId);
+    await this.redis.hset(`fh:admin:apikey:${keyId}`, {
+      name,
+      created_at: Date.now().toString(),
+      key_hash: keyHash,
+    });
+
+    // Reverse lookup (super admin marker)
+    await this.redis.set(`fh:apikey:${keyHash}`, '__super__');
+
+    return { keyId, key };
+  }
+
+  private async hashApiKey(key: string): Promise<string> {
+    const crypto = await import('crypto');
+    return crypto.createHash('sha256').update(key).digest('hex');
+  }
+
+  // ==========================================================================
+  // CRS/WAF Configuration
+  // ==========================================================================
+
+  /**
+   * Setup CRS configuration for a tenant
+   */
+  async setupCrsConfig(tenantId: string, config: {
+    enabled?: boolean;
+    mode?: 'off' | 'warn' | 'block';
+    paranoiaLevel?: number;
+    anomalyThreshold?: number;
+    performanceTier?: 'essential' | 'balanced' | 'comprehensive';
+  } = {}): Promise<void> {
+    const prefix = `fh:tenant:${tenantId}:crs`;
+
+    await this.redis.set(`${prefix}:enabled`, (config.enabled !== false).toString());
+    await this.redis.set(`${prefix}:mode`, config.mode || 'warn');
+    await this.redis.set(`${prefix}:paranoia_level`, (config.paranoiaLevel || 1).toString());
+    await this.redis.set(`${prefix}:anomaly_threshold`, (config.anomalyThreshold || 5).toString());
+    await this.redis.set(`${prefix}:performance_tier`, config.performanceTier || 'balanced');
+
+    // Default enabled phases
+    await this.redis.sadd(`${prefix}:enabled_phases`, '1', '2');
+  }
+
+  /**
+   * Add a CRS rule exclusion
+   */
+  async addCrsExclusion(tenantId: string, ruleId: string): Promise<void> {
+    await this.redis.sadd(`fh:tenant:${tenantId}:crs:exclusions`, ruleId);
+  }
+
+  /**
+   * Add a CRS rule inclusion (force-enable)
+   */
+  async addCrsInclusion(tenantId: string, ruleId: string): Promise<void> {
+    await this.redis.sadd(`fh:tenant:${tenantId}:crs:inclusions`, ruleId);
+  }
+
+  /**
+   * Add a CRS path whitelist entry
+   */
+  async addCrsWhitelist(tenantId: string, path: string): Promise<void> {
+    await this.redis.sadd(`fh:tenant:${tenantId}:crs:whitelist`, path);
+  }
+
+  // ==========================================================================
+  // DoS Protection Configuration
+  // ==========================================================================
+
+  /**
+   * Setup DoS configuration for a tenant
+   */
+  async setupDosConfig(tenantId: string, config: {
+    enabled?: boolean;
+    mode?: 'off' | 'warn' | 'throttle' | 'block';
+    ipBurstLimit?: number;
+    ipSustainedLimit?: number;
+    tenantLimit?: number;
+    autoBlockThreshold?: number;
+    autoBlockDurationSecs?: number;
+  } = {}): Promise<void> {
+    await this.redis.hset(`fh:tenant:${tenantId}:dos:config`, {
+      enabled: (config.enabled !== false).toString(),
+      mode: config.mode || 'warn',
+      ip_burst_limit: (config.ipBurstLimit || 100).toString(),
+      ip_sustained_limit: (config.ipSustainedLimit || 1000).toString(),
+      tenant_limit: (config.tenantLimit || 10000).toString(),
+      auto_block_threshold: (config.autoBlockThreshold || 5).toString(),
+      auto_block_duration_secs: (config.autoBlockDurationSecs || 3600).toString(),
+    });
+  }
+
+  /**
+   * Add an IP to DoS block list
+   */
+  async addDosBlock(tenantId: string, ip: string, reason: string = 'manual'): Promise<void> {
+    await this.redis.sadd(`fh:tenant:${tenantId}:dos:blocked`, ip);
+    await this.redis.hset(`fh:tenant:${tenantId}:dos:blocked:meta:${ip}`, {
+      reason,
+      blocked_at: Date.now().toString(),
+      expires_at: (Date.now() + 3600 * 1000).toString(),
+      penalty_level: '1',
+    });
+  }
+
+  // ==========================================================================
+  // Bot Protection Configuration
+  // ==========================================================================
+
+  /**
+   * Setup bot protection for a tenant
+   */
+  async setupBotProtection(tenantId: string, config: {
+    categories?: string[];
+    autoBlockMode?: 'off' | 'warn' | 'block';
+    autoBlockThreshold?: number;
+    autoBlockDurationHours?: number;
+  } = {}): Promise<void> {
+    const prefix = `fh:tenant:${tenantId}:bot_protection`;
+
+    // Enable categories
+    if (config.categories && config.categories.length > 0) {
+      await this.redis.sadd(`${prefix}:categories`, ...config.categories);
+    }
+
+    // Auto-block config
+    await this.redis.hset(`${prefix}:auto_block_config`, {
+      mode: config.autoBlockMode || 'off',
+      threshold: (config.autoBlockThreshold || 25).toString(),
+      duration_hours: (config.autoBlockDurationHours || 24).toString(),
+      reset_mode: 'daily',
+      last_reset: Date.now().toString(),
+    });
+  }
+
+  /**
+   * Add a bot whitelist entry
+   */
+  async addBotWhitelist(tenantId: string, entry: string): Promise<void> {
+    await this.redis.sadd(`fh:tenant:${tenantId}:bot_protection:whitelist`, entry);
+  }
+
+  // ==========================================================================
+  // Trust System Configuration
+  // ==========================================================================
+
+  /**
+   * Setup trust system for a tenant
+   */
+  async setupTrustConfig(tenantId: string, config: {
+    enabled?: boolean;
+    promoteThreshold?: number;
+    recoveryCooldownSecs?: number;
+    behavioralEnabled?: boolean;
+  } = {}): Promise<void> {
+    await this.redis.hset(`fh:tenant:${tenantId}:trust:config`, {
+      enabled: (config.enabled !== false).toString(),
+      level_0_adjustment: '3',
+      level_1_adjustment: '0',
+      level_2_adjustment: '5',
+      level_3_adjustment: '-2',
+      promote_threshold: (config.promoteThreshold || 100).toString(),
+      recovery_cooldown_secs: (config.recoveryCooldownSecs || 1800).toString(),
+      behavioral_enabled: (config.behavioralEnabled !== false).toString(),
+      cross_system_enabled: 'true',
+    });
+  }
+
+  // ==========================================================================
+  // Global Whitelist
+  // ==========================================================================
+
+  /**
+   * Add a global whitelist entry for a tenant
+   */
+  async addWhitelistEntry(tenantId: string, entry: string, note?: string): Promise<void> {
+    await this.redis.sadd(`fh:tenant:${tenantId}:whitelist`, entry);
+    if (note) {
+      await this.redis.hset(`fh:tenant:${tenantId}:whitelist:metadata`, entry, JSON.stringify({
+        note,
+        added_at: Date.now().toString(),
+        added_by: 'e2e_test',
+      }));
+    }
+  }
+
+  // ==========================================================================
+  // IP Blocking
+  // ==========================================================================
+
+  /**
+   * Add an IP to permanent blocklist
+   */
+  async addToBlocklist(tenantId: string, ip: string, reason: string = 'test'): Promise<void> {
+    await this.redis.sadd(`fh:tenant:${tenantId}:blocklist`, ip);
+    await this.redis.hset(`fh:tenant:${tenantId}:blocklist:meta:${ip}`, {
+      reason,
+      blocked_at: Date.now().toString(),
+      blocked_by: 'e2e_test',
+    });
+  }
+
+  // ==========================================================================
+  // Metrics
+  // ==========================================================================
+
+  /**
+   * Setup test metrics for a tenant
+   */
+  async setupMetrics(tenantId: string, metrics: {
+    requests?: number;
+    bytesIn?: number;
+    bytesOut?: number;
+    status2xx?: number;
+    status4xx?: number;
+    status5xx?: number;
+    errors?: number;
+  } = {}): Promise<void> {
+    const prefix = `fh:tenant:${tenantId}:metrics`;
+
+    await this.redis.set(`${prefix}:requests`, (metrics.requests || 1000).toString());
+    await this.redis.set(`${prefix}:bytes:in`, (metrics.bytesIn || 1000000).toString());
+    await this.redis.set(`${prefix}:bytes:out`, (metrics.bytesOut || 5000000).toString());
+    await this.redis.set(`${prefix}:status:2xx`, (metrics.status2xx || 900).toString());
+    await this.redis.set(`${prefix}:status:4xx`, (metrics.status4xx || 80).toString());
+    await this.redis.set(`${prefix}:status:5xx`, (metrics.status5xx || 20).toString());
+    await this.redis.set(`${prefix}:errors:proxy`, (metrics.errors || 10).toString());
+    await this.redis.set(`${prefix}:latency:sum`, '5000');
+    await this.redis.set(`${prefix}:latency:count`, (metrics.requests || 1000).toString());
+  }
+
+  /**
+   * Setup global metrics
+   */
+  async setupGlobalMetrics(metrics: {
+    requests?: number;
+    bytesIn?: number;
+    bytesOut?: number;
+  } = {}): Promise<void> {
+    await this.redis.set('fh:metrics:total:requests', (metrics.requests || 10000).toString());
+    await this.redis.set('fh:metrics:total:bytes:in', (metrics.bytesIn || 10000000).toString());
+    await this.redis.set('fh:metrics:total:bytes:out', (metrics.bytesOut || 50000000).toString());
+    await this.redis.set('fh:metrics:health', 'ok');
+  }
+
+  // ==========================================================================
+  // Billing (Agency Tier)
+  // ==========================================================================
+
+  /**
+   * Setup billing configuration
+   */
+  async setupBillingConfig(config: {
+    enabled?: boolean;
+    currency?: string;
+    bandwidthOverageEnabled?: boolean;
+    bandwidthOveragePricePerGb?: number;
+    rpsOverageEnabled?: boolean;
+    rpsOveragePricePer100Rps?: number;
+  } = {}): Promise<void> {
+    await this.redis.hset('fh:billing:config', {
+      enabled: (config.enabled !== false).toString(),
+      currency: config.currency || 'USD',
+      bandwidth_overage_enabled: (config.bandwidthOverageEnabled !== false).toString(),
+      bandwidth_overage_price_per_gb: (config.bandwidthOveragePricePerGb || 10).toString(),
+      rps_overage_enabled: (config.rpsOverageEnabled !== false).toString(),
+      rps_overage_price_per_100_rps: (config.rpsOveragePricePer100Rps || 5).toString(),
+    });
+  }
+
+  /**
+   * Setup invoice configuration
+   */
+  async setupInvoiceConfig(config: {
+    companyName?: string;
+    companyAddress?: string;
+    companyEmail?: string;
+    invoicePrefix?: string;
+  } = {}): Promise<void> {
+    await this.redis.hset('fh:billing:invoice_config', {
+      company_name: config.companyName || 'Test Agency',
+      company_address: config.companyAddress || '123 Test St',
+      company_email: config.companyEmail || 'billing@test.com',
+      invoice_prefix: config.invoicePrefix || 'INV-',
+      auto_send_emails: 'false',
+    });
+  }
+
+  /**
+   * Setup quota presets
+   */
+  async setupQuotaPresets(): Promise<void> {
+    const presets = {
+      '1': JSON.stringify({ name: 'Starter', max_domains: 1, max_rps: 100, max_bandwidth: 10737418240, price_monthly: 1000, price_yearly: 10000 }),
+      '2': JSON.stringify({ name: 'Growth', max_domains: 5, max_rps: 500, max_bandwidth: 107374182400, price_monthly: 5000, price_yearly: 50000 }),
+      '3': JSON.stringify({ name: 'Business', max_domains: 25, max_rps: 2000, max_bandwidth: 536870912000, price_monthly: 15000, price_yearly: 150000 }),
+      '4': JSON.stringify({ name: 'Unlimited', max_domains: 0, max_rps: 0, max_bandwidth: 0, price_monthly: 50000, price_yearly: 500000 }),
+    };
+
+    for (const [level, value] of Object.entries(presets)) {
+      await this.redis.hset('fh:quota:presets', level, value);
+    }
+  }
+
+  // ==========================================================================
+  // AI Assistant
+  // ==========================================================================
+
+  /**
+   * Setup AI assistant for a tenant
+   */
+  async setupAiAssistant(tenantId: string, config: {
+    enabled?: boolean;
+    mode?: 'plan' | 'ask' | 'auto';
+    proactiveEnabled?: boolean;
+    proactiveFrequency?: 'hourly' | 'daily' | 'weekly';
+  } = {}): Promise<void> {
+    const prefix = `fh:tenant:${tenantId}:ai_assistant`;
+
+    await this.redis.set(`${prefix}:enabled`, (config.enabled !== false).toString());
+    await this.redis.set(`${prefix}:mode`, config.mode || 'ask');
+
+    if (config.proactiveEnabled) {
+      await this.redis.set(`${prefix}:proactive:enabled`, 'true');
+      await this.redis.set(`${prefix}:proactive:frequency`, config.proactiveFrequency || 'daily');
+    }
+  }
+
+  /**
+   * Setup AI API key (super-admin)
+   */
+  async setupAiApiKey(apiKey: string): Promise<void> {
+    await this.redis.set('fh:config:ai:api_key', apiKey);
+    await this.redis.set('fh:config:ai:updated_at', Date.now().toString());
+  }
+
+  // ==========================================================================
+  // Notifications
+  // ==========================================================================
+
+  /**
+   * Create a test notification
+   */
+  async createNotification(data: {
+    type: string;
+    message: string;
+    tenantId?: string;
+  }): Promise<string> {
+    const id = `notif-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`;
+
+    await this.redis.hset(`fh:notification:${id}`, {
+      id,
+      type: data.type,
+      message: data.message,
+      created_at: Date.now().toString(),
+      read: 'false',
+      ...(data.tenantId && { tenant_id: data.tenantId }),
+    });
+
+    await this.redis.lpush('fh:notifications:pending', id);
+    await this.redis.incr('fh:notifications:unread_count');
+
+    return id;
+  }
+
+  // ==========================================================================
+  // GeoIP
+  // ==========================================================================
+
+  /**
+   * Setup GeoIP settings
+   */
+  async setupGeoIpSettings(accountId: string, licenseKey: string): Promise<void> {
+    await this.redis.hset('fh:geo:settings', {
+      account_id: accountId,
+      license_key: licenseKey,
+    });
+    await this.redis.set('fh:geo:status', 'not_configured');
+  }
+
+  // ==========================================================================
+  // Global Defaults
+  // ==========================================================================
+
+  /**
+   * Setup global config defaults
+   */
+  async setupGlobalDefaults(config: {
+    deadUpstreamCooldown?: number;
+    failuresUntilDead?: number;
+    maxRetries?: number;
+    maxBodySize?: number;
+  } = {}): Promise<void> {
+    await this.redis.hset('fh:config:defaults', {
+      dead_upstream_cooldown: (config.deadUpstreamCooldown || 30).toString(),
+      failures_until_dead: (config.failuresUntilDead || 3).toString(),
+      max_retries: (config.maxRetries || 1).toString(),
+      max_body_size: (config.maxBodySize || 10485760).toString(),
+    });
+  }
+
+  /**
+   * Setup global DoS defaults
+   */
+  async setupGlobalDosDefaults(config: {
+    mode?: string;
+    ipBurstLimit?: number;
+    ipSustainedLimit?: number;
+  } = {}): Promise<void> {
+    await this.redis.hset('fh:config:dos:defaults', {
+      mode: config.mode || 'warn',
+      ip_burst_limit: (config.ipBurstLimit || 100).toString(),
+      ip_sustained_limit: (config.ipSustainedLimit || 1000).toString(),
+    });
+  }
+
+  // ==========================================================================
+  // TLS Configuration
+  // ==========================================================================
+
+  /**
+   * Setup TLS for a domain
+   */
+  async setupTls(domain: string, config: {
+    mode?: 'off' | 'acme' | 'custom';
+    status?: 'pending' | 'active' | 'expired' | 'error';
+    expiresAt?: number;
+  } = {}): Promise<void> {
+    const prefix = `fh:domain:${domain}:tls`;
+
+    await this.redis.set(`${prefix}:mode`, config.mode || 'off');
+    if (config.mode && config.mode !== 'off') {
+      await this.redis.set(`${prefix}:status`, config.status || 'pending');
+      if (config.expiresAt) {
+        await this.redis.set(`${prefix}:expires_at`, config.expiresAt.toString());
+      }
+    }
+  }
+
+  // ==========================================================================
+  // Hash and Set Operations
+  // ==========================================================================
+
+  /**
+   * Get all fields from a hash
+   */
+  async hgetall(key: string): Promise<Record<string, string>> {
+    return this.redis.hgetall(key);
+  }
+
+  /**
+   * Set hash fields
+   */
+  async hset(key: string, data: Record<string, string>): Promise<void> {
+    await this.redis.hset(key, data);
+  }
+
+  /**
+   * Get set members
+   */
+  async smembers(key: string): Promise<string[]> {
+    return this.redis.smembers(key);
+  }
+
+  /**
+   * Add to a set
+   */
+  async sadd(key: string, ...members: string[]): Promise<void> {
+    await this.redis.sadd(key, ...members);
+  }
+
+  /**
+   * Remove from a set
+   */
+  async srem(key: string, ...members: string[]): Promise<void> {
+    await this.redis.srem(key, ...members);
+  }
+
+  /**
+   * Get keys matching a pattern
+   */
+  async keys(pattern: string): Promise<string[]> {
+    return this.redis.keys(pattern);
+  }
 }

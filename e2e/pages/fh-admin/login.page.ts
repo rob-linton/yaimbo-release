@@ -135,7 +135,8 @@ export class LoginPage {
    * Get the error message text
    */
   async getErrorMessage(): Promise<string> {
-    return this.errorMessage.textContent() || '';
+    const text = await this.errorMessage.textContent();
+    return text || '';
   }
 
   /**
