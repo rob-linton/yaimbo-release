@@ -1,4 +1,5 @@
 import { Page, Locator, expect } from '@playwright/test';
+import { flutterFill } from '../helpers/flutter.helper';
 
 /**
  * Page Object Model for the Setup Wizard.
@@ -41,73 +42,37 @@ export class SetupWizardPage {
   constructor(page: Page) {
     this.page = page;
 
-    // Step indicators - use Flutter semantics identifiers with fallbacks
+    // Step indicators - use Flutter semantics identifiers only
     // Flutter Web sets flt-semantics-identifier attribute from Semantics.identifier
     this.stepIndicators = page.locator('[flt-semantics-identifier^="setup-step-"]');
 
     // Step 0: Account
-    this.emailInput = page.locator('[flt-semantics-identifier="setup-email-input"]').or(
-      page.locator('input[type="email"]').or(page.locator('input').filter({ hasText: '' }).first())
-    );
-    this.passwordInput = page.locator('[flt-semantics-identifier="setup-password-input"]').or(
-      page.locator('input[type="password"]')
-    );
-    this.createAccountButton = page.locator('[flt-semantics-identifier="setup-create-account-button"]').or(
-      page.locator('button:has-text("Create Account")')
-    );
-    this.loginButton = page.locator('[flt-semantics-identifier="setup-login-button"]').or(
-      page.locator('button:has-text("Login")').or(page.locator('button:has-text("Sign In")'))
-    );
-    this.accountLinkedMessage = page.locator('text=Account Linked').or(
-      page.locator('text=account linked').or(page.locator('text=Successfully linked'))
-    );
+    this.emailInput = page.locator('[flt-semantics-identifier="setup-email-input"]');
+    this.passwordInput = page.locator('[flt-semantics-identifier="setup-password-input"]');
+    this.createAccountButton = page.locator('[flt-semantics-identifier="setup-create-account-button"]');
+    this.loginButton = page.locator('[flt-semantics-identifier="setup-login-button"]');
+    this.accountLinkedMessage = page.locator('[flt-semantics-identifier="setup-account-linked-message"]');
 
     // Step 1: TLS
-    this.domainInput = page.locator('[flt-semantics-identifier="setup-domain-input"]').or(
-      page.locator('input[placeholder*="domain"]').or(page.locator('input[placeholder*="Domain"]'))
-    );
-    this.checkDnsButton = page.locator('[flt-semantics-identifier="setup-check-dns-button"]').or(
-      page.locator('button:has-text("Check DNS")').or(page.locator('button:has-text("Verify DNS")'))
-    );
-    this.getCertificateButton = page.locator('[flt-semantics-identifier="setup-get-cert-button"]').or(
-      page.locator('button:has-text("Get Certificate")').or(page.locator('button:has-text("Request Certificate")'))
-    );
-    this.skipTlsButton = page.locator('[flt-semantics-identifier="setup-skip-tls-button"]').or(
-      page.locator('button:has-text("Skip")').or(page.locator('text=Skip for now'))
-    );
-    this.dnsVerifiedMessage = page.locator('text=DNS verified').or(
-      page.locator('text=DNS configured').or(page.locator('text=DNS is correctly configured'))
-    );
-    this.certIssuedMessage = page.locator('text=Certificate issued').or(
-      page.locator('text=certificate').filter({ hasText: /issued|active|success/i })
-    );
+    this.domainInput = page.locator('[flt-semantics-identifier="setup-domain-input"]');
+    this.checkDnsButton = page.locator('[flt-semantics-identifier="setup-check-dns-button"]');
+    this.getCertificateButton = page.locator('[flt-semantics-identifier="setup-get-cert-button"]');
+    this.skipTlsButton = page.locator('[flt-semantics-identifier="setup-skip-tls-button"]');
+    this.dnsVerifiedMessage = page.locator('[flt-semantics-identifier="setup-dns-verified-message"]');
+    this.certIssuedMessage = page.locator('[flt-semantics-identifier="setup-cert-issued-message"]');
 
     // Step 2: Complete
-    this.completeButton = page.locator('[flt-semantics-identifier="setup-complete-button"]').or(
-      page.locator('button:has-text("Complete Setup")').or(page.locator('button:has-text("Finish")'))
-    );
-    this.setupCompleteMessage = page.locator('text=Setup Complete').or(
-      page.locator('text=setup complete').or(page.locator('text=ready to use'))
-    );
+    this.completeButton = page.locator('[flt-semantics-identifier="setup-complete-button"]');
+    this.setupCompleteMessage = page.locator('[flt-semantics-identifier="setup-complete-message"]');
 
     // Navigation
-    this.continueButton = page.locator('[flt-semantics-identifier="setup-continue-button"]').or(
-      page.locator('button:has-text("Continue")').or(page.locator('button:has-text("Next")'))
-    );
-    this.backButton = page.locator('[flt-semantics-identifier="setup-back-button"]').or(
-      page.locator('button:has-text("Back")').or(page.locator('button:has-text("Previous")'))
-    );
+    this.continueButton = page.locator('[flt-semantics-identifier="setup-continue-button"]');
+    this.backButton = page.locator('[flt-semantics-identifier="setup-back-button"]');
 
     // Status
-    this.loadingIndicator = page.locator('[flt-semantics-identifier="loading"]').or(
-      page.locator('.loading, .spinner, [role="progressbar"]')
-    );
-    this.errorMessage = page.locator('[flt-semantics-identifier="setup-error"]').or(
-      page.locator('.error, [role="alert"]').filter({ hasText: /error|failed/i })
-    );
-    this.successMessage = page.locator('[flt-semantics-identifier="setup-success"]').or(
-      page.locator('.success').filter({ hasText: /success|complete/i })
-    );
+    this.loadingIndicator = page.locator('[flt-semantics-identifier="loading"]');
+    this.errorMessage = page.locator('[flt-semantics-identifier="setup-error"]');
+    this.successMessage = page.locator('[flt-semantics-identifier="setup-success"]');
   }
 
   /**
@@ -132,8 +97,8 @@ export class SetupWizardPage {
    * Step 0: Link existing account
    */
   async linkExistingAccount(email: string, password: string): Promise<void> {
-    await this.emailInput.fill(email);
-    await this.passwordInput.fill(password);
+    await flutterFill(this.page, this.emailInput, email);
+    await flutterFill(this.page, this.passwordInput, password);
     await this.loginButton.click();
 
     // Wait for account linked confirmation
@@ -144,8 +109,8 @@ export class SetupWizardPage {
    * Step 0: Create new account
    */
   async createNewAccount(email: string, password: string): Promise<void> {
-    await this.emailInput.fill(email);
-    await this.passwordInput.fill(password);
+    await flutterFill(this.page, this.emailInput, email);
+    await flutterFill(this.page, this.passwordInput, password);
     await this.createAccountButton.click();
 
     // Note: May need to wait for email verification
@@ -155,7 +120,7 @@ export class SetupWizardPage {
    * Step 1: Configure TLS with ACME
    */
   async configureTls(domain: string): Promise<void> {
-    await this.domainInput.fill(domain);
+    await flutterFill(this.page, this.domainInput, domain);
     await this.checkDnsButton.click();
 
     // Wait for DNS verification

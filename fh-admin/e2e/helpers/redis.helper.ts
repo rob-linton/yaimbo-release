@@ -1,5 +1,5 @@
 import Redis from 'ioredis';
-import * as crypto from 'crypto';
+import * as bcrypt from 'bcryptjs';
 
 /**
  * Redis helper for E2E test setup and teardown.
@@ -28,12 +28,28 @@ export class RedisHelper {
 
   /**
    * Ensure the system is initialized (skip setup wizard)
+   * Sets both fh:initialized and account link to skip setup wizard
    */
   async ensureInitialized(): Promise<void> {
-    const initialized = await this.redis.get('fh:initialized');
-    if (!initialized) {
-      await this.redis.set('fh:initialized', 'true');
-      await this.redis.set('fh:initialized:timestamp', Date.now().toString());
+    // Set initialized flag
+    await this.redis.set('fh:initialized', 'true');
+    await this.redis.set('fh:initialized:timestamp', Date.now().toString());
+
+    // Ensure account is linked (required to skip setup wizard)
+    const accountEmail = await this.redis.get('fh:account:email');
+    if (!accountEmail) {
+      await this.redis.set('fh:account:email', 'test@example.com');
+      await this.redis.set('fh:account:customer_id', 'cust_test_global');
+      await this.redis.set('fh:account:token', 'mock-global-token');
+      await this.redis.set('fh:account:token_expires_at', (Date.now() + 24 * 60 * 60 * 1000).toString());
+
+      // Add to access list
+      await this.redis.sadd('fh:access:users', 'cust_test_global');
+      await this.redis.hset('fh:access:user:cust_test_global', {
+        email: 'test@example.com',
+        added_at: Date.now().toString(),
+        added_by: 'e2e_setup',
+      });
     }
   }
 
@@ -49,15 +65,12 @@ export class RedisHelper {
   }
 
   /**
-   * Create a simple bcrypt-like hash for testing
-   * Note: In production, use proper bcrypt. This is a simplified version for tests.
+   * Create a bcrypt hash compatible with Dart's dbcrypt
    */
   private hashPassword(password: string): string {
-    // Use a fixed salt for test reproducibility
-    // This matches the format expected by dbcrypt in the Dart backend
-    const salt = '$2a$10$testSaltForE2ETests1234';
-    const hash = crypto.createHash('sha256').update(salt + password).digest('base64');
-    return `$2a$10$testSaltForE2ETests1234${hash.slice(0, 31)}`;
+    // Use bcrypt with cost factor 10 (same as Dart dbcrypt default)
+    // This generates a proper bcrypt hash that Dart's dbcrypt can verify
+    return bcrypt.hashSync(password, 10);
   }
 
   /**
@@ -125,10 +138,10 @@ export class RedisHelper {
     // Add to tenant users set
     await this.redis.sadd(`fh:tenant:${tenantId}:users`, userId);
 
-    // User data
+    // User data - note: Dart's auth_service expects 'password' field, not 'password_hash'
     await this.redis.hset(`fh:tenant:${tenantId}:user:${userId}`, {
       username,
-      password_hash: this.hashPassword(password),
+      password: this.hashPassword(password),
       role,
       enabled: 'true',
       created_at: timestamp,

@@ -1,0 +1,23 @@
+# Dependencies
+node_modules/
+
+# Environment files with secrets
+.env
+
+# Test results and reports
+reports/
+test-results/
+playwright-report/
+
+# Build output
+dist/
+
+# IDE
+.idea/
+.vscode/
+*.swp
+*.swo
+
+# OS
+.DS_Store
+Thumbs.db

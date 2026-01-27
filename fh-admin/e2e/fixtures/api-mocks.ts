@@ -7,7 +7,7 @@ import { Page, Route } from '@playwright/test';
  */
 
 /**
- * Mock yaimbo-web portal authentication
+ * Mock yaimbo-web portal authentication (for setup wizard)
  */
 export async function mockPortalAuth(page: Page, options?: {
   email?: string;
@@ -18,7 +18,7 @@ export async function mockPortalAuth(page: Page, options?: {
   const verified = options?.verified ?? true;
   const tier = options?.tier || 'professional';
 
-  // Mock portal login
+  // Mock portal login (setup wizard)
   await page.route('**/api/setup/login', async (route: Route) => {
     await route.fulfill({
       status: 200,
@@ -70,6 +70,87 @@ export async function mockPortalAuth(page: Page, options?: {
       contentType: 'application/json',
       body: JSON.stringify({ success: true }),
     });
+  });
+}
+
+/**
+ * Mock super admin authentication via /api/auth/login
+ * This is separate from portal auth because the login endpoint
+ * validates against the linked yaimbo-web account.
+ */
+export async function mockSuperAdminAuth(page: Page, options?: {
+  email?: string;
+  tier?: string;
+  shouldFail?: boolean;
+  errorMessage?: string;
+}): Promise<void> {
+  const email = options?.email || 'admin@example.com';
+  const tier = options?.tier || 'professional';
+  const shouldFail = options?.shouldFail ?? false;
+  const errorMessage = options?.errorMessage || 'Invalid credentials';
+
+  // Mock login endpoint
+  await page.route('**/api/auth/login', async (route: Route) => {
+    const request = route.request();
+    const postData = request.postDataJSON();
+
+    // Check if this is a super admin login (has email field)
+    if (postData?.email) {
+      if (shouldFail) {
+        await route.fulfill({
+          status: 401,
+          contentType: 'application/json',
+          body: JSON.stringify({ error: errorMessage }),
+        });
+      } else {
+        await route.fulfill({
+          status: 200,
+          contentType: 'application/json',
+          body: JSON.stringify({
+            success: true,
+            token: 'mock-admin-jwt-token',
+            session_type: 'super_admin',
+            email,
+            license: {
+              status: 'active',
+              tier,
+              max_domains: 10,
+              max_tenants: 5,
+            },
+          }),
+        });
+      }
+    } else {
+      // Not a super admin login, continue with the request
+      await route.continue();
+    }
+  });
+
+  // Mock session validation endpoint
+  await page.route('**/api/auth/session', async (route: Route) => {
+    if (shouldFail) {
+      await route.fulfill({
+        status: 401,
+        contentType: 'application/json',
+        body: JSON.stringify({ error: 'Not authenticated' }),
+      });
+    } else {
+      await route.fulfill({
+        status: 200,
+        contentType: 'application/json',
+        body: JSON.stringify({
+          valid: true,
+          session_type: 'super_admin',
+          email,
+          license: {
+            status: 'active',
+            tier,
+            max_domains: 10,
+            max_tenants: 5,
+          },
+        }),
+      });
+    }
   });
 }
 
@@ -337,6 +418,62 @@ export async function mockLicense(page: Page, options?: {
       }),
     });
   });
+}
+
+/**
+ * Mock the external yaimbo-web portal API (portal.yaimbo.example.com)
+ * This is required for super admin authentication which calls the portal directly.
+ */
+export async function mockYaimboPortal(page: Page, options?: {
+  email?: string;
+  customerId?: string;
+  tier?: string;
+}): Promise<void> {
+  const email = options?.email || 'admin@example.com';
+  const customerId = options?.customerId || 'cust_test123';
+  const tier = options?.tier || 'professional';
+
+  // Mock the portal instance-login endpoint (called by fh-admin backend)
+  // Note: This won't work because the backend makes the HTTP call, not the browser
+  // We need a different approach - see below
+}
+
+/**
+ * Setup Redis with super admin authentication data
+ * Since super admin login calls the portal from the backend (not browser),
+ * we can't intercept those calls with Playwright. Instead, we setup Redis
+ * with the necessary account data so the super admin login works.
+ */
+export async function setupSuperAdminAuth(redisHelper: any, options?: {
+  email?: string;
+  customerId?: string;
+  tier?: string;
+}): Promise<void> {
+  const email = options?.email || 'admin@example.com';
+  const customerId = options?.customerId || 'cust_test123';
+  const tier = options?.tier || 'professional';
+
+  // Set up the account link in Redis (simulates a linked yaimbo account)
+  await redisHelper.redis.set('fh:account:email', email);
+  await redisHelper.redis.set('fh:account:customer_id', customerId);
+  await redisHelper.redis.set('fh:account:token', 'mock-portal-token-for-testing');
+  await redisHelper.redis.set('fh:account:token_expires_at', (Date.now() + 24 * 60 * 60 * 1000).toString());
+
+  // Add to access list
+  await redisHelper.redis.sadd('fh:access:users', customerId);
+  await redisHelper.redis.hset(`fh:access:user:${customerId}`, {
+    email: email,
+    added_at: Date.now().toString(),
+    added_by: 'e2e_setup',
+  });
+
+  // Setup license
+  await redisHelper.redis.set('fh:license:status', 'active');
+  await redisHelper.redis.set('fh:license:tier', tier);
+  await redisHelper.redis.set('fh:license:max_tenants', '10');
+  await redisHelper.redis.set('fh:license:max_domains', '50');
+  await redisHelper.redis.set('fh:license:api_access', 'true');
+  await redisHelper.redis.set('fh:license:expires_at', (Date.now() + 365 * 24 * 60 * 60 * 1000).toString());
 }
 
 /**

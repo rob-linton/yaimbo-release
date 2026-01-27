@@ -495,59 +495,76 @@ class _SidebarState extends ConsumerState<Sidebar> {
     required Color accentColor,
     VoidCallback? onTap,
   }) {
+    // Generate semantic identifier from route
+    final semanticId = _getSemanticId(item.route);
+
     return Padding(
       padding: EdgeInsets.symmetric(
         horizontal: isCollapsed ? 8 : 12,
         vertical: 2,
       ),
-      child: Material(
-        color: isSelected ? accentColor.withAlpha(25) : Colors.transparent,
-        borderRadius: BorderRadius.circular(8),
-        child: InkWell(
-          onTap: onTap ?? () => context.go(item.route),
+      child: Semantics(
+        identifier: semanticId,
+        button: true,
+        label: item.title,
+        child: Material(
+          color: isSelected ? accentColor.withAlpha(25) : Colors.transparent,
           borderRadius: BorderRadius.circular(8),
-          child: Container(
-            height: 44,
-            padding: EdgeInsets.symmetric(
-              horizontal: isCollapsed ? 0 : 12,
-            ),
-            child: Row(
-              mainAxisAlignment: isCollapsed
-                  ? MainAxisAlignment.center
-                  : MainAxisAlignment.start,
-              children: [
-                Icon(
-                  item.icon,
-                  size: 22,
-                  color: isSelected
-                      ? accentColor
-                      : isDark
-                          ? AppTheme.darkTextSecondary
-                          : AppTheme.lightTextSecondary,
-                ),
-                if (!isCollapsed) ...[
-                  const SizedBox(width: 12),
-                  Expanded(
-                    child: Text(
-                      item.title,
-                      style: TextStyle(
-                        fontWeight:
-                            isSelected ? FontWeight.w600 : FontWeight.normal,
-                        color: isSelected
-                            ? accentColor
-                            : isDark
-                                ? AppTheme.darkText
-                                : AppTheme.lightText,
-                      ),
-                      overflow: TextOverflow.ellipsis,
-                    ),
+          child: InkWell(
+            onTap: onTap ?? () => context.go(item.route),
+            borderRadius: BorderRadius.circular(8),
+            excludeFromSemantics: true, // We're handling semantics ourselves
+            child: Container(
+              height: 44,
+              padding: EdgeInsets.symmetric(
+                horizontal: isCollapsed ? 0 : 12,
+              ),
+              child: Row(
+                mainAxisAlignment: isCollapsed
+                    ? MainAxisAlignment.center
+                    : MainAxisAlignment.start,
+                children: [
+                  Icon(
+                    item.icon,
+                    size: 22,
+                    color: isSelected
+                        ? accentColor
+                        : isDark
+                            ? AppTheme.darkTextSecondary
+                            : AppTheme.lightTextSecondary,
                   ),
+                  if (!isCollapsed) ...[
+                    const SizedBox(width: 12),
+                    Expanded(
+                      child: Text(
+                        item.title,
+                        style: TextStyle(
+                          fontWeight:
+                              isSelected ? FontWeight.w600 : FontWeight.normal,
+                          color: isSelected
+                              ? accentColor
+                              : isDark
+                                  ? AppTheme.darkText
+                                  : AppTheme.lightText,
+                        ),
+                        overflow: TextOverflow.ellipsis,
+                      ),
+                    ),
+                  ],
                 ],
-              ],
+              ),
             ),
           ),
         ),
       ),
     );
+  }
+
+  /// Generate semantic identifier from route
+  String _getSemanticId(String route) {
+    if (route == '/logout') return 'nav-logout';
+    if (route == '/') return 'nav-dashboard';
+    // Convert route like '/settings' to 'nav-settings'
+    return 'nav-${route.substring(1).replaceAll('/', '-')}';
   }
 }

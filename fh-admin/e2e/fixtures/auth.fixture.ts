@@ -1,5 +1,6 @@
 import { test as base, Page, BrowserContext } from '@playwright/test';
 import { RedisHelper } from '../helpers/redis.helper';
+import { flutterFill } from '../helpers/flutter.helper';
 import { defaultTestTenant, superAdminCredentials, teamMemberCredentials } from './test-data';
 
 /**
@@ -32,27 +33,23 @@ const AUTH_STORAGE = {
  */
 async function loginAsTenant(page: Page, tenantId: string, password: string): Promise<void> {
   await page.goto('/login');
+  await page.waitForLoadState('networkidle');
 
   // Wait for login form to be ready
   // Flutter Web sets flt-semantics-identifier attribute from Semantics.identifier
-  await page.waitForSelector('[flt-semantics-identifier="login-tenant-id-input"], input[type="text"]', {
+  await page.waitForSelector('[flt-semantics-identifier="login-tenant-id-input"]', {
     state: 'visible',
     timeout: 10000,
   });
 
-  // Try using Flutter semantics identifiers first, fall back to generic selectors
-  const tenantIdInput = page.locator('[flt-semantics-identifier="login-tenant-id-input"]').or(
-    page.locator('input[type="text"]').first()
-  );
-  const passwordInput = page.locator('[flt-semantics-identifier="login-password-input"]').or(
-    page.locator('input[type="password"]')
-  );
-  const submitButton = page.locator('[flt-semantics-identifier="login-submit-button"]').or(
-    page.locator('button:has-text("Sign In"), button:has-text("Login")')
-  );
+  // Use Flutter semantics identifiers
+  const tenantIdInput = page.locator('[flt-semantics-identifier="login-tenant-id-input"]');
+  const passwordInput = page.locator('[flt-semantics-identifier="login-password-input"]');
+  const submitButton = page.locator('[flt-semantics-identifier="login-submit-button"]');
 
-  await tenantIdInput.fill(tenantId);
-  await passwordInput.fill(password);
+  // Use Flutter-compatible fill method
+  await flutterFill(page, tenantIdInput, tenantId);
+  await flutterFill(page, passwordInput, password);
   await submitButton.click();
 
   // Wait for navigation to dashboard
@@ -64,32 +61,26 @@ async function loginAsTenant(page: Page, tenantId: string, password: string): Pr
  */
 async function loginAsSuperAdmin(page: Page, email: string, password: string): Promise<void> {
   await page.goto('/login');
+  await page.waitForLoadState('networkidle');
 
   // Switch to super admin tab
   // Flutter Web sets flt-semantics-identifier attribute from Semantics.identifier
-  const superAdminTab = page.locator('[flt-semantics-identifier="login-super-admin-tab"]').or(
-    page.locator('text=Super Admin').or(page.locator('text=Administrator'))
-  );
+  const superAdminTab = page.locator('[flt-semantics-identifier="login-super-admin-tab"]');
   await superAdminTab.click();
 
   // Wait for email input to appear
-  await page.waitForSelector('[flt-semantics-identifier="login-email-input"], input[type="email"]', {
+  await page.waitForSelector('[flt-semantics-identifier="login-email-input"]', {
     state: 'visible',
     timeout: 5000,
   });
 
-  const emailInput = page.locator('[flt-semantics-identifier="login-email-input"]').or(
-    page.locator('input[type="email"]')
-  );
-  const passwordInput = page.locator('[flt-semantics-identifier="login-password-input"]').or(
-    page.locator('input[type="password"]')
-  );
-  const submitButton = page.locator('[flt-semantics-identifier="login-submit-button"]').or(
-    page.locator('button:has-text("Sign In"), button:has-text("Login")')
-  );
+  const emailInput = page.locator('[flt-semantics-identifier="login-email-input"]');
+  const passwordInput = page.locator('[flt-semantics-identifier="login-password-input"]');
+  const submitButton = page.locator('[flt-semantics-identifier="login-submit-button"]');
 
-  await emailInput.fill(email);
-  await passwordInput.fill(password);
+  // Use Flutter-compatible fill method
+  await flutterFill(page, emailInput, email);
+  await flutterFill(page, passwordInput, password);
   await submitButton.click();
 
   // Wait for navigation to dashboard
@@ -106,31 +97,33 @@ async function loginAsTeamMember(
   password: string
 ): Promise<void> {
   await page.goto('/login');
+  await page.waitForLoadState('networkidle');
 
-  // Enable team member mode
-  // Flutter Web sets flt-semantics-identifier attribute from Semantics.identifier
-  const teamMemberCheckbox = page.locator('[flt-semantics-identifier="login-team-member-checkbox"]').or(
-    page.locator('text=Login as team member').locator('..').locator('input[type="checkbox"]')
-  );
-  await teamMemberCheckbox.check();
+  // Wait for form to be ready
+  await page.waitForSelector('[flt-semantics-identifier="login-team-member-checkbox"]', {
+    state: 'visible',
+    timeout: 10000,
+  });
 
-  // Fill credentials
-  const tenantIdInput = page.locator('[flt-semantics-identifier="login-tenant-id-input"]').or(
-    page.locator('input[type="text"]').first()
-  );
-  const usernameInput = page.locator('[flt-semantics-identifier="login-username-input"]').or(
-    page.locator('input[type="text"]').nth(1)
-  );
-  const passwordInput = page.locator('[flt-semantics-identifier="login-password-input"]').or(
-    page.locator('input[type="password"]')
-  );
-  const submitButton = page.locator('[flt-semantics-identifier="login-submit-button"]').or(
-    page.locator('button:has-text("Sign In"), button:has-text("Login")')
-  );
+  // Enable team member mode by clicking checkbox
+  const teamMemberCheckbox = page.locator('[flt-semantics-identifier="login-team-member-checkbox"]');
+  await teamMemberCheckbox.click();
 
-  await tenantIdInput.fill(tenantId);
-  await usernameInput.fill(username);
-  await passwordInput.fill(password);
+  // Wait for username field to appear
+  await page.waitForSelector('[flt-semantics-identifier="login-username-input"]', {
+    state: 'visible',
+    timeout: 5000,
+  });
+
+  // Fill credentials using Flutter-compatible method
+  const tenantIdInput = page.locator('[flt-semantics-identifier="login-tenant-id-input"]');
+  const usernameInput = page.locator('[flt-semantics-identifier="login-username-input"]');
+  const passwordInput = page.locator('[flt-semantics-identifier="login-password-input"]');
+  const submitButton = page.locator('[flt-semantics-identifier="login-submit-button"]');
+
+  await flutterFill(page, tenantIdInput, tenantId);
+  await flutterFill(page, usernameInput, username);
+  await flutterFill(page, passwordInput, password);
   await submitButton.click();
 
   // Wait for navigation to dashboard

@@ -1,4 +1,5 @@
 import { Page, Locator, expect } from '@playwright/test';
+import { flutterFill } from '../helpers/flutter.helper';
 
 /**
  * Page Object Model for the Login Screen.
@@ -29,41 +30,25 @@ export class LoginPage {
   constructor(page: Page) {
     this.page = page;
 
-    // Tabs - use Flutter semantics identifiers with fallbacks
+    // Tabs - use Flutter semantics identifiers (no fallbacks needed with ensureSemantics)
     // Flutter Web sets flt-semantics-identifier attribute from Semantics.identifier
-    this.tenantTab = page.locator('[flt-semantics-identifier="login-tenant-tab"]').or(
-      page.locator('text=Tenant').first()
-    );
-    this.superAdminTab = page.locator('[flt-semantics-identifier="login-super-admin-tab"]').or(
-      page.locator('text=Super Admin').or(page.locator('text=Administrator'))
-    );
+    this.tenantTab = page.locator('[flt-semantics-identifier="login-tenant-tab"]');
+    this.superAdminTab = page.locator('[flt-semantics-identifier="login-super-admin-tab"]');
 
-    // Inputs - use Flutter semantics identifiers with fallbacks
-    this.tenantIdInput = page.locator('[flt-semantics-identifier="login-tenant-id-input"]').or(
-      page.locator('input').filter({ hasText: '' }).first()
-    );
-    this.emailInput = page.locator('[flt-semantics-identifier="login-email-input"]').or(
-      page.locator('input[type="email"]')
-    );
+    // Inputs - use Flutter semantics identifiers only
+    this.tenantIdInput = page.locator('[flt-semantics-identifier="login-tenant-id-input"]');
+    this.emailInput = page.locator('[flt-semantics-identifier="login-email-input"]');
     this.usernameInput = page.locator('[flt-semantics-identifier="login-username-input"]');
-    this.passwordInput = page.locator('[flt-semantics-identifier="login-password-input"]').or(
-      page.locator('input[type="password"]')
-    );
+    this.passwordInput = page.locator('[flt-semantics-identifier="login-password-input"]');
 
     // Team member checkbox
-    this.teamMemberCheckbox = page.locator('[flt-semantics-identifier="login-team-member-checkbox"]').or(
-      page.locator('input[type="checkbox"]')
-    );
+    this.teamMemberCheckbox = page.locator('[flt-semantics-identifier="login-team-member-checkbox"]');
 
     // Submit button
-    this.submitButton = page.locator('[flt-semantics-identifier="login-submit-button"]').or(
-      page.locator('button:has-text("Sign In")').or(page.locator('button:has-text("Login")'))
-    );
+    this.submitButton = page.locator('[flt-semantics-identifier="login-submit-button"]');
 
     // Error message
-    this.errorMessage = page.locator('[flt-semantics-identifier="login-error-message"]').or(
-      page.locator('.error, [role="alert"]').filter({ hasText: /error|invalid|failed/i })
-    );
+    this.errorMessage = page.locator('[flt-semantics-identifier="login-error-message"]');
   }
 
   /**
@@ -84,9 +69,12 @@ export class LoginPage {
       await this.tenantTab.click();
     }
 
-    // Fill form
-    await this.tenantIdInput.fill(tenantId);
-    await this.passwordInput.fill(password);
+    // Wait for form to be ready
+    await this.tenantIdInput.waitFor({ state: 'visible', timeout: 5000 });
+
+    // Fill form using Flutter-compatible method
+    await flutterFill(this.page, this.tenantIdInput, tenantId);
+    await flutterFill(this.page, this.passwordInput, password);
 
     // Submit
     await this.submitButton.click();
@@ -102,9 +90,9 @@ export class LoginPage {
     // Wait for email field to appear
     await this.emailInput.waitFor({ state: 'visible', timeout: 5000 });
 
-    // Fill form
-    await this.emailInput.fill(email);
-    await this.passwordInput.fill(password);
+    // Fill form using Flutter-compatible method
+    await flutterFill(this.page, this.emailInput, email);
+    await flutterFill(this.page, this.passwordInput, password);
 
     // Submit
     await this.submitButton.click();
@@ -115,15 +103,15 @@ export class LoginPage {
    */
   async loginAsTeamMember(tenantId: string, username: string, password: string): Promise<void> {
     // Enable team member mode
-    await this.teamMemberCheckbox.check();
+    await this.teamMemberCheckbox.click();
 
     // Wait for username field to appear
     await this.usernameInput.waitFor({ state: 'visible', timeout: 5000 });
 
-    // Fill form
-    await this.tenantIdInput.fill(tenantId);
-    await this.usernameInput.fill(username);
-    await this.passwordInput.fill(password);
+    // Fill form using Flutter-compatible method
+    await flutterFill(this.page, this.tenantIdInput, tenantId);
+    await flutterFill(this.page, this.usernameInput, username);
+    await flutterFill(this.page, this.passwordInput, password);
 
     // Submit
     await this.submitButton.click();

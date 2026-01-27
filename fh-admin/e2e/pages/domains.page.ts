@@ -1,4 +1,5 @@
 import { Page, Locator, expect } from '@playwright/test';
+import { flutterFill } from '../helpers/flutter.helper';
 
 /**
  * Page Object Model for the Domains management screen.
@@ -49,98 +50,46 @@ export class DomainsPage {
   constructor(page: Page) {
     this.page = page;
 
-    // List view - use Flutter semantics identifiers with fallbacks
+    // List view - use Flutter semantics identifiers only
     // Flutter Web sets flt-semantics-identifier attribute from Semantics.identifier
-    this.addButton = page.locator('[flt-semantics-identifier="domains-add-button"]').or(
-      page.locator('button:has-text("Add Domain")').or(page.locator('button:has-text("Register Domain")'))
-    );
-    this.searchInput = page.locator('[flt-semantics-identifier="domains-search-input"]').or(
-      page.locator('input[placeholder*="Search"]')
-    );
-    this.domainTable = page.locator('[flt-semantics-identifier="domains-table"]').or(
-      page.locator('table, [role="table"]')
-    );
-    this.loadingIndicator = page.locator('[flt-semantics-identifier="loading"]').or(
-      page.locator('.loading, [role="progressbar"]')
-    );
-    this.emptyState = page.locator('[flt-semantics-identifier="empty-state"]').or(
-      page.locator('text=No domains').or(page.locator('text=Add your first'))
-    );
+    this.addButton = page.locator('[flt-semantics-identifier="domains-add-button"]');
+    this.searchInput = page.locator('[flt-semantics-identifier="domains-search-input"]');
+    this.domainTable = page.locator('[flt-semantics-identifier="domains-table"]');
+    this.loadingIndicator = page.locator('[flt-semantics-identifier="loading"]');
+    this.emptyState = page.locator('[flt-semantics-identifier="empty-state"]');
 
     // Add domain form
-    this.domainInput = page.locator('[data-testid="domain-input"]').or(
-      page.locator('input[name="domain"]').or(page.locator('input[placeholder*="domain"]'))
-    );
-    this.tenantSelect = page.locator('[data-testid="domain-tenant-select"]').or(
-      page.locator('select').filter({ hasText: /tenant/i })
-    );
-    this.submitButton = page.locator('[data-testid="domain-submit-button"]').or(
-      page.locator('button[type="submit"]').or(page.locator('button:has-text("Add"), button:has-text("Create")'))
-    );
-    this.cancelButton = page.locator('[data-testid="domain-cancel-button"]').or(
-      page.locator('button:has-text("Cancel")')
-    );
+    this.domainInput = page.locator('[flt-semantics-identifier="domain-input"]');
+    this.tenantSelect = page.locator('[flt-semantics-identifier="domain-tenant-select"]');
+    this.submitButton = page.locator('[flt-semantics-identifier="domain-submit-button"]');
+    this.cancelButton = page.locator('[flt-semantics-identifier="domain-cancel-button"]');
 
     // Domain actions
-    this.verifyButton = page.locator('[data-testid="domain-verify-button"]').or(
-      page.locator('button:has-text("Verify")')
-    );
-    this.configureButton = page.locator('[data-testid="domain-configure-button"]').or(
-      page.locator('button:has-text("Configure")')
-    );
-    this.deleteButton = page.locator('[data-testid="domain-delete-button"]').or(
-      page.locator('button:has-text("Delete")')
-    );
+    this.verifyButton = page.locator('[flt-semantics-identifier="domain-verify-button"]');
+    this.configureButton = page.locator('[flt-semantics-identifier="domain-configure-button"]');
+    this.deleteButton = page.locator('[flt-semantics-identifier="domain-delete-button"]');
 
     // DNS verification
-    this.dnsInstructions = page.locator('[data-testid="dns-instructions"]').or(
-      page.locator('text=CNAME').or(page.locator('text=DNS'))
-    );
-    this.dnsToken = page.locator('[data-testid="dns-token"]').or(
-      page.locator('code, .token')
-    );
-    this.checkDnsButton = page.locator('[data-testid="check-dns-button"]').or(
-      page.locator('button:has-text("Check DNS")').or(page.locator('button:has-text("Verify DNS")'))
-    );
-    this.verifiedBadge = page.locator('[data-testid="verified-badge"]').or(
-      page.locator('.badge, .chip').filter({ hasText: /verified/i })
-    );
-    this.unverifiedBadge = page.locator('[data-testid="unverified-badge"]').or(
-      page.locator('.badge, .chip').filter({ hasText: /unverified|pending/i })
-    );
+    this.dnsInstructions = page.locator('[flt-semantics-identifier="dns-instructions"]');
+    this.dnsToken = page.locator('[flt-semantics-identifier="dns-token"]');
+    this.checkDnsButton = page.locator('[flt-semantics-identifier="check-dns-button"]');
+    this.verifiedBadge = page.locator('[flt-semantics-identifier="verified-badge"]');
+    this.unverifiedBadge = page.locator('[flt-semantics-identifier="unverified-badge"]');
 
     // TLS configuration
-    this.tlsModeSelect = page.locator('[data-testid="tls-mode-select"]').or(
-      page.locator('select').filter({ hasText: /TLS|certificate|ACME/i })
-    );
-    this.acmeEmailInput = page.locator('[data-testid="acme-email-input"]').or(
-      page.locator('input[type="email"]')
-    );
-    this.requestCertButton = page.locator('[data-testid="request-cert-button"]').or(
-      page.locator('button:has-text("Request Certificate")').or(page.locator('button:has-text("Get Certificate")'))
-    );
-    this.uploadCertButton = page.locator('[data-testid="upload-cert-button"]').or(
-      page.locator('button:has-text("Upload Certificate")')
-    );
-    this.certStatusBadge = page.locator('[data-testid="cert-status-badge"]').or(
-      page.locator('.badge, .chip').filter({ hasText: /active|pending|expired|error/i })
-    );
+    this.tlsModeSelect = page.locator('[flt-semantics-identifier="tls-mode-select"]');
+    this.acmeEmailInput = page.locator('[flt-semantics-identifier="acme-email-input"]');
+    this.requestCertButton = page.locator('[flt-semantics-identifier="request-cert-button"]');
+    this.uploadCertButton = page.locator('[flt-semantics-identifier="upload-cert-button"]');
+    this.certStatusBadge = page.locator('[flt-semantics-identifier="cert-status-badge"]');
 
     // Dialogs
-    this.confirmDialog = page.locator('[data-testid="confirm-dialog"]').or(
-      page.locator('[role="dialog"], .dialog, .modal')
-    );
-    this.confirmButton = page.locator('[data-testid="confirm-button"]').or(
-      page.locator('button:has-text("Confirm"), button:has-text("Yes"), button:has-text("Delete")')
-    );
+    this.confirmDialog = page.locator('[flt-semantics-identifier="confirm-dialog"]');
+    this.confirmButton = page.locator('[flt-semantics-identifier="confirm-button"]');
 
     // Notifications
-    this.successMessage = page.locator('[data-testid="success-message"]').or(
-      page.locator('.success, [role="alert"]').filter({ hasText: /success|added|verified|deleted/i })
-    );
-    this.errorMessage = page.locator('[data-testid="error-message"]').or(
-      page.locator('.error, [role="alert"]').filter({ hasText: /error|failed/i })
-    );
+    this.successMessage = page.locator('[flt-semantics-identifier="success-message"]');
+    this.errorMessage = page.locator('[flt-semantics-identifier="error-message"]');
   }
 
   /**
@@ -162,9 +111,7 @@ export class DomainsPage {
    * Get domain row by domain name
    */
   getDomainRow(domain: string): Locator {
-    return this.page.locator(`[flt-semantics-identifier="domain-row-${domain}"]`).or(
-      this.page.locator(`tr:has-text("${domain}"), [role="row"]:has-text("${domain}")`)
-    );
+    return this.page.locator(`[flt-semantics-identifier="domain-row-${domain}"]`);
   }
 
   /**
@@ -183,10 +130,11 @@ export class DomainsPage {
     // Wait for dialog/form
     await this.domainInput.waitFor({ state: 'visible' });
 
-    await this.domainInput.fill(domain);
+    await flutterFill(this.page, this.domainInput, domain);
 
     if (tenantId) {
-      await this.tenantSelect.selectOption(tenantId);
+      await this.tenantSelect.click();
+      await this.page.locator(`[flt-semantics-identifier="tenant-option-${tenantId}"]`).click();
     }
 
     await this.submitButton.click();
@@ -247,7 +195,7 @@ export class DomainsPage {
    * Search for a domain
    */
   async search(query: string): Promise<void> {
-    await this.searchInput.fill(query);
+    await flutterFill(this.page, this.searchInput, query);
     await this.page.waitForTimeout(500);
   }
 

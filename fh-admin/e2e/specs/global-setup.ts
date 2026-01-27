@@ -1,5 +1,5 @@
 import { test as setup } from '@playwright/test';
-import { RedisHelper } from './helpers/redis.helper';
+import { RedisHelper } from '../helpers/redis.helper';
 
 /**
  * Global setup that runs before all tests.

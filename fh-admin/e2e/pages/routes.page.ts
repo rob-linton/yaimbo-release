@@ -1,4 +1,5 @@
 import { Page, Locator, expect } from '@playwright/test';
+import { flutterFill } from '../helpers/flutter.helper';
 
 /**
  * Page Object Model for the Routes management screen.
@@ -49,102 +50,46 @@ export class RoutesPage {
   constructor(page: Page) {
     this.page = page;
 
-    // List view - use Flutter semantics identifiers with fallbacks
+    // List view - use Flutter semantics identifiers only
     // Flutter Web sets flt-semantics-identifier attribute from Semantics.identifier
-    this.createButton = page.locator('[flt-semantics-identifier="routes-create-button"]').or(
-      page.locator('button:has-text("Create Route")').or(page.locator('button:has-text("Add Route")'))
-    );
-    this.searchInput = page.locator('[flt-semantics-identifier="routes-search-input"]').or(
-      page.locator('input[placeholder*="Search"]')
-    );
-    this.tenantFilter = page.locator('[flt-semantics-identifier="routes-tenant-filter"]').or(
-      page.locator('select').filter({ hasText: /tenant/i })
-    );
-    this.routeTable = page.locator('[flt-semantics-identifier="routes-table"]').or(
-      page.locator('table, [role="table"]')
-    );
-    this.loadingIndicator = page.locator('[flt-semantics-identifier="loading"]').or(
-      page.locator('.loading, [role="progressbar"]')
-    );
-    this.emptyState = page.locator('[flt-semantics-identifier="empty-state"]').or(
-      page.locator('text=No routes').or(page.locator('text=Create your first'))
-    );
+    this.createButton = page.locator('[flt-semantics-identifier="routes-create-button"]');
+    this.searchInput = page.locator('[flt-semantics-identifier="routes-search-input"]');
+    this.tenantFilter = page.locator('[flt-semantics-identifier="routes-tenant-filter"]');
+    this.routeTable = page.locator('[flt-semantics-identifier="routes-table"]');
+    this.loadingIndicator = page.locator('[flt-semantics-identifier="loading"]');
+    this.emptyState = page.locator('[flt-semantics-identifier="empty-state"]');
 
     // Create/Edit form
-    this.routeIdInput = page.locator('[data-testid="route-id-input"]').or(
-      page.locator('input[name="id"]')
-    );
-    this.hostInput = page.locator('[data-testid="route-host-input"]').or(
-      page.locator('input[name="host"]').or(page.locator('input[placeholder*="host"]'))
-    );
-    this.pathPrefixInput = page.locator('[data-testid="route-path-prefix-input"]').or(
-      page.locator('input[name="path_prefix"]').or(page.locator('input[placeholder*="path"]'))
-    );
-    this.upstreamInput = page.locator('[data-testid="route-upstream-input"]').or(
-      page.locator('input[name="upstream"]').or(page.locator('input[placeholder*="upstream"]'))
-    );
-    this.addUpstreamButton = page.locator('[data-testid="add-upstream-button"]').or(
-      page.locator('button:has-text("Add Upstream")')
-    );
-    this.priorityInput = page.locator('[data-testid="route-priority-input"]').or(
-      page.locator('input[name="priority"]').or(page.locator('input[type="number"]'))
-    );
-    this.enabledToggle = page.locator('[data-testid="route-enabled-toggle"]').or(
-      page.locator('input[type="checkbox"]').filter({ hasText: /enabled/i })
-    );
-    this.healthCheckPathInput = page.locator('[data-testid="route-health-check-path-input"]').or(
-      page.locator('input[name="health_check_path"]')
-    );
-    this.healthCheckIntervalInput = page.locator('[data-testid="route-health-check-interval-input"]').or(
-      page.locator('input[name="health_check_interval"]')
-    );
-    this.submitButton = page.locator('[data-testid="route-submit-button"]').or(
-      page.locator('button[type="submit"]').or(page.locator('button:has-text("Create"), button:has-text("Save")'))
-    );
-    this.cancelButton = page.locator('[data-testid="route-cancel-button"]').or(
-      page.locator('button:has-text("Cancel")')
-    );
+    this.routeIdInput = page.locator('[flt-semantics-identifier="route-id-input"]');
+    this.hostInput = page.locator('[flt-semantics-identifier="route-host-input"]');
+    this.pathPrefixInput = page.locator('[flt-semantics-identifier="route-path-prefix-input"]');
+    this.upstreamInput = page.locator('[flt-semantics-identifier="route-upstream-input"]');
+    this.addUpstreamButton = page.locator('[flt-semantics-identifier="add-upstream-button"]');
+    this.priorityInput = page.locator('[flt-semantics-identifier="route-priority-input"]');
+    this.enabledToggle = page.locator('[flt-semantics-identifier="route-enabled-toggle"]');
+    this.healthCheckPathInput = page.locator('[flt-semantics-identifier="route-health-check-path-input"]');
+    this.healthCheckIntervalInput = page.locator('[flt-semantics-identifier="route-health-check-interval-input"]');
+    this.submitButton = page.locator('[flt-semantics-identifier="route-submit-button"]');
+    this.cancelButton = page.locator('[flt-semantics-identifier="route-cancel-button"]');
 
     // Upstream configuration
-    this.upstreamList = page.locator('[data-testid="upstream-list"]').or(
-      page.locator('.upstream-list, .upstreams')
-    );
-    this.upstreamUrlInput = page.locator('[data-testid="upstream-url-input"]').or(
-      page.locator('input[placeholder*="URL"]')
-    );
-    this.upstreamWeightInput = page.locator('[data-testid="upstream-weight-input"]').or(
-      page.locator('input[placeholder*="weight"]')
-    );
-    this.removeUpstreamButton = page.locator('[data-testid="remove-upstream-button"]').or(
-      page.locator('button:has-text("Remove")')
-    );
+    this.upstreamList = page.locator('[flt-semantics-identifier="upstream-list"]');
+    this.upstreamUrlInput = page.locator('[flt-semantics-identifier="upstream-url-input"]');
+    this.upstreamWeightInput = page.locator('[flt-semantics-identifier="upstream-weight-input"]');
+    this.removeUpstreamButton = page.locator('[flt-semantics-identifier="remove-upstream-button"]');
 
     // Route actions
-    this.editButton = page.locator('[data-testid="route-edit-button"]').or(
-      page.locator('button:has-text("Edit")')
-    );
-    this.deleteButton = page.locator('[data-testid="route-delete-button"]').or(
-      page.locator('button:has-text("Delete")')
-    );
-    this.healthStatusBadge = page.locator('[data-testid="route-health-status"]').or(
-      page.locator('.badge, .chip').filter({ hasText: /healthy|unhealthy|unknown/i })
-    );
+    this.editButton = page.locator('[flt-semantics-identifier="route-edit-button"]');
+    this.deleteButton = page.locator('[flt-semantics-identifier="route-delete-button"]');
+    this.healthStatusBadge = page.locator('[flt-semantics-identifier="route-health-status"]');
 
     // Dialogs
-    this.confirmDialog = page.locator('[data-testid="confirm-dialog"]').or(
-      page.locator('[role="dialog"], .dialog, .modal')
-    );
-    this.confirmButton = page.locator('[data-testid="confirm-button"]').or(
-      page.locator('button:has-text("Confirm"), button:has-text("Yes"), button:has-text("Delete")')
-    );
+    this.confirmDialog = page.locator('[flt-semantics-identifier="confirm-dialog"]');
+    this.confirmButton = page.locator('[flt-semantics-identifier="confirm-button"]');
 
     // Notifications
-    this.successMessage = page.locator('[data-testid="success-message"]').or(
-      page.locator('.success, [role="alert"]').filter({ hasText: /success|created|updated|deleted/i })
-    );
-    this.errorMessage = page.locator('[data-testid="error-message"]').or(
-      page.locator('.error, [role="alert"]').filter({ hasText: /error|failed/i })
-    );
+    this.successMessage = page.locator('[flt-semantics-identifier="success-message"]');
+    this.errorMessage = page.locator('[flt-semantics-identifier="error-message"]');
   }
 
   /**
@@ -182,9 +127,7 @@ export class RoutesPage {
    * Get route row by route ID
    */
   getRouteRow(routeId: string): Locator {
-    return this.page.locator(`[flt-semantics-identifier="route-row-${routeId}"]`).or(
-      this.page.locator(`tr:has-text("${routeId}"), [role="row"]:has-text("${routeId}")`)
-    );
+    return this.page.locator(`[flt-semantics-identifier="route-row-${routeId}"]`);
   }
 
   /**
@@ -207,22 +150,22 @@ export class RoutesPage {
     healthCheckPath?: string;
   }): Promise<void> {
     if (data.id) {
-      await this.routeIdInput.fill(data.id);
+      await flutterFill(this.page, this.routeIdInput, data.id);
     }
-    await this.hostInput.fill(data.host);
-    await this.pathPrefixInput.fill(data.pathPrefix);
-    await this.upstreamInput.fill(data.upstream);
+    await flutterFill(this.page, this.hostInput, data.host);
+    await flutterFill(this.page, this.pathPrefixInput, data.pathPrefix);
+    await flutterFill(this.page, this.upstreamInput, data.upstream);
 
     if (data.priority !== undefined) {
-      await this.priorityInput.fill(data.priority.toString());
+      await flutterFill(this.page, this.priorityInput, data.priority.toString());
     }
 
     if (data.enabled === false) {
-      await this.enabledToggle.uncheck();
+      await this.enabledToggle.click();
     }
 
     if (data.healthCheckPath) {
-      await this.healthCheckPathInput.fill(data.healthCheckPath);
+      await flutterFill(this.page, this.healthCheckPathInput, data.healthCheckPath);
     }
 
     await this.submitButton.click();
@@ -255,11 +198,11 @@ export class RoutesPage {
     await this.addUpstreamButton.click();
 
     const lastUrlInput = this.upstreamUrlInput.last();
-    await lastUrlInput.fill(url);
+    await flutterFill(this.page, lastUrlInput, url);
 
     if (weight !== undefined) {
       const lastWeightInput = this.upstreamWeightInput.last();
-      await lastWeightInput.fill(weight.toString());
+      await flutterFill(this.page, lastWeightInput, weight.toString());
     }
   }
 
@@ -267,7 +210,7 @@ export class RoutesPage {
    * Search for a route
    */
   async search(query: string): Promise<void> {
-    await this.searchInput.fill(query);
+    await flutterFill(this.page, this.searchInput, query);
     await this.page.waitForTimeout(500);
   }
 
@@ -275,7 +218,8 @@ export class RoutesPage {
    * Filter by tenant
    */
   async filterByTenant(tenantId: string): Promise<void> {
-    await this.tenantFilter.selectOption(tenantId);
+    await this.tenantFilter.click();
+    await this.page.locator(`[flt-semantics-identifier="tenant-option-${tenantId}"]`).click();
   }
 
   /**

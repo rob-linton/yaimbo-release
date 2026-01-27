@@ -1,0 +1,45 @@
+version: '3.8'
+
+# Test environment for E2E tests
+# Provides Redis (for fh-admin) and PostgreSQL (for yaimbo-web)
+#
+# Usage:
+#   docker-compose -f docker-compose.test.yml up -d
+#   npm test
+#   docker-compose -f docker-compose.test.yml down
+
+services:
+  redis:
+    image: redis:7-alpine
+    container_name: e2e-redis
+    ports:
+      - "6379:6379"
+    command: redis-server --appendonly yes
+    volumes:
+      - redis-data:/data
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 5s
+      timeout: 3s
+      retries: 5
+
+  postgres:
+    image: postgres:15-alpine
+    container_name: e2e-postgres
+    ports:
+      - "5432:5432"
+    environment:
+      POSTGRES_USER: test
+      POSTGRES_PASSWORD: test
+      POSTGRES_DB: yaimbo_test
+    volumes:
+      - postgres-data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U test -d yaimbo_test"]
+      interval: 5s
+      timeout: 3s
+      retries: 5
+
+volumes:
+  redis-data:
+  postgres-data:

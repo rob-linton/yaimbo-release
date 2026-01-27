@@ -1,0 +1,35 @@
+{
+  "name": "yaimbo-e2e",
+  "version": "1.0.0",
+  "description": "End-to-end tests for Yaimbo (fh-admin and yaimbo-web)",
+  "scripts": {
+    "test": "playwright test",
+    "test:fh-admin": "SKIP_YAIMBO_WEB_CHECKS=1 playwright test --project='fh-admin-*'",
+    "test:fh-admin:api": "SKIP_YAIMBO_WEB_CHECKS=1 playwright test --project=fh-admin-api",
+    "test:fh-admin:ui": "SKIP_YAIMBO_WEB_CHECKS=1 playwright test --project=fh-admin-ui",
+    "test:yaimbo-web": "SKIP_FH_ADMIN_CHECKS=1 playwright test --project='yaimbo-web-*'",
+    "test:yaimbo-web:api": "SKIP_FH_ADMIN_CHECKS=1 playwright test --project=yaimbo-web-api",
+    "test:yaimbo-web:ui": "SKIP_FH_ADMIN_CHECKS=1 playwright test --project=yaimbo-web-ui",
+    "test:api": "playwright test --project='*-api'",
+    "test:ui": "playwright test --project='*-ui'",
+    "test:smoke": "playwright test --grep @smoke",
+    "test:debug": "playwright test --debug",
+    "test:headed": "playwright test --headed",
+    "report": "playwright show-report reports/html",
+    "db:up": "docker-compose -f docker-compose.test.yml up -d",
+    "db:down": "docker-compose -f docker-compose.test.yml down",
+    "db:reset": "docker-compose -f docker-compose.test.yml down -v && docker-compose -f docker-compose.test.yml up -d"
+  },
+  "devDependencies": {
+    "@playwright/test": "^1.40.0",
+    "@types/bcryptjs": "^2.4.6",
+    "@types/node": "^20.10.0",
+    "bcryptjs": "^2.4.3",
+    "dotenv": "^16.3.1",
+    "ioredis": "^5.3.2",
+    "typescript": "^5.3.2"
+  },
+  "engines": {
+    "node": ">=18.0.0"
+  }
+}

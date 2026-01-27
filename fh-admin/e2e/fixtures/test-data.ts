@@ -54,11 +54,19 @@ export const defaultTestTenant: TestTenant = {
 
 /**
  * Super admin credentials (for yaimbo-web linked accounts)
+ * These are loaded from .env file - see .env.example
  */
 export const superAdminCredentials = {
   email: process.env.TEST_ADMIN_EMAIL || 'admin@example.com',
   password: process.env.TEST_ADMIN_PASSWORD || 'AdminPassword123',
 };
+
+/**
+ * Check if real super admin credentials are configured
+ */
+export function hasSuperAdminCredentials(): boolean {
+  return !!process.env.TEST_ADMIN_EMAIL && !!process.env.TEST_ADMIN_PASSWORD;
+}
 
 /**
  * Team member credentials
