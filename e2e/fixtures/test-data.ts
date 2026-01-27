@@ -69,6 +69,58 @@ export function hasSuperAdminCredentials(): boolean {
 }
 
 /**
+ * Cached result of super admin availability check
+ */
+let superAdminAvailableCache: boolean | null = null;
+
+/**
+ * Check if super admin login is available (portal is running and credentials work).
+ * This caches the result to avoid repeated slow checks.
+ */
+export async function isSuperAdminAvailable(): Promise<boolean> {
+  if (superAdminAvailableCache !== null) {
+    return superAdminAvailableCache;
+  }
+
+  if (!hasSuperAdminCredentials()) {
+    superAdminAvailableCache = false;
+    return false;
+  }
+
+  // Try to authenticate via the API to check if portal is available
+  const baseUrl = process.env.FH_ADMIN_URL || 'http://localhost:8888';
+  try {
+    const response = await fetch(`${baseUrl}/api/auth/login`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        super_admin_login: true,
+        email: superAdminCredentials.email,
+        password: superAdminCredentials.password,
+      }),
+      signal: AbortSignal.timeout(5000),
+    });
+
+    superAdminAvailableCache = response.ok;
+    if (!response.ok) {
+      console.warn('Super admin login check failed - yaimbo-web portal may not be running');
+    }
+    return superAdminAvailableCache;
+  } catch (error) {
+    console.warn('Could not check super admin availability - yaimbo-web portal may not be running');
+    superAdminAvailableCache = false;
+    return false;
+  }
+}
+
+/**
+ * Reset the super admin availability cache (useful for testing)
+ */
+export function resetSuperAdminCache(): void {
+  superAdminAvailableCache = null;
+}
+
+/**
  * Team member credentials
  */
 export const teamMemberCredentials: TestUser = {

@@ -9,9 +9,25 @@ import { Page, Locator } from '@playwright/test';
 /**
  * Type text into a Flutter Web text field.
  * Works by clicking to focus, selecting all, then typing.
+ *
+ * For Flutter Web with modal dialogs, the modal barrier can intercept clicks.
+ * We get the element's bounding box and click at its center coordinates.
  */
 export async function flutterFill(page: Page, locator: Locator, text: string): Promise<void> {
-  await locator.click();
+  // Wait for the element to be visible
+  await locator.waitFor({ state: 'visible', timeout: 5000 });
+  await page.waitForTimeout(100); // Let Flutter render
+
+  // Get the element's bounding box and click at its center
+  const box = await locator.boundingBox();
+  if (box) {
+    // Click at the center of the element
+    await page.mouse.click(box.x + box.width / 2, box.y + box.height / 2);
+  } else {
+    // Fallback: try regular click
+    await locator.click({ force: true });
+  }
+
   await page.waitForTimeout(100); // Small delay for focus
   // Select all existing text and replace (Ctrl+A on Windows/Linux, Meta+A on Mac)
   await page.keyboard.press('Control+a');
@@ -29,9 +45,10 @@ export async function flutterCheck(locator: Locator): Promise<void> {
 
 /**
  * Click a Flutter Web button.
+ * Uses force: true to bypass Flutter Web's modal barrier which can intercept clicks.
  */
 export async function flutterClick(locator: Locator): Promise<void> {
-  await locator.click();
+  await locator.click({ force: true });
 }
 
 /**

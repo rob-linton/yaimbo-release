@@ -237,6 +237,13 @@ export class FhAdminApiClient {
     this.apiKey = null;
   }
 
+  /**
+   * Check if the client has valid authentication credentials
+   */
+  isAuthenticated(): boolean {
+    return this.token !== null || this.apiKey !== null;
+  }
+
   private getAuthHeaders(): Record<string, string> {
     if (this.token) {
       return { Authorization: `Bearer ${this.token}` };

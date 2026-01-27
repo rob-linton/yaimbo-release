@@ -670,17 +670,26 @@ class _BlockRulesScreenState extends ConsumerState<BlockRulesScreen> {
                   child: const Icon(Icons.verified_user, color: Colors.green, size: 16),
                 ),
                 const SizedBox(width: 10),
-                const Text(
-                  'IP Whitelist',
-                  style: TextStyle(fontWeight: FontWeight.bold, fontSize: 14),
+                Semantics(
+                  header: true,
+                  identifier: 'whitelist-card-title',
+                  child: const Text(
+                    'IP Whitelist',
+                    style: TextStyle(fontWeight: FontWeight.bold, fontSize: 14),
+                  ),
                 ),
                 const Spacer(),
-                IconButton(
-                  icon: const Icon(Icons.add, size: 18),
-                  tooltip: 'Add whitelist entry',
-                  onPressed: () => _showAddWhitelistDialog(context),
-                  padding: EdgeInsets.zero,
-                  constraints: const BoxConstraints(minWidth: 32, minHeight: 32),
+                // Add button - use IconButton wrapped in Semantics
+                Semantics(
+                  identifier: 'whitelist-add-entry-button',
+                  child: IconButton(
+                    icon: const Icon(Icons.add, size: 18),
+                    tooltip: 'Add whitelist entry',
+                    onPressed: () => _showAddWhitelistDialog(context),
+                    padding: EdgeInsets.zero,
+                    constraints: const BoxConstraints(minWidth: 32, minHeight: 32),
+                    visualDensity: VisualDensity.compact,
+                  ),
                 ),
               ],
             ),
@@ -745,33 +754,36 @@ class _BlockRulesScreenState extends ConsumerState<BlockRulesScreen> {
   }
 
   Widget _buildEmptyWhitelist(bool isDark) {
-    return Center(
-      child: Column(
-        mainAxisSize: MainAxisSize.min,
-        children: [
-          Icon(
-            Icons.verified_user_outlined,
-            size: 32,
-            color: isDark ? Colors.white24 : Colors.black26,
-          ),
-          const SizedBox(height: 8),
-          Text(
-            'No whitelist entries',
-            style: TextStyle(
-              color: isDark ? Colors.white38 : Colors.black38,
-              fontSize: 12,
-            ),
-          ),
-          const SizedBox(height: 4),
-          Text(
-            'Add IPs or CIDR ranges to bypass blocking',
-            style: TextStyle(
+    return Semantics(
+      identifier: 'whitelist-empty-state',
+      child: Center(
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            Icon(
+              Icons.verified_user_outlined,
+              size: 32,
               color: isDark ? Colors.white24 : Colors.black26,
-              fontSize: 10,
             ),
-            textAlign: TextAlign.center,
-          ),
-        ],
+            const SizedBox(height: 8),
+            Text(
+              'No whitelist entries',
+              style: TextStyle(
+                color: isDark ? Colors.white38 : Colors.black38,
+                fontSize: 12,
+              ),
+            ),
+            const SizedBox(height: 4),
+            Text(
+              'Add IPs or CIDR ranges to bypass blocking',
+              style: TextStyle(
+                color: isDark ? Colors.white24 : Colors.black26,
+                fontSize: 10,
+              ),
+              textAlign: TextAlign.center,
+            ),
+          ],
+        ),
       ),
     );
   }
@@ -857,15 +869,20 @@ class _BlockRulesScreenState extends ConsumerState<BlockRulesScreen> {
                   overflow: TextOverflow.ellipsis,
                 ),
               ),
-              InkWell(
-                onTap: () => _confirmRemoveGlobalWhitelist(entry),
-                borderRadius: BorderRadius.circular(4),
-                child: Padding(
-                  padding: const EdgeInsets.all(4),
-                  child: Icon(
-                    Icons.close,
-                    size: 14,
-                    color: isDark ? Colors.white38 : Colors.black38,
+              Semantics(
+                button: true,
+                identifier: 'whitelist-remove-${entry.value}',
+                excludeSemantics: true,
+                child: InkWell(
+                  onTap: () => _confirmRemoveGlobalWhitelist(entry),
+                  borderRadius: BorderRadius.circular(4),
+                  child: Padding(
+                    padding: const EdgeInsets.all(4),
+                    child: Icon(
+                      Icons.close,
+                      size: 14,
+                      color: isDark ? Colors.white38 : Colors.black38,
+                    ),
                   ),
                 ),
               ),
@@ -2422,9 +2439,13 @@ class _AddWhitelistDialogState extends State<_AddWhitelistDialog> {
                   child: const Icon(Icons.verified_user, color: Colors.green),
                 ),
                 const SizedBox(width: 12),
-                const Text(
-                  'Add Whitelist Entry',
-                  style: TextStyle(fontSize: 18, fontWeight: FontWeight.bold),
+                Semantics(
+                  header: true,
+                  identifier: 'whitelist-dialog-title',
+                  child: const Text(
+                    'Add Whitelist Entry',
+                    style: TextStyle(fontSize: 18, fontWeight: FontWeight.bold),
+                  ),
                 ),
                 const Spacer(),
                 IconButton(
@@ -2466,24 +2487,28 @@ class _AddWhitelistDialogState extends State<_AddWhitelistDialog> {
               ),
             ),
             const SizedBox(height: 8),
-            TextField(
-              controller: _valueController,
-              decoration: InputDecoration(
-                labelText: _type == 'ip' ? 'IP Address' : 'CIDR Range',
-                hintText: _type == 'ip'
-                    ? 'e.g., 192.168.1.100 or 2001:db8::1'
-                    : 'e.g., 10.0.0.0/8 or 192.168.0.0/16',
-                prefixIcon: Icon(
-                  _type == 'ip' ? Icons.pin_drop : Icons.lan,
-                  color: _type == 'ip' ? Colors.green : Colors.orange,
+            Semantics(
+              identifier: 'whitelist-value-input',
+              excludeSemantics: true,
+              child: TextField(
+                controller: _valueController,
+                decoration: InputDecoration(
+                  labelText: _type == 'ip' ? 'IP Address' : 'CIDR Range',
+                  hintText: _type == 'ip'
+                      ? 'e.g., 192.168.1.100 or 2001:db8::1'
+                      : 'e.g., 10.0.0.0/8 or 192.168.0.0/16',
+                  prefixIcon: Icon(
+                    _type == 'ip' ? Icons.pin_drop : Icons.lan,
+                    color: _type == 'ip' ? Colors.green : Colors.orange,
+                  ),
+                  errorText: _validationError,
+                  suffixIcon: _validationError == null && _valueController.text.isNotEmpty
+                      ? const Icon(Icons.check_circle, color: Colors.green, size: 20)
+                      : null,
                 ),
-                errorText: _validationError,
-                suffixIcon: _validationError == null && _valueController.text.isNotEmpty
-                    ? const Icon(Icons.check_circle, color: Colors.green, size: 20)
-                    : null,
+                onChanged: (_) => _validate(),
+                autofocus: true,
               ),
-              onChanged: (_) => _validate(),
-              autofocus: true,
             ),
             if (_addressCount != null && _validationError == null) ...[
               const SizedBox(height: 4),
@@ -2507,11 +2532,15 @@ class _AddWhitelistDialogState extends State<_AddWhitelistDialog> {
               ),
             ),
             const SizedBox(height: 8),
-            TextField(
-              controller: _noteController,
-              decoration: const InputDecoration(
-                labelText: 'Note',
-                hintText: 'e.g., Office IP, Internal network',
+            Semantics(
+              identifier: 'whitelist-note-input',
+              excludeSemantics: true,
+              child: TextField(
+                controller: _noteController,
+                decoration: const InputDecoration(
+                  labelText: 'Note',
+                  hintText: 'e.g., Office IP, Internal network',
+                ),
               ),
             ),
             const SizedBox(height: 24),
@@ -2525,23 +2554,29 @@ class _AddWhitelistDialogState extends State<_AddWhitelistDialog> {
                   child: const Text('Cancel'),
                 ),
                 const SizedBox(width: 12),
-                FilledButton.icon(
-                  icon: const Icon(Icons.add),
-                  label: const Text('Add to Whitelist'),
-                  style: FilledButton.styleFrom(
-                    backgroundColor: _type == 'ip' ? Colors.green : Colors.orange,
+                Semantics(
+                  button: true,
+                  identifier: 'whitelist-add-button',
+                  enabled: _isValid,
+                  label: 'Add to Whitelist',
+                  child: FilledButton.icon(
+                    icon: const Icon(Icons.add),
+                    label: const Text('Add to Whitelist'),
+                    style: FilledButton.styleFrom(
+                      backgroundColor: _type == 'ip' ? Colors.green : Colors.orange,
+                    ),
+                    onPressed: _isValid
+                        ? () {
+                            Navigator.pop(context, {
+                              'type': _type,
+                              'value': _valueController.text.trim(),
+                              'note': _noteController.text.trim().isEmpty
+                                  ? null
+                                  : _noteController.text.trim(),
+                            });
+                          }
+                        : null,
                   ),
-                  onPressed: _isValid
-                      ? () {
-                          Navigator.pop(context, {
-                            'type': _type,
-                            'value': _valueController.text.trim(),
-                            'note': _noteController.text.trim().isEmpty
-                                ? null
-                                : _noteController.text.trim(),
-                          });
-                        }
-                      : null,
                 ),
               ],
             ),

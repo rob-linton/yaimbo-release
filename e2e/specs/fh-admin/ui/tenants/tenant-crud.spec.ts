@@ -2,11 +2,20 @@ import { test, expect } from '@playwright/test';
 import { TenantsPage } from '../../../../pages/fh-admin/tenants.page';
 import { LoginPage } from '../../../../pages/fh-admin/login.page';
 import { RedisHelper } from '../../../../helpers/redis.helper';
-import { generateTenantId, defaultTestTenant, superAdminCredentials, hasSuperAdminCredentials } from '../../../../fixtures/test-data';
+import { generateTenantId, defaultTestTenant, superAdminCredentials, hasSuperAdminCredentials, isSuperAdminAvailable } from '../../../../fixtures/test-data';
 
 // NOTE: Most tenant CRUD operations require super-admin access which requires
 // yaimbo-web portal authentication. These tests are simplified to test what's
 // accessible without portal auth, or are marked as skip pending super-admin fixture.
+
+// Check super admin availability once at module load
+let superAdminAvailable = false;
+
+test.beforeAll(async () => {
+  if (hasSuperAdminCredentials()) {
+    superAdminAvailable = await isSuperAdminAvailable();
+  }
+});
 
 test.describe('Tenant Operations', () => {
   let redis: RedisHelper;
@@ -107,8 +116,8 @@ test.describe('Tenant Operations', () => {
   // Super-admin tests - requires real portal credentials in .env
   test.describe('Super Admin Tenant Management', () => {
     test.beforeEach(async ({ page }) => {
-      // Skip if no real credentials configured
-      test.skip(!hasSuperAdminCredentials(), 'Requires TEST_ADMIN_EMAIL and TEST_ADMIN_PASSWORD in .env');
+      // Skip if super admin not available (yaimbo-web portal not running)
+      test.skip(!superAdminAvailable, 'Super admin not available - yaimbo-web portal may not be running');
 
       // Login as super admin
       await loginPage.goto();

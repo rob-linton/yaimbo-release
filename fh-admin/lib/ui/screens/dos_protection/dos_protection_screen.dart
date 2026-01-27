@@ -592,15 +592,20 @@ class _DosProtectionScreenState extends ConsumerState<DosProtectionScreen> {
                       'Protection Enabled',
                       'Enable or disable DoS protection for this tenant',
                       Icons.power_settings_new,
-                      Switch(
-                        value: config?.enabled ?? false,
-                        onChanged: (value) async {
-                          await ref
-                              .read(dosProtectionProvider(tenantId).notifier)
-                              .setEnabled(value);
-                        },
-                        activeTrackColor: AppTheme.primary.withAlpha(100),
-                        activeThumbColor: AppTheme.primary,
+                      Semantics(
+                        identifier: 'dos-protection-enabled',
+                        toggled: config?.enabled ?? false,
+                        excludeSemantics: true,
+                        child: Switch(
+                          value: config?.enabled ?? false,
+                          onChanged: (value) async {
+                            await ref
+                                .read(dosProtectionProvider(tenantId).notifier)
+                                .setEnabled(value);
+                          },
+                          activeTrackColor: AppTheme.primary.withAlpha(100),
+                          activeThumbColor: AppTheme.primary,
+                        ),
                       ),
                       isDark,
                     ),
@@ -826,28 +831,34 @@ class _DosProtectionScreenState extends ConsumerState<DosProtectionScreen> {
     bool isDark,
   ) {
     final isSelected = currentMode.toLowerCase() == mode;
-    return MouseRegion(
-      cursor: SystemMouseCursors.click,
-      child: GestureDetector(
-        onTap: () async {
-          if (!isSelected) {
-            await ref
-                .read(dosProtectionProvider(tenantId).notifier)
-                .setMode(mode);
-          }
-        },
-        child: Container(
-          padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
-          decoration: BoxDecoration(
-            color: isSelected ? color.withAlpha(isDark ? 80 : 60) : Colors.transparent,
-            borderRadius: BorderRadius.circular(6),
-          ),
-          child: Text(
-            label,
-            style: TextStyle(
-              fontSize: 12,
-              fontWeight: isSelected ? FontWeight.bold : FontWeight.normal,
-              color: isSelected ? color : (isDark ? Colors.white54 : Colors.black54),
+    return Semantics(
+      button: true,
+      identifier: 'dos-mode-$mode',
+      selected: isSelected,
+      excludeSemantics: true,
+      child: MouseRegion(
+        cursor: SystemMouseCursors.click,
+        child: GestureDetector(
+          onTap: () async {
+            if (!isSelected) {
+              await ref
+                  .read(dosProtectionProvider(tenantId).notifier)
+                  .setMode(mode);
+            }
+          },
+          child: Container(
+            padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+            decoration: BoxDecoration(
+              color: isSelected ? color.withAlpha(isDark ? 80 : 60) : Colors.transparent,
+              borderRadius: BorderRadius.circular(6),
+            ),
+            child: Text(
+              label,
+              style: TextStyle(
+                fontSize: 12,
+                fontWeight: isSelected ? FontWeight.bold : FontWeight.normal,
+                color: isSelected ? color : (isDark ? Colors.white54 : Colors.black54),
+              ),
             ),
           ),
         ),
@@ -883,15 +894,20 @@ class _DosProtectionScreenState extends ConsumerState<DosProtectionScreen> {
             ],
           ),
         ),
-        Switch(
-          value: enabled,
-          onChanged: (value) async {
-            await ref
-                .read(dosProtectionProvider(tenantId).notifier)
-                .updateConfig({configKey: value});
-          },
-          activeTrackColor: AppTheme.primary.withAlpha(100),
-          activeThumbColor: AppTheme.primary,
+        Semantics(
+          identifier: 'dos-$configKey',
+          toggled: enabled,
+          excludeSemantics: true,
+          child: Switch(
+            value: enabled,
+            onChanged: (value) async {
+              await ref
+                  .read(dosProtectionProvider(tenantId).notifier)
+                  .updateConfig({configKey: value});
+            },
+            activeTrackColor: AppTheme.primary.withAlpha(100),
+            activeThumbColor: AppTheme.primary,
+          ),
         ),
       ],
     );

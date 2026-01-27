@@ -2,12 +2,22 @@ import { test, expect } from '@playwright/test';
 import { LoginPage } from '../../../../pages/fh-admin/login.page';
 import { NotificationsPage } from '../../../../pages/fh-admin/notifications.page';
 import { RedisHelper } from '../../../../helpers/redis.helper';
-import { superAdminCredentials, hasSuperAdminCredentials } from '../../../../fixtures/test-data';
+import { superAdminCredentials, hasSuperAdminCredentials, isSuperAdminAvailable } from '../../../../fixtures/test-data';
 
 /**
  * Notifications UI Tests
  * Tests notification display and management (super-admin only feature).
  */
+
+// Check super admin availability once at module load
+let superAdminAvailable = false;
+
+test.beforeAll(async () => {
+  if (hasSuperAdminCredentials()) {
+    superAdminAvailable = await isSuperAdminAvailable();
+  }
+});
+
 test.describe('Notifications - Page Access', () => {
   let redis: RedisHelper;
   let loginPage: LoginPage;
@@ -24,7 +34,7 @@ test.describe('Notifications - Page Access', () => {
   });
 
   test.beforeEach(async ({ page }) => {
-    test.skip(!hasSuperAdminCredentials(), 'Requires TEST_ADMIN_EMAIL and TEST_ADMIN_PASSWORD in .env');
+    test.skip(!superAdminAvailable, 'Super admin not available - yaimbo-web portal may not be running');
 
     loginPage = new LoginPage(page);
     notificationsPage = new NotificationsPage(page);
@@ -64,7 +74,7 @@ test.describe('Notifications - Display', () => {
   });
 
   test.beforeEach(async ({ page }) => {
-    test.skip(!hasSuperAdminCredentials(), 'Requires TEST_ADMIN_EMAIL and TEST_ADMIN_PASSWORD in .env');
+    test.skip(!superAdminAvailable, 'Super admin not available - yaimbo-web portal may not be running');
 
     loginPage = new LoginPage(page);
     notificationsPage = new NotificationsPage(page);
@@ -147,7 +157,7 @@ test.describe('Notifications - Actions', () => {
   });
 
   test.beforeEach(async ({ page }) => {
-    test.skip(!hasSuperAdminCredentials(), 'Requires TEST_ADMIN_EMAIL and TEST_ADMIN_PASSWORD in .env');
+    test.skip(!superAdminAvailable, 'Super admin not available - yaimbo-web portal may not be running');
 
     loginPage = new LoginPage(page);
     notificationsPage = new NotificationsPage(page);
@@ -234,7 +244,7 @@ test.describe('Notifications - Filtering', () => {
   });
 
   test.beforeEach(async ({ page }) => {
-    test.skip(!hasSuperAdminCredentials(), 'Requires TEST_ADMIN_EMAIL and TEST_ADMIN_PASSWORD in .env');
+    test.skip(!superAdminAvailable, 'Super admin not available - yaimbo-web portal may not be running');
 
     loginPage = new LoginPage(page);
     notificationsPage = new NotificationsPage(page);
@@ -280,7 +290,7 @@ test.describe('Notifications - Types', () => {
   });
 
   test.beforeEach(async ({ page }) => {
-    test.skip(!hasSuperAdminCredentials(), 'Requires TEST_ADMIN_EMAIL and TEST_ADMIN_PASSWORD in .env');
+    test.skip(!superAdminAvailable, 'Super admin not available - yaimbo-web portal may not be running');
 
     loginPage = new LoginPage(page);
     notificationsPage = new NotificationsPage(page);
@@ -359,7 +369,7 @@ test.describe('Notifications - Pagination', () => {
   });
 
   test.beforeEach(async ({ page }) => {
-    test.skip(!hasSuperAdminCredentials(), 'Requires TEST_ADMIN_EMAIL and TEST_ADMIN_PASSWORD in .env');
+    test.skip(!superAdminAvailable, 'Super admin not available - yaimbo-web portal may not be running');
 
     loginPage = new LoginPage(page);
     notificationsPage = new NotificationsPage(page);

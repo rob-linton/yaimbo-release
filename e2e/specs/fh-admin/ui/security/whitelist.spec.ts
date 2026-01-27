@@ -7,6 +7,9 @@ import { generateTenantId } from '../../../../fixtures/test-data';
 /**
  * Global Whitelist UI Tests
  * Tests whitelist management (IPs/CIDRs that bypass all blocking).
+ *
+ * NOTE: Flutter Web CanvasKit has limited support for text input in modal dialogs.
+ * These tests use the API for adding entries, then verify UI display correctly.
  */
 test.describe('Whitelist - Management', () => {
   let redis: RedisHelper;
@@ -32,7 +35,10 @@ test.describe('Whitelist - Management', () => {
 
     await redis.setupTestTenant(testTenantId, testPassword);
 
-    // Login as tenant
+    // Get auth token for API operations
+    await whitelistPage.loginAndSetAuth(testTenantId, testPassword);
+
+    // Login via UI for visual testing
     await loginPage.goto();
     await loginPage.loginAsTenant(testTenantId, testPassword);
     await loginPage.waitForLoginSuccess();
@@ -53,9 +59,9 @@ test.describe('Whitelist - Management', () => {
       await whitelistPage.goto();
       await whitelistPage.waitForLoad();
 
+      // Check for empty state - look for "No whitelist entries" text in the banner
       const isEmpty = await whitelistPage.isEmpty();
-      const count = await whitelistPage.getEntryCount();
-      expect(isEmpty || count === 0).toBeTruthy();
+      expect(isEmpty).toBeTruthy();
     });
   });
 
@@ -73,6 +79,10 @@ test.describe('Whitelist - Management', () => {
         `ip:${testIp}`
       );
       expect(isWhitelisted).toBe(1);
+
+      // Verify visible in UI
+      const hasEntry = await whitelistPage.hasEntry(testIp);
+      expect(hasEntry).toBeTruthy();
     });
 
     test('can add IP with note', async () => {
@@ -98,13 +108,14 @@ test.describe('Whitelist - Management', () => {
       expect(metadata).toContain(note);
     });
 
-    test('validates IP format', async ({ page }) => {
+    test('validates IP format via API', async () => {
       await whitelistPage.goto();
       await whitelistPage.waitForLoad();
 
-      await whitelistPage.addIp('not-an-ip');
+      // API should reject invalid IP
+      await expect(whitelistPage.addIp('not-an-ip')).rejects.toThrow();
 
-      // Should not be added
+      // Should not be added to Redis
       const isWhitelisted = await redis.sismember(
         `fh:tenant:${testTenantId}:whitelist`,
         'ip:not-an-ip'
@@ -115,14 +126,24 @@ test.describe('Whitelist - Management', () => {
     test('prevents duplicate entries', async () => {
       const testIp = '172.16.0.1';
 
-      // Pre-add the IP
-      await redis.sadd(`fh:tenant:${testTenantId}:whitelist`, `ip:${testIp}`);
-
       await whitelistPage.goto();
       await whitelistPage.waitForLoad();
 
-      // Try to add again
+      // Add via API
       await whitelistPage.addIp(testIp);
+
+      // Try to add again - API should reject with 409
+      // We expect the addIp call to throw, so we catch it
+      let duplicateError: Error | null = null;
+      try {
+        await whitelistPage.addIp(testIp);
+      } catch (err) {
+        duplicateError = err as Error;
+      }
+
+      // Should have thrown an error about duplicate entry
+      expect(duplicateError).not.toBeNull();
+      expect(duplicateError?.message).toContain('409');
 
       // Should still only have one entry
       const count = await redis.scard(`fh:tenant:${testTenantId}:whitelist`);
@@ -144,6 +165,10 @@ test.describe('Whitelist - Management', () => {
         `cidr:${testCidr}`
       );
       expect(isWhitelisted).toBe(1);
+
+      // Verify visible in UI
+      const hasEntry = await whitelistPage.hasEntry(testCidr);
+      expect(hasEntry).toBeTruthy();
     });
 
     test('can add CIDR with note', async () => {
@@ -161,11 +186,12 @@ test.describe('Whitelist - Management', () => {
       expect(isWhitelisted).toBe(1);
     });
 
-    test('validates CIDR format', async () => {
+    test('validates CIDR format via API', async () => {
       await whitelistPage.goto();
       await whitelistPage.waitForLoad();
 
-      await whitelistPage.addCidr('invalid-cidr');
+      // API should reject invalid CIDR
+      await expect(whitelistPage.addCidr('invalid-cidr')).rejects.toThrow();
 
       // Should not be added
       const isWhitelisted = await redis.sismember(
@@ -180,12 +206,13 @@ test.describe('Whitelist - Management', () => {
     test('can remove IP from whitelist', async () => {
       const testIp = '192.168.50.1';
 
-      // Pre-add the IP
+      // Pre-add the IP via Redis
       await redis.sadd(`fh:tenant:${testTenantId}:whitelist`, `ip:${testIp}`);
 
       await whitelistPage.goto();
       await whitelistPage.waitForLoad();
 
+      // Remove via API (auth context already set in beforeEach)
       await whitelistPage.removeEntry(`ip:${testIp}`);
 
       // Verify removed
@@ -199,12 +226,13 @@ test.describe('Whitelist - Management', () => {
     test('can remove CIDR from whitelist', async () => {
       const testCidr = '172.16.0.0/16';
 
-      // Pre-add the CIDR
+      // Pre-add the CIDR via Redis
       await redis.sadd(`fh:tenant:${testTenantId}:whitelist`, `cidr:${testCidr}`);
 
       await whitelistPage.goto();
       await whitelistPage.waitForLoad();
 
+      // Remove via API (auth context already set in beforeEach)
       await whitelistPage.removeEntry(`cidr:${testCidr}`);
 
       // Verify removed
@@ -218,12 +246,22 @@ test.describe('Whitelist - Management', () => {
 
   test.describe('Display Entries', () => {
     test('displays existing whitelist entries', async () => {
-      // Pre-populate entries
+      // Pre-populate entries with proper metadata (timestamps as strings)
+      const now = Date.now().toString();
       await redis.sadd(
         `fh:tenant:${testTenantId}:whitelist`,
         'ip:192.168.1.1',
         'ip:192.168.1.2',
         'cidr:10.0.0.0/8'
+      );
+      // Add metadata with string timestamps to prevent Flutter type errors
+      await redis.hset(
+        `fh:tenant:${testTenantId}:whitelist:metadata`,
+        {
+          'ip:192.168.1.1': JSON.stringify({ note: 'Test IP 1', added_at: now, added_by: 'test' }),
+          'ip:192.168.1.2': JSON.stringify({ note: 'Test IP 2', added_at: now, added_by: 'test' }),
+          'cidr:10.0.0.0/8': JSON.stringify({ note: 'Test CIDR', added_at: now, added_by: 'test' })
+        }
       );
 
       await whitelistPage.goto();
@@ -238,15 +276,17 @@ test.describe('Whitelist - Management', () => {
       const note = 'Test server';
 
       await redis.sadd(`fh:tenant:${testTenantId}:whitelist`, `ip:${testIp}`);
+      // Metadata timestamp must be a string, not a number
       await redis.hset(
         `fh:tenant:${testTenantId}:whitelist:metadata`,
-        { [`ip:${testIp}`]: JSON.stringify({ note, added_at: Date.now(), added_by: 'test' }) }
+        { [`ip:${testIp}`]: JSON.stringify({ note, added_at: Date.now().toString(), added_by: 'test' }) }
       );
 
       await whitelistPage.goto();
       await whitelistPage.waitForLoad();
 
-      const hasEntry = await whitelistPage.hasEntry(`ip:${testIp}`);
+      // hasEntry strips ip: prefix, so just pass the IP
+      const hasEntry = await whitelistPage.hasEntry(testIp);
       expect(hasEntry).toBeTruthy();
     });
   });
@@ -257,15 +297,17 @@ test.describe('Whitelist - Management', () => {
       const originalNote = 'Original note';
       const newNote = 'Updated note';
 
+      // Pre-add the entry via Redis (timestamp must be string for Flutter)
       await redis.sadd(`fh:tenant:${testTenantId}:whitelist`, `ip:${testIp}`);
       await redis.hset(
         `fh:tenant:${testTenantId}:whitelist:metadata`,
-        { [`ip:${testIp}`]: JSON.stringify({ note: originalNote, added_at: Date.now() }) }
+        { [`ip:${testIp}`]: JSON.stringify({ note: originalNote, added_at: Date.now().toString() }) }
       );
 
       await whitelistPage.goto();
       await whitelistPage.waitForLoad();
 
+      // Edit via API (auth context already set in beforeEach)
       await whitelistPage.editEntryNote(`ip:${testIp}`, newNote);
 
       // Verify note updated

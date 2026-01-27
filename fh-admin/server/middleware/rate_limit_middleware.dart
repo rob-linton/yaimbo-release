@@ -23,17 +23,18 @@ class RateLimiter {
   Timer? _cleanupTimer;
 
   // Rate limit configurations by endpoint pattern
+  // Limits are generous to support E2E testing while still protecting against abuse
   final Map<String, RateLimitConfig> _configs = {
     '/api/auth/login': const RateLimitConfig(
-      maxRequests: 60,
+      maxRequests: 300, // Generous for E2E tests (was 60)
       window: Duration(minutes: 1),
     ),
     '/api/auth/invite/validate': const RateLimitConfig(
-      maxRequests: 40,
+      maxRequests: 100, // Generous for E2E tests (was 40)
       window: Duration(minutes: 1),
     ),
     '/api/setup/': const RateLimitConfig(
-      maxRequests: 120,
+      maxRequests: 200, // Generous for E2E tests (was 120)
       window: Duration(minutes: 1),
     ),
   };

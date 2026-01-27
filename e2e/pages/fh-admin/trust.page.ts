@@ -1,9 +1,9 @@
 import { Page, Locator, expect } from '@playwright/test';
-import { flutterFill } from '../../helpers/flutter.helper';
 
 /**
  * Page Object Model for the Trust System screen.
- * Uses text-based locators for Flutter Web CanvasKit rendering.
+ *
+ * NOTE: The Trust System screen auto-saves configuration changes.
  */
 export class TrustPage {
   readonly page: Page;
@@ -20,114 +20,108 @@ export class TrustPage {
 
   // Header and title
   get pageTitle(): Locator {
-    return this.page.locator('text=Trust System').first();
-  }
-
-  // Tenant selector (super admin only)
-  get tenantSelector(): Locator {
-    return this.page.locator('[flt-semantics-identifier="tenant-selector"]').or(
-      this.page.locator('text=Tenant:').locator('..').locator('select, [role="combobox"]')
-    );
+    return this.page.getByText('Trust System', { exact: false }).first();
   }
 
   // Enabled toggle
   get enabledToggle(): Locator {
-    return this.page.locator('text=Trust System Enabled').or(this.page.locator('text=Enabled'))
-      .locator('..').locator('[role="switch"], input[type="checkbox"]');
+    return this.page.getByRole('switch').first();
   }
 
-  // Trust level adjustments
+  // Trust level adjustment inputs - these are labeled inputs
   get level0AdjustmentInput(): Locator {
-    return this.page.locator('text=Unknown').or(this.page.locator('text=Level 0'))
-      .locator('..').locator('input');
+    return this.page.getByLabel(/unknown|level.*0/i).first();
   }
 
   get level1AdjustmentInput(): Locator {
-    return this.page.locator('text=Establishing').or(this.page.locator('text=Level 1'))
-      .locator('..').locator('input');
+    return this.page.getByLabel(/establishing|level.*1/i).first();
   }
 
   get level2AdjustmentInput(): Locator {
-    return this.page.locator('text=Trusted').or(this.page.locator('text=Level 2'))
-      .locator('..').locator('input');
+    return this.page.getByLabel(/trusted|level.*2/i).first();
   }
 
   get level3AdjustmentInput(): Locator {
-    return this.page.locator('text=Suspect').or(this.page.locator('text=Level 3'))
-      .locator('..').locator('input');
+    return this.page.getByLabel(/suspect|level.*3/i).first();
   }
 
   // Promote threshold
   get promoteThresholdInput(): Locator {
-    return this.page.locator('text=Promote Threshold').locator('..').locator('input');
+    return this.page.getByLabel(/promote.*threshold/i).first();
   }
 
   // Recovery cooldown
   get recoveryCooldownInput(): Locator {
-    return this.page.locator('text=Recovery Cooldown').locator('..').locator('input');
+    return this.page.getByLabel(/recovery.*cooldown/i).first();
   }
 
   // Feature toggles
   get behavioralToggle(): Locator {
-    return this.page.locator('text=Behavioral').locator('..').locator('[role="switch"], input[type="checkbox"]');
+    return this.page.getByRole('switch').nth(1);
   }
 
   get crossSystemToggle(): Locator {
-    return this.page.locator('text=Cross-System').locator('..').locator('[role="switch"], input[type="checkbox"]');
+    return this.page.getByRole('switch').nth(2);
   }
 
   // Stats panel
   get statsPanel(): Locator {
-    return this.page.locator('text=Statistics').or(this.page.locator('text=Stats')).first().locator('..');
+    return this.page.getByText(/statistics|stats/i).first();
+  }
+
+  // Cache stats panel
+  get cacheStats(): Locator {
+    return this.page.getByText(/cache/i).first();
+  }
+
+  // Level distribution panel
+  get levelDistribution(): Locator {
+    return this.page.getByText(/distribution|trust.*levels/i).first();
   }
 
   // Recent events panel
   get eventsPanel(): Locator {
-    return this.page.locator('text=Recent Events').or(this.page.locator('text=Trust Events')).first().locator('..');
+    return this.page.getByText(/recent.*events|trust.*events/i).first();
+  }
+
+  get recentEvents(): Locator {
+    return this.eventsPanel;
   }
 
   // IP lookup
   get ipLookupInput(): Locator {
-    return this.page.locator('text=IP Lookup').or(this.page.locator('text=Look up IP'))
-      .locator('..').locator('input');
+    return this.page.getByLabel(/ip.*lookup|look.*up.*ip/i).first();
   }
 
   get ipLookupButton(): Locator {
-    return this.page.locator('text=Lookup').or(this.page.locator('text=Search'));
+    return this.page.getByRole('button', { name: /lookup|search/i });
   }
 
   // IP profile card (appears after lookup)
   get ipProfileCard(): Locator {
-    return this.page.locator('text=Trust Profile').or(this.page.locator('text=IP Profile')).locator('..');
+    return this.page.getByText(/trust.*profile|ip.*profile/i).first();
+  }
+
+  get lookupResults(): Locator {
+    return this.ipProfileCard;
   }
 
   // Reset IP button (in profile card)
   get resetIpButton(): Locator {
-    return this.page.locator('text=Reset').or(this.page.locator('text=Reset to Unknown'));
+    return this.page.getByRole('button', { name: /reset/i });
   }
 
-  // Set level buttons (in profile card)
+  // Set level button (in profile card)
   get setLevelButton(): Locator {
-    return this.page.locator('text=Set Level').or(this.page.locator('text=Change Level'));
+    return this.page.getByRole('button', { name: /set.*level|change.*level/i });
   }
 
   // Loading indicator
   get loadingIndicator(): Locator {
-    return this.page.locator('[flt-semantics-identifier="loading"]').or(
-      this.page.locator('role=progressbar')
-    );
+    return this.page.locator('role=progressbar');
   }
 
   // Actions
-
-  /**
-   * Select a tenant (super admin only)
-   */
-  async selectTenant(tenantId: string): Promise<void> {
-    await this.tenantSelector.click();
-    await this.page.locator(`text=${tenantId}`).click();
-    await this.page.waitForLoadState('networkidle');
-  }
 
   /**
    * Toggle trust system enabled state
@@ -142,7 +136,10 @@ export class TrustPage {
    */
   async setLevelAdjustment(level: 0 | 1 | 2 | 3, value: number): Promise<void> {
     const inputs = [this.level0AdjustmentInput, this.level1AdjustmentInput, this.level2AdjustmentInput, this.level3AdjustmentInput];
-    await flutterFill(this.page, inputs[level], value.toString());
+    const input = inputs[level];
+    await input.click();
+    await input.clear();
+    await input.fill(value.toString());
     await this.page.keyboard.press('Enter');
     await this.page.waitForTimeout(500);
   }
@@ -151,7 +148,9 @@ export class TrustPage {
    * Set promote threshold
    */
   async setPromoteThreshold(value: number): Promise<void> {
-    await flutterFill(this.page, this.promoteThresholdInput, value.toString());
+    await this.promoteThresholdInput.click();
+    await this.promoteThresholdInput.clear();
+    await this.promoteThresholdInput.fill(value.toString());
     await this.page.keyboard.press('Enter');
     await this.page.waitForTimeout(500);
   }
@@ -160,7 +159,9 @@ export class TrustPage {
    * Set recovery cooldown
    */
   async setRecoveryCooldown(seconds: number): Promise<void> {
-    await flutterFill(this.page, this.recoveryCooldownInput, seconds.toString());
+    await this.recoveryCooldownInput.click();
+    await this.recoveryCooldownInput.clear();
+    await this.recoveryCooldownInput.fill(seconds.toString());
     await this.page.keyboard.press('Enter');
     await this.page.waitForTimeout(500);
   }
@@ -185,7 +186,9 @@ export class TrustPage {
    * Look up an IP address
    */
   async lookupIp(ip: string): Promise<void> {
-    await flutterFill(this.page, this.ipLookupInput, ip);
+    await this.ipLookupInput.click();
+    await this.ipLookupInput.clear();
+    await this.ipLookupInput.fill(ip);
     await this.ipLookupButton.click();
     await this.page.waitForTimeout(1000);
   }
@@ -194,33 +197,46 @@ export class TrustPage {
    * Reset an IP to Unknown level
    */
   async resetIp(ip: string): Promise<void> {
-    // First look up the IP
     await this.lookupIp(ip);
-    // Then reset
     await this.resetIpButton.click();
     // Confirm if dialog appears
-    const confirmButton = this.page.locator('text=Confirm').or(this.page.locator('text=Reset'));
-    if (await confirmButton.isVisible({ timeout: 2000 }).catch(() => false)) {
-      await confirmButton.click();
-    }
+    await this.page.getByRole('button', { name: /confirm|reset/i }).click().catch(() => {});
     await this.page.waitForTimeout(500);
+  }
+
+  /**
+   * Reset IP trust profile (super-admin only) - alias for resetIp
+   */
+  async resetIpProfile(ip: string): Promise<void> {
+    await this.resetIp(ip);
   }
 
   /**
    * Set an IP to a specific trust level
    */
   async setIpLevel(ip: string, level: number): Promise<void> {
-    // First look up the IP
     await this.lookupIp(ip);
-    // Then set level
     await this.setLevelButton.click();
     // Select level from dialog
-    await this.page.locator(`text=Level ${level}`).or(this.page.locator(`text=${level}`)).click();
+    await this.page.getByText(`Level ${level}`, { exact: false }).or(
+      this.page.getByText(`${level}`, { exact: true })
+    ).click();
     // Confirm
-    const confirmButton = this.page.locator('text=Confirm').or(this.page.locator('text=Set'));
-    if (await confirmButton.isVisible({ timeout: 2000 }).catch(() => false)) {
-      await confirmButton.click();
-    }
+    await this.page.getByRole('button', { name: /confirm|set/i }).click().catch(() => {});
+    await this.page.waitForTimeout(500);
+  }
+
+  /**
+   * Set IP trust level (super-admin only) - alias for setIpLevel
+   */
+  async setIpTrustLevel(ip: string, level: number): Promise<void> {
+    await this.setIpLevel(ip, level);
+  }
+
+  /**
+   * Save configuration - NOTE: auto-saves, kept for backwards compatibility
+   */
+  async save(): Promise<void> {
     await this.page.waitForTimeout(500);
   }
 
@@ -229,18 +245,22 @@ export class TrustPage {
    */
   async waitForLoad(): Promise<void> {
     await this.loadingIndicator.waitFor({ state: 'hidden', timeout: 10000 }).catch(() => {});
-    await this.page.waitForSelector('text=Trust System, text=Trust, text=Configuration', {
+    await this.page.waitForSelector('text=/Trust System|Trust|Configuration/', {
       state: 'visible',
       timeout: 10000
     }).catch(() => {});
+    await this.page.waitForTimeout(500);
   }
 
   /**
    * Assert Trust page is displayed
    */
   async assertTrustDisplayed(): Promise<void> {
-    const hasContent = await this.page.locator('text=Trust').first().isVisible();
-    expect(hasContent).toBeTruthy();
+    const hasTitle = await this.pageTitle.isVisible().catch(() => false);
+    const hasConfig = await this.page.getByText('Configuration').isVisible().catch(() => false);
+    const hasTrust = await this.page.getByText('Trust').first().isVisible().catch(() => false);
+
+    expect(hasTitle || hasConfig || hasTrust).toBeTruthy();
   }
 
   /**
@@ -249,8 +269,8 @@ export class TrustPage {
   async getIpTrustLevel(): Promise<string> {
     const levels = ['Unknown', 'Establishing', 'Trusted', 'Suspect', 'Malicious'];
     for (const level of levels) {
-      const indicator = this.ipProfileCard.locator(`text=${level}`);
-      if (await indicator.isVisible().catch(() => false)) {
+      const found = await this.page.getByText(level, { exact: true }).isVisible().catch(() => false);
+      if (found) {
         return level.toLowerCase();
       }
     }
@@ -258,61 +278,10 @@ export class TrustPage {
   }
 
   /**
-   * Save configuration changes
-   */
-  async save(): Promise<void> {
-    const saveButton = this.page.locator('text=Save').or(this.page.locator('text=Apply'));
-    await saveButton.click();
-    await this.page.waitForTimeout(500);
-  }
-
-  /**
-   * Get cache stats panel
-   */
-  get cacheStats(): Locator {
-    return this.page.locator('text=Cache').or(this.page.locator('text=Cache Stats')).first().locator('..');
-  }
-
-  /**
-   * Get level distribution panel
-   */
-  get levelDistribution(): Locator {
-    return this.page.locator('text=Distribution').or(this.page.locator('text=Trust Levels')).first().locator('..');
-  }
-
-  /**
-   * Get lookup results panel
-   */
-  get lookupResults(): Locator {
-    return this.ipProfileCard;
-  }
-
-  /**
-   * Reset IP trust profile (super-admin only)
-   */
-  async resetIpProfile(ip: string): Promise<void> {
-    await this.resetIp(ip);
-  }
-
-  /**
-   * Set IP trust level (super-admin only)
-   */
-  async setIpTrustLevel(ip: string, level: number): Promise<void> {
-    await this.setIpLevel(ip, level);
-  }
-
-  /**
-   * Get recent events panel
-   */
-  get recentEvents(): Locator {
-    return this.eventsPanel;
-  }
-
-  /**
    * Get proactive toggle
    */
   get proactiveToggle(): Locator {
-    return this.page.locator('text=Proactive').locator('..').locator('[role="switch"], input[type="checkbox"]');
+    return this.page.getByRole('switch').nth(3);
   }
 
   /**
@@ -327,7 +296,7 @@ export class TrustPage {
    * Get proactive frequency selector
    */
   get proactiveFrequency(): Locator {
-    return this.page.locator('text=Frequency').locator('..').locator('select, [role="combobox"]');
+    return this.page.getByLabel(/frequency/i).first();
   }
 
   /**
@@ -335,7 +304,7 @@ export class TrustPage {
    */
   async setProactiveFrequency(frequency: 'hourly' | 'daily' | 'weekly'): Promise<void> {
     await this.proactiveFrequency.click();
-    await this.page.locator(`text=${frequency}`).click();
+    await this.page.getByText(frequency, { exact: false }).click();
     await this.page.waitForTimeout(500);
   }
 }

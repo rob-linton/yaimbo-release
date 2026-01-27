@@ -1,12 +1,21 @@
 import { test, expect } from '@playwright/test';
 import { LoginPage } from '../../../../pages/fh-admin/login.page';
 import { RedisHelper } from '../../../../helpers/redis.helper';
-import { generateTenantId, superAdminCredentials, hasSuperAdminCredentials } from '../../../../fixtures/test-data';
+import { generateTenantId, superAdminCredentials, hasSuperAdminCredentials, isSuperAdminAvailable } from '../../../../fixtures/test-data';
 
 /**
  * Security feature tests - simplified to use tenant login where possible.
  * Super admin features that require portal auth are skipped.
  */
+
+// Check super admin availability once at module load
+let superAdminAvailable = false;
+
+test.beforeAll(async () => {
+  if (hasSuperAdminCredentials()) {
+    superAdminAvailable = await isSuperAdminAvailable();
+  }
+});
 
 test.describe('Security Features - WAF', () => {
   let redis: RedisHelper;
@@ -159,8 +168,7 @@ test.describe('Security Features - Super Admin', () => {
   });
 
   test.beforeEach(async ({ page }) => {
-    // Skip if no real credentials configured
-    test.skip(!hasSuperAdminCredentials(), 'Requires TEST_ADMIN_EMAIL and TEST_ADMIN_PASSWORD in .env');
+    test.skip(!superAdminAvailable, 'Super admin not available - yaimbo-web portal may not be running');
 
     loginPage = new LoginPage(page);
 

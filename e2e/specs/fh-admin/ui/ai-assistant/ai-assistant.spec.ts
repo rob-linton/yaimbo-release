@@ -2,12 +2,22 @@ import { test, expect } from '@playwright/test';
 import { LoginPage } from '../../../../pages/fh-admin/login.page';
 import { AiAssistantPage } from '../../../../pages/fh-admin/ai-assistant.page';
 import { RedisHelper } from '../../../../helpers/redis.helper';
-import { generateTenantId, superAdminCredentials, hasSuperAdminCredentials } from '../../../../fixtures/test-data';
+import { generateTenantId, superAdminCredentials, hasSuperAdminCredentials, isSuperAdminAvailable } from '../../../../fixtures/test-data';
 
 /**
  * AI Assistant UI Tests
  * Tests AI assistant chat interface and configuration.
  */
+
+// Check super admin availability once at module load
+let superAdminAvailable = false;
+
+test.beforeAll(async () => {
+  if (hasSuperAdminCredentials()) {
+    superAdminAvailable = await isSuperAdminAvailable();
+  }
+});
+
 test.describe('AI Assistant - Page Access', () => {
   let redis: RedisHelper;
   let loginPage: LoginPage;
@@ -417,7 +427,7 @@ test.describe('AI Assistant - Super Admin', () => {
   });
 
   test.beforeEach(async ({ page }) => {
-    test.skip(!hasSuperAdminCredentials(), 'Requires TEST_ADMIN_EMAIL and TEST_ADMIN_PASSWORD in .env');
+    test.skip(!superAdminAvailable, 'Super admin not available - yaimbo-web portal may not be running');
 
     loginPage = new LoginPage(page);
     aiPage = new AiAssistantPage(page);

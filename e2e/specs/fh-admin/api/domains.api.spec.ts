@@ -13,6 +13,8 @@ import { defaultTestTenant } from '../../../fixtures/test-data';
 test.describe('Domains API', () => {
   test.describe('Domain List', () => {
     test('GET /api/domains - super admin can list all domains', async ({ superAdminApi }) => {
+      test.skip(!superAdminApi.isAuthenticated(), 'Super admin not authenticated - yaimbo-web portal may not be running');
+
       const domains = await superAdminApi.listDomains();
 
       expect(Array.isArray(domains)).toBe(true);
@@ -27,6 +29,8 @@ test.describe('Domains API', () => {
     test('GET /api/domains?tenant_id= - can filter domains by tenant', async ({
       superAdminApi,
     }) => {
+      test.skip(!superAdminApi.isAuthenticated(), 'Super admin not authenticated - yaimbo-web portal may not be running');
+
       // Create a test domain to ensure there's at least one
       const domainName = `${uniqueTestId('filter')}.example.com`;
       await superAdminApi.createDomain(domainName, defaultTestTenant.id);
@@ -49,6 +53,8 @@ test.describe('Domains API', () => {
       superAdminApi,
       redis,
     }) => {
+      test.skip(!superAdminApi.isAuthenticated(), 'Super admin not authenticated - yaimbo-web portal may not be running');
+
       const domainName = `${uniqueTestId('domain')}.example.com`;
 
       const domain = await superAdminApi.createDomain(domainName, defaultTestTenant.id);
@@ -64,6 +70,8 @@ test.describe('Domains API', () => {
       tenantApi,
       superAdminApi,
     }) => {
+      test.skip(!superAdminApi.isAuthenticated(), 'Super admin not authenticated - yaimbo-web portal may not be running');
+
       const domainName = `${uniqueTestId('tenant-domain')}.example.com`;
 
       const domain = await tenantApi.createDomain(domainName, defaultTestTenant.id);
@@ -76,6 +84,8 @@ test.describe('Domains API', () => {
     });
 
     test('POST /api/domains - domain name must be unique', async ({ superAdminApi }) => {
+      test.skip(!superAdminApi.isAuthenticated(), 'Super admin not authenticated - yaimbo-web portal may not be running');
+
       const domainName = `${uniqueTestId('unique')}.example.com`;
 
       // Create first domain
@@ -95,6 +105,8 @@ test.describe('Domains API', () => {
     test('GET /api/domains/:domain - super admin can get domain details', async ({
       superAdminApi,
     }) => {
+      test.skip(!superAdminApi.isAuthenticated(), 'Super admin not authenticated - yaimbo-web portal may not be running');
+
       const domainName = `${uniqueTestId('get')}.example.com`;
       await superAdminApi.createDomain(domainName, defaultTestTenant.id);
 
@@ -112,6 +124,8 @@ test.describe('Domains API', () => {
       tenantApi,
       superAdminApi,
     }) => {
+      test.skip(!superAdminApi.isAuthenticated(), 'Super admin not authenticated - yaimbo-web portal may not be running');
+
       const domainName = `${uniqueTestId('own')}.example.com`;
       await superAdminApi.createDomain(domainName, defaultTestTenant.id);
 
@@ -128,6 +142,8 @@ test.describe('Domains API', () => {
       superAdminApi,
       redis,
     }) => {
+      test.skip(!superAdminApi.isAuthenticated(), 'Super admin not authenticated - yaimbo-web portal may not be running');
+
       // Create another tenant
       const otherTenantId = uniqueTestId('other');
       await superAdminApi.createTenant({
@@ -151,6 +167,8 @@ test.describe('Domains API', () => {
     test('GET /api/domains/:domain - non-existent domain returns 404', async ({
       superAdminApi,
     }) => {
+      test.skip(!superAdminApi.isAuthenticated(), 'Super admin not authenticated - yaimbo-web portal may not be running');
+
       await expect(superAdminApi.getDomain('nonexistent.example.com')).rejects.toMatchObject({
         status: 404,
       });
@@ -159,6 +177,8 @@ test.describe('Domains API', () => {
     test('DELETE /api/domains/:domain - super admin can delete domain', async ({
       superAdminApi,
     }) => {
+      test.skip(!superAdminApi.isAuthenticated(), 'Super admin not authenticated - yaimbo-web portal may not be running');
+
       const domainName = `${uniqueTestId('delete')}.example.com`;
       await superAdminApi.createDomain(domainName, defaultTestTenant.id);
 
@@ -174,6 +194,8 @@ test.describe('Domains API', () => {
       tenantApi,
       superAdminApi,
     }) => {
+      test.skip(!superAdminApi.isAuthenticated(), 'Super admin not authenticated - yaimbo-web portal may not be running');
+
       const domainName = `${uniqueTestId('tenant-delete')}.example.com`;
       await superAdminApi.createDomain(domainName, defaultTestTenant.id);
 
@@ -190,6 +212,8 @@ test.describe('Domains API', () => {
       superAdminApi,
       redis,
     }) => {
+      test.skip(!superAdminApi.isAuthenticated(), 'Super admin not authenticated - yaimbo-web portal may not be running');
+
       // Create another tenant
       const otherTenantId = uniqueTestId('other');
       await superAdminApi.createTenant({
@@ -215,6 +239,8 @@ test.describe('Domains API', () => {
     test('POST /api/domains/:domain/verify - can initiate verification', async ({
       superAdminApi,
     }) => {
+      test.skip(!superAdminApi.isAuthenticated(), 'Super admin not authenticated - yaimbo-web portal may not be running');
+
       const domainName = `${uniqueTestId('verify')}.example.com`;
       await superAdminApi.createDomain(domainName, defaultTestTenant.id);
 
@@ -234,6 +260,8 @@ test.describe('Domains API', () => {
     test('GET /api/domains/:domain/verify/status - can check verification status', async ({
       superAdminApi,
     }) => {
+      test.skip(!superAdminApi.isAuthenticated(), 'Super admin not authenticated - yaimbo-web portal may not be running');
+
       const domainName = `${uniqueTestId('verify-status')}.example.com`;
       await superAdminApi.createDomain(domainName, defaultTestTenant.id);
 
@@ -256,6 +284,8 @@ test.describe('Domains API', () => {
       superAdminApi,
       redis,
     }) => {
+      test.skip(!superAdminApi.isAuthenticated(), 'Super admin not authenticated - yaimbo-web portal may not be running');
+
       // Create two tenants
       const tenant1Id = uniqueTestId('transfer-from');
       const tenant2Id = uniqueTestId('transfer-to');
@@ -283,6 +313,8 @@ test.describe('Domains API', () => {
       superAdminApi,
       redis,
     }) => {
+      test.skip(!superAdminApi.isAuthenticated(), 'Super admin not authenticated - yaimbo-web portal may not be running');
+
       const tenant2Id = uniqueTestId('transfer-to');
       await superAdminApi.createTenant({ id: tenant2Id, password: 'Password123456!' });
 
@@ -304,6 +336,8 @@ test.describe('Domains API', () => {
     test('GET /api/domains/:domain/dns/check - can check DNS configuration', async ({
       superAdminApi,
     }) => {
+      test.skip(!superAdminApi.isAuthenticated(), 'Super admin not authenticated - yaimbo-web portal may not be running');
+
       const domainName = `${uniqueTestId('dns')}.example.com`;
       await superAdminApi.createDomain(domainName, defaultTestTenant.id);
 
@@ -322,6 +356,8 @@ test.describe('Domains API', () => {
     test('GET /api/domains/:domain/dns/instructions - can get DNS instructions', async ({
       superAdminApi,
     }) => {
+      test.skip(!superAdminApi.isAuthenticated(), 'Super admin not authenticated - yaimbo-web portal may not be running');
+
       const domainName = `${uniqueTestId('dns-instructions')}.example.com`;
       await superAdminApi.createDomain(domainName, defaultTestTenant.id);
 
@@ -335,6 +371,8 @@ test.describe('Domains API', () => {
     });
 
     test('GET /api/dns/server-ip - can get server IP', async ({ superAdminApi }) => {
+      test.skip(!superAdminApi.isAuthenticated(), 'Super admin not authenticated - yaimbo-web portal may not be running');
+
       const serverIp = await superAdminApi.getServerIp();
 
       // API returns server_ip, not ip

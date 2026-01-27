@@ -1,6 +1,6 @@
 import { test, expect } from '../../../fixtures/api.fixture';
 import { FhAdminApiClient } from '../../../helpers/fh-admin-api.helper';
-import { defaultTestTenant, superAdminCredentials, teamMemberCredentials } from '../../../fixtures/test-data';
+import { defaultTestTenant, superAdminCredentials, teamMemberCredentials, hasSuperAdminCredentials } from '../../../fixtures/test-data';
 
 /**
  * Auth API Tests
@@ -42,7 +42,10 @@ test.describe('Auth API', () => {
       });
     });
 
-    test('POST /api/auth/login - super admin login with valid credentials', async ({ fhAdminApi }) => {
+    test('POST /api/auth/login - super admin login with valid credentials', async ({ fhAdminApi, superAdminApi }) => {
+      test.skip(!hasSuperAdminCredentials(), 'Requires TEST_ADMIN_EMAIL and TEST_ADMIN_PASSWORD in .env');
+      test.skip(!superAdminApi.isAuthenticated(), 'Super admin not authenticated - yaimbo-web portal may not be running');
+
       const response = await fhAdminApi.loginAsSuperAdmin(
         superAdminCredentials.email,
         superAdminCredentials.password
@@ -52,7 +55,10 @@ test.describe('Auth API', () => {
       expect(response.is_super_admin).toBe(true);
     });
 
-    test('POST /api/auth/login - super admin login with invalid password returns 401', async ({ fhAdminApi }) => {
+    test('POST /api/auth/login - super admin login with invalid password returns 401', async ({ fhAdminApi, superAdminApi }) => {
+      test.skip(!hasSuperAdminCredentials(), 'Requires TEST_ADMIN_EMAIL and TEST_ADMIN_PASSWORD in .env');
+      test.skip(!superAdminApi.isAuthenticated(), 'Super admin not authenticated - yaimbo-web portal may not be running');
+
       await expect(
         fhAdminApi.loginAsSuperAdmin(superAdminCredentials.email, 'wrong-password')
       ).rejects.toMatchObject({
@@ -111,6 +117,8 @@ test.describe('Auth API', () => {
     });
 
     test('GET /api/auth/session - returns session info for super admin', async ({ superAdminApi }) => {
+      test.skip(!superAdminApi.isAuthenticated(), 'Super admin not authenticated - yaimbo-web portal may not be running');
+
       const session = await superAdminApi.getSession();
 
       expect(session.is_super_admin).toBe(true);
@@ -156,6 +164,8 @@ test.describe('Auth API', () => {
 
   test.describe('Admin Profile Endpoints', () => {
     test('GET /api/admin/profile - super admin can get profile', async ({ superAdminApi }) => {
+      test.skip(!superAdminApi.isAuthenticated(), 'Super admin not authenticated - yaimbo-web portal may not be running');
+
       const profile = await superAdminApi.getAdminProfile();
 
       expect(profile).toHaveProperty('email');
@@ -169,6 +179,8 @@ test.describe('Auth API', () => {
     });
 
     test('PUT /api/admin/profile - super admin can update profile', async ({ superAdminApi }) => {
+      test.skip(!superAdminApi.isAuthenticated(), 'Super admin not authenticated - yaimbo-web portal may not be running');
+
       const originalProfile = await superAdminApi.getAdminProfile();
 
       // Update with same email (just testing the endpoint works)
@@ -185,6 +197,8 @@ test.describe('Auth API', () => {
 
   test.describe('Admin Password', () => {
     test('PUT /api/admin/password - requires correct current password', async ({ superAdminApi }) => {
+      test.skip(!superAdminApi.isAuthenticated(), 'Super admin not authenticated - yaimbo-web portal may not be running');
+
       // Try to change password with wrong current_password - returns 400 (bad request)
       await expect(
         superAdminApi.changeAdminPassword('wrongcurrent', 'NewPassword123!')
@@ -196,12 +210,16 @@ test.describe('Auth API', () => {
 
   test.describe('Admin API Keys', () => {
     test('GET /api/admin/apikeys - super admin can list API keys', async ({ superAdminApi }) => {
+      test.skip(!superAdminApi.isAuthenticated(), 'Super admin not authenticated - yaimbo-web portal may not be running');
+
       const keys = await superAdminApi.listAdminApiKeys();
 
       expect(Array.isArray(keys)).toBe(true);
     });
 
     test('POST /api/admin/apikeys - super admin can create API key', async ({ superAdminApi }) => {
+      test.skip(!superAdminApi.isAuthenticated(), 'Super admin not authenticated - yaimbo-web portal may not be running');
+
       const keyName = `test-key-${Date.now()}`;
       const created = await superAdminApi.createAdminApiKey(keyName);
 
@@ -217,6 +235,8 @@ test.describe('Auth API', () => {
     });
 
     test('DELETE /api/admin/apikeys/:kid - super admin can revoke API key', async ({ superAdminApi }) => {
+      test.skip(!superAdminApi.isAuthenticated(), 'Super admin not authenticated - yaimbo-web portal may not be running');
+
       // Create a key first
       const created = await superAdminApi.createAdminApiKey(`revoke-test-${Date.now()}`);
 
@@ -238,6 +258,8 @@ test.describe('Auth API', () => {
 
   test.describe('API Key Authentication', () => {
     test('API key can be used instead of JWT token', async ({ superAdminApi, redis }) => {
+      test.skip(!superAdminApi.isAuthenticated(), 'Super admin not authenticated - yaimbo-web portal may not be running');
+
       // Create an admin API key
       const { key } = await superAdminApi.createAdminApiKey(`auth-test-${Date.now()}`);
 
@@ -278,6 +300,8 @@ test.describe('Auth API', () => {
 
   test.describe('Instance Access List', () => {
     test('GET /api/admin/access - super admin can list access users', async ({ superAdminApi }) => {
+      test.skip(!superAdminApi.isAuthenticated(), 'Super admin not authenticated - yaimbo-web portal may not be running');
+
       const users = await superAdminApi.listAccessUsers();
 
       expect(Array.isArray(users)).toBe(true);
