@@ -776,7 +776,11 @@ class LicenseService {
     }
 
     final licenseKey = await getLicenseKey();
-    if (licenseKey == null) return 'free';
+    if (licenseKey == null) {
+      // Fall back to directly stored tier (for testing/simple setups)
+      final storedTier = await redisService.get('fh:license:tier');
+      return storedTier ?? 'free';
+    }
 
     final payload = parseLicensePayload(licenseKey);
     return payload?.tier ?? 'free';

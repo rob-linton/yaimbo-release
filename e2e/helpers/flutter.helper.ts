@@ -61,3 +61,20 @@ export async function waitForFlutterLoad(page: Page, timeout = 10000): Promise<v
   // Give Flutter time to render after network is idle
   await page.waitForTimeout(500);
 }
+
+/**
+ * Set up yaimbo-web for E2E testing by bypassing the "Coming Soon" screen.
+ * Call this before navigating to yaimbo-web pages.
+ *
+ * This sets a localStorage flag that tells the Flutter app to skip the
+ * coming soon screen and show the real app.
+ */
+export async function setupYaimboBypass(page: Page, baseUrl: string): Promise<void> {
+  // Navigate to base URL with bypass parameter first
+  // This will set the localStorage flag and then we can navigate anywhere
+  await page.goto(`${baseUrl}?e2e=1`);
+  await page.waitForSelector('flutter-view', { state: 'visible', timeout: 15000 });
+  await page.waitForLoadState('networkidle');
+  // Give Flutter time to process the bypass and render
+  await page.waitForTimeout(1000);
+}

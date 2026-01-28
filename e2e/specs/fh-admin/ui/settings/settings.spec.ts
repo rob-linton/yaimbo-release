@@ -59,11 +59,13 @@ test.describe('Settings - Tenant Configuration', () => {
       await settingsPage.assertSettingsDisplayed();
     });
 
-    test('displays tenant settings tab', async () => {
+    test('displays config fields for tenant', async () => {
+      // Tenant users see config fields directly (no tabs)
       await settingsPage.goto();
       await settingsPage.waitForLoad();
 
-      await expect(settingsPage.tenantSettingsTab).toBeVisible();
+      // Should see Load Balancer config fields
+      await expect(settingsPage.deadUpstreamCooldownInput).toBeVisible();
     });
   });
 
@@ -71,7 +73,7 @@ test.describe('Settings - Tenant Configuration', () => {
     test('can update dead upstream cooldown', async () => {
       await settingsPage.goto();
       await settingsPage.waitForLoad();
-      await settingsPage.selectTenantSettingsTab();
+      // Tenant users see config fields directly (no tabs)
 
       await settingsPage.setDeadUpstreamCooldown(60);
       await settingsPage.save();
@@ -83,7 +85,7 @@ test.describe('Settings - Tenant Configuration', () => {
     test('can update failures until dead', async () => {
       await settingsPage.goto();
       await settingsPage.waitForLoad();
-      await settingsPage.selectTenantSettingsTab();
+      // Tenant users see config fields directly (no tabs)
 
       await settingsPage.setFailuresUntilDead(5);
       await settingsPage.save();
@@ -95,7 +97,7 @@ test.describe('Settings - Tenant Configuration', () => {
     test('can update max retries', async () => {
       await settingsPage.goto();
       await settingsPage.waitForLoad();
-      await settingsPage.selectTenantSettingsTab();
+      // Tenant users see config fields directly (no tabs)
 
       await settingsPage.setMaxRetries(3);
       await settingsPage.save();
@@ -107,7 +109,7 @@ test.describe('Settings - Tenant Configuration', () => {
     test('can update max body size', async () => {
       await settingsPage.goto();
       await settingsPage.waitForLoad();
-      await settingsPage.selectTenantSettingsTab();
+      // Tenant users see config fields directly (no tabs)
 
       await settingsPage.setMaxBodySize(52428800); // 50MB
       await settingsPage.save();
@@ -121,7 +123,7 @@ test.describe('Settings - Tenant Configuration', () => {
     test('can toggle WebSocket sticky sessions', async () => {
       await settingsPage.goto();
       await settingsPage.waitForLoad();
-      await settingsPage.selectTenantSettingsTab();
+      // Tenant users see config fields directly (no tabs)
 
       await settingsPage.toggleWsSticky();
       await settingsPage.save();
@@ -133,7 +135,7 @@ test.describe('Settings - Tenant Configuration', () => {
     test('can toggle HTTP sticky sessions', async () => {
       await settingsPage.goto();
       await settingsPage.waitForLoad();
-      await settingsPage.selectTenantSettingsTab();
+      // Tenant users see config fields directly (no tabs)
 
       await settingsPage.toggleHttpSticky();
       await settingsPage.save();
@@ -143,90 +145,12 @@ test.describe('Settings - Tenant Configuration', () => {
     });
   });
 
-  test.describe('Metadata', () => {
-    test('can set company name', async () => {
-      await settingsPage.goto();
-      await settingsPage.waitForLoad();
-      await settingsPage.selectTenantSettingsTab();
-
-      await settingsPage.setCompanyName('Test Company Inc.');
-      await settingsPage.save();
-
-      const metadata = await redis.hgetall(`fh:tenant:${testTenantId}:metadata`);
-      expect(metadata.company_name).toBe('Test Company Inc.');
-    });
-
-    test('can set contact email', async () => {
-      await settingsPage.goto();
-      await settingsPage.waitForLoad();
-      await settingsPage.selectTenantSettingsTab();
-
-      await settingsPage.setContactEmail('contact@example.com');
-      await settingsPage.save();
-
-      const metadata = await redis.hgetall(`fh:tenant:${testTenantId}:metadata`);
-      expect(metadata.contact_email).toBe('contact@example.com');
-    });
-  });
+  // NOTE: Metadata fields (company_name, contact_email) are not exposed in the
+  // tenant settings UI. They can only be set via super-admin editing the tenant.
 });
 
-test.describe('Settings - Profile', () => {
-  let redis: RedisHelper;
-  let loginPage: LoginPage;
-  let settingsPage: SettingsPage;
-  let testTenantId: string;
-  const testPassword = 'TestPassword123';
-
-  test.beforeAll(async () => {
-    redis = new RedisHelper();
-    await redis.ensureInitialized();
-    await redis.setupLicense({ status: 'active', tier: 'professional' });
-  });
-
-  test.afterAll(async () => {
-    await redis.disconnect();
-  });
-
-  test.beforeEach(async ({ page }) => {
-    loginPage = new LoginPage(page);
-    settingsPage = new SettingsPage(page);
-    testTenantId = generateTenantId('settings-profile');
-
-    await redis.setupTestTenant(testTenantId, testPassword);
-
-    await loginPage.goto();
-    await loginPage.loginAsTenant(testTenantId, testPassword);
-    await loginPage.waitForLoginSuccess();
-  });
-
-  test.afterEach(async () => {
-    await redis.cleanupTenant(testTenantId);
-  });
-
-  test('can change password', async () => {
-    await settingsPage.goto();
-    await settingsPage.waitForLoad();
-
-    const newPassword = 'NewSecurePassword123';
-    await settingsPage.changePassword(testPassword, newPassword);
-
-    await settingsPage.waitForSuccess();
-
-    // Verify can login with new password
-    await loginPage.goto();
-    await loginPage.loginAsTenant(testTenantId, newPassword);
-    await loginPage.waitForLoginSuccess();
-  });
-
-  test('validates current password before change', async () => {
-    await settingsPage.goto();
-    await settingsPage.waitForLoad();
-
-    await settingsPage.changePassword('wrongpassword', 'NewPassword123');
-
-    await settingsPage.waitForError();
-  });
-});
+// NOTE: Profile/password change UI is not available in tenant settings screen.
+// Password management is handled by super-admin via User Management.
 
 test.describe('Settings - Global Defaults (Super Admin)', () => {
   let redis: RedisHelper;
@@ -273,22 +197,15 @@ test.describe('Settings - Global Defaults (Super Admin)', () => {
   });
 
   test('super admin can select any tenant', async () => {
-    // Create a test tenant
-    const testTenantId = generateTenantId('select-test');
-    await redis.setupTestTenant(testTenantId, 'TestPassword123');
+    // Use the pre-existing test-tenant (created by global setup)
+    await settingsPage.goto();
+    await settingsPage.waitForLoad();
 
-    try {
-      await settingsPage.goto();
-      await settingsPage.waitForLoad();
+    await settingsPage.selectTenantSettingsTab();
+    await settingsPage.selectTenant('test-tenant');
 
-      await settingsPage.selectTenantSettingsTab();
-      await settingsPage.selectTenant(testTenantId);
-
-      // Should be editing that tenant's config
-      await expect(settingsPage.deadUpstreamCooldownInput).toBeVisible();
-    } finally {
-      await redis.cleanupTenant(testTenantId);
-    }
+    // Should be editing that tenant's config
+    await expect(settingsPage.deadUpstreamCooldownInput).toBeVisible();
   });
 });
 
@@ -333,7 +250,14 @@ test.describe('Settings - GeoIP (Super Admin)', () => {
 
     await settingsPage.selectGlobalSettingsTab();
     await settingsPage.setGeoipCredentials('123456', 'test-license-key');
+    // Scroll to save button since GeoIP section is below the fold
+    await settingsPage.saveGeoipButton.scrollIntoViewIfNeeded();
+    await settingsPage.page.waitForTimeout(300);
     await settingsPage.saveGeoipButton.click();
+
+    // Wait for save operation to complete
+    await settingsPage.page.waitForLoadState('networkidle');
+    await settingsPage.page.waitForTimeout(500);
 
     // Verify in Redis
     const settings = await redis.hgetall('fh:geo:settings');
@@ -379,23 +303,19 @@ test.describe('Settings - Quota Presets (Super Admin Agency)', () => {
   });
 
   test('can select quota preset for tenant', async () => {
-    const testTenantId = generateTenantId('quota-test');
-    await redis.setupTestTenant(testTenantId, 'TestPassword123');
+    // Use the pre-existing acme tenant
+    const testTenantId = 'acme';
 
-    try {
-      await settingsPage.goto();
-      await settingsPage.waitForLoad();
+    await settingsPage.goto();
+    await settingsPage.waitForLoad();
 
-      await settingsPage.selectTenantSettingsTab();
-      await settingsPage.selectTenant(testTenantId);
+    await settingsPage.selectTenantSettingsTab();
+    await settingsPage.selectTenant(testTenantId);
 
-      await settingsPage.selectQuotaPreset('Growth');
-      await settingsPage.save();
+    await settingsPage.selectQuotaPreset('Growth');
+    await settingsPage.save();
 
-      const metadata = await redis.hgetall(`fh:tenant:${testTenantId}:metadata`);
-      expect(metadata.quota_preset).toBe('2'); // Growth is level 2
-    } finally {
-      await redis.cleanupTenant(testTenantId);
-    }
+    const metadata = await redis.hgetall(`fh:tenant:${testTenantId}:metadata`);
+    expect(metadata.quota_preset).toBe('2'); // Growth is level 2
   });
 });

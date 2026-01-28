@@ -401,7 +401,7 @@ export class YaimboApiClient {
    * Register from fh-admin instance
    */
   async instanceRegister(email: string, password: string, instanceId: string): Promise<AuthResponse> {
-    return this.post('/api/auth/instance-register', { email, password, instanceId });
+    return this.post('/api/auth/instance-register', { email, password, instance_id: instanceId });
   }
 
   /**
@@ -411,7 +411,7 @@ export class YaimboApiClient {
     const response = await this.post<AuthResponse>('/api/auth/instance-login', {
       email,
       password,
-      instanceId,
+      instance_id: instanceId,
     });
     if (response.token) {
       this.setToken(response.token);
@@ -424,8 +424,8 @@ export class YaimboApiClient {
    */
   async instanceRefresh(refreshToken: string, instanceId: string): Promise<AuthResponse> {
     const response = await this.post<AuthResponse>('/api/auth/instance-refresh', {
-      refreshToken,
-      instanceId,
+      refresh_token: refreshToken,
+      instance_id: instanceId,
     });
     if (response.token) {
       this.setToken(response.token);
@@ -477,7 +477,7 @@ export class YaimboApiClient {
    * Verify license key (offline, public)
    */
   async verifyLicense(licenseKey: string): Promise<LicenseStatus> {
-    return this.post('/api/licenses/verify', { licenseKey });
+    return this.post('/api/licenses/verify', { license_key: licenseKey });
   }
 
   /**
@@ -498,7 +498,7 @@ export class YaimboApiClient {
    * Activate/bind license to instance
    */
   async activateLicense(licenseId: string, instanceId: string): Promise<License> {
-    return this.post(`/api/licenses/${licenseId}/activate`, { instanceId });
+    return this.post(`/api/licenses/${licenseId}/activate`, { instance_id: instanceId });
   }
 
   /**

@@ -30,12 +30,12 @@ export class LoginPage {
   constructor(page: Page) {
     this.page = page;
 
-    // Tabs - use Flutter semantics identifiers (no fallbacks needed with ensureSemantics)
-    // Flutter Web sets flt-semantics-identifier attribute from Semantics.identifier
+    // Use flt-semantics-identifier which Flutter Web exports to DOM
+    // Tabs
     this.tenantTab = page.locator('[flt-semantics-identifier="login-tenant-tab"]');
     this.superAdminTab = page.locator('[flt-semantics-identifier="login-super-admin-tab"]');
 
-    // Inputs - use Flutter semantics identifiers only
+    // Inputs
     this.tenantIdInput = page.locator('[flt-semantics-identifier="login-tenant-id-input"]');
     this.emailInput = page.locator('[flt-semantics-identifier="login-email-input"]');
     this.usernameInput = page.locator('[flt-semantics-identifier="login-username-input"]');
@@ -57,6 +57,8 @@ export class LoginPage {
   async goto(): Promise<void> {
     await this.page.goto('/login');
     await this.page.waitForLoadState('networkidle');
+    // Wait for Flutter to render the semantics tree
+    await this.page.waitForTimeout(1000);
   }
 
   /**
@@ -69,8 +71,8 @@ export class LoginPage {
       await this.tenantTab.click();
     }
 
-    // Wait for form to be ready
-    await this.tenantIdInput.waitFor({ state: 'visible', timeout: 5000 });
+    // Wait for form to be ready - Flutter Web may take time to render semantics
+    await this.tenantIdInput.waitFor({ state: 'visible', timeout: 15000 });
 
     // Fill form using Flutter-compatible method
     await flutterFill(this.page, this.tenantIdInput, tenantId);
@@ -102,11 +104,22 @@ export class LoginPage {
    * Login as a team member (operator)
    */
   async loginAsTeamMember(tenantId: string, username: string, password: string): Promise<void> {
+    // Wait for Flutter to render the semantics tree
+    await this.page.waitForTimeout(1000);
+
+    // Ensure tenant tab is selected (team member checkbox only shows in tenant mode)
+    await this.tenantTab.waitFor({ state: 'visible', timeout: 15000 });
+    await this.tenantTab.click();
+
+    // Wait for the team member checkbox to be visible
+    await this.teamMemberCheckbox.waitFor({ state: 'visible', timeout: 15000 });
+
     // Enable team member mode
     await this.teamMemberCheckbox.click();
+    await this.page.waitForTimeout(300);
 
     // Wait for username field to appear
-    await this.usernameInput.waitFor({ state: 'visible', timeout: 5000 });
+    await this.usernameInput.waitFor({ state: 'visible', timeout: 10000 });
 
     // Fill form using Flutter-compatible method
     await flutterFill(this.page, this.tenantIdInput, tenantId);
@@ -121,7 +134,8 @@ export class LoginPage {
    * Wait for successful login (redirect to dashboard)
    */
   async waitForLoginSuccess(): Promise<void> {
-    await this.page.waitForURL('/', { timeout: 15000 });
+    // Accept both "/" and "/_admin/" as valid post-login URLs
+    await this.page.waitForURL(/\/((_admin\/)?)?$/, { timeout: 15000 });
   }
 
   /**

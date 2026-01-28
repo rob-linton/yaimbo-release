@@ -336,7 +336,12 @@ Future<void> main(List<String> args) async {
 
   // Rate limit configuration for public endpoints
   // Very relaxed limits - only triggers on obvious bot/attack traffic
-  final rateLimitTiers = {
+  // Can be disabled via DISABLE_RATE_LIMIT=true for testing
+  final disableRateLimit = Platform.environment['DISABLE_RATE_LIMIT'] == 'true';
+  if (disableRateLimit) {
+    print('WARNING: Rate limiting DISABLED (DISABLE_RATE_LIMIT=true)');
+  }
+  final rateLimitTiers = disableRateLimit ? <String, RateLimitTier>{} : {
     'api/auth/login': RateLimiter.loginLimit,           // 50/15min
     'api/auth/instance-login': RateLimiter.loginLimit,  // 50/15min
     'api/auth/register': RateLimiter.registerLimit,     // 20/hour
@@ -383,8 +388,12 @@ Future<void> main(List<String> args) async {
       defaultDocument: 'index.html',
     );
 
+    // Read index.html for SPA routing fallback
+    final indexFile = File('$webRoot/index.html');
+    final indexHtml = indexFile.existsSync() ? indexFile.readAsStringSync() : null;
+
     // Custom handler that serves index.html for non-API routes (SPA routing)
-    FutureOr<Response> spaHandler(Request request) {
+    FutureOr<Response> spaHandler(Request request) async {
       // If it's an API request, don't serve static
       if (request.url.path.startsWith('api/') ||
           request.url.path == 'health') {
@@ -392,7 +401,20 @@ Future<void> main(List<String> args) async {
       }
 
       // Try static file first
-      return staticHandler(request);
+      final staticResponse = await staticHandler(request);
+      if (staticResponse.statusCode != 404) {
+        return staticResponse;
+      }
+
+      // If static file not found and we have index.html, serve it for SPA routing
+      if (indexHtml != null) {
+        return Response.ok(
+          indexHtml,
+          headers: {'content-type': 'text/html; charset=utf-8'},
+        );
+      }
+
+      return staticResponse;
     }
 
     handler = Cascade()

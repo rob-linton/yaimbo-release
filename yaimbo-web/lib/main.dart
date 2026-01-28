@@ -1,3 +1,4 @@
+import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_web_plugins/url_strategy.dart';
@@ -8,9 +9,19 @@ import 'router.dart';
 import 'ui/public/coming_soon_screen.dart';
 
 void main() {
+  // Ensure bindings are initialized
+  WidgetsFlutterBinding.ensureInitialized();
+
   // Use path-based URLs (e.g., /verify-email) instead of hash-based (/#/verify-email)
   // This ensures deep links work correctly when navigating directly to URLs
   usePathUrlStrategy();
+
+  // Enable semantics for E2E testing on Flutter Web
+  // This creates DOM elements with flt-semantics-identifier attributes
+  if (kIsWeb) {
+    WidgetsBinding.instance.ensureSemantics();
+  }
+
   runApp(const ProviderScope(child: YaimboWebApp()));
 }
 
@@ -37,8 +48,30 @@ class _YaimboWebAppState extends ConsumerState<YaimboWebApp> {
   }
 
   void _checkBypassToken() {
+    // Check for bypass token in localStorage
     final token = web.window.localStorage.getItem('early_access_token');
     if (token != null && token.isNotEmpty) {
+      setState(() {
+        _showComingSoon = false;
+      });
+      return;
+    }
+
+    // Check for e2e_bypass flag in localStorage (for E2E testing)
+    final e2eBypass = web.window.localStorage.getItem('e2e_bypass');
+    if (e2eBypass == 'true') {
+      setState(() {
+        _showComingSoon = false;
+      });
+      return;
+    }
+
+    // Check for bypass URL parameter (for E2E testing)
+    final uri = Uri.parse(web.window.location.href);
+    if (uri.queryParameters['bypass'] == '1' ||
+        uri.queryParameters['e2e'] == '1') {
+      // Store bypass flag in localStorage for subsequent navigations
+      web.window.localStorage.setItem('e2e_bypass', 'true');
       setState(() {
         _showComingSoon = false;
       });

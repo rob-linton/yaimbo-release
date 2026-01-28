@@ -151,6 +151,40 @@ export class RedisHelper {
   }
 
   /**
+   * Check if a user exists by username
+   */
+  async userExistsByUsername(tenantId: string, username: string): Promise<boolean> {
+    // Get all user IDs for the tenant
+    const userIds = await this.redis.smembers(`fh:tenant:${tenantId}:users`);
+
+    // Check each user's username
+    for (const userId of userIds) {
+      const userData = await this.redis.hgetall(`fh:tenant:${tenantId}:user:${userId}`);
+      if (userData?.username === username) {
+        return true;
+      }
+    }
+    return false;
+  }
+
+  /**
+   * Get user data by username (including UUID)
+   */
+  async getUserByUsername(tenantId: string, username: string): Promise<{ userId: string; data: Record<string, string> } | null> {
+    // Get all user IDs for the tenant
+    const userIds = await this.redis.smembers(`fh:tenant:${tenantId}:users`);
+
+    // Check each user's username
+    for (const userId of userIds) {
+      const userData = await this.redis.hgetall(`fh:tenant:${tenantId}:user:${userId}`);
+      if (userData?.username === username) {
+        return { userId, data: userData };
+      }
+    }
+    return null;
+  }
+
+  /**
    * Setup a test domain for a tenant
    */
   async setupTestDomain(domain: string, tenantId: string, options?: {

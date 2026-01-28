@@ -25,18 +25,16 @@ export class SettingsPage {
 
   // Tabs
   get globalSettingsTab(): Locator {
-    return this.page.locator('text=Global Settings').or(this.page.locator('text=Global'));
+    return this.page.locator('[flt-semantics-identifier="settings-global-tab"]');
   }
 
   get tenantSettingsTab(): Locator {
-    return this.page.locator('text=Tenant Settings').or(this.page.locator('text=Tenant'));
+    return this.page.locator('[flt-semantics-identifier="settings-tenant-tab"]');
   }
 
   // Tenant selector dropdown (in tenant settings tab)
   get tenantSelector(): Locator {
-    return this.page.locator('[flt-semantics-identifier="settings-tenant-selector"]').or(
-      this.page.locator('text=Default Settings').or(this.page.locator('[role="combobox"]'))
-    );
+    return this.page.locator('[flt-semantics-identifier="settings-tenant-selector"]');
   }
 
   // Default Settings option (super admin only)
@@ -46,69 +44,85 @@ export class SettingsPage {
 
   // GeoIP settings (Global Settings tab)
   get geoipAccountIdInput(): Locator {
-    return this.page.locator('text=MaxMind Account ID').or(this.page.locator('text=Account ID'))
-      .locator('..').locator('input');
+    return this.page.locator('[flt-semantics-identifier="settings-geoip-account-id"]');
   }
 
   get geoipLicenseKeyInput(): Locator {
-    return this.page.locator('text=MaxMind License Key').or(this.page.locator('text=License Key'))
-      .locator('..').locator('input');
+    return this.page.locator('[flt-semantics-identifier="settings-geoip-license-key"]');
   }
 
   get geoipDownloadButton(): Locator {
-    return this.page.locator('text=Download').first();
+    return this.page.locator('[flt-semantics-identifier="settings-geoip-download-button"]');
   }
 
   get geoipLoadButton(): Locator {
-    return this.page.locator('text=Load').or(this.page.locator('text=Load Database'));
+    return this.page.locator('[flt-semantics-identifier="settings-geoip-load-button"]');
   }
 
   get geoipStatusBadge(): Locator {
-    return this.page.locator('text=ready').or(this.page.locator('text=loading')).or(this.page.locator('text=error'));
+    return this.page.locator('[flt-semantics-identifier="settings-geoip-status"]');
   }
 
-  // Tenant Config fields (Tenant Settings tab)
+  // Config fields - supports both tenant config (settings-config-*) and global defaults (settings-global-*)
   get deadUpstreamCooldownInput(): Locator {
-    return this.page.locator('text=Dead Upstream Cooldown').locator('..').locator('input');
+    return this.page.locator('[flt-semantics-identifier="settings-config-dead_upstream_cooldown"]').or(
+      this.page.locator('[flt-semantics-identifier="settings-global-dead_upstream_cooldown"]')
+    );
   }
 
   get failuresUntilDeadInput(): Locator {
-    return this.page.locator('text=Failures Until Dead').locator('..').locator('input');
+    return this.page.locator('[flt-semantics-identifier="settings-config-failures_until_dead"]').or(
+      this.page.locator('[flt-semantics-identifier="settings-global-failures_until_dead"]')
+    );
   }
 
   get maxRetriesInput(): Locator {
-    return this.page.locator('text=Max Retries').locator('..').locator('input');
+    return this.page.locator('[flt-semantics-identifier="settings-config-max_retries"]').or(
+      this.page.locator('[flt-semantics-identifier="settings-global-max_retries"]')
+    );
   }
 
   get maxBodySizeInput(): Locator {
-    return this.page.locator('text=Max Body Size').locator('..').locator('input');
+    return this.page.locator('[flt-semantics-identifier="settings-config-max_body_size"]').or(
+      this.page.locator('[flt-semantics-identifier="settings-global-max_body_size"]')
+    );
   }
 
   get healthCheckTimeoutInput(): Locator {
-    return this.page.locator('text=Health Check Timeout').locator('..').locator('input');
+    return this.page.locator('[flt-semantics-identifier="settings-config-health_check_timeout"]').or(
+      this.page.locator('[flt-semantics-identifier="settings-global-health_check_timeout"]')
+    );
   }
 
   // Sticky session settings
   get wsStickyEnabledToggle(): Locator {
-    return this.page.locator('text=WebSocket Sticky').locator('..').locator('[role="switch"], input[type="checkbox"]');
+    return this.page.locator('[flt-semantics-identifier="settings-config-ws_sticky_enabled"]').or(
+      this.page.locator('[flt-semantics-identifier="settings-global-ws_sticky_enabled"]')
+    );
   }
 
   get wsStickyTtlInput(): Locator {
-    return this.page.locator('text=WebSocket Sticky TTL').locator('..').locator('input');
+    return this.page.locator('[flt-semantics-identifier="settings-config-ws_sticky_ttl_seconds"]').or(
+      this.page.locator('[flt-semantics-identifier="settings-global-ws_sticky_ttl_seconds"]')
+    );
   }
 
   get httpStickyEnabledToggle(): Locator {
-    return this.page.locator('text=HTTP Sticky').locator('..').locator('[role="switch"], input[type="checkbox"]');
+    return this.page.locator('[flt-semantics-identifier="settings-config-http_sticky_enabled"]').or(
+      this.page.locator('[flt-semantics-identifier="settings-global-http_sticky_enabled"]')
+    );
   }
 
   get httpStickyTtlInput(): Locator {
-    return this.page.locator('text=HTTP Sticky TTL').locator('..').locator('input');
+    return this.page.locator('[flt-semantics-identifier="settings-config-http_sticky_ttl_seconds"]').or(
+      this.page.locator('[flt-semantics-identifier="settings-global-http_sticky_ttl_seconds"]')
+    );
   }
 
   // Quota settings (super admin only, Agency tier)
   get quotaPresetSelector(): Locator {
-    return this.page.locator('text=Quota Preset').or(this.page.locator('text=Plan'))
-      .locator('..').locator('select, [role="combobox"]');
+    // In Flutter Web, the preset selector is a button with text "Preset {CurrentPreset}"
+    return this.page.getByRole('button', { name: /^Preset/i });
   }
 
   get maxRoutesInput(): Locator {
@@ -152,15 +166,23 @@ export class SettingsPage {
 
   // Save buttons
   get saveButton(): Locator {
-    return this.page.locator('button').filter({ hasText: /save/i });
+    // For tenant view, the save button appears when config is dirty
+    // Use role=button to avoid matching tabpanel with same identifier
+    return this.page.getByRole('button', { name: /^Save All$/i }).or(
+      this.page.getByRole('button', { name: /^Save$/i })
+    );
   }
 
   get saveGeoipButton(): Locator {
-    return this.page.locator('text=Save GeoIP Settings').or(this.saveButton);
+    // Use fallback: find Save button within the GeoIP Database section
+    // The Semantics identifier doesn't work for FilledButton
+    return this.page.locator('[flt-semantics-identifier="settings-geoip-save-button"]').or(
+      this.page.getByRole('group', { name: /GeoIP Database/i }).getByRole('button', { name: 'Save' })
+    );
   }
 
   get saveConfigButton(): Locator {
-    return this.page.locator('text=Save Config').or(this.saveButton);
+    return this.page.locator('[flt-semantics-identifier="settings-tenant-save-button"]');
   }
 
   get changePasswordButton(): Locator {
@@ -210,8 +232,11 @@ export class SettingsPage {
    */
   async selectTenant(tenantId: string): Promise<void> {
     await this.tenantSelector.click();
-    await this.page.locator(`text=${tenantId}`).click();
+    await this.page.waitForTimeout(500); // Let Flutter fully render dropdown
+    // Use menuitem role for Flutter Web dropdown items
+    await this.page.getByRole('menuitem', { name: tenantId }).click();
     await this.page.waitForLoadState('networkidle');
+    await this.page.waitForTimeout(500); // Let Flutter render new content
   }
 
   /**
@@ -219,14 +244,20 @@ export class SettingsPage {
    */
   async selectDefaultSettings(): Promise<void> {
     await this.tenantSelector.click();
-    await this.defaultSettingsOption.click();
+    await this.page.waitForTimeout(500); // Let Flutter fully render dropdown
+    // Use menuitem role for Flutter Web dropdown items
+    await this.page.getByRole('menuitem', { name: 'Default Settings' }).click();
     await this.page.waitForLoadState('networkidle');
+    await this.page.waitForTimeout(500); // Let Flutter render new content
   }
 
   /**
    * Set GeoIP credentials
    */
   async setGeoipCredentials(accountId: string, licenseKey: string): Promise<void> {
+    // Scroll to the GeoIP section first
+    await this.geoipAccountIdInput.scrollIntoViewIfNeeded();
+    await this.page.waitForTimeout(300);
     await flutterFill(this.page, this.geoipAccountIdInput, accountId);
     await flutterFill(this.page, this.geoipLicenseKeyInput, licenseKey);
   }
@@ -252,6 +283,9 @@ export class SettingsPage {
    * Set dead upstream cooldown
    */
   async setDeadUpstreamCooldown(seconds: number): Promise<void> {
+    // Scroll to the element first since it may be below the fold
+    await this.deadUpstreamCooldownInput.scrollIntoViewIfNeeded();
+    await this.page.waitForTimeout(300); // Let Flutter settle
     await flutterFill(this.page, this.deadUpstreamCooldownInput, seconds.toString());
     await this.page.keyboard.press('Enter');
   }
@@ -260,6 +294,8 @@ export class SettingsPage {
    * Set failures until dead
    */
   async setFailuresUntilDead(count: number): Promise<void> {
+    await this.failuresUntilDeadInput.scrollIntoViewIfNeeded();
+    await this.page.waitForTimeout(300);
     await flutterFill(this.page, this.failuresUntilDeadInput, count.toString());
     await this.page.keyboard.press('Enter');
   }
@@ -268,6 +304,8 @@ export class SettingsPage {
    * Set max retries
    */
   async setMaxRetries(count: number): Promise<void> {
+    await this.maxRetriesInput.scrollIntoViewIfNeeded();
+    await this.page.waitForTimeout(300);
     await flutterFill(this.page, this.maxRetriesInput, count.toString());
     await this.page.keyboard.press('Enter');
   }
@@ -276,6 +314,8 @@ export class SettingsPage {
    * Set max body size
    */
   async setMaxBodySize(bytes: number): Promise<void> {
+    await this.maxBodySizeInput.scrollIntoViewIfNeeded();
+    await this.page.waitForTimeout(300);
     await flutterFill(this.page, this.maxBodySizeInput, bytes.toString());
     await this.page.keyboard.press('Enter');
   }
@@ -300,8 +340,12 @@ export class SettingsPage {
    * Select quota preset
    */
   async selectQuotaPreset(preset: 'Starter' | 'Growth' | 'Business' | 'Unlimited'): Promise<void> {
+    await this.quotaPresetSelector.scrollIntoViewIfNeeded();
+    await this.page.waitForTimeout(300);
     await this.quotaPresetSelector.click();
-    await this.page.locator(`text=${preset}`).click();
+    await this.page.waitForTimeout(500); // Let Flutter render dropdown
+    // Use menuitem role for Flutter Web dropdown items
+    await this.page.getByRole('menuitem', { name: preset }).click();
     await this.page.waitForTimeout(500);
   }
 
@@ -333,7 +377,12 @@ export class SettingsPage {
    * Save settings
    */
   async save(): Promise<void> {
-    await this.saveButton.click();
+    // Scroll to save button (it appears in header when config is dirty)
+    await this.saveButton.scrollIntoViewIfNeeded();
+    await this.page.waitForTimeout(300);
+    // Use force: true to bypass Flutter's pointer event interception
+    await this.saveButton.click({ force: true });
+    await this.page.waitForLoadState('networkidle');
     await this.page.waitForTimeout(500);
   }
 

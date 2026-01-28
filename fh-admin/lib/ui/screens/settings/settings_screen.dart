@@ -120,9 +120,15 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen>
           color: isDark ? AppTheme.darkSurface : AppTheme.lightSurface,
           child: TabBar(
             controller: _tabController,
-            tabs: const [
-              Tab(text: 'Global Settings', icon: Icon(Icons.public)),
-              Tab(text: 'Tenant Settings', icon: Icon(Icons.business)),
+            tabs: [
+              Semantics(
+                identifier: 'settings-global-tab',
+                child: const Tab(text: 'Global Settings', icon: Icon(Icons.public)),
+              ),
+              Semantics(
+                identifier: 'settings-tenant-tab',
+                child: const Tab(text: 'Tenant Settings', icon: Icon(Icons.business)),
+              ),
             ],
             labelColor: AppTheme.primary,
             unselectedLabelColor: isDark ? AppTheme.darkTextSecondary : AppTheme.lightTextSecondary,
@@ -313,49 +319,52 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen>
                   Expanded(
                     child: tenantsState.isLoading
                         ? const LinearProgressIndicator()
-                        : DropdownButtonFormField<String>(
-                            initialValue: _selectedTenantId,
-                            decoration: const InputDecoration(
-                              labelText: 'View',
-                              hintText: 'Select a view',
-                            ),
-                            items: [
-                              // Default Settings option (always first)
-                              const DropdownMenuItem(
-                                value: _defaultsSelection,
-                                child: Row(
-                                  children: [
-                                    Icon(Icons.settings_applications, size: 18, color: Colors.blue),
-                                    SizedBox(width: 8),
-                                    Text('Default Settings'),
-                                  ],
-                                ),
+                        : Semantics(
+                            identifier: 'settings-tenant-selector',
+                            child: DropdownButtonFormField<String>(
+                              initialValue: _selectedTenantId,
+                              decoration: const InputDecoration(
+                                labelText: 'View',
+                                hintText: 'Select a view',
                               ),
-                              // Individual tenants
-                              ...tenantsState.tenantIds.map((tenantId) {
-                                return DropdownMenuItem(
-                                  value: tenantId,
+                              items: [
+                                // Default Settings option (always first)
+                                const DropdownMenuItem(
+                                  value: _defaultsSelection,
                                   child: Row(
                                     children: [
-                                      const Icon(Icons.apartment, size: 18, color: Colors.grey),
-                                      const SizedBox(width: 8),
-                                      Text(tenantId),
+                                      Icon(Icons.settings_applications, size: 18, color: Colors.blue),
+                                      SizedBox(width: 8),
+                                      Text('Default Settings'),
                                     ],
                                   ),
-                                );
-                              }),
-                            ],
-                            onChanged: (value) {
-                              setState(() => _selectedTenantId = value);
-                              if (value != null && value != _defaultsSelection) {
-                                // Load tenant config
-                                ref.read(configProvider(value).notifier).loadConfig();
-                                // Only load quota for Agency tier
-                                if (ref.read(licenseProvider).hasQuotaSystem) {
-                                  ref.read(quotaProvider(value).notifier).loadQuota();
+                                ),
+                                // Individual tenants
+                                ...tenantsState.tenantIds.map((tenantId) {
+                                  return DropdownMenuItem(
+                                    value: tenantId,
+                                    child: Row(
+                                      children: [
+                                        const Icon(Icons.apartment, size: 18, color: Colors.grey),
+                                        const SizedBox(width: 8),
+                                        Text(tenantId),
+                                      ],
+                                    ),
+                                  );
+                                }),
+                              ],
+                              onChanged: (value) {
+                                setState(() => _selectedTenantId = value);
+                                if (value != null && value != _defaultsSelection) {
+                                  // Load tenant config
+                                  ref.read(configProvider(value).notifier).loadConfig();
+                                  // Only load quota for Agency tier
+                                  if (ref.read(licenseProvider).hasQuotaSystem) {
+                                    ref.read(quotaProvider(value).notifier).loadQuota();
+                                  }
                                 }
-                              }
-                            },
+                              },
+                            ),
                           ),
                   ),
                 ],
@@ -390,15 +399,18 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen>
 
     if (!isDirty) return const SizedBox.shrink();
 
-    return FilledButton(
-      onPressed: isLoading ? null : () => _saveTenantSettings(_selectedTenantId!),
-      child: isLoading
-          ? const SizedBox(
-              width: 16,
-              height: 16,
-              child: CircularProgressIndicator(strokeWidth: 2),
-            )
-          : const Text('Save All'),
+    return Semantics(
+      identifier: 'settings-tenant-save-button',
+      child: FilledButton(
+        onPressed: isLoading ? null : () => _saveTenantSettings(_selectedTenantId!),
+        child: isLoading
+            ? const SizedBox(
+                width: 16,
+                height: 16,
+                child: CircularProgressIndicator(strokeWidth: 2),
+              )
+            : const Text('Save All'),
+      ),
     );
   }
 
@@ -410,15 +422,18 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen>
 
     if (!isDirty) return const SizedBox.shrink();
 
-    return FilledButton(
-      onPressed: isLoading ? null : _saveGlobalDefaults,
-      child: isLoading
-          ? const SizedBox(
-              width: 16,
-              height: 16,
-              child: CircularProgressIndicator(strokeWidth: 2),
-            )
-          : const Text('Save All'),
+    return Semantics(
+      identifier: 'settings-defaults-save-button',
+      child: FilledButton(
+        onPressed: isLoading ? null : _saveGlobalDefaults,
+        child: isLoading
+            ? const SizedBox(
+                width: 16,
+                height: 16,
+                child: CircularProgressIndicator(strokeWidth: 2),
+              )
+            : const Text('Save All'),
+      ),
     );
   }
 
@@ -955,29 +970,32 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen>
               ),
               // Save button
               if (configState.isDirty && hasWriteAccess)
-                FilledButton(
-                  onPressed: configState.isLoading
-                      ? null
-                      : () async {
-                          final success =
-                              await ref.read(configProvider(tenantId).notifier).saveConfig();
-                          if (mounted) {
-                            ScaffoldMessenger.of(context).showSnackBar(
-                              SnackBar(
-                                content:
-                                    Text(success ? 'Settings saved' : 'Failed to save settings'),
-                                backgroundColor: success ? AppTheme.success : AppTheme.error,
-                              ),
-                            );
-                          }
-                        },
-                  child: configState.isLoading
-                      ? const SizedBox(
-                          width: 16,
-                          height: 16,
-                          child: CircularProgressIndicator(strokeWidth: 2),
-                        )
-                      : const Text('Save All'),
+                Semantics(
+                  identifier: 'settings-tenant-save-button',
+                  child: FilledButton(
+                    onPressed: configState.isLoading
+                        ? null
+                        : () async {
+                            final success =
+                                await ref.read(configProvider(tenantId).notifier).saveConfig();
+                            if (mounted) {
+                              ScaffoldMessenger.of(context).showSnackBar(
+                                SnackBar(
+                                  content:
+                                      Text(success ? 'Settings saved' : 'Failed to save settings'),
+                                  backgroundColor: success ? AppTheme.success : AppTheme.error,
+                                ),
+                              );
+                            }
+                          },
+                    child: configState.isLoading
+                        ? const SizedBox(
+                            width: 16,
+                            height: 16,
+                            child: CircularProgressIndicator(strokeWidth: 2),
+                          )
+                        : const Text('Save All'),
+                  ),
                 ),
             ],
           ),
@@ -1738,17 +1756,24 @@ class _UserManagementCardState extends ConsumerState<_UserManagementCard> {
                   child: const Icon(Icons.people, color: Colors.teal, size: 20),
                 ),
                 const SizedBox(width: 12),
-                Text(
-                  'Team Members',
-                  style: Theme.of(context).textTheme.titleMedium?.copyWith(
-                        fontWeight: FontWeight.bold,
-                      ),
+                Semantics(
+                  identifier: 'users-page-title',
+                  container: true,
+                  child: Text(
+                    'Team Members',
+                    style: Theme.of(context).textTheme.titleMedium?.copyWith(
+                          fontWeight: FontWeight.bold,
+                        ),
+                  ),
                 ),
                 const Spacer(),
-                FilledButton.icon(
-                  onPressed: usersState.isLoading ? null : () => _showAddUserDialog(context),
-                  icon: const Icon(Icons.add, size: 18),
-                  label: const Text('Add User'),
+                Semantics(
+                  identifier: 'create-user-button',
+                  child: FilledButton.icon(
+                    onPressed: usersState.isLoading ? null : () => _showAddUserDialog(context),
+                    icon: const Icon(Icons.add, size: 18),
+                    label: const Text('Add User'),
+                  ),
                 ),
               ],
             ),
@@ -1774,23 +1799,37 @@ class _UserManagementCardState extends ConsumerState<_UserManagementCard> {
               ),
 
             if (usersState.isLoading && usersState.users.isEmpty)
-              const Center(child: CircularProgressIndicator())
+              Semantics(
+                identifier: 'users-loading',
+                container: true,
+                child: const Center(child: CircularProgressIndicator()),
+              )
             else if (usersState.users.isEmpty)
-              Text(
-                'No team members added',
-                style: TextStyle(
-                  color: widget.isDark ? AppTheme.darkTextSecondary : AppTheme.lightTextSecondary,
-                  fontStyle: FontStyle.italic,
+              Semantics(
+                identifier: 'users-empty-state',
+                container: true,
+                child: Text(
+                  'No team members added',
+                  style: TextStyle(
+                    color: widget.isDark ? AppTheme.darkTextSecondary : AppTheme.lightTextSecondary,
+                    fontStyle: FontStyle.italic,
+                  ),
                 ),
               )
             else
-              ...usersState.users.map((user) => _UserRow(
-                    user: user,
-                    isDark: widget.isDark,
-                    onDelete: () => _deleteUser(user),
-                    onResetPassword: () => _resetPassword(user),
-                    onToggleEnabled: () => _toggleEnabled(user),
-                  )),
+              Semantics(
+                identifier: 'users-table',
+                container: true,
+                child: Column(
+                  children: usersState.users.map((user) => _UserRow(
+                        user: user,
+                        isDark: widget.isDark,
+                        onDelete: () => _deleteUser(user),
+                        onResetPassword: () => _resetPassword(user),
+                        onToggleEnabled: () => _toggleEnabled(user),
+                      )).toList(),
+                ),
+              ),
           ],
         ),
       ),
@@ -1811,55 +1850,70 @@ class _UserManagementCardState extends ConsumerState<_UserManagementCard> {
           content: Column(
             mainAxisSize: MainAxisSize.min,
             children: [
-              TextField(
-                controller: usernameController,
-                decoration: const InputDecoration(
-                  labelText: 'Username',
-                  hintText: 'Enter username',
-                  prefixIcon: Icon(Icons.person),
+              Semantics(
+                identifier: 'user-username-input',
+                child: TextField(
+                  controller: usernameController,
+                  decoration: const InputDecoration(
+                    labelText: 'Username',
+                    hintText: 'Enter username',
+                    prefixIcon: Icon(Icons.person),
+                  ),
                 ),
               ),
               const SizedBox(height: 16),
-              TextField(
-                controller: passwordController,
-                decoration: const InputDecoration(
-                  labelText: 'Password',
-                  hintText: 'Enter password',
-                  prefixIcon: Icon(Icons.lock),
+              Semantics(
+                identifier: 'user-password-input',
+                child: TextField(
+                  controller: passwordController,
+                  decoration: const InputDecoration(
+                    labelText: 'Password',
+                    hintText: 'Enter password',
+                    prefixIcon: Icon(Icons.lock),
+                  ),
+                  obscureText: true,
                 ),
-                obscureText: true,
               ),
               const SizedBox(height: 16),
-              DropdownButtonFormField<String>(
-                initialValue: selectedRole,
-                decoration: const InputDecoration(
-                  labelText: 'Role',
-                  hintText: 'Select role',
+              Semantics(
+                identifier: 'user-role-select',
+                child: DropdownButtonFormField<String>(
+                  initialValue: selectedRole,
+                  decoration: const InputDecoration(
+                    labelText: 'Role',
+                    hintText: 'Select role',
+                  ),
+                  items: const [
+                    DropdownMenuItem(value: 'operator', child: Text('Operator (View + IP Blocks)')),
+                    DropdownMenuItem(value: 'admin', child: Text('Admin (Full Access)')),
+                  ],
+                  onChanged: (value) => setDialogState(() => selectedRole = value ?? 'operator'),
                 ),
-                items: const [
-                  DropdownMenuItem(value: 'operator', child: Text('Operator (View + IP Blocks)')),
-                  DropdownMenuItem(value: 'admin', child: Text('Admin (Full Access)')),
-                ],
-                onChanged: (value) => setDialogState(() => selectedRole = value ?? 'operator'),
               ),
             ],
           ),
           actions: [
-            TextButton(
-              onPressed: () => Navigator.of(context).pop(),
-              child: const Text('Cancel'),
+            Semantics(
+              identifier: 'user-cancel-button',
+              child: TextButton(
+                onPressed: () => Navigator.of(context).pop(),
+                child: const Text('Cancel'),
+              ),
             ),
-            FilledButton(
-              onPressed: () {
-                if (usernameController.text.isNotEmpty && passwordController.text.isNotEmpty) {
-                  Navigator.of(context).pop({
-                    'username': usernameController.text,
-                    'password': passwordController.text,
-                    'role': selectedRole,
-                  });
-                }
-              },
-              child: const Text('Add'),
+            Semantics(
+              identifier: 'user-submit-button',
+              child: FilledButton(
+                onPressed: () {
+                  if (usernameController.text.isNotEmpty && passwordController.text.isNotEmpty) {
+                    Navigator.of(context).pop({
+                      'username': usernameController.text,
+                      'password': passwordController.text,
+                      'role': selectedRole,
+                    });
+                  }
+                },
+                child: const Text('Add'),
+              ),
             ),
           ],
         ),
@@ -1979,97 +2033,114 @@ class _UserRow extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    return Container(
-      padding: const EdgeInsets.symmetric(vertical: 12),
-      decoration: BoxDecoration(
-        border: Border(
-          bottom: BorderSide(
-            color: isDark ? AppTheme.darkBorder.withAlpha(50) : AppTheme.lightBorder.withAlpha(50),
-          ),
-        ),
-      ),
-      child: Row(
-        children: [
-          CircleAvatar(
-            radius: 16,
-            backgroundColor: user.enabled ? AppTheme.primary.withAlpha(25) : Colors.grey.withAlpha(25),
-            child: Icon(
-              Icons.person,
-              size: 18,
-              color: user.enabled ? AppTheme.primary : Colors.grey,
+    return Semantics(
+      identifier: 'user-row-${user.username}',
+      container: true,
+      child: Container(
+        padding: const EdgeInsets.symmetric(vertical: 12),
+        decoration: BoxDecoration(
+          border: Border(
+            bottom: BorderSide(
+              color: isDark ? AppTheme.darkBorder.withAlpha(50) : AppTheme.lightBorder.withAlpha(50),
             ),
           ),
-          const SizedBox(width: 12),
-          Expanded(
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Row(
-                  children: [
-                    Text(
-                      user.username,
-                      style: TextStyle(
-                        fontWeight: FontWeight.w500,
-                        color: user.enabled ? null : Colors.grey,
-                      ),
-                    ),
-                    const SizedBox(width: 8),
-                    Container(
-                      padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
-                      decoration: BoxDecoration(
-                        color: user.isAdmin ? Colors.purple.withAlpha(25) : Colors.teal.withAlpha(25),
-                        borderRadius: BorderRadius.circular(4),
-                      ),
-                      child: Text(
-                        user.isAdmin ? 'Admin' : 'Operator',
+        ),
+        child: Row(
+          children: [
+            CircleAvatar(
+              radius: 16,
+              backgroundColor: user.enabled ? AppTheme.primary.withAlpha(25) : Colors.grey.withAlpha(25),
+              child: Icon(
+                Icons.person,
+                size: 18,
+                color: user.enabled ? AppTheme.primary : Colors.grey,
+              ),
+            ),
+            const SizedBox(width: 12),
+            Expanded(
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Row(
+                    children: [
+                      Text(
+                        user.username,
                         style: TextStyle(
-                          fontSize: 10,
-                          color: user.isAdmin ? Colors.purple : Colors.teal,
                           fontWeight: FontWeight.w500,
+                          color: user.enabled ? null : Colors.grey,
                         ),
                       ),
-                    ),
-                    if (!user.enabled) ...[
                       const SizedBox(width: 8),
-                      Container(
-                        padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
-                        decoration: BoxDecoration(
-                          color: Colors.grey.withAlpha(25),
-                          borderRadius: BorderRadius.circular(4),
-                        ),
-                        child: const Text(
-                          'Disabled',
-                          style: TextStyle(
-                            fontSize: 10,
-                            color: Colors.grey,
+                      Semantics(
+                        identifier: 'user-role-${user.username}',
+                        container: true,
+                        child: Container(
+                          padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
+                          decoration: BoxDecoration(
+                            color: user.isAdmin ? Colors.purple.withAlpha(25) : Colors.teal.withAlpha(25),
+                            borderRadius: BorderRadius.circular(4),
+                          ),
+                          child: Text(
+                            user.isAdmin ? 'Admin' : 'Operator',
+                            style: TextStyle(
+                              fontSize: 10,
+                              color: user.isAdmin ? Colors.purple : Colors.teal,
+                              fontWeight: FontWeight.w500,
+                            ),
                           ),
                         ),
                       ),
+                      if (!user.enabled) ...[
+                        const SizedBox(width: 8),
+                        Container(
+                          padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
+                          decoration: BoxDecoration(
+                            color: Colors.grey.withAlpha(25),
+                            borderRadius: BorderRadius.circular(4),
+                          ),
+                          child: const Text(
+                            'Disabled',
+                            style: TextStyle(
+                              fontSize: 10,
+                              color: Colors.grey,
+                            ),
+                          ),
+                        ),
+                      ],
                     ],
-                  ],
+                  ),
+                ],
+              ),
+            ),
+            Semantics(
+              identifier: 'user-toggle-${user.username}',
+              child: IconButton(
+                icon: Icon(
+                  user.enabled ? Icons.block : Icons.check_circle_outline,
+                  size: 20,
                 ),
-              ],
+                onPressed: onToggleEnabled,
+                tooltip: user.enabled ? 'Disable user' : 'Enable user',
+              ),
             ),
-          ),
-          IconButton(
-            icon: Icon(
-              user.enabled ? Icons.block : Icons.check_circle_outline,
-              size: 20,
+            Semantics(
+              identifier: 'user-reset-password-${user.username}',
+              child: IconButton(
+                icon: const Icon(Icons.key, size: 20),
+                onPressed: onResetPassword,
+                tooltip: 'Reset password',
+              ),
             ),
-            onPressed: onToggleEnabled,
-            tooltip: user.enabled ? 'Disable user' : 'Enable user',
-          ),
-          IconButton(
-            icon: const Icon(Icons.key, size: 20),
-            onPressed: onResetPassword,
-            tooltip: 'Reset password',
-          ),
-          IconButton(
-            icon: Icon(Icons.delete_outline, color: AppTheme.error, size: 20),
-            onPressed: onDelete,
-            tooltip: 'Delete user',
-          ),
-        ],
+            Semantics(
+              identifier: 'user-delete-${user.username}',
+              child: IconButton(
+                icon: Icon(Icons.delete_outline, color: AppTheme.error, size: 20),
+                onPressed: onDelete,
+                tooltip: 'Delete user',
+              ),
+            ),
+          ],
+        ),
       ),
     );
   }
@@ -2364,40 +2435,46 @@ class _ConfigFieldEditor extends StatelessWidget {
     // Boolean fields use a Switch
     if (field.isBoolean) {
       final isEnabled = value.toLowerCase() == 'true';
-      return Padding(
-        padding: const EdgeInsets.only(bottom: 16),
-        child: SwitchListTile(
-          contentPadding: EdgeInsets.zero,
-          title: Text(field.label),
-          subtitle: Text(
-            field.description,
-            style: Theme.of(context).textTheme.bodySmall?.copyWith(
-                  color: Theme.of(context).hintColor,
-                ),
+      return Semantics(
+        identifier: 'settings-config-${field.key}',
+        child: Padding(
+          padding: const EdgeInsets.only(bottom: 16),
+          child: SwitchListTile(
+            contentPadding: EdgeInsets.zero,
+            title: Text(field.label),
+            subtitle: Text(
+              field.description,
+              style: Theme.of(context).textTheme.bodySmall?.copyWith(
+                    color: Theme.of(context).hintColor,
+                  ),
+            ),
+            value: isEnabled,
+            onChanged: (newValue) {
+              onChanged(newValue ? 'true' : 'false');
+            },
           ),
-          value: isEnabled,
-          onChanged: (newValue) {
-            onChanged(newValue ? 'true' : 'false');
-          },
         ),
       );
     }
 
     // Numeric fields use TextFormField
-    return Padding(
-      padding: const EdgeInsets.only(bottom: 16),
-      child: TextFormField(
-        initialValue: value,
-        decoration: InputDecoration(
-          labelText: field.label,
-          helperText: field.description,
-          helperMaxLines: 2,
-          hintText: field.defaultValue,
-          suffixText: field.unit,
+    return Semantics(
+      identifier: 'settings-config-${field.key}',
+      child: Padding(
+        padding: const EdgeInsets.only(bottom: 16),
+        child: TextFormField(
+          initialValue: value,
+          decoration: InputDecoration(
+            labelText: field.label,
+            helperText: field.description,
+            helperMaxLines: 2,
+            hintText: field.defaultValue,
+            suffixText: field.unit,
+          ),
+          onChanged: onChanged,
+          keyboardType: TextInputType.number,
+          textAlign: TextAlign.end,
         ),
-        onChanged: onChanged,
-        keyboardType: TextInputType.number,
-        textAlign: TextAlign.end,
       ),
     );
   }
@@ -2419,42 +2496,48 @@ class _GlobalConfigFieldEditor extends ConsumerWidget {
     // Boolean fields use a Switch
     if (field.isBoolean) {
       final isEnabled = value.toLowerCase() == 'true';
-      return Padding(
-        padding: const EdgeInsets.only(bottom: 16),
-        child: SwitchListTile(
-          contentPadding: EdgeInsets.zero,
-          title: Text(field.label),
-          subtitle: Text(
-            field.description,
-            style: Theme.of(context).textTheme.bodySmall?.copyWith(
-                  color: Theme.of(context).hintColor,
-                ),
+      return Semantics(
+        identifier: 'settings-global-${field.key}',
+        child: Padding(
+          padding: const EdgeInsets.only(bottom: 16),
+          child: SwitchListTile(
+            contentPadding: EdgeInsets.zero,
+            title: Text(field.label),
+            subtitle: Text(
+              field.description,
+              style: Theme.of(context).textTheme.bodySmall?.copyWith(
+                    color: Theme.of(context).hintColor,
+                  ),
+            ),
+            value: isEnabled,
+            onChanged: (newValue) {
+              ref.read(globalConfigDefaultsProvider.notifier).setValue(field.key, newValue ? 'true' : 'false');
+            },
           ),
-          value: isEnabled,
-          onChanged: (newValue) {
-            ref.read(globalConfigDefaultsProvider.notifier).setValue(field.key, newValue ? 'true' : 'false');
-          },
         ),
       );
     }
 
     // Numeric fields use TextFormField
-    return Padding(
-      padding: const EdgeInsets.only(bottom: 16),
-      child: TextFormField(
-        initialValue: value,
-        decoration: InputDecoration(
-          labelText: field.label,
-          helperText: field.description,
-          helperMaxLines: 2,
-          hintText: field.defaultValue,
-          suffixText: field.unit,
+    return Semantics(
+      identifier: 'settings-global-${field.key}',
+      child: Padding(
+        padding: const EdgeInsets.only(bottom: 16),
+        child: TextFormField(
+          initialValue: value,
+          decoration: InputDecoration(
+            labelText: field.label,
+            helperText: field.description,
+            helperMaxLines: 2,
+            hintText: field.defaultValue,
+            suffixText: field.unit,
+          ),
+          onChanged: (newValue) {
+            ref.read(globalConfigDefaultsProvider.notifier).setValue(field.key, newValue);
+          },
+          keyboardType: TextInputType.number,
+          textAlign: TextAlign.end,
         ),
-        onChanged: (newValue) {
-          ref.read(globalConfigDefaultsProvider.notifier).setValue(field.key, newValue);
-        },
-        keyboardType: TextInputType.number,
-        textAlign: TextAlign.end,
       ),
     );
   }
@@ -2671,38 +2754,47 @@ class _GeoIpDatabaseCardState extends ConsumerState<_GeoIpDatabaseCard> {
             Row(
               children: [
                 Expanded(
-                  child: TextFormField(
-                    controller: _accountIdController,
-                    decoration: const InputDecoration(
-                      labelText: 'Account ID',
-                      hintText: 'Your MaxMind account ID',
-                      prefixIcon: Icon(Icons.account_circle),
+                  child: Semantics(
+                    identifier: 'settings-geoip-account-id',
+                    child: TextFormField(
+                      controller: _accountIdController,
+                      decoration: const InputDecoration(
+                        labelText: 'Account ID',
+                        hintText: 'Your MaxMind account ID',
+                        prefixIcon: Icon(Icons.account_circle),
+                      ),
+                      onChanged: (_) => setState(() => _credentialsDirty = true),
                     ),
-                    onChanged: (_) => setState(() => _credentialsDirty = true),
                   ),
                 ),
                 const SizedBox(width: 16),
                 Expanded(
-                  child: TextFormField(
-                    controller: _licenseKeyController,
-                    decoration: InputDecoration(
-                      labelText: 'License Key',
-                      hintText: state.hasLicenseKey ? '••••••••' : 'Your MaxMind license key',
-                      prefixIcon: const Icon(Icons.key),
-                      suffixIcon: IconButton(
-                        icon: Icon(_obscureLicenseKey ? Icons.visibility_off : Icons.visibility),
-                        onPressed: () => setState(() => _obscureLicenseKey = !_obscureLicenseKey),
-                        tooltip: _obscureLicenseKey ? 'Show license key' : 'Hide license key',
+                  child: Semantics(
+                    identifier: 'settings-geoip-license-key',
+                    child: TextFormField(
+                      controller: _licenseKeyController,
+                      decoration: InputDecoration(
+                        labelText: 'License Key',
+                        hintText: state.hasLicenseKey ? '••••••••' : 'Your MaxMind license key',
+                        prefixIcon: const Icon(Icons.key),
+                        suffixIcon: IconButton(
+                          icon: Icon(_obscureLicenseKey ? Icons.visibility_off : Icons.visibility),
+                          onPressed: () => setState(() => _obscureLicenseKey = !_obscureLicenseKey),
+                          tooltip: _obscureLicenseKey ? 'Show license key' : 'Hide license key',
+                        ),
                       ),
+                      obscureText: _obscureLicenseKey,
+                      onChanged: (_) => setState(() => _credentialsDirty = true),
                     ),
-                    obscureText: _obscureLicenseKey,
-                    onChanged: (_) => setState(() => _credentialsDirty = true),
                   ),
                 ),
                 const SizedBox(width: 16),
-                FilledButton(
-                  onPressed: _credentialsDirty ? _saveCredentials : null,
-                  child: const Text('Save'),
+                Semantics(
+                  identifier: 'settings-geoip-save-button',
+                  child: FilledButton(
+                    onPressed: _credentialsDirty ? _saveCredentials : null,
+                    child: const Text('Save'),
+                  ),
                 ),
               ],
             ),
@@ -2749,28 +2841,34 @@ class _GeoIpDatabaseCardState extends ConsumerState<_GeoIpDatabaseCard> {
             const SizedBox(height: 12),
             Row(
               children: [
-                FilledButton.icon(
-                  onPressed: _canDownload(state) ? _downloadDatabases : null,
-                  icon: state.status == GeoIpStatus.downloading
-                      ? const SizedBox(
-                          width: 16,
-                          height: 16,
-                          child: CircularProgressIndicator(strokeWidth: 2, color: Colors.white),
-                        )
-                      : const Icon(Icons.cloud_download),
-                  label: Text(state.status == GeoIpStatus.downloading ? 'Downloading...' : 'Download from MaxMind'),
+                Semantics(
+                  identifier: 'settings-geoip-download-button',
+                  child: FilledButton.icon(
+                    onPressed: _canDownload(state) ? _downloadDatabases : null,
+                    icon: state.status == GeoIpStatus.downloading
+                        ? const SizedBox(
+                            width: 16,
+                            height: 16,
+                            child: CircularProgressIndicator(strokeWidth: 2, color: Colors.white),
+                          )
+                        : const Icon(Icons.cloud_download),
+                    label: Text(state.status == GeoIpStatus.downloading ? 'Downloading...' : 'Download from MaxMind'),
+                  ),
                 ),
                 const SizedBox(width: 16),
-                FilledButton.icon(
-                  onPressed: _canLoad(state) ? _loadDatabases : null,
-                  icon: state.status == GeoIpStatus.loading
-                      ? const SizedBox(
-                          width: 16,
-                          height: 16,
-                          child: CircularProgressIndicator(strokeWidth: 2, color: Colors.white),
-                        )
-                      : const Icon(Icons.upload),
-                  label: Text(state.status == GeoIpStatus.loading ? 'Loading...' : 'Load into Redis'),
+                Semantics(
+                  identifier: 'settings-geoip-load-button',
+                  child: FilledButton.icon(
+                    onPressed: _canLoad(state) ? _loadDatabases : null,
+                    icon: state.status == GeoIpStatus.loading
+                        ? const SizedBox(
+                            width: 16,
+                            height: 16,
+                            child: CircularProgressIndicator(strokeWidth: 2, color: Colors.white),
+                          )
+                        : const Icon(Icons.upload),
+                    label: Text(state.status == GeoIpStatus.loading ? 'Loading...' : 'Load into Redis'),
+                  ),
                 ),
               ],
             ),
@@ -2865,16 +2963,19 @@ class _GeoIpDatabaseCardState extends ConsumerState<_GeoIpDatabaseCard> {
         break;
     }
 
-    return Container(
-      padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
-      decoration: BoxDecoration(
-        color: color.withAlpha(25),
-        borderRadius: BorderRadius.circular(16),
-        border: Border.all(color: color.withAlpha(100)),
-      ),
-      child: Text(
-        label,
-        style: TextStyle(color: color, fontWeight: FontWeight.w500, fontSize: 12),
+    return Semantics(
+      identifier: 'settings-geoip-status',
+      child: Container(
+        padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
+        decoration: BoxDecoration(
+          color: color.withAlpha(25),
+          borderRadius: BorderRadius.circular(16),
+          border: Border.all(color: color.withAlpha(100)),
+        ),
+        child: Text(
+          label,
+          style: TextStyle(color: color, fontWeight: FontWeight.w500, fontSize: 12),
+        ),
       ),
     );
   }
