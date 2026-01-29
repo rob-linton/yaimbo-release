@@ -450,9 +450,7 @@ test.describe('AI Assistant - Health Score', () => {
       const score = await aiPage.getHealthScoreValue();
       expect(score).toBeGreaterThanOrEqual(0);
       expect(score).toBeLessThanOrEqual(100);
-    } else {
-      // Health score is not shown until proactive analysis runs - this is expected
-      expect(true).toBe(true);
     }
+    // If health score not visible, that's expected - no proactive analysis has run
   });
 });
