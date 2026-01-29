@@ -67,12 +67,13 @@ export default defineConfig({
 
     // fh-admin UI tests (sequential, browser)
     // NOTE: Use port 3000 (Flutter dev server) for UI tests
-    // Production build at 8888 has issues with headless Chrome rendering
+    // Production build at 8888 has /_admin/ prefix which complicates URL matching
+    // FH_ADMIN_UI_URL overrides for UI tests, falls back to FH_ADMIN_URL, then port 3000
     {
       name: 'fh-admin-ui',
       testMatch: /fh-admin\/ui\/.+\.spec\.ts/,
       use: {
-        baseURL: process.env.FH_ADMIN_URL || 'http://localhost:3000',
+        baseURL: process.env.FH_ADMIN_UI_URL || 'http://localhost:3000',
         ...devices['Desktop Chrome'],
       },
       dependencies: ['setup'],

@@ -18,9 +18,9 @@ export class AiAssistantPage {
     await this.page.waitForLoadState('networkidle');
   }
 
-  // Header and title
+  // Header and title - use Semantics identifier
   get pageTitle(): Locator {
-    return this.page.locator('text=AI Assistant').first();
+    return this.page.locator('[flt-semantics-identifier="ai-page-title"]').first();
   }
 
   // Tenant selector (super admin only)
@@ -43,25 +43,20 @@ export class AiAssistantPage {
     return this.page.locator('text=Auto');
   }
 
-  // Chat input
+  // Chat input - use native textarea directly (most reliable for fill/inputValue)
   get messageInput(): Locator {
-    return this.page.locator('[flt-semantics-identifier="ai-message-input"]').or(
-      this.page.locator('textarea, input').filter({ hasText: '' }).last()
-    );
+    // Use the native textarea element - more reliable for fill/inputValue operations
+    return this.page.locator('textarea[aria-label="Message"]').first();
   }
 
-  // Send button
+  // Send button - use Semantics identifier
   get sendButton(): Locator {
-    return this.page.locator('[flt-semantics-identifier="ai-send-button"]').or(
-      this.page.locator('button').filter({ has: this.page.locator('[data-icon="send"]') })
-    );
+    return this.page.locator('[flt-semantics-identifier="ai-send-button"]').first();
   }
 
-  // Messages container
+  // Messages container - use Semantics identifier
   get messagesContainer(): Locator {
-    return this.page.locator('[flt-semantics-identifier="ai-messages"]').or(
-      this.page.locator('[role="list"]').first()
-    );
+    return this.page.locator('[flt-semantics-identifier="ai-messages"]').first();
   }
 
   // User message bubble
@@ -114,19 +109,19 @@ export class AiAssistantPage {
     return this.page.locator('text=Undo').or(this.page.locator('button').filter({ hasText: /undo/i }));
   }
 
-  // Health score display
+  // Health score display - use Semantics identifier
   get healthScore(): Locator {
-    return this.page.locator('text=Health Score').or(this.page.locator('text=Security Score')).locator('..');
+    return this.page.locator('[flt-semantics-identifier="ai-health-score"]').first();
   }
 
-  // Session history button
+  // Session history button - use Semantics identifier
   get historyButton(): Locator {
-    return this.page.locator('text=History').or(this.page.locator('[flt-semantics-identifier="ai-history"]'));
+    return this.page.locator('[flt-semantics-identifier="ai-history"]').first();
   }
 
-  // Clear session button
+  // Clear session button - use Semantics identifier
   get clearSessionButton(): Locator {
-    return this.page.locator('text=Clear').or(this.page.locator('text=New Session'));
+    return this.page.locator('[flt-semantics-identifier="ai-clear-session"]').first();
   }
 
   // Proactive analysis panel

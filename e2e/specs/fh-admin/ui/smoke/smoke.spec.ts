@@ -6,6 +6,9 @@ import { RedisHelper } from '../../../../helpers/redis.helper';
  * These tests verify basic system functionality without complex setup.
  */
 
+// API base URL (backend server, not Flutter dev server)
+const API_BASE = process.env.FH_ADMIN_URL || 'http://localhost:8888';
+
 test.describe('Smoke Tests @smoke', () => {
   let redis: RedisHelper;
 
@@ -19,7 +22,8 @@ test.describe('Smoke Tests @smoke', () => {
   });
 
   test('API status endpoint returns OK', async ({ request }) => {
-    const response = await request.get('/api/status');
+    // Use absolute URL for API backend (may be different port than UI)
+    const response = await request.get(`${API_BASE}/api/status`);
 
     expect(response.status()).toBe(200);
 
@@ -48,10 +52,10 @@ test.describe('Smoke Tests @smoke', () => {
 
     // Should redirect to login or setup wizard
     const isOnLogin = page.url().includes('/login');
-    const isOnSetup = page.url() === 'http://localhost:8888/' || page.url().includes('setup');
+    const isOnRootOrSetup = page.url().endsWith('/') || page.url().includes('setup');
     const hasLoginOrSetup = await page.locator('input[type="password"], text=Welcome to Yaimbo').first().isVisible().catch(() => false);
 
-    expect(isOnLogin || isOnSetup || hasLoginOrSetup).toBeTruthy();
+    expect(isOnLogin || isOnRootOrSetup || hasLoginOrSetup).toBeTruthy();
   });
 
   test('Static assets load correctly', async ({ page }) => {
@@ -75,17 +79,17 @@ test.describe('Smoke Tests @smoke', () => {
   });
 
   test('API authentication works', async ({ request }) => {
-    // Try accessing protected endpoint without auth
-    const response = await request.get('/api/tenants');
+    // Try accessing protected endpoint without auth (use absolute API URL)
+    const response = await request.get(`${API_BASE}/api/tenants`);
 
     // Should return 401 Unauthorized
     expect(response.status()).toBe(401);
   });
 
   test('Health check endpoints respond', async ({ request }) => {
-    // Check various health endpoints that should always work
+    // Check various health endpoints that should always work (use absolute API URL)
     const endpoints = [
-      '/api/status',
+      `${API_BASE}/api/status`,
     ];
 
     for (const endpoint of endpoints) {
@@ -95,8 +99,8 @@ test.describe('Smoke Tests @smoke', () => {
   });
 
   test('Setup wizard detection works', async ({ request }) => {
-    // Check setup status
-    const response = await request.get('/api/setup/status');
+    // Check setup status (use absolute API URL)
+    const response = await request.get(`${API_BASE}/api/setup/status`);
     expect(response.ok()).toBeTruthy();
 
     const status = await response.json();

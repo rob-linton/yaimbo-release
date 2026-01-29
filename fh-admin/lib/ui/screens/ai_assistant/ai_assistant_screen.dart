@@ -360,9 +360,12 @@ class _AiAssistantScreenState extends ConsumerState<AiAssistantScreen> {
               color: Theme.of(context).colorScheme.primary,
             ),
             const SizedBox(width: 12),
-            Text(
-              'AI Assistant',
-              style: Theme.of(context).textTheme.headlineSmall,
+            Semantics(
+              identifier: 'ai-page-title',
+              child: Text(
+                'AI Assistant',
+                style: Theme.of(context).textTheme.headlineSmall,
+              ),
             ),
 
             const Spacer(),
@@ -1018,27 +1021,30 @@ class _AiAssistantScreenState extends ConsumerState<AiAssistantScreen> {
       color = AppTheme.error;
     }
 
-    return Container(
-      padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
-      decoration: BoxDecoration(
-        color: color.withAlpha(30),
-        borderRadius: BorderRadius.circular(8),
-        border: Border.all(color: color.withAlpha(100)),
-      ),
-      child: Row(
-        mainAxisSize: MainAxisSize.min,
-        children: [
-          Icon(Icons.favorite, size: 16, color: color),
-          const SizedBox(width: 8),
-          Text(
-            'Health: $score%',
-            style: TextStyle(
-              color: color,
-              fontWeight: FontWeight.w600,
-              fontSize: 13,
+    return Semantics(
+      identifier: 'ai-health-score',
+      child: Container(
+        padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
+        decoration: BoxDecoration(
+          color: color.withAlpha(30),
+          borderRadius: BorderRadius.circular(8),
+          border: Border.all(color: color.withAlpha(100)),
+        ),
+        child: Row(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            Icon(Icons.favorite, size: 16, color: color),
+            const SizedBox(width: 8),
+            Text(
+              'Health: $score%',
+              style: TextStyle(
+                color: color,
+                fontWeight: FontWeight.w600,
+                fontSize: 13,
+              ),
             ),
-          ),
-        ],
+          ],
+        ),
       ),
     );
   }
@@ -1059,11 +1065,13 @@ class _AiAssistantScreenState extends ConsumerState<AiAssistantScreen> {
         (state.isLoading ? 1 : 0) +
         (hasError ? 1 : 0);
 
-    return ListView.builder(
-      controller: _scrollController,
-      padding: const EdgeInsets.all(24),
-      itemCount: itemCount,
-      itemBuilder: (context, index) {
+    return Semantics(
+      identifier: 'ai-messages',
+      child: ListView.builder(
+        controller: _scrollController,
+        padding: const EdgeInsets.all(24),
+        itemCount: itemCount,
+        itemBuilder: (context, index) {
         // Show loading indicator after messages
         if (state.isLoading && index == state.messages.length) {
           return const Padding(
@@ -1095,6 +1103,7 @@ class _AiAssistantScreenState extends ConsumerState<AiAssistantScreen> {
 
         return const SizedBox.shrink();
       },
+      ),
     );
   }
 
@@ -1340,18 +1349,24 @@ class _AiAssistantScreenState extends ConsumerState<AiAssistantScreen> {
       child: Row(
         children: [
           // New Chat button
-          IconButton(
-            icon: const Icon(Icons.add_comment_outlined),
-            tooltip: 'New chat',
-            onPressed: () =>
-                ref.read(aiAssistantProvider(tenantId).notifier).clearSession(),
+          Semantics(
+            identifier: 'ai-clear-session',
+            child: IconButton(
+              icon: const Icon(Icons.add_comment_outlined),
+              tooltip: 'New chat',
+              onPressed: () =>
+                  ref.read(aiAssistantProvider(tenantId).notifier).clearSession(),
+            ),
           ),
 
           // History button
-          IconButton(
-            icon: const Icon(Icons.history),
-            tooltip: 'Chat history',
-            onPressed: () => _showHistoryDialog(context, tenantId),
+          Semantics(
+            identifier: 'ai-history',
+            child: IconButton(
+              icon: const Icon(Icons.history),
+              tooltip: 'Chat history',
+              onPressed: () => _showHistoryDialog(context, tenantId),
+            ),
           ),
 
           const SizedBox(width: 8),
@@ -1395,19 +1410,22 @@ class _AiAssistantScreenState extends ConsumerState<AiAssistantScreen> {
 
                 return KeyEventResult.ignored;
               },
-              child: TextField(
-                controller: _messageController,
-                focusNode: _focusNode,
-                decoration: const InputDecoration(
-                  labelText: 'Message',
-                  hintText: 'Ask about your WAF configuration...',
-                  prefixIcon: Icon(Icons.chat_bubble_outline),
+              child: Semantics(
+                identifier: 'ai-message-input',
+                child: TextField(
+                  controller: _messageController,
+                  focusNode: _focusNode,
+                  decoration: const InputDecoration(
+                    labelText: 'Message',
+                    hintText: 'Ask about your WAF configuration...',
+                    prefixIcon: Icon(Icons.chat_bubble_outline),
+                  ),
+                  minLines: 1,
+                  maxLines: 5,
+                  keyboardType: TextInputType.multiline,
+                  textInputAction: TextInputAction.newline,
+                  enabled: !state.isLoading,
                 ),
-                minLines: 1,
-                maxLines: 5,
-                keyboardType: TextInputType.multiline,
-                textInputAction: TextInputAction.newline,
-                enabled: !state.isLoading,
               ),
             ),
           ),
@@ -1415,18 +1433,21 @@ class _AiAssistantScreenState extends ConsumerState<AiAssistantScreen> {
           const SizedBox(width: 12),
 
           // Send button
-          FilledButton.icon(
-            onPressed: state.isLoading
-                ? null
-                : () => _sendMessage(tenantId, _messageController.text),
-            icon: state.isLoading
-                ? const SizedBox(
-                    width: 16,
-                    height: 16,
-                    child: CircularProgressIndicator(strokeWidth: 2),
-                  )
-                : const Icon(Icons.send),
-            label: const Text('Send'),
+          Semantics(
+            identifier: 'ai-send-button',
+            child: FilledButton.icon(
+              onPressed: state.isLoading
+                  ? null
+                  : () => _sendMessage(tenantId, _messageController.text),
+              icon: state.isLoading
+                  ? const SizedBox(
+                      width: 16,
+                      height: 16,
+                      child: CircularProgressIndicator(strokeWidth: 2),
+                    )
+                  : const Icon(Icons.send),
+              label: const Text('Send'),
+            ),
           ),
         ],
       ),

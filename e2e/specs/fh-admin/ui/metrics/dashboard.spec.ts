@@ -88,7 +88,8 @@ test.describe('Metrics Dashboard', () => {
       await page.goto('/');
       await page.waitForLoadState('networkidle');
 
-      expect(page.url()).toBe('http://localhost:8888/');
+      // URL should end with / (dashboard root)
+      expect(page.url()).toMatch(/\/$/);
     });
   });
 

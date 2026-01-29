@@ -45,8 +45,8 @@ test.describe('Tenant Operations', () => {
       await loginPage.loginAsTenant(defaultTestTenant.id, defaultTestTenant.password);
       await loginPage.waitForLoginSuccess();
 
-      // Should be on dashboard
-      expect(page.url()).toBe('http://localhost:8888/');
+      // Should be on dashboard (URL ends with /)
+      expect(page.url()).toMatch(/\/$/);
     });
 
     test('tenant dashboard loads after login', async ({ page }) => {
@@ -54,8 +54,8 @@ test.describe('Tenant Operations', () => {
       await loginPage.loginAsTenant(defaultTestTenant.id, defaultTestTenant.password);
       await loginPage.waitForLoginSuccess();
 
-      // Dashboard should have loaded (URL check is sufficient)
-      expect(page.url()).toBe('http://localhost:8888/');
+      // Dashboard should have loaded (URL ends with /)
+      expect(page.url()).toMatch(/\/$/);
 
       // Page should be usable
       const pageUsable = await page.locator('body').isVisible();
