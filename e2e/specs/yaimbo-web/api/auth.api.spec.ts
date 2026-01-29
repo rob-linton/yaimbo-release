@@ -65,37 +65,6 @@ test.describe('yaimbo-web Auth API', () => {
     });
   });
 
-  test.describe('Instance Authentication', () => {
-    // Note: Instance auth tests are skipped because test licenses are already bound to another instance.
-    // These tests would require an unbound license which we don't have in the test environment.
-    const testInstanceId = 'e2e-test-instance-' + Date.now();
-
-    test.skip('instance login returns token with refresh token', async () => {
-      // This test requires an unbound license
-      const response = await api.instanceLogin(TEST_EMAIL, TEST_PASSWORD, testInstanceId);
-
-      expect(response.token).toBeDefined();
-      // API returns snake_case
-      const snakeResponse = response as unknown as { token: string; refresh_token: string };
-      expect(snakeResponse.refresh_token).toBeDefined();
-    });
-
-    test.skip('instance refresh with valid refresh token', async () => {
-      // This test requires an unbound license
-      // First login to get refresh token
-      const loginResponse = await api.instanceLogin(TEST_EMAIL, TEST_PASSWORD, testInstanceId);
-      const snakeLogin = loginResponse as unknown as { refresh_token: string };
-
-      // Clear current token
-      api.clearToken();
-
-      // Refresh using refresh token
-      const refreshResponse = await api.instanceRefresh(snakeLogin.refresh_token, testInstanceId);
-
-      expect(refreshResponse.token).toBeDefined();
-    });
-  });
-
   test.describe('Registration Validation', () => {
     test('rejects weak password', async () => {
       await expect(api.register('newuser@test.local', 'weak')).rejects.toThrow(/400|password/i);
