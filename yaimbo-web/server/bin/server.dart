@@ -377,8 +377,18 @@ Future<void> main(List<String> args) async {
   }
 
   // Setup static file handler for Flutter web build
-  // In Docker, files are at /app/web; in dev, they're at ../web/build/web
-  final webRoot = Platform.environment['WEB_ROOT'] ?? '/app/web';
+  // Priority: WEB_ROOT env var > build/web (local dev) > /app/web (Docker)
+  String webRoot = Platform.environment['WEB_ROOT'] ?? '';
+  if (webRoot.isEmpty || !Directory(webRoot).existsSync()) {
+    // Try local build directory (for dev/E2E testing)
+    const localBuild = 'build/web';
+    if (Directory(localBuild).existsSync()) {
+      webRoot = localBuild;
+    } else {
+      // Fall back to Docker path
+      webRoot = '/app/web';
+    }
+  }
   Handler handler;
 
   if (Directory(webRoot).existsSync()) {
