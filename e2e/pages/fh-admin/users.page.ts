@@ -115,9 +115,11 @@ export class UsersPage {
   }
 
   get errorMessage(): Locator {
-    return this.page.getByText('Failed to create')
-      .or(this.page.getByText('Failed to delete'))
-      .or(this.page.getByText('Failed to reset'));
+    // Use first() to avoid strict mode violation when multiple elements match
+    // (e.g., div and span both containing the text)
+    return this.page.getByText('Failed to create').first()
+      .or(this.page.getByText('Failed to delete').first())
+      .or(this.page.getByText('Failed to reset').first());
   }
 
   // Confirm dialog

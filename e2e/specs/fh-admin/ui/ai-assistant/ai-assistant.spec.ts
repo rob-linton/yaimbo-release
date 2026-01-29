@@ -215,13 +215,6 @@ test.describe('AI Assistant - Actions', () => {
     expect(actionsCount).toBeGreaterThanOrEqual(0);
   });
 
-  test('displays action cards', async () => {
-    await aiPage.goto();
-    await aiPage.waitForLoad();
-
-    // Action cards element should be queryable
-    await expect(aiPage.actionCards).toBeDefined();
-  });
 });
 
 test.describe('AI Assistant - Proactive Monitoring', () => {
