@@ -377,16 +377,18 @@ Future<void> main(List<String> args) async {
   }
 
   // Setup static file handler for Flutter web build
-  // Priority: WEB_ROOT env var > build/web (local dev) > /app/web (Docker)
+  // Priority: WEB_ROOT env var > build/web > ../build/web > /app/web (Docker)
   String webRoot = Platform.environment['WEB_ROOT'] ?? '';
   if (webRoot.isEmpty || !Directory(webRoot).existsSync()) {
-    // Try local build directory (for dev/E2E testing)
-    const localBuild = 'build/web';
-    if (Directory(localBuild).existsSync()) {
-      webRoot = localBuild;
-    } else {
-      // Fall back to Docker path
-      webRoot = '/app/web';
+    // Try local build directories (for dev/E2E testing)
+    // Check both paths: running from yaimbo-web/ or from yaimbo-web/server/
+    const localPaths = ['build/web', '../build/web'];
+    webRoot = '/app/web'; // Default to Docker path
+    for (final path in localPaths) {
+      if (Directory(path).existsSync()) {
+        webRoot = path;
+        break;
+      }
     }
   }
   Handler handler;
