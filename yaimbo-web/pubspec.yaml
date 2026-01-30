@@ -2,7 +2,7 @@ name: yaimbo_web
 description: "Yaimbo License Portal - Public website and customer license management"
 publish_to: 'none'
 
-version: 0.1.14
+version: 0.1.15
 
 environment:
   sdk: ^3.10.4
