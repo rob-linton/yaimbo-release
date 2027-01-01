@@ -87,10 +87,10 @@ export class SetupWizardPage {
    * Check if we're on the setup wizard
    */
   async isOnSetupWizard(): Promise<boolean> {
-    // Check for setup wizard indicators
-    const welcomeText = await this.page.locator('text=Welcome').isVisible().catch(() => false);
-    const setupText = await this.page.locator('text=Setup').isVisible().catch(() => false);
-    return welcomeText || setupText;
+    // Flutter renders after the network goes idle, so wait for the first step's form
+    return this.emailInput
+      .waitFor({ state: 'visible', timeout: 15000 })
+      .then(() => true, () => false);
   }
 
   /**

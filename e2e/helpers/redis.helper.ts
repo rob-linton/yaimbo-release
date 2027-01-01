@@ -261,6 +261,34 @@ export class RedisHelper {
   }
 
   /**
+   * Store a license key if there is none, as API access is read from the key.
+   * The signature is a placeholder: it is only checked when a key is uploaded.
+   * Returns a function that removes the key again.
+   */
+  async setupLicenseKey(): Promise<() => Promise<void>> {
+    const now = Math.floor(Date.now() / 1000);
+    const payload = {
+      license_id: 'e2e-license',
+      customer: 'E2E',
+      email: 'test@example.com',
+      tier: 'professional',
+      max_domains: 10,
+      max_tenants: 5,
+      api_access: true,
+      issued_at: now,
+      expires_at: now + 24 * 60 * 60,
+      type: 'monthly',
+      version: 2,
+    };
+    const encode = (text: string) => Buffer.from(text).toString('base64');
+    const key = `${encode(JSON.stringify(payload))}.${encode('e2e')}`;
+    const created = await this.redis.setnx('fh:license:key', key);
+    return async () => {
+      if (created) await this.redis.del('fh:license:key');
+    };
+  }
+
+  /**
    * Delete a test tenant and all associated data
    */
   async cleanupTenant(tenantId: string): Promise<void> {

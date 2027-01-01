@@ -53,13 +53,8 @@ test.describe('Setup Wizard', () => {
       await page.goto('/');
       await page.waitForLoadState('networkidle');
 
-      // Should see email input or password input (setup wizard form elements)
-      const hasEmailInput = await page.locator('input[type="email"], textbox[name*="Email" i]').first().isVisible({ timeout: 5000 }).catch(() => false);
-      const hasEmailText = await page.locator('text=Email').isVisible().catch(() => false);
-      const hasPasswordInput = await page.locator('input[type="password"]').first().isVisible({ timeout: 5000 }).catch(() => false);
-      const hasCreateAccount = await page.locator('text=Create Account').isVisible().catch(() => false);
-
-      expect(hasEmailInput || hasEmailText || hasPasswordInput || hasCreateAccount).toBeTruthy();
+      await expect(setupPage.emailInput).toBeVisible({ timeout: 15000 });
+      await expect(setupPage.passwordInput).toBeVisible();
     });
   });
 

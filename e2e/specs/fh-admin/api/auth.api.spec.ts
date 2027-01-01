@@ -275,7 +275,9 @@ test.describe('Auth API', () => {
       await apiKeyClient.dispose();
     });
 
-    test('tenant API key provides operator-level access', async ({ tenantApi }) => {
+    test('tenant API key provides operator-level access', async ({ tenantApi, redis }) => {
+      const removeLicenseKey = await redis.setupLicenseKey();
+
       // Create a tenant API key
       const keyName = `tenant-key-${Date.now()}`;
       const created = await tenantApi.createApiKey(defaultTestTenant.id, keyName);
@@ -295,6 +297,7 @@ test.describe('Auth API', () => {
       // Cleanup
       await tenantApi.revokeApiKey(defaultTestTenant.id, created.id);
       await apiKeyClient.dispose();
+      await removeLicenseKey();
     });
   });
 

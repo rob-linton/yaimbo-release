@@ -36,13 +36,11 @@ test.describe('Smoke Tests @smoke', () => {
     await page.goto('/login');
     await page.waitForLoadState('networkidle');
 
-    // Page should load without critical errors
-    // It might show login or setup wizard depending on initialized state
-    const hasPassword = await page.locator('input[type="password"], textbox[name*="Password" i]').first().isVisible({ timeout: 10000 }).catch(() => false);
-    const hasSetupWizard = await page.locator('text=Welcome to Yaimbo, text=Setup, text=Create Account').first().isVisible().catch(() => false);
-
-    // Either login form or setup wizard is valid
-    expect(hasPassword || hasSetupWizard).toBeTruthy();
+    // Flutter renders after the network goes idle, so wait for the form.
+    // Either the login form or the setup wizard is valid.
+    await expect(
+      page.locator('[flt-semantics-identifier="login-password-input"], [flt-semantics-identifier="setup-password-input"]')
+    ).toBeVisible({ timeout: 15000 });
   });
 
   test('Unauthenticated request redirects appropriately', async ({ page }) => {
@@ -50,12 +48,8 @@ test.describe('Smoke Tests @smoke', () => {
     await page.goto('/tenants');
     await page.waitForLoadState('networkidle');
 
-    // Should redirect to login or setup wizard
-    const isOnLogin = page.url().includes('/login');
-    const isOnRootOrSetup = page.url().endsWith('/') || page.url().includes('setup');
-    const hasLoginOrSetup = await page.locator('input[type="password"], text=Welcome to Yaimbo').first().isVisible().catch(() => false);
-
-    expect(isOnLogin || isOnRootOrSetup || hasLoginOrSetup).toBeTruthy();
+    // Should redirect to login or setup wizard once the app has started
+    await expect(page).toHaveURL(/\/(login|setup)?$/, { timeout: 15000 });
   });
 
   test('Static assets load correctly', async ({ page }) => {
