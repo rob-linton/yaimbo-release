@@ -14,19 +14,13 @@ This document describes the complete Redis data model used by Yaimbo for configu
 2. [Configuration Data Model](#configuration-data-model)
    - [Tenant Registry](#tenant-registry)
    - [Domain Registry](#domain-registry)
-   - [TLS / Certificate Management](#tls--certificate-management)
    - [Tenant Identity](#tenant-identity)
-   - [Tenant Users](#tenant-users)
    - [Domain Verification](#domain-verification)
    - [API Keys](#api-keys)
    - [Usage Quotas](#usage-quotas)
    - [Audit Log](#audit-log)
    - [Tenant Configuration](#tenant-configuration)
    - [Routes](#routes)
-   - [Subscription Plans](#subscription-plans)
-   - [Quota Presets](#quota-presets)
-   - [Notifications](#notifications)
-   - [GeoIP Database](#geoip-database)
    - [AI Assistant Configuration](#ai-assistant-configuration)
    - [License Keys](#license-keys)
    - [Phone-Home Analytics](#phone-home-analytics)
@@ -1065,7 +1059,7 @@ redis-cli MGET fh:billing:enabled fh:billing:currency \
 
 #### Billing Preset Pricing
 
-Billing prices are stored in the quota presets (`fh:quota:presets`) via the `price_monthly` and `price_yearly` fields. See the [Quota Presets](#fhquotapresets-hash) section above for details.
+Billing prices are stored in the quota presets (`fh:quota:presets`) via the `price_monthly` and `price_yearly` fields. Read them with `redis-cli HGETALL fh:quota:presets`.
 
 #### `fh:billing:history:{year}:{month}` (Hash)
 
@@ -1541,7 +1535,7 @@ WebSocket sticky sessions enable multi-instance fh-client deployments to maintai
 
 ### Configuration
 
-Enable via tenant config (see [Tenant Config](#fhtenanttenantidconfig-hash)):
+Enable via tenant config (see [Tenant Config](#fhtenanttenant_idconfig-hash)):
 
 ```bash
 # Enable sticky sessions with 5-minute TTL
@@ -1641,7 +1635,7 @@ HTTP sticky sessions enable client-to-upstream affinity for normal HTTP/HTTPS re
 
 ### Configuration
 
-Enable via tenant config (see [Tenant Config](#fhtenanttenantidconfig-hash)):
+Enable via tenant config (see [Tenant Config](#fhtenanttenant_idconfig-hash)):
 
 ```bash
 # Enable HTTP sticky sessions with 5-minute TTL

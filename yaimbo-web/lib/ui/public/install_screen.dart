@@ -69,7 +69,7 @@ class InstallScreen extends StatelessWidget {
                     content: '''
 ```bash
 git clone https://github.com/rob-linton/yaimbo-release.git
-cd yaimbo
+cd yaimbo-release/public
 ```
 ''',
                   ),

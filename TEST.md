@@ -7,7 +7,6 @@ This document describes how to test the FrontHouse system locally.
 - **Redis** running on localhost:6379
 - **Rust** toolchain (for fh-client)
 - **Dart SDK** (for test backends)
-- **VS Code** with CodeLLDB extension (optional, for debugging)
 - **websocat** (optional, for WebSocket testing) - install via `brew install websocat` or `cargo install websocat`
 
 ## Quick Start
@@ -186,29 +185,6 @@ Add to `/etc/hosts`:
 ```
 127.0.0.1 test.local api.test.local
 ```
-
-## VS Code Launch Configurations
-
-The workspace includes pre-configured launch profiles in `.vscode/launch.json`:
-
-### Individual Components
-
-- **Test Backend 1 (port 8081)** - Go test server
-- **Test Backend 2 (port 8082)** - Go test server
-- **fh-client (proxy) - LLDB** - Rust proxy with debugger
-- **fh-admin (dashboard)** - Admin dashboard server
-
-### Compound Configurations
-
-- **Full Test Environment** - Starts both backends + proxy
-- **Test Backends Only** - Starts both backends without proxy
-
-### Usage
-
-1. Open VS Code in the `fh` workspace
-2. Go to Run and Debug (Ctrl+Shift+D)
-3. Select a configuration from the dropdown
-4. Press F5 to start
 
 ## Redis Test Data
 

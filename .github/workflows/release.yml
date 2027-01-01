@@ -273,6 +273,6 @@ jobs:
             docker run -d -p 80:80 -p 443:443 yaimbo/all-in-one:${{ needs.validate.outputs.version }}
 
             # Or use docker-compose
-            curl -O https://raw.githubusercontent.com/${{ github.repository }}/main/deploy/yaimbo-install/docker-compose.yml
+            curl -O https://raw.githubusercontent.com/${{ github.repository }}/main/public/docker-compose.yml
             docker compose up -d
             ```

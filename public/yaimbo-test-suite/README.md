@@ -16,7 +16,7 @@ A comprehensive test suite for validating Yaimbo reverse proxy installations. Th
 ```bash
 # 1. Clone the test suite
 git clone https://github.com/rob-linton/yaimbo-release.git
-cd yaimbo-test-suite
+cd yaimbo-release/public/yaimbo-test-suite
 
 # 2. Install dependencies
 ./install.sh --install
@@ -384,7 +384,7 @@ Contributions are welcome. Please follow these guidelines:
 
 ## License
 
-Apache 2.0 - See [LICENSE](LICENSE) for details.
+Apache 2.0 - See [LICENSE](../../LICENSE) for details.
 
 ## Support
 

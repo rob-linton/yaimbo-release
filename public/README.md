@@ -13,7 +13,7 @@ Get Yaimbo running in 3 commands:
 ```bash
 # 1. Clone this repository
 git clone https://github.com/rob-linton/yaimbo-release.git
-cd yaimbo
+cd yaimbo-release/public
 
 # 2. Configure your environment
 cp .env.example .env

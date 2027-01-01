@@ -1,6 +1,6 @@
 # Deployment & Release Guide
 
-This guide is for **developers** releasing new versions to Docker Hub. For end-user installation instructions, see [yaimbo-install/README.md](yaimbo-install/README.md).
+This guide is for **developers** releasing new versions to Docker Hub. For end-user installation instructions, see [public/README.md](../public/README.md).
 
 ## Creating a Release
 
