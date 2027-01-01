@@ -73,6 +73,9 @@ class _TrustJourneyDiagramState extends State<TrustJourneyDiagram>
   // Cache for painter to enable hit testing
   TrustJourneyPainter? _currentPainter;
 
+  // Cached layout size for hit testing calculations
+  Size _lastKnownSize = Size.zero;
+
   @override
   void initState() {
     super.initState();
@@ -109,18 +112,57 @@ class _TrustJourneyDiagramState extends State<TrustJourneyDiagram>
         _animationController.stop();
         _particles = [];
       }
+    } else if (widget.showParticles && _countsChangedSignificantly(oldWidget)) {
+      // Reinitialize particles if count distribution changed significantly
+      _initializeParticles();
     }
   }
 
+  /// Check if the count distribution changed enough to warrant rebuilding particles
+  bool _countsChangedSignificantly(TrustJourneyDiagram old) {
+    final oldTotal = old.unknownCount + old.establishingCount +
+        old.trustedCount + old.suspectCount + old.maliciousCount;
+    final newTotal = widget.unknownCount + widget.establishingCount +
+        widget.trustedCount + widget.suspectCount + widget.maliciousCount;
+
+    // Handle edge case of zero totals
+    if (oldTotal == 0 || newTotal == 0) return oldTotal != newTotal;
+
+    // Check if any level's proportion changed by >10%
+    bool changed(int oldCount, int newCount) {
+      final oldRatio = oldCount / oldTotal;
+      final newRatio = newCount / newTotal;
+      return (oldRatio - newRatio).abs() > 0.1;
+    }
+
+    return changed(old.unknownCount, widget.unknownCount) ||
+        changed(old.establishingCount, widget.establishingCount) ||
+        changed(old.trustedCount, widget.trustedCount) ||
+        changed(old.suspectCount, widget.suspectCount) ||
+        changed(old.maliciousCount, widget.maliciousCount);
+  }
+
   void _initializeParticles() {
-    // Create particles for each connection path
+    // Create particles for each connection path based on source node counts
     final connections = createTrustConnections();
     _particles = [];
 
+    // Build count lookup by level
+    final counts = {
+      0: widget.unknownCount,
+      1: widget.establishingCount,
+      2: widget.trustedCount,
+      3: widget.suspectCount,
+      4: widget.maliciousCount,
+    };
+    final total = counts.values.fold(0, (a, b) => a + b);
+
     for (int i = 0; i < connections.length; i++) {
-      // More particles on promotion paths (more traffic)
-      final count = connections[i].isPromotion ? 3 : 1;
-      for (int j = 0; j < count; j++) {
+      final conn = connections[i];
+      final sourceCount = counts[conn.fromLevel] ?? 0;
+      final particleCount = _calculateParticleCount(sourceCount, total);
+
+      for (int j = 0; j < particleCount; j++) {
         _particles.add(FlowParticle(
           progress: _random.nextDouble(),
           connectionIndex: i,
@@ -128,6 +170,14 @@ class _TrustJourneyDiagramState extends State<TrustJourneyDiagram>
         ));
       }
     }
+  }
+
+  /// Calculate particle count based on source node's proportion of total
+  int _calculateParticleCount(int sourceCount, int total) {
+    if (total == 0) return 1;
+    final ratio = sourceCount / total;
+    // Scale to 1-5 particles based on proportion
+    return math.max(1, math.min(5, (ratio * 10).ceil()));
   }
 
   void _updateParticles() {
@@ -145,23 +195,89 @@ class _TrustJourneyDiagramState extends State<TrustJourneyDiagram>
   }
 
   void _handleTapDown(TapDownDetails details) {
-    if (_currentPainter == null) return;
-
-    final level = _currentPainter!.hitTestNode(details.localPosition);
+    print('=== TAP DEBUG ===');
+    print('Tap position: ${details.localPosition}');
+    print('_lastKnownSize: $_lastKnownSize');
+    print('_currentPainter: $_currentPainter');
+    if (_currentPainter != null) {
+      print('Painter nodeRects: ${_currentPainter!.nodeRects}');
+    }
+    if (_lastKnownSize != Size.zero) {
+      print('Calculated nodeRects: ${_calculateNodeRects(_lastKnownSize)}');
+    }
+    final level = _hitTestNode(details.localPosition);
+    print('Hit test result: $level');
+    print('onNodeTap callback: ${widget.onNodeTap}');
     if (level != null) {
+      print('Calling onNodeTap with level: $level');
       widget.onNodeTap?.call(level);
     }
+    print('=================');
   }
 
   void _handleHover(PointerEvent event) {
-    if (_currentPainter == null) return;
-
-    final level = _currentPainter!.hitTestNode(event.localPosition);
+    final level = _hitTestNode(event.localPosition);
     if (level != _hoveredLevel) {
       setState(() {
         _hoveredLevel = level;
       });
     }
+  }
+
+  /// Hit test by calculating node positions directly, with painter fallback
+  int? _hitTestNode(Offset position) {
+    // Primary: Use calculated rects from known size (reliable when layout has completed)
+    if (_lastKnownSize != Size.zero) {
+      final nodeRects = _calculateNodeRects(_lastKnownSize);
+      for (final entry in nodeRects.entries) {
+        final expandedRect = entry.value.inflate(8);
+        if (expandedRect.contains(position)) {
+          return entry.key;
+        }
+      }
+    }
+
+    // Fallback: Use painter's rects directly (works after first paint)
+    if (_currentPainter != null) {
+      final painterRects = _currentPainter!.nodeRects;
+      for (final entry in painterRects.entries) {
+        final expandedRect = entry.value.inflate(8);
+        if (expandedRect.contains(position)) {
+          return entry.key;
+        }
+      }
+    }
+
+    return null;
+  }
+
+  /// Calculate node rects directly (mirrors TrustJourneyPainter._calculateLayout)
+  Map<int, Rect> _calculateNodeRects(Size size) {
+    const minNodeRadius = 32.0;
+    const maxNodeRadius = 48.0;
+    const nodeSpacing = 2.2;
+
+    final availableWidth = size.width * 0.85;
+    final maxRadiusForWidth = availableWidth / (3 * nodeSpacing * 2);
+    final nodeRadius = maxRadiusForWidth.clamp(minNodeRadius, maxNodeRadius);
+
+    final centerX = size.width / 2;
+    final topRowY = size.height * 0.28;
+    final bottomRowY = size.height * 0.72;
+    final horizontalSpacing = (size.width * 0.38).clamp(nodeRadius * 2.5, size.width * 0.4);
+
+    final nodePositions = <int, Offset>{
+      0: Offset(centerX - horizontalSpacing, topRowY),
+      1: Offset(centerX, topRowY),
+      2: Offset(centerX + horizontalSpacing, topRowY),
+      3: Offset(centerX - horizontalSpacing * 0.55, bottomRowY),
+      4: Offset(centerX + horizontalSpacing * 0.55, bottomRowY),
+    };
+
+    return {
+      for (final entry in nodePositions.entries)
+        entry.key: Rect.fromCircle(center: entry.value, radius: nodeRadius),
+    };
   }
 
   void _handleHoverExit(PointerExitEvent event) {
@@ -190,31 +306,41 @@ class _TrustJourneyDiagramState extends State<TrustJourneyDiagram>
 
     final connections = createTrustConnections();
 
-    return Container(
-      constraints: BoxConstraints(minHeight: widget.minHeight),
-      child: MouseRegion(
-        onHover: _handleHover,
-        onExit: _handleHoverExit,
-        cursor: _hoveredLevel != null
-            ? SystemMouseCursors.click
-            : SystemMouseCursors.basic,
-        child: GestureDetector(
-          onTapDown: _handleTapDown,
-          child: CustomPaint(
-            painter: _currentPainter = TrustJourneyPainter(
-              nodes: nodes,
-              connections: connections,
-              particles: widget.showParticles ? _particles : const [],
-              hoveredLevel: _hoveredLevel,
-              selectedLevel: widget.selectedLevel,
-              isDarkMode: isDarkMode,
-              animationValue: _animationController.value,
-              curveScale: widget.curveScale,
+    return LayoutBuilder(
+      builder: (context, constraints) {
+        // Capture the size for hit testing (independent of painter)
+        _lastKnownSize = Size(constraints.maxWidth, constraints.maxHeight.isFinite
+            ? constraints.maxHeight
+            : widget.minHeight);
+
+        return Container(
+          constraints: BoxConstraints(minHeight: widget.minHeight),
+          child: MouseRegion(
+            onHover: _handleHover,
+            onExit: _handleHoverExit,
+            cursor: _hoveredLevel != null
+                ? SystemMouseCursors.click
+                : SystemMouseCursors.basic,
+            child: GestureDetector(
+              behavior: HitTestBehavior.opaque,
+              onTapDown: _handleTapDown,
+              child: CustomPaint(
+                painter: _currentPainter = TrustJourneyPainter(
+                  nodes: nodes,
+                  connections: connections,
+                  particles: widget.showParticles ? _particles : const [],
+                  hoveredLevel: _hoveredLevel,
+                  selectedLevel: widget.selectedLevel,
+                  isDarkMode: isDarkMode,
+                  animationValue: _animationController.value,
+                  curveScale: widget.curveScale,
+                ),
+                size: Size.infinite,
+              ),
             ),
-            size: Size.infinite,
           ),
-        ),
-      ),
+        );
+      },
     );
   }
 }

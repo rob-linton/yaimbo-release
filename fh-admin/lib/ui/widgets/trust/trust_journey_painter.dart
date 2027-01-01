@@ -63,9 +63,9 @@ class TrustJourneyPainter extends CustomPainter {
   final double curveScale; // Scale factor for curve intensity (1.0 = normal, 1.5+ for fullscreen)
 
   // Cached layout positions
-  late final Map<int, Offset> _nodePositions;
-  late final Map<int, Rect> _nodeRects;
-  late final double _nodeRadius;
+  Map<int, Offset> _nodePositions = {};
+  Map<int, Rect> _nodeRects = {};
+  double _nodeRadius = _minNodeRadius;
 
   static const double _minNodeRadius = 32.0;
   static const double _maxNodeRadius = 48.0;
