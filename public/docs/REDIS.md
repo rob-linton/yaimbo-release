@@ -1260,6 +1260,7 @@ Default channel: fh:routes:updates (configurable via routes_channel)
 | `tls_cert_updated` | `domain` | Reload TLS certificate for domain |
 | `tls_removed` | `domain` | Remove TLS certificate from in-memory store |
 | `tls_acme_request` | `domain`, `email` | Request new ACME/Let's Encrypt certificate |
+| `tls_renew_request` | `domain` | Renew an ACME certificate |
 | `license_updated` | - | Reload license status from Redis (for header injection) |
 | `upstream_unhealthy` | `tenant_id`, `upstream_url` | Clear WebSocket sticky sessions for unhealthy upstream |
 | `reload` | `tenant_id` | (Legacy) Reload routes for specific tenant |
@@ -2496,6 +2497,10 @@ redis-cli HSET fh:tenant:acme:dos:config \
 redis-cli HGETALL fh:tenant:acme:dos:config
 ```
 
+#### `fh:waf_test:{token}` (String, 30s TTL)
+
+One-time token for a WAF rule test. fh-admin writes it and sends the same token in `X-FH-WAF-Test` to fh-client's internal port. fh-client deletes it, so it works once.
+
 #### `fh:tenant:{tenant_id}:dos:blocked` (Set)
 
 Currently blocked IPs for this tenant.
@@ -2661,7 +2666,7 @@ The Trust System provides adaptive WAF threshold management to prevent false pos
 
 | Level | Name | Threshold Adjustment | Description |
 |-------|------|---------------------|-------------|
-| 0 | Unknown | +3 (stricter) | New IP, no history |
+| 0 | Unknown | +0 (normal) | New IP, no history |
 | 1 | Establishing | 0 (normal) | Building trust, <100 requests |
 | 2 | Trusted | +5 (relaxed) | Established clean history |
 | 3 | Suspect | -2 (strict) | Recent violations, recovering |
@@ -2687,7 +2692,7 @@ Fields: Configuration key-value pairs
 | Field | Type | Default | Description |
 |-------|------|---------|-------------|
 | `enabled` | string | "false" | Enable trust system |
-| `level_0_adjustment` | string | "3" | Threshold adjustment for Unknown IPs (stricter) |
+| `level_0_adjustment` | string | "0" | Threshold adjustment for Unknown IPs |
 | `level_1_adjustment` | string | "0" | Threshold adjustment for Establishing IPs |
 | `level_2_adjustment` | string | "5" | Threshold adjustment for Trusted IPs (relaxed) |
 | `level_3_adjustment` | string | "-2" | Threshold adjustment for Suspect IPs (strict) |
@@ -2805,6 +2810,8 @@ Trust system configuration updates are published to `fh:routes:updates`:
 | Action | Fields | Description |
 |--------|--------|-------------|
 | `trust_config_updated` | `tenant_id` | Trust configuration was modified |
+| `trust_level_set` | `tenant_id`, `ip_hash` | Trust level set by hand; proxies reload the profile |
+| `trust_profile_reset` | `tenant_id`, `ip_hash` | Trust profile reset; proxies reload the profile |
 
 **Example:**
 ```json
@@ -3027,7 +3034,7 @@ Recent usage events (max 1000, LIFO).
 ```json
 {
   "tenant_id": "acme",
-  "model": "claude-sonnet-4-20250514",
+  "model": "claude-sonnet-5-6",
   "input_tokens": 5000,
   "output_tokens": 1000,
   "cost_cents": 15,
@@ -3073,8 +3080,8 @@ Model routing configuration for a tenant.
 ```json
 {
   "simple_model": "claude-3-5-haiku-20241022",
-  "standard_model": "claude-sonnet-4-20250514",
-  "complex_model": "claude-sonnet-4-20250514",
+  "standard_model": "claude-sonnet-5-6",
+  "complex_model": "claude-opus-5-6",
   "auto_route_enabled": true
 }
 ```

@@ -3606,35 +3606,43 @@ Clear applied preset.
 
 ### POST /api/tenants/:id/crs/test
 
-Test WAF rules against sample request.
+Evaluate a sample request with the tenant's live rules, without proxying it.
 
 **Auth:** Tenant
 
-**Request Body:**
+**Request Body:** (`path` must start with `/`; the query string can be in `path` or in `query_string`)
 ```json
 {
-  "method": "POST",
+  "method": "GET",
   "path": "/api/users",
-  "query_string": "id=1 OR 1=1",
+  "query_string": "id=1%27%20UNION%20SELECT%20password%20FROM%20users--",
   "headers": {
-    "Content-Type": "application/json"
+    "Accept": "application/json"
   },
-  "body": "{\"name\": \"<script>alert(1)</script>\"}"
+  "body": ""
 }
 ```
 
 **Response:**
 ```json
 {
+  "test_mode": true,
   "would_block": true,
-  "total_score": 15,
-  "threshold": 5,
-  "matched_rules": [
+  "anomaly_score": 5,
+  "anomaly_threshold": 5,
+  "total_matches": 1,
+  "phase1_matches": 0,
+  "phase2_matches": 1,
+  "matches": [
     {
-      "rule_id": "942100",
-      "message": "SQL Injection Attack Detected",
-      "score": 8,
-      "matched_data": "1 OR 1=1"
+      "rule_id": "942270",
+      "category": "sqli",
+      "severity": "Critical",
+      "score": 0,
+      "message": "Looking for basic sql injection... (anomaly score 5 reached threshold 5)",
+      "matched_var": "ARGS:id",
+      "matched_data": "1' UNION SELECT password FROM users--",
+      "would_block": true
     }
   ]
 }
@@ -3873,7 +3881,7 @@ The Trust System provides adaptive WAF threshold management to prevent false pos
 
 | Level | Name | Threshold Adjustment | Description |
 |-------|------|---------------------|-------------|
-| 0 | Unknown | +3 (stricter) | New IP, no history |
+| 0 | Unknown | +0 (normal) | New IP, no history |
 | 1 | Establishing | 0 (normal) | Building trust, <100 requests |
 | 2 | Trusted | +5 (relaxed) | Established clean history |
 | 3 | Suspect | -2 (strict) | Recent violations, recovering |
@@ -5328,7 +5336,7 @@ Get AI assistant configuration status (super-admin only).
 ```json
 {
   "available": true,
-  "model": "claude-sonnet-4-20250514",
+  "model": "claude-sonnet-5-6",
   "documentation_loaded": true
 }
 ```
@@ -5520,6 +5528,7 @@ Stream AI analysis using Server-Sent Events (SSE).
 **Query params:**
 - `message` - The user message/query (required)
 - `mode` - Operation mode: `plan`, `ask`, `auto` (default: plan)
+  - In `auto`, changes that broadly weaken protection or alter routing stay in `pending_actions` until a user approves them
 - `session_id` - Optional session ID to continue conversation
 - `model` - Optional preferred model override
 
@@ -5531,7 +5540,7 @@ event: sessionCreated
 data: {"session_id": "uuid"}
 
 event: modelSelected
-data: {"model": "claude-sonnet-4-20250514"}
+data: {"model": "claude-sonnet-5-6"}
 
 event: status
 data: {"status": "Building WAF context..."}
@@ -5570,11 +5579,11 @@ Get AI usage statistics for a tenant.
   "total_cost_cents": 135,
   "requests_by_model": {
     "claude-3-5-haiku-20241022": 100,
-    "claude-sonnet-4-20250514": 50
+    "claude-sonnet-5-6": 50
   },
   "tokens_by_model": {
     "claude-3-5-haiku-20241022": 150000,
-    "claude-sonnet-4-20250514": 150000
+    "claude-sonnet-5-6": 150000
   },
   "period_start": "2026-01-01T00:00:00Z",
   "period_end": "2026-01-31T23:59:59Z"
@@ -5611,8 +5620,8 @@ Get model routing configuration.
 ```json
 {
   "simple_model": "claude-3-5-haiku-20241022",
-  "standard_model": "claude-sonnet-4-20250514",
-  "complex_model": "claude-sonnet-4-20250514",
+  "standard_model": "claude-sonnet-5-6",
+  "complex_model": "claude-opus-5-6",
   "auto_route_enabled": true
 }
 ```
@@ -5627,8 +5636,8 @@ Update model routing configuration.
 ```json
 {
   "simple_model": "claude-3-5-haiku-20241022",
-  "standard_model": "claude-sonnet-4-20250514",
-  "complex_model": "claude-sonnet-4-20250514",
+  "standard_model": "claude-sonnet-5-6",
+  "complex_model": "claude-opus-5-6",
   "auto_route_enabled": true
 }
 ```
@@ -5639,8 +5648,8 @@ Update model routing configuration.
   "success": true,
   "config": {
     "simple_model": "claude-3-5-haiku-20241022",
-    "standard_model": "claude-sonnet-4-20250514",
-    "complex_model": "claude-sonnet-4-20250514",
+    "standard_model": "claude-sonnet-5-6",
+    "complex_model": "claude-opus-5-6",
     "auto_route_enabled": true
   }
 }
@@ -5757,7 +5766,7 @@ Get AI assistant admin settings including API key status.
   "has_api_key": true,
   "api_key_preview": "sk-ant-api...xxxx",
   "available": true,
-  "model": "claude-sonnet-4-20250514",
+  "model": "claude-sonnet-5-6",
   "updated_at": 1704153600
 }
 ```

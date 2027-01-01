@@ -10,6 +10,7 @@ import '../auth_service.dart';
 import '../redis_service.dart';
 import '../middleware/auth_middleware.dart';
 import '../crs_parser.dart';
+import '../services/waf_test_service.dart';
 
 /// Handlers for OWASP CRS (Core Rule Set) management.
 ///
@@ -1639,7 +1640,8 @@ class CrsHandlers {
   /// Request body:
   /// {
   ///   "method": "GET",
-  ///   "path": "/api/users?id=1' OR '1'='1",
+  ///   "path": "/api/users",
+  ///   "query_string": "id=1' OR '1'='1", (optional, may also be part of path)
   ///   "headers": {"User-Agent": "..."},
   ///   "body": "optional request body"
   /// }
@@ -1654,91 +1656,43 @@ class CrsHandlers {
       final params = jsonDecode(body) as Map<String, dynamic>;
 
       final method = params['method'] as String? ?? 'GET';
-      final testPath = params['path'] as String? ?? '/';
+      final query = params['query_string'] as String? ?? '';
+      final path = params['path'] as String? ?? '/';
+      final testPath = query.isEmpty ? path : '$path?$query';
       final headers = params['headers'] as Map<String, dynamic>? ?? {};
       final testBody = params['body'] as String?;
 
-      // Get tenant's configured domains to use as Host header
-      final domains = await redisService.smembers('fh:tenant:$id:domains');
-      if (domains.isEmpty) {
-        return Response(400,
-            body: jsonEncode({
-              'error': 'Tenant has no domains configured',
-              'hint': 'Add a domain to the tenant before testing WAF rules'
-            }),
-            headers: {'content-type': 'application/json'});
-      }
-      final testHost = domains.first;
-
-      // Get fh-client URL from environment or use default
-      final fhClientUrl = Platform.environment['FH_CLIENT_URL'] ?? 'http://localhost:8080';
-
-      // Build the test request to fh-client
-      final uri = Uri.parse('$fhClientUrl$testPath');
-
-      // Build headers including the test mode header
-      final requestHeaders = <String, String>{
-        'Host': testHost,
-        'X-FH-WAF-Test': 'true',
-        ...headers.map((k, v) => MapEntry(k, v.toString())),
-      };
-
-      // Make request to fh-client
-      final testRequest = http.Request(method, uri);
-      testRequest.headers.addAll(requestHeaders);
-      if (testBody != null && testBody.isNotEmpty) {
-        testRequest.body = testBody;
-      }
-
-      final client = http.Client();
-      try {
-        final streamedResponse = await client.send(testRequest).timeout(
-          const Duration(seconds: 10),
-        );
-
-        final responseBody = await streamedResponse.stream.bytesToString();
-
-        // Check if we got a valid WAF test result
-        if (streamedResponse.headers['x-waf-test-result'] == 'true') {
-          // Parse and return the WAF test result
-          final result = jsonDecode(responseBody);
-          return Response.ok(
-            jsonEncode(result),
-            headers: {'content-type': 'application/json'},
-          );
-        } else {
-          // Unexpected response - might mean WAF is not enabled or fh-client issue
-          return Response(502,
-              body: jsonEncode({
-                'error': 'Unexpected response from fh-client',
-                'status': streamedResponse.statusCode,
-                'hint': 'Ensure fh-client is running and WAF is enabled for this tenant'
-              }),
-              headers: {'content-type': 'application/json'});
-        }
-      } on TimeoutException {
-        return Response(504,
-            body: jsonEncode({'error': 'Test request timed out after 10 seconds'}),
-            headers: {'content-type': 'application/json'});
-      } on SocketException catch (e) {
-        return Response(503,
-            body: jsonEncode({
-              'error': 'Cannot connect to fh-client',
-              'details': e.message,
-              'hint': 'Ensure fh-client is running on the configured URL'
-            }),
-            headers: {'content-type': 'application/json'});
-      } finally {
-        client.close();
-      }
+      final result = await WafTestService(redisService).run(
+        id,
+        method: method,
+        path: testPath,
+        headers: headers,
+        body: testBody,
+      );
+      return Response.ok(jsonEncode(result),
+          headers: {'content-type': 'application/json'});
+    } on WafTestException catch (e) {
+      return Response(e.statusCode,
+          body: jsonEncode({'error': e.message, 'hint': e.hint}),
+          headers: {'content-type': 'application/json'});
+    } on TimeoutException {
+      return Response(504,
+          body: jsonEncode({'error': 'Test request timed out after 10 seconds'}),
+          headers: {'content-type': 'application/json'});
+    } on SocketException catch (e) {
+      return Response(503,
+          body: jsonEncode({
+            'error': 'Cannot connect to fh-client',
+            'details': e.message,
+            'hint': 'Ensure fh-client is running on the configured URL'
+          }),
+          headers: {'content-type': 'application/json'});
     } catch (e) {
       return Response(500,
           body: jsonEncode({'error': 'Test failed: $e'}),
           headers: {'content-type': 'application/json'});
     }
   }
-
-  // ==================== Backup/Restore Endpoints (Super-Admin Only) ====================
 
   /// GET /api/crs/backup - Export CRS rules as JSON backup
   Future<Response> exportBackup(Request request) async {

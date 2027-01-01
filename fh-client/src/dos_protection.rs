@@ -1204,6 +1204,13 @@ impl DosProtectionEngine {
         self.blocked_ips.retain(|k, _| !k.starts_with(&prefix));
     }
 
+    /// Reset per-IP rate counters for a tenant, keeping explicit blocks
+    pub fn reset_counters(&self, tenant_id: &str) {
+        let prefix = format!("{}:", tenant_id);
+        self.ip_limiters.retain(|k, _| !k.starts_with(&prefix));
+        self.tenant_limiters.remove(tenant_id);
+    }
+
     /// Block an IP manually
     pub fn block_ip(&self, tenant_id: &str, ip: &str, reason: &str, duration_secs: u64) {
         let block_key = format!("{}:{}", tenant_id, ip);

@@ -30,9 +30,9 @@ Requests accumulate scores from matched rules. When total exceeds the threshold,
 
 | Tier | Rules | Use Case |
 |------|-------|----------|
-| Essential | ~150 | High-traffic sites needing minimal latency |
-| Balanced | ~500 | Default recommendation for most sites |
-| Comprehensive | ~1500 | Maximum protection, higher latency |
+| Essential | Fewest | High-traffic sites needing minimal latency |
+| Balanced | Most | Default recommendation for most sites |
+| Comprehensive | All | Maximum protection, higher latency |
 
 ## Key Insights
 

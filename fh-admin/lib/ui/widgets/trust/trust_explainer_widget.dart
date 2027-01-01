@@ -16,7 +16,7 @@ class TrustExplainerWidget extends StatefulWidget {
   const TrustExplainerWidget({
     super.key,
     this.baseThreshold = 5,
-    this.level0Adjustment = 3,
+    this.level0Adjustment = 0,
     this.level1Adjustment = 0,
     this.level2Adjustment = 5,
     this.level3Adjustment = -2,

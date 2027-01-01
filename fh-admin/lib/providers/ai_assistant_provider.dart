@@ -209,14 +209,14 @@ class AiModel {
   });
 
   static const sonnet = AiModel(
-    id: 'claude-sonnet-4-20250514',
-    displayName: 'Claude Sonnet 4',
+    id: 'claude-sonnet-5-6',
+    displayName: 'Claude Sonnet 5.6',
     description: 'Fast and efficient',
   );
 
   static const opus = AiModel(
-    id: 'claude-opus-4-5-20251101',
-    displayName: 'Claude Opus 4.5',
+    id: 'claude-opus-5-6',
+    displayName: 'Claude Opus 5.6',
     description: 'Most capable',
   );
 

@@ -17,7 +17,7 @@
 //!
 //! ## Trust Levels
 //!
-//! - Level 0 (Unknown): New IP, stricter threshold (+3)
+//! - Level 0 (Unknown): New IP, normal threshold until it earns more
 //! - Level 1 (Establishing): Building trust, normal threshold
 //! - Level 2 (Trusted): Proven clean history, relaxed threshold (+5)
 //! - Level 3 (Suspect): Recent violations, strict threshold (-2)
@@ -81,7 +81,7 @@ pub fn hash_ip(ip: &IpAddr) -> u64 {
 #[repr(u8)]
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 pub enum TrustLevel {
-    /// New IP with no history - stricter threshold
+    /// New IP with no history - normal threshold
     Unknown = 0,
     /// Building trust, fewer than 100 clean requests
     Establishing = 1,
@@ -119,7 +119,7 @@ impl TrustLevel {
     /// Negative values make the threshold stricter (easier to block).
     pub fn threshold_adjustment(&self) -> i32 {
         match self {
-            TrustLevel::Unknown => 3,       // Stricter for unknown IPs
+            TrustLevel::Unknown => 0,       // No allowance until it is earned
             TrustLevel::Establishing => 0,  // Normal threshold
             TrustLevel::Trusted => 5,       // Relaxed for trusted IPs
             TrustLevel::Suspect => -2,      // Strict for suspect IPs
@@ -385,7 +385,10 @@ impl IpTrustProfile {
             None => trust_level.threshold_adjustment(),
         };
 
-        let behavioral = self.behavioral_adjustment.load(Ordering::Relaxed);
+        let behavioral = match trust_config {
+            Some(config) if !config.behavioral_enabled => 0,
+            _ => self.behavioral_adjustment.load(Ordering::Relaxed),
+        };
         // Behavioral can modify threshold by up to ±3 points
         let behavioral_capped = (behavioral / 3).clamp(-3, 3);
 
@@ -415,19 +418,22 @@ impl IpTrustProfile {
     /// - Clean requests (score == 0): May promote trust level
     /// - Warnings (0 < score < threshold): Recorded but DON'T demote
     /// - Blocks (score >= threshold): Demote trust level
-    pub fn update_after_request(&self, anomaly_score: i32, was_blocked: bool) {
+    pub fn update_after_request(&self, anomaly_score: i32, was_blocked: bool, config: &TrustConfig) {
         self.last_request.store(now_secs(), Ordering::Relaxed);
 
-        if anomaly_score == 0 {
+        if was_blocked {
+            // Checked first: an unconditional deny blocks without adding a score
+            self.record_violation();
+        } else if anomaly_score == 0 {
             // Completely clean request
             let clean = self.clean_requests.fetch_add(1, Ordering::Relaxed) + 1;
-            self.maybe_promote();
+            self.maybe_promote(config);
 
             // Sync to Redis every 50 clean requests to keep stats updated
             if clean % 50 == 0 {
                 self.needs_sync.store(true, Ordering::Relaxed);
             }
-        } else if !was_blocked {
+        } else {
             // Warning but not blocked - KEY: DON'T demote trust
             // This is what prevents the death spiral
             self.warned_requests.fetch_add(1, Ordering::Relaxed);
@@ -435,19 +441,21 @@ impl IpTrustProfile {
             // Every 10th warning, check if we can still promote
             // (excellent behavioral signals can overcome occasional warnings)
             if self.warned_requests.load(Ordering::Relaxed) % 10 == 0 {
-                self.maybe_promote_cautiously();
+                self.maybe_promote_cautiously(config);
             }
-        } else {
-            // Actually blocked - this decreases trust
-            self.blocked_requests.fetch_add(1, Ordering::Relaxed);
-            self.last_violation.store(now_secs(), Ordering::Relaxed);
-            self.demote();
-            self.needs_sync.store(true, Ordering::Relaxed);
         }
     }
 
+    /// Record a block: the only event that decreases trust
+    fn record_violation(&self) {
+        self.blocked_requests.fetch_add(1, Ordering::Relaxed);
+        self.last_violation.store(now_secs(), Ordering::Relaxed);
+        self.demote();
+        self.needs_sync.store(true, Ordering::Relaxed);
+    }
+
     /// Check if trust level can be promoted based on clean request ratio
-    fn maybe_promote(&self) {
+    fn maybe_promote(&self, config: &TrustConfig) {
         let clean = self.clean_requests.load(Ordering::Relaxed);
         let warned = self.warned_requests.load(Ordering::Relaxed);
         let blocked = self.blocked_requests.load(Ordering::Relaxed);
@@ -471,7 +479,7 @@ impl IpTrustProfile {
             }
             TrustLevel::Establishing => {
                 // Establishing -> Trusted: 100 clean requests, >95% clean ratio
-                if clean >= 100 && clean_ratio > 0.95 {
+                if clean >= config.promote_threshold && clean_ratio > 0.95 {
                     Some(TrustLevel::Trusted)
                 } else {
                     None
@@ -481,7 +489,7 @@ impl IpTrustProfile {
                 // Suspect -> Establishing: 50 clean, >98% clean, 30min cooldown
                 let time_since_violation =
                     now_secs().saturating_sub(self.last_violation.load(Ordering::Relaxed));
-                if clean >= 50 && clean_ratio > 0.98 && time_since_violation > 1800 {
+                if clean >= 50 && clean_ratio > 0.98 && time_since_violation > config.recovery_cooldown_secs {
                     // Reset counters for fresh start
                     self.clean_requests.store(0, Ordering::Relaxed);
                     self.warned_requests.store(0, Ordering::Relaxed);
@@ -509,11 +517,11 @@ impl IpTrustProfile {
     /// Check for promotion with stricter criteria
     ///
     /// Used for IPs with warnings - requires excellent behavioral signals
-    fn maybe_promote_cautiously(&self) {
+    fn maybe_promote_cautiously(&self, config: &TrustConfig) {
         let behavioral = self.behavioral_adjustment.load(Ordering::Relaxed);
         if behavioral >= 8 {
             // Excellent behavioral signals can accelerate recovery
-            self.maybe_promote();
+            self.maybe_promote(config);
         }
     }
 
@@ -569,10 +577,7 @@ impl IpTrustProfile {
     /// Increments blocked_requests and demotes trust level.
     /// Called when DoS protection blocks a request.
     pub fn record_dos_violation(&self, _reason: &str) {
-        self.blocked_requests.fetch_add(1, Ordering::Relaxed);
-        self.last_violation.store(now_secs(), Ordering::Relaxed);
-        self.demote();
-        self.needs_sync.store(true, Ordering::Relaxed);
+        self.record_violation();
     }
 
     /// Record a Bot protection violation
@@ -580,10 +585,7 @@ impl IpTrustProfile {
     /// Increments blocked_requests and demotes trust level.
     /// Called when Bot protection blocks a request.
     pub fn record_bot_violation(&self, _category: &str, _reason: &str) {
-        self.blocked_requests.fetch_add(1, Ordering::Relaxed);
-        self.last_violation.store(now_secs(), Ordering::Relaxed);
-        self.demote();
-        self.needs_sync.store(true, Ordering::Relaxed);
+        self.record_violation();
     }
 
     /// Record a DoS throttle event (warning, no demotion)
@@ -619,6 +621,9 @@ impl Default for IpTrustProfile {
 
 /// Maximum number of trust profiles to keep in memory
 const MAX_TRUST_PROFILES: usize = 10_000;
+
+/// Longest a request waits for a profile to be restored from Redis
+const RESTORE_TIMEOUT: Duration = Duration::from_millis(50);
 
 /// TTL for trust profiles in seconds (2 hours)
 const TRUST_PROFILE_TTL_SECS: u64 = 7200;
@@ -690,6 +695,35 @@ impl TrustProfileCache {
         let ip_hash = hash_ip(ip);
         let key = (tenant_id.to_string(), ip_hash);
         self.profiles.get(&key).map(|r| r.clone())
+    }
+
+    /// Get a profile, restoring it from Redis the first time this process sees
+    /// the address. Trust therefore survives restarts, and a level set by an
+    /// administrator or the AI assistant takes effect.
+    ///
+    /// The lookup happens once per address and is bounded, so a slow Redis
+    /// delays a request by at most `RESTORE_TIMEOUT`.
+    pub async fn get_or_restore(
+        &self,
+        client: Option<&RedisClient>,
+        tenant_id: &str,
+        ip: &IpAddr,
+    ) -> Arc<IpTrustProfile> {
+        if let Some(profile) = self.get(tenant_id, ip) {
+            return profile;
+        }
+        if let Some(client) = client {
+            let restore = self.load_from_redis(client, tenant_id, ip);
+            if let Ok(Some(profile)) = tokio::time::timeout(RESTORE_TIMEOUT, restore).await {
+                return profile;
+            }
+        }
+        self.get_or_create(tenant_id, ip)
+    }
+
+    /// Forget a cached profile so the next request reloads it from Redis
+    pub fn forget(&self, tenant_id: &str, ip_hash: u64) {
+        self.profiles.remove(&(tenant_id.to_string(), ip_hash));
     }
 
     /// Insert a profile loaded from Redis
@@ -918,7 +952,7 @@ impl Default for TrustConfig {
     fn default() -> Self {
         Self {
             enabled: true,
-            level_0_adjustment: 3,
+            level_0_adjustment: 0,
             level_1_adjustment: 0,
             level_2_adjustment: 5,
             level_3_adjustment: -2,
@@ -931,6 +965,11 @@ impl Default for TrustConfig {
 }
 
 impl TrustConfig {
+    /// Whether DoS and bot decisions feed this tenant's trust profiles
+    pub fn shares_signals(&self) -> bool {
+        self.enabled && self.cross_system_enabled
+    }
+
     /// Get the threshold adjustment for a given trust level
     ///
     /// Returns the configurable adjustment value for the specified level.
@@ -1011,7 +1050,7 @@ mod tests {
 
         // Simulate 10 clean requests
         for _ in 0..10 {
-            profile.update_after_request(0, false);
+            profile.update_after_request(0, false, &TrustConfig::default());
         }
 
         // Should be Establishing now
@@ -1019,7 +1058,7 @@ mod tests {
 
         // Simulate 100 more clean requests
         for _ in 0..100 {
-            profile.update_after_request(0, false);
+            profile.update_after_request(0, false, &TrustConfig::default());
         }
 
         // Should be Trusted now
@@ -1032,13 +1071,13 @@ mod tests {
 
         // Get to Trusted level
         for _ in 0..110 {
-            profile.update_after_request(0, false);
+            profile.update_after_request(0, false, &TrustConfig::default());
         }
         assert_eq!(profile.get_trust_level(), TrustLevel::Trusted);
 
         // Warnings should not demote
         for _ in 0..10 {
-            profile.update_after_request(3, false); // Warning, not blocked
+            profile.update_after_request(3, false, &TrustConfig::default()); // Warning, not blocked
         }
 
         // Still Trusted
@@ -1051,12 +1090,12 @@ mod tests {
 
         // Get to Trusted level
         for _ in 0..110 {
-            profile.update_after_request(0, false);
+            profile.update_after_request(0, false, &TrustConfig::default());
         }
         assert_eq!(profile.get_trust_level(), TrustLevel::Trusted);
 
         // One block should demote to Suspect
-        profile.update_after_request(10, true);
+        profile.update_after_request(10, true, &TrustConfig::default());
         assert_eq!(profile.get_trust_level(), TrustLevel::Suspect);
     }
 
@@ -1065,12 +1104,12 @@ mod tests {
         let profile = IpTrustProfile::new();
         let base = 5;
 
-        // Unknown: base + 3 = 8 (using default hardcoded values)
-        assert_eq!(profile.effective_threshold(base, None), 8);
+        // Unknown: base + 0 = 5 (using default hardcoded values)
+        assert_eq!(profile.effective_threshold(base, None), 5);
 
         // Get to Trusted
         for _ in 0..110 {
-            profile.update_after_request(0, false);
+            profile.update_after_request(0, false, &TrustConfig::default());
         }
 
         // Trusted: base + 5 = 10 (using default hardcoded values)
@@ -1096,7 +1135,7 @@ mod tests {
 
         // Get to Trusted
         for _ in 0..110 {
-            profile.update_after_request(0, false);
+            profile.update_after_request(0, false, &TrustConfig::default());
         }
 
         // Trusted: base + 10 = 15 (using custom config)
@@ -1165,7 +1204,7 @@ mod tests {
 
         // Get to Trusted level
         for _ in 0..110 {
-            profile.update_after_request(0, false);
+            profile.update_after_request(0, false, &TrustConfig::default());
         }
         assert_eq!(profile.get_trust_level(), TrustLevel::Trusted);
 
@@ -1183,7 +1222,7 @@ mod tests {
 
         // Get to Trusted level
         for _ in 0..110 {
-            profile.update_after_request(0, false);
+            profile.update_after_request(0, false, &TrustConfig::default());
         }
         assert_eq!(profile.get_trust_level(), TrustLevel::Trusted);
 
@@ -1201,7 +1240,7 @@ mod tests {
 
         // Get to Trusted level
         for _ in 0..110 {
-            profile.update_after_request(0, false);
+            profile.update_after_request(0, false, &TrustConfig::default());
         }
         assert_eq!(profile.get_trust_level(), TrustLevel::Trusted);
 
@@ -1231,5 +1270,33 @@ mod tests {
         // Should now be Malicious (5 total blocks: 1 initial + 4 more)
         assert_eq!(profile.get_trust_level(), TrustLevel::Malicious);
         assert_eq!(profile.blocked_requests.load(Ordering::Relaxed), 5);
+    }
+
+    #[test]
+    fn test_block_without_score_still_demotes() {
+        let profile = IpTrustProfile::new();
+        profile.update_after_request(0, true, &TrustConfig::default());
+        assert_eq!(profile.get_trust_level(), TrustLevel::Suspect);
+        assert_eq!(profile.clean_requests.load(Ordering::Relaxed), 0);
+    }
+
+    #[test]
+    fn test_config_controls_promotion_and_behavior() {
+        let config = TrustConfig { promote_threshold: 20, behavioral_enabled: false, ..Default::default() };
+        let profile = IpTrustProfile::new();
+        for _ in 0..20 {
+            profile.update_after_request(0, false, &config);
+        }
+        assert_eq!(profile.get_trust_level(), TrustLevel::Trusted);
+        profile.update_behavioral(&BehavioralSignals { error_rate: 0.9, request_count: 20, ..Default::default() });
+        assert_eq!(profile.effective_threshold(5, Some(&config)), 10);
+    }
+
+    #[test]
+    fn test_hash_ip_matches_admin() {
+        // Same values as test/ai_safety_test.dart in fh-admin
+        let hex = |ip: &str| format!("{:x}", hash_ip(&ip.parse().unwrap()));
+        assert_eq!(hex("192.168.1.100"), "2c4e151e85bc0dd5");
+        assert_eq!(hex("2001:db8:1:2:3:4:5:6"), "6a155dfbf69873d8");
     }
 }

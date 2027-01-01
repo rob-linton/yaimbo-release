@@ -25,7 +25,7 @@ class ParsedRule {
   final String operatorValue;
   final bool operatorNegated;
   final List<String> transformations;
-  final String action; // block, pass, score, allow
+  final String action; // block (score), deny, pass, score, allow
   final String severity;
   final int scoreDelta;
   final String category;
@@ -176,7 +176,7 @@ class ParsedRule {
       'performance_tier': performanceTier, // Add tier to JSON
     };
     if (chainNext != null) {
-      json['chain_next'] = chainNext!.toJson();
+      json['chain'] = chainNext!.toJson();
     }
     return json;
   }
@@ -241,26 +241,40 @@ class CrsParser {
       dotAll: true,
     );
 
+    // A rule with the `chain` action continues in the SecRule that follows it.
+    // Only the first rule of a chain has an id, phase and severity.
+    var links = <ParsedRule?>[];
+
     for (final match in rulePattern.allMatches(joinedContent)) {
       rulesTotal++;
+      final (actions, _, _, _) = _parseActions(match.group(3)!);
+      ParsedRule? rule;
       try {
-        final variablesStr = match.group(1)!;
-        final operatorStr = match.group(2)!;
-        final actionsStr = match.group(3)!;
-
-        final rule = _parseRule(variablesStr, operatorStr, actionsStr);
-        if (rule != null) {
-          rules.add(rule);
-          rulesParsed++;
-          rulesByCategory[rule.category] =
-              (rulesByCategory[rule.category] ?? 0) + 1;
-        } else {
-          rulesSkipped++;
-        }
+        rule = _parseRule(match.group(1)!, match.group(2)!, match.group(3)!,
+            head: links.isEmpty ? null : links.first, isLink: links.isNotEmpty);
       } catch (e) {
-        rulesSkipped++;
         warnings.add('$_currentFile: Failed to parse rule: $e');
       }
+      links.add(rule);
+      if (actions.containsKey('chain')) continue;
+
+      // Every link has to hold, so a chain with a link we cannot evaluate is
+      // dropped whole. Running the rest of it would match far too much.
+      if (links.contains(null)) {
+        rulesSkipped += links.length;
+      } else {
+        final linked = _link(links.cast<ParsedRule>());
+        rules.add(linked);
+        rulesParsed += links.length;
+        rulesByCategory[linked.category] =
+            (rulesByCategory[linked.category] ?? 0) + 1;
+      }
+      links = [];
+    }
+
+    if (links.isNotEmpty) {
+      rulesSkipped += links.length;
+      warnings.add('$_currentFile: File ends inside a chained rule');
     }
 
     return rules;
@@ -268,19 +282,13 @@ class CrsParser {
 
   /// Join multi-line rules that use backslash continuation
   String _joinMultilineRules(String content) {
-    // Remove comments (but not inside quoted strings)
+    // Only whole-line comments exist in this syntax; ` #` can occur in a pattern
     final lines = content.split('\n');
     final cleanedLines = <String>[];
 
     for (var line in lines) {
       // Skip comment lines
       if (line.trimLeft().startsWith('#')) continue;
-
-      // Remove inline comments (naive approach - doesn't handle quotes perfectly)
-      final commentIdx = line.indexOf(' #');
-      if (commentIdx > 0) {
-        line = line.substring(0, commentIdx);
-      }
 
       cleanedLines.add(line);
     }
@@ -311,8 +319,10 @@ class CrsParser {
   ParsedRule? _parseRule(
     String variablesStr,
     String operatorStr,
-    String actionsStr,
-  ) {
+    String actionsStr, {
+    ParsedRule? head,
+    bool isLink = false,
+  }) {
     // Parse variables
     final variables = _parseVariables(variablesStr);
     if (variables.isEmpty) return null;
@@ -327,24 +337,25 @@ class CrsParser {
       return null;
     }
 
-    // Parse actions - returns (map, tags) tuple since tags can have multiple values
-    final (actions, tags) = _parseActions(actionsStr);
+    // `%{tx.allowed_methods}` and similar refer to ModSecurity runtime state.
+    // Compared literally, a negated operator would match every request.
+    if (operatorValue.contains('%{')) return null;
 
-    // Extract key action values
-    final id = actions['id'] ?? '';
-    if (id.isEmpty) return null; // Rules without ID are skipped
+    // The same applies to variables that only hold earlier captures or matches
+    if (variables.every((v) => _isRuntimeVariable(v.name))) return null;
 
-    final phase = int.tryParse(actions['phase'] ?? '2') ?? 2;
-    final transformations = _parseTransformations(actions);
+    final (actions, tags, transformations, setvars) = _parseActions(actionsStr);
+
+    final id = actions['id'] ?? head?.id ?? '';
+    if (id.isEmpty && !isLink) return null; // Rules without ID are skipped
+
+    final phase = int.tryParse(actions['phase'] ?? '') ?? head?.phase ?? 2;
     final action = _determineAction(actions);
-    final severity = actions['severity'] ?? 'NOTICE';
-    final scoreDelta = _parseScoreDelta(actions);
+    final severity = actions['severity'] ?? head?.severity ?? 'NOTICE';
+    final scoreDelta = _parseScoreDelta(actions, setvars);
     final msg = actions['msg'] ?? '';
-    final category = _determineCategory(id, tags);
-    final paranoiaLevel = _determineParanoiaLevel(tags);
-
-    // Check for chain - if chained, we'll handle it at a higher level
-    final isChained = actions['chain'] != null;
+    final category = head?.category ?? _determineCategory(id, tags);
+    final paranoiaLevel = head?.paranoiaLevel ?? _determineParanoiaLevel(tags);
 
     return ParsedRule(
       id: id,
@@ -354,7 +365,7 @@ class CrsParser {
       operatorValue: operatorValue,
       operatorNegated: operatorNegated,
       transformations: transformations,
-      action: isChained ? 'chain' : action,
+      action: action,
       severity: severity.toUpperCase(),
       scoreDelta: scoreDelta,
       category: category,
@@ -457,16 +468,7 @@ class CrsParser {
       );
     }
 
-    // Handle variable count &VARIABLE
-    if (str.startsWith('&')) {
-      str = str.substring(1);
-      return ParsedVariable(
-        name: str,
-        selector: '&', // Special marker for count
-        negated: negated,
-      );
-    }
-
+    // A count (&VARIABLE) keeps its prefix in the name
     return ParsedVariable(name: str, negated: negated);
   }
 
@@ -512,7 +514,7 @@ class CrsParser {
   /// Parse operator string
   (String?, String, bool) _parseOperator(String operatorStr) {
     var negated = false;
-    var str = operatorStr.trim();
+    var str = operatorStr.trim().replaceAll(r'\"', '"');
 
     // Check for negation
     if (str.startsWith('!')) {
@@ -531,12 +533,10 @@ class CrsParser {
         if (op == 'pmfromfile') {
           final patterns = _loadDataFile(value);
           if (patterns.isNotEmpty) {
-            // Convert to @pm operator with space-separated patterns
-            // The @pm operator uses space-separated values
-            return ('pm', patterns.join(' '), negated);
+            // One pattern per line: entries can contain spaces
+            return ('pmfromfile', patterns.join('\n'), negated);
           }
-          // If file couldn't be loaded, return original (will be skipped)
-          return ('pmfromfile', value, negated);
+          return (null, '', negated); // Without its patterns the rule is skipped
         }
 
         return (op, value, negated);
@@ -557,18 +557,28 @@ class CrsParser {
       'inspectfile', // Requires filesystem access
       'fuzzyhash', // Requires ssdeep
       'rbl', // Requires DNS lookups
-      'geoLookup', // Handled separately
-      'verifyCC', // Credit card validation
-      'verifySSN', // SSN validation
+      'geolookup', // Handled separately
+      'verifycc', // Credit card validation
+      'verifyssn', // SSN validation
     };
     return unsupported.contains(op.toLowerCase());
   }
 
-  /// Parse actions string into map and tags list
-  /// Returns (actions map, tags list) - tags are separated because there can be multiple
-  (Map<String, String?>, List<String>) _parseActions(String actionsStr) {
+  /// Variables that only have a value inside ModSecurity's own rule state
+  bool _isRuntimeVariable(String name) {
+    final upper = name.toUpperCase().replaceFirst('&', '');
+    return upper == 'TX' || upper.startsWith('MATCHED_VAR');
+  }
+
+  /// Parse the actions string into (actions, tags, transformations, setvars).
+  /// The last three are lists because those actions can occur several times;
+  /// transformations run in the order written.
+  (Map<String, String?>, List<String>, List<String>, List<String>)
+      _parseActions(String actionsStr) {
     final actions = <String, String?>{};
     final tags = <String>[];
+    final transformations = <String>[];
+    final setvars = <String>[];
 
     // Parse action:value pairs, handling quoted values
     var i = 0;
@@ -623,6 +633,15 @@ class CrsParser {
         // Collect tags separately since there can be multiple
         if (name == 'tag') {
           tags.add(value);
+        } else if (name == 'setvar') {
+          setvars.add(value);
+        } else if (name == 't') {
+          // t:none discards what was inherited or listed before it
+          if (value == 'none') {
+            transformations.clear();
+          } else {
+            transformations.add(value);
+          }
         } else {
           actions[name] = value;
         }
@@ -632,38 +651,15 @@ class CrsParser {
       }
     }
 
-    return (actions, tags);
-  }
-
-  /// Parse transformation list from actions
-  List<String> _parseTransformations(Map<String, String?> actions) {
-    final transformations = <String>[];
-
-    // Look for t:transformation entries
-    for (final entry in actions.entries) {
-      if (entry.key == 't' && entry.value != null) {
-        transformations.add(entry.value!);
-      }
-    }
-
-    // Also look for transformation as a key (some formats use this)
-    final actionStr = actions.toString();
-    final tPattern = RegExp(r't:(\w+)');
-    for (final match in tPattern.allMatches(actionStr)) {
-      final t = match.group(1)!;
-      if (!transformations.contains(t)) {
-        transformations.add(t);
-      }
-    }
-
-    return transformations;
+    return (actions, tags, transformations, setvars);
   }
 
   /// Determine rule action
   String _determineAction(Map<String, String?> actions) {
-    if (actions.containsKey('deny') || actions.containsKey('block')) {
-      return 'block';
-    }
+    // `deny` always refuses the request. `block` applies the default action,
+    // which in anomaly scoring mode adds to the score.
+    if (actions.containsKey('deny')) return 'deny';
+    if (actions.containsKey('block')) return 'block';
     if (actions.containsKey('allow')) {
       return 'allow';
     }
@@ -675,18 +671,14 @@ class CrsParser {
   }
 
   /// Parse score delta from actions
-  int _parseScoreDelta(Map<String, String?> actions) {
+  int _parseScoreDelta(Map<String, String?> actions, List<String> setvars) {
     // Look for setvar:tx.anomaly_score_pl1=+%{tx.critical_anomaly_score}
-    for (final entry in actions.entries) {
-      if (entry.key == 'setvar' && entry.value != null) {
-        final value = entry.value!;
-        if (value.contains('anomaly_score')) {
-          // Extract score delta
-          if (value.contains('critical')) return 5;
-          if (value.contains('error')) return 4;
-          if (value.contains('warning')) return 3;
-          if (value.contains('notice')) return 2;
-        }
+    for (final value in setvars) {
+      if (value.contains('anomaly_score')) {
+        if (value.contains('critical')) return 5;
+        if (value.contains('error')) return 4;
+        if (value.contains('warning')) return 3;
+        if (value.contains('notice')) return 2;
       }
     }
 
@@ -763,7 +755,7 @@ class CrsParser {
     return 1; // Default to PL1
   }
 
-  /// Parse multiple files and link chained rules
+  /// Parse multiple files
   List<ParsedRule> parseFiles(Map<String, String> files) {
     final allRules = <ParsedRule>[];
 
@@ -772,51 +764,30 @@ class CrsParser {
       allRules.addAll(rules);
     }
 
-    // Link chained rules
-    return _linkChainedRules(allRules);
+    return allRules;
   }
 
-  /// Link chained rules together
-  List<ParsedRule> _linkChainedRules(List<ParsedRule> rules) {
-    final result = <ParsedRule>[];
-    ParsedRule? pendingChain;
-
-    for (final rule in rules) {
-      if (pendingChain != null) {
-        // This rule is chained to the previous one
-        final linked = ParsedRule(
-          id: pendingChain.id,
-          phase: pendingChain.phase,
-          variables: pendingChain.variables,
-          operatorType: pendingChain.operatorType,
-          operatorValue: pendingChain.operatorValue,
-          operatorNegated: pendingChain.operatorNegated,
-          transformations: pendingChain.transformations,
-          action: rule.action, // Use action from final rule in chain
-          severity: pendingChain.severity,
-          scoreDelta: pendingChain.scoreDelta,
-          category: pendingChain.category,
-          paranoiaLevel: pendingChain.paranoiaLevel,
-          msg: pendingChain.msg,
-          tags: pendingChain.tags,
-          chainNext: rule,
-        );
-        result.add(linked);
-        pendingChain = null;
-      } else if (rule.action == 'chain') {
-        pendingChain = rule;
-      } else {
-        result.add(rule);
-      }
-    }
-
-    // If there's a dangling chain, add it anyway
-    if (pendingChain != null) {
-      result.add(pendingChain);
-      warnings.add('$_currentFile: Dangling chain for rule ${pendingChain.id}');
-    }
-
-    return result;
+  /// Nest the links of a chain under its head, which keeps its own action
+  ParsedRule _link(List<ParsedRule> links) {
+    final rule = links.first;
+    if (links.length == 1) return rule;
+    return ParsedRule(
+      id: rule.id,
+      phase: rule.phase,
+      variables: rule.variables,
+      operatorType: rule.operatorType,
+      operatorValue: rule.operatorValue,
+      operatorNegated: rule.operatorNegated,
+      transformations: rule.transformations,
+      action: rule.action,
+      severity: rule.severity,
+      scoreDelta: rule.scoreDelta,
+      category: rule.category,
+      paranoiaLevel: rule.paranoiaLevel,
+      msg: rule.msg,
+      tags: rule.tags,
+      chainNext: _link(links.sublist(1)),
+    );
   }
 
   /// Get parsing statistics

@@ -514,7 +514,7 @@ The Trust System provides adaptive WAF threshold management based on IP behavior
 
 | Level | Name | Threshold Adjustment | Description |
 |-------|------|---------------------|-------------|
-| 0 | Unknown | +3 (stricter) | New IP, no history |
+| 0 | Unknown | +0 (normal) | New IP, no history |
 | 1 | Establishing | 0 (normal) | Building trust |
 | 2 | Trusted | +5 (relaxed) | Clean history |
 | 3 | Suspect | -2 (strict) | Recent violations |

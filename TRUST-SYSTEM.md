@@ -179,7 +179,7 @@ The Trust System breaks this death spiral with two key innovations:
 │                          ┌─────────────┐                                │
 │                          │   UNKNOWN   │                                │
 │                          │   Level 0   │                                │
-│                          │ threshold+3 │                                │
+│                          │ threshold+0 │                                │
 │                          └──────┬──────┘                                │
 │                                 │                                       │
 │                    10 clean requests, >90% clean                        │
@@ -227,7 +227,7 @@ The Trust System breaks this death spiral with two key innovations:
 
 | Level | Name | Threshold Adjustment | Entry Criteria | Recovery Path |
 |-------|------|---------------------|----------------|---------------|
-| 0 | Unknown | +3 (stricter) | New IP, no history | → Level 1: 10 clean requests, >90% clean ratio |
+| 0 | Unknown | +0 (normal) | New IP, no history | → Level 1: 10 clean requests, >90% clean ratio |
 | 1 | Establishing | +0 (normal) | Passed initial checks | → Level 2: 100 clean requests, >95% clean ratio |
 | 2 | Trusted | +5 (relaxed) | Proven clean history | Maintain: >90% clean ratio |
 | 3 | Suspect | -2 (strict) | Recent WAF/DoS/Bot block | → Level 1: 50 clean + 30min cooldown + >98% clean |
@@ -239,7 +239,7 @@ Given base threshold = 5:
 
 | Trust Level | Adjustment | Behavioral | Final Threshold |
 |-------------|------------|------------|-----------------|
-| Unknown | +3 | -1 | 5 + 3 - 1 = **7** |
+| Unknown | +0 | -1 | 5 + 0 - 1 = **4** |
 | Establishing | +0 | +1 | 5 + 0 + 1 = **6** |
 | Trusted | +5 | +3 | 5 + 5 + 3 = **13** |
 | Suspect | -2 | -2 | 5 - 2 - 2 = **1** |
@@ -545,7 +545,7 @@ TTL: 7200 seconds (2 hours)
 fh:tenant:{id}:crs:trust_enabled             STRING: "true" | "false"
 
 # Threshold adjustments per trust level
-fh:tenant:{id}:crs:trust_level_0_adjustment  STRING: "+3"   # Unknown
+fh:tenant:{id}:crs:trust_level_0_adjustment  STRING: "+0"   # Unknown
 fh:tenant:{id}:crs:trust_level_1_adjustment  STRING: "+0"   # Establishing
 fh:tenant:{id}:crs:trust_level_2_adjustment  STRING: "+5"   # Trusted
 fh:tenant:{id}:crs:trust_level_3_adjustment  STRING: "-2"   # Suspect

@@ -4,8 +4,9 @@
 //! *might* contain attack patterns for a given category. If no tokens are
 //! found, the entire category's rules can be skipped.
 //!
-//! This provides 80-90% speedup for clean traffic by avoiding expensive
-//! regex evaluation when no attack indicators are present.
+//! The input covers everything request rules can inspect (URI, headers,
+//! arguments and the full body), so a skipped category is one whose tokens
+//! appear nowhere in the request.
 
 use aho_corasick::AhoCorasick;
 use std::sync::LazyLock;
@@ -19,7 +20,6 @@ pub struct CategoryPrefilter {
     rfi: AhoCorasick,
     php: AhoCorasick,
     java: AhoCorasick,
-    protocol: AhoCorasick,
 }
 
 /// Global prefilter instance (built once at startup)
@@ -36,7 +36,6 @@ impl CategoryPrefilter {
             rfi: Self::build_rfi_filter(),
             php: Self::build_php_filter(),
             java: Self::build_java_filter(),
-            protocol: Self::build_protocol_filter(),
         }
     }
 
@@ -54,7 +53,8 @@ impl CategoryPrefilter {
             "rfi" | "931" => self.rfi.is_match(input),
             "php" | "933" => self.php.is_match(input),
             "java" | "944" => self.java.is_match(input),
-            "protocol" | "920" | "921" => self.protocol.is_match(input),
+            // Protocol rules also fire on what is missing (no Host header, no
+            // User-Agent), which no token can reveal: always evaluate.
             // Unknown categories: always evaluate (conservative)
             _ => true,
         }
@@ -243,26 +243,6 @@ impl CategoryPrefilter {
                 "OgnlContext", "struts",
                 // Spring
                 "spring.cloud.function", "functionRouter",
-            ])
-            .unwrap()
-    }
-
-    /// HTTP Protocol violation tokens
-    fn build_protocol_filter() -> AhoCorasick {
-        AhoCorasick::builder()
-            .ascii_case_insensitive(true)
-            .build(&[
-                // Request smuggling
-                "transfer-encoding", "content-length",
-                "chunked", "\r\n\r\n", "\n\n",
-                // Header injection
-                "\r\n", "\n", "%0d", "%0a", "%0d%0a",
-                // Response splitting
-                "http/1", "http/0",
-                // Invalid characters
-                "\x00", "%00",
-                // Unusual methods
-                "trace", "track", "connect", "debug",
             ])
             .unwrap()
     }

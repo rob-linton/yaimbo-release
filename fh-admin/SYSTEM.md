@@ -93,7 +93,7 @@ Available presets optimize WAF settings for specific frameworks:
 
 | Level | Name | Threshold Adjustment | Behavior |
 |-------|------|---------------------|----------|
-| 0 | Unknown | +3 (more lenient) | New IPs, benefit of doubt |
+| 0 | Unknown | 0 (baseline) | New IPs, no allowance yet |
 | 1 | Establishing | 0 (baseline) | Building history |
 | 2 | Trusted | +5 (most lenient) | Consistent good behavior |
 | 3 | Suspect | -2 (stricter) | Recent violations |

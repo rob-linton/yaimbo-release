@@ -33,7 +33,7 @@ class TrustJourneyFullscreen extends StatefulWidget {
     required this.trustedCount,
     required this.suspectCount,
     required this.maliciousCount,
-    this.level0Adjustment = 3,
+    this.level0Adjustment = 0,
     this.level1Adjustment = 0,
     this.level2Adjustment = 5,
     this.level3Adjustment = -2,

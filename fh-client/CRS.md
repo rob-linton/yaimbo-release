@@ -319,13 +319,11 @@ The WAF engine includes several optimizations to minimize latency impact:
 
 Uses Aho-Corasick automata to detect attack tokens in request data. If no tokens are found for a category (e.g., no SQL keywords), all rules in that category are skipped entirely.
 
-**Result:** 80-90% speedup for clean traffic.
+The scan covers everything a request rule can inspect: URI (raw and decoded), headers, arguments, cookies and the whole body. Protocol rules are never skipped, because they also fire on what is missing.
 
 ### 2. Request Signature Caching
 
-Caches WAF results by request signature (method + path + query + body hash). Identical requests return cached results without re-evaluating rules.
-
-**Result:** 10-50x speedup for repeated identical requests.
+Caches WAF results by request signature (tenant, method, path, query, headers, client IP and effective threshold). Identical requests return cached results without re-evaluating rules. A per-tenant generation counter invalidates every entry when the configuration changes.
 
 ### 3. Transformation Memoization
 
@@ -381,6 +379,10 @@ Rules can contribute to an anomaly score rather than blocking immediately. When 
 - **Default threshold:** 5
 - **Configurable per-tenant** via `fh:tenant:{id}:crs:anomaly_threshold`
 - **Score carries across phases** (Phase 1 → Phase 2 → Phase 3 → Phase 4)
+
+A CRS rule marked `block` adds its severity to the score. A rule marked `deny` refuses the request at once.
+
+Rules that depend on ModSecurity runtime state (`%{tx...}` macros, captures in `TX:1`) are not supported. They are left out at load time, together with the whole chain they belong to.
 
 This reduces false positives by requiring multiple suspicious indicators before blocking.
 

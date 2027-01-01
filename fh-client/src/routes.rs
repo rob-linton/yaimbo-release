@@ -1487,6 +1487,7 @@ impl DynamicRoutes {
             reason: Option<String>,
             duration_secs: Option<u64>,
             upstream_url: Option<String>,
+            ip_hash: Option<String>,
         }
 
         match serde_json::from_str::<UpdateMessage>(payload) {
@@ -1628,7 +1629,7 @@ impl DynamicRoutes {
                             }
                         }
                     }
-                    "tls_acme_request" => {
+                    "tls_acme_request" | "tls_renew_request" => {
                         if let Some(domain) = &msg.domain {
                             if let (Some(cert_store), Some(acme_challenges)) = (&self.cert_store, &self.acme_challenges) {
                                 info!("Processing ACME certificate request for domain {}", domain);
@@ -1731,6 +1732,34 @@ impl DynamicRoutes {
                             );
                         }
                     }
+
+                    // Changes to data held in the tenant cache: reload on next request
+                    "route_created" | "route_updated" | "route_deleted" | "route_toggled"
+                    | "routes_reordered" | "bot_config_updated" | "bot_protection_updated"
+                    | "bot_category_toggled" | "auto_block_config_updated"
+                    | "crs_auto_block_config_updated" | "trust_config_updated"
+                    | "blocklist_updated" => {
+                        if let Some(tenant_id) = &msg.tenant_id {
+                            self.invalidate_tenant(tenant_id);
+                        }
+                    }
+
+                    // Trust changed in Redis: drop the local copy so it is reloaded
+                    "trust_level_set" | "trust_profile_reset" => {
+                        let hash = msg.ip_hash.as_deref().and_then(|h| u64::from_str_radix(h, 16).ok());
+                        if let (Some(tenant_id), Some(hash)) = (&msg.tenant_id, hash) {
+                            self.trust_cache.forget(tenant_id, hash);
+                        }
+                    }
+
+                    "dos_counters_reset" => {
+                        if let Some(tenant_id) = &msg.tenant_id {
+                            self.dos_engine.reset_counters(tenant_id);
+                        }
+                    }
+
+                    // Counters that live only in Redis: nothing cached here
+                    "bot_counts_reset" | "crs_block_counts_reset" => {}
 
                     _ => {
                         warn!("Unknown action: {}", msg.action);

@@ -1,5 +1,6 @@
 mod blockrules;
 mod bot_protection;
+mod client_ip;
 mod config;
 mod dos_protection;
 mod geo;
@@ -37,7 +38,7 @@ use dos_protection::DosDecision;
 use health::HealthChecker;
 use routes::{new_shared_routes, RouteResult, SharedRoutes};
 use state::{new_shared_state, ErrorLogEntry, RedisState, RequestMetrics, SharedState};
-use metrics::extract_client_ip;
+use client_ip::extract_client_ip;
 use waf::{RuleMatch, TrustLevel, WafEngine, WafRequestContext, WafResult, WafResultCache};
 use tls::{CertStore, AcmeChallenges, start_tls_server, start_renewal_task};
 
@@ -67,7 +68,12 @@ async fn main() -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
 
     // Initialize logging
     let subscriber = FmtSubscriber::builder()
-        .with_max_level(Level::INFO)
+        .with_max_level(
+            std::env::var("RUST_LOG")
+                .ok()
+                .and_then(|level| level.parse::<Level>().ok())
+                .unwrap_or(Level::INFO),
+        )
         .finish();
     tracing::subscriber::set_global_default(subscriber)?;
 
@@ -80,7 +86,8 @@ async fn main() -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
     info!("  HTTP address: {}", config.server.http_address);
     info!("  HTTPS address: {}", config.server.https_address);
     info!("  Tenant ID: {}", config.tenant.id);
-    info!("  Redis: {}", config.redis.connection_string);
+    client_ip::init(&config.server.trusted_proxies);
+    info!("  Trusted proxies: {:?}", config.server.trusted_proxies);
     info!("  Config file routes: {}", config.routes.len());
 
     // Log load balancer settings
@@ -281,11 +288,18 @@ async fn main() -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
         let (stream, remote_addr) = listener.accept().await?;
         let io = TokioIo::new(stream);
         let state = redis_state.clone();
+        let routes = shared_routes.clone();
 
         tokio::spawn(async move {
             let service = service_fn(move |req: Request<Incoming>| {
                 let state = state.clone();
-                async move { handle_health_only_request(req, state).await }
+                let routes = routes.clone();
+                async move {
+                    if req.headers().contains_key(WAF_TEST_HEADER) {
+                        return handle_waf_test(req, state, routes, remote_addr).await;
+                    }
+                    handle_health_only_request(req, state).await
+                }
             });
 
             if let Err(e) = http1::Builder::new()
@@ -300,7 +314,8 @@ async fn main() -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
 }
 
 /// Handle health-only requests on the dedicated health port (8080)
-/// Only responds to /health, /healthz, /api/status, and /_admin/* - returns 403 for all other paths
+/// Only responds to /health, /healthz, /api/status, and /_admin/* - returns 403 for all other paths.
+/// WAF tests from fh-admin also arrive on this port, see `handle_waf_test`.
 async fn handle_health_only_request(
     req: Request<Incoming>,
     state: Option<Arc<RedisState>>,
@@ -613,6 +628,216 @@ async fn handle_admin_request(
     }
 }
 
+/// Marks a WAF test request and carries its one-time token
+const WAF_TEST_HEADER: &str = "x-fh-waf-test";
+
+/// Evaluate a request against its tenant's WAF rules and return the result as
+/// JSON instead of proxying it. Served on the internal port only.
+async fn handle_waf_test(
+    req: Request<Incoming>,
+    state: Option<SharedState>,
+    shared_routes: SharedRoutes,
+    remote_addr: SocketAddr,
+) -> Result<Response<BoxBody<Bytes, hyper::Error>>, hyper::Error> {
+    let header = |name: &str| req.headers().get(name).and_then(|v| v.to_str().ok()).unwrap_or("").to_string();
+
+    // fh-admin stores a one-time token in Redis before each test
+    let authorized = match state.as_ref() {
+        Some(rs) => consume_waf_test_token(rs.client(), &header(WAF_TEST_HEADER)).await,
+        None => false,
+    };
+    if !authorized {
+        return Ok(proxy::error_response(StatusCode::FORBIDDEN, "Invalid WAF test token"));
+    }
+
+    let method = req.method().to_string();
+    let path = req
+        .uri()
+        .path_and_query()
+        .map(|pq| pq.to_string())
+        .unwrap_or_else(|| "/".to_string());
+    let host = header("host");
+    let headers_for_profile: Vec<(String, String)> = req
+        .headers()
+        .iter()
+        .filter(|(name, _)| name.as_str() != WAF_TEST_HEADER)
+        .map(|(name, value)| (name.to_string(), value.to_str().unwrap_or("").to_string()))
+        .collect();
+    let client_ip = extract_client_ip(&headers_for_profile, remote_addr.ip());
+
+    debug!("WAF test mode enabled for {} {}", method, path);
+
+    // Look up tenant
+    if let Some(tenant_id) = shared_routes.lookup_tenant(&host) {
+        // Load the tenant first, or the first test reports an empty rule set
+        if let Some(ref rs) = state {
+            let _ = shared_routes.get_tenant(&tenant_id, rs).await;
+        }
+
+        // Get WAF config
+        if let Some(waf_config) = shared_routes.get_waf_config(&tenant_id) {
+            // Check if path is whitelisted - skip WAF entirely
+            if WafEngine::should_bypass(&waf_config, &path, &client_ip) {
+                debug!("WAF test mode: path {} is whitelisted, skipping evaluation", path);
+                return Ok(Response::builder()
+                    .status(StatusCode::OK)
+                    .header("content-type", "application/json")
+                    .header("x-waf-test-result", "true")
+                    .body(
+                        http_body_util::Full::new(Bytes::from(r#"{"bypassed":true,"reason":"path_whitelisted"}"#))
+                            .map_err(|never| match never {})
+                            .boxed()
+                    )
+                    .unwrap());
+            }
+
+            // Buffer request body for Phase 2 evaluation
+            let (parts, body) = req.into_parts();
+            let body_bytes = match body.collect().await {
+                Ok(collected) => collected.to_bytes().to_vec(),
+                Err(_) => Vec::new(),
+            };
+
+            // Get content-type for body parsing
+            let content_type = parts.headers
+                .get("content-type")
+                .and_then(|h| h.to_str().ok())
+                .unwrap_or("");
+
+            // Create WAF context with headers
+            let mut waf_ctx = WafRequestContext::from_headers(
+                &method,
+                &path,
+                &headers_for_profile,
+                &client_ip,
+            );
+
+            // Evaluate Phase 1 (headers)
+            let phase1_result = WafEngine::evaluate_phase1(&waf_config, &mut waf_ctx);
+
+            // Collect Phase 1 matches
+            let mut phase1_matches = Vec::new();
+            let mut would_block = false;
+
+            match &phase1_result {
+                WafResult::Block { rule_id, category, severity, message, matched_data, matched_var } => {
+                    would_block = true;
+                    phase1_matches.push(RuleMatch {
+                        rule_id: rule_id.clone(),
+                        category: category.clone(),
+                        severity: severity.clone(),
+                        score_delta: 0, // Block result doesn't have delta
+                        matched_var: matched_var.clone(),
+                        matched_data: matched_data.clone(),
+                        message: message.clone(),
+                        would_block: true,
+                    });
+                }
+                WafResult::Score { matches, .. } => {
+                    phase1_matches = matches.clone();
+                    if matches.iter().any(|m| m.would_block) {
+                        would_block = true;
+                    }
+                }
+                WafResult::Allow => {}
+            }
+
+            // Add body for Phase 2 evaluation
+            if !body_bytes.is_empty() {
+                waf_ctx.parse_post_args(&body_bytes, Some(content_type));
+                waf_ctx.set_body(&body_bytes);
+            }
+
+            // Evaluate Phase 2 (with body)
+            let phase2_result = WafEngine::evaluate_phase2(&waf_config, &mut waf_ctx);
+
+            // Collect Phase 2 matches
+            let mut phase2_matches = Vec::new();
+
+            match &phase2_result {
+                WafResult::Block { rule_id, category, severity, message, matched_data, matched_var } => {
+                    would_block = true;
+                    phase2_matches.push(RuleMatch {
+                        rule_id: rule_id.clone(),
+                        category: category.clone(),
+                        severity: severity.clone(),
+                        score_delta: 0,
+                        matched_var: matched_var.clone(),
+                        matched_data: matched_data.clone(),
+                        message: message.clone(),
+                        would_block: true,
+                    });
+                }
+                WafResult::Score { matches, .. } => {
+                    phase2_matches = matches.clone();
+                    if matches.iter().any(|m| m.would_block) {
+                        would_block = true;
+                    }
+                }
+                WafResult::Allow => {}
+            }
+
+            // Get final anomaly score
+            let anomaly_score = waf_ctx.get_anomaly_score();
+            let anomaly_threshold = waf_config.anomaly_threshold;
+
+            // Check if score exceeds threshold
+            if anomaly_score >= anomaly_threshold {
+                would_block = true;
+            }
+
+            info!(
+                "WAF test completed: tenant={}, path={}, would_block={}, score={}/{}, matches={}",
+                tenant_id, path, would_block, anomaly_score, anomaly_threshold,
+                phase1_matches.len() + phase2_matches.len()
+            );
+
+            return Ok(waf_test_response(
+                would_block,
+                anomaly_score,
+                anomaly_threshold,
+                phase1_matches,
+                phase2_matches,
+            ));
+        } else {
+            // No WAF config - return empty result
+            return Ok(waf_test_response(false, 0, 5, Vec::new(), Vec::new()));
+        }
+    } else {
+        // Unknown domain
+        return Ok(proxy::error_response(
+            StatusCode::FORBIDDEN,
+            "Unknown domain for WAF test",
+        ));
+    }
+}
+
+/// Spend a one-time WAF test token. Deleting the key makes each token single use.
+async fn consume_waf_test_token(client: &fred::prelude::RedisClient, token: &str) -> bool {
+    use fred::interfaces::KeysInterface;
+
+    if token.len() != 64 || !token.bytes().all(|b| b.is_ascii_hexdigit()) {
+        return false;
+    }
+    client
+        .del::<i64, _>(format!("fh:waf_test:{}", token))
+        .await
+        .map(|deleted| deleted == 1)
+        .unwrap_or(false)
+}
+
+/// Trust profile for a client, restored from Redis on first sight
+async fn trust_for(
+    routes: &SharedRoutes,
+    state: Option<&SharedState>,
+    tenant_id: &str,
+    client_ip: &str,
+) -> Arc<waf::IpTrustProfile> {
+    let ip = client_ip.parse().unwrap_or(std::net::IpAddr::from([0, 0, 0, 0]));
+    let client = state.filter(|s| s.is_connected()).map(|s| s.client());
+    routes.trust_cache().get_or_restore(client, tenant_id, &ip).await
+}
+
 async fn handle_request(
     req: Request<Incoming>,
     _shared_config: SharedConfig,
@@ -664,7 +889,7 @@ async fn handle_request(
         .to_string();
 
     // Extract client IP (considers proxy headers like CF-Connecting-IP)
-    let client_ip = extract_client_ip(&headers_for_profile, &remote_addr.ip().to_string());
+    let client_ip = extract_client_ip(&headers_for_profile, remote_addr.ip());
 
     debug!("{} {} {} {}", remote_addr, method, host, path);
 
@@ -708,159 +933,10 @@ async fn handle_request(
         }
     }
 
-    // WAF Test Mode: Check for X-FH-WAF-Test header
-    // When present, evaluate WAF rules and return JSON results without proxying
-    let is_waf_test = req
-        .headers()
-        .get("x-fh-waf-test")
-        .map(|v| v.to_str().unwrap_or("") == "true")
-        .unwrap_or(false);
-
-    if is_waf_test {
-        debug!("WAF test mode enabled for {} {}", method, path);
-
-        // Look up tenant
-        if let Some(tenant_id) = shared_routes.lookup_tenant(&host) {
-            // Get WAF config
-            if let Some(waf_config) = shared_routes.get_waf_config(&tenant_id) {
-                // Check if path is whitelisted - skip WAF entirely
-                if WafEngine::should_bypass(&waf_config, &path, &client_ip) {
-                    debug!("WAF test mode: path {} is whitelisted, skipping evaluation", path);
-                    return Ok(Response::builder()
-                        .status(StatusCode::OK)
-                        .header("content-type", "application/json")
-                        .body(
-                            http_body_util::Full::new(Bytes::from(r#"{"bypassed":true,"reason":"path_whitelisted"}"#))
-                                .map_err(|never| match never {})
-                                .boxed()
-                        )
-                        .unwrap());
-                }
-
-                // Buffer request body for Phase 2 evaluation
-                let (parts, body) = req.into_parts();
-                let body_bytes = match body.collect().await {
-                    Ok(collected) => collected.to_bytes().to_vec(),
-                    Err(_) => Vec::new(),
-                };
-
-                // Get content-type for body parsing
-                let content_type = parts.headers
-                    .get("content-type")
-                    .and_then(|h| h.to_str().ok())
-                    .unwrap_or("");
-
-                // Create WAF context with headers
-                let mut waf_ctx = WafRequestContext::from_headers(
-                    &method,
-                    &path,
-                    &headers_for_profile,
-                    &client_ip,
-                );
-
-                // Evaluate Phase 1 (headers)
-                let phase1_result = WafEngine::evaluate_phase1(&waf_config, &mut waf_ctx);
-
-                // Collect Phase 1 matches
-                let mut phase1_matches = Vec::new();
-                let mut would_block = false;
-
-                match &phase1_result {
-                    WafResult::Block { rule_id, category, severity, message, matched_data, matched_var } => {
-                        would_block = true;
-                        phase1_matches.push(RuleMatch {
-                            rule_id: rule_id.clone(),
-                            category: category.clone(),
-                            severity: severity.clone(),
-                            score_delta: 0, // Block result doesn't have delta
-                            matched_var: matched_var.clone(),
-                            matched_data: matched_data.clone(),
-                            message: message.clone(),
-                            would_block: true,
-                        });
-                    }
-                    WafResult::Score { matches, .. } => {
-                        phase1_matches = matches.clone();
-                        if matches.iter().any(|m| m.would_block) {
-                            would_block = true;
-                        }
-                    }
-                    WafResult::Allow => {}
-                }
-
-                // Add body for Phase 2 evaluation
-                if !body_bytes.is_empty() {
-                    waf_ctx.parse_post_args(&body_bytes, Some(content_type));
-                    waf_ctx.set_body(&body_bytes);
-                }
-
-                // Evaluate Phase 2 (with body)
-                let phase2_result = WafEngine::evaluate_phase2(&waf_config, &mut waf_ctx);
-
-                // Collect Phase 2 matches
-                let mut phase2_matches = Vec::new();
-
-                match &phase2_result {
-                    WafResult::Block { rule_id, category, severity, message, matched_data, matched_var } => {
-                        would_block = true;
-                        phase2_matches.push(RuleMatch {
-                            rule_id: rule_id.clone(),
-                            category: category.clone(),
-                            severity: severity.clone(),
-                            score_delta: 0,
-                            matched_var: matched_var.clone(),
-                            matched_data: matched_data.clone(),
-                            message: message.clone(),
-                            would_block: true,
-                        });
-                    }
-                    WafResult::Score { matches, .. } => {
-                        phase2_matches = matches.clone();
-                        if matches.iter().any(|m| m.would_block) {
-                            would_block = true;
-                        }
-                    }
-                    WafResult::Allow => {}
-                }
-
-                // Get final anomaly score
-                let anomaly_score = waf_ctx.get_anomaly_score();
-                let anomaly_threshold = waf_config.anomaly_threshold;
-
-                // Check if score exceeds threshold
-                if anomaly_score >= anomaly_threshold {
-                    would_block = true;
-                }
-
-                info!(
-                    "WAF test completed: tenant={}, path={}, would_block={}, score={}/{}, matches={}",
-                    tenant_id, path, would_block, anomaly_score, anomaly_threshold,
-                    phase1_matches.len() + phase2_matches.len()
-                );
-
-                return Ok(waf_test_response(
-                    would_block,
-                    anomaly_score,
-                    anomaly_threshold,
-                    phase1_matches,
-                    phase2_matches,
-                ));
-            } else {
-                // No WAF config - return empty result
-                return Ok(waf_test_response(false, 0, 5, Vec::new(), Vec::new()));
-            }
-        } else {
-            // Unknown domain
-            return Ok(proxy::error_response(
-                StatusCode::FORBIDDEN,
-                "Unknown domain for WAF test",
-            ));
-        }
-    }
-
     // Track effective threshold from trust system for Phase 2 evaluation
     // This needs to be declared outside the early blocking scope so it's available for proxy calls
     let mut waf_effective_threshold: Option<i32> = None;
+    let mut waf_phase1_score = 0;
 
     // Check if request is blocked BEFORE route lookup
     // First check whitelist - whitelisted IPs bypass ALL blocking
@@ -878,6 +954,8 @@ async fn handle_request(
         if is_whitelisted {
             debug!("IP {} is whitelisted for tenant {}, skipping all block checks", client_ip, tenant_id);
         }
+
+        let trust_config = shared_routes.get_trust_config(&tenant_id).unwrap_or_default();
 
         // Only check blocks if NOT whitelisted
         if !is_whitelisted {
@@ -926,10 +1004,10 @@ async fn handle_request(
                         rs.record_dos_block(&tenant_id, &client_ip, &reason, "block", ttl_secs, &path);
                     }
                     // Feed DoS violation into trust system
-                    let trust_cache = shared_routes.trust_cache();
-                    if let Ok(ip_addr) = client_ip.parse::<std::net::IpAddr>() {
-                        let trust_profile = trust_cache.get_or_create(&tenant_id, &ip_addr);
-                        trust_profile.record_dos_violation(&reason);
+                    if trust_config.shares_signals() {
+                        trust_for(&shared_routes, state.as_ref(), &tenant_id, &client_ip)
+                            .await
+                            .record_dos_violation(&reason);
                     }
 
                     warn!("DoS blocked: {} for tenant {} - {} (ttl={}s)", client_ip, tenant_id, reason, ttl_secs);
@@ -942,10 +1020,10 @@ async fn handle_request(
                     }
 
                     // Record DoS throttle as warning (no demotion)
-                    let trust_cache = shared_routes.trust_cache();
-                    if let Ok(ip_addr) = client_ip.parse::<std::net::IpAddr>() {
-                        let trust_profile = trust_cache.get_or_create(&tenant_id, &ip_addr);
-                        trust_profile.record_dos_warning();
+                    if trust_config.shares_signals() {
+                        trust_for(&shared_routes, state.as_ref(), &tenant_id, &client_ip)
+                            .await
+                            .record_dos_warning();
                     }
 
                     debug!("DoS throttle: {} for tenant {} - {} (delay={}ms)", client_ip, tenant_id, reason, delay_ms);
@@ -974,10 +1052,10 @@ async fn handle_request(
                         rs.record_dos_block(&tenant_id, &client_ip, &reason, "challenge", retry_after_secs, &path);
                     }
                     // Feed DoS challenge into trust system as warning
-                    let trust_cache = shared_routes.trust_cache();
-                    if let Ok(ip_addr) = client_ip.parse::<std::net::IpAddr>() {
-                        let trust_profile = trust_cache.get_or_create(&tenant_id, &ip_addr);
-                        trust_profile.record_dos_warning();
+                    if trust_config.shares_signals() {
+                        trust_for(&shared_routes, state.as_ref(), &tenant_id, &client_ip)
+                            .await
+                            .record_dos_warning();
                     }
 
                     debug!("DoS challenge: {} for tenant {} - {}", client_ip, tenant_id, reason);
@@ -1098,10 +1176,10 @@ async fn handle_request(
             }
 
             // Feed Bot violation into trust system
-            let trust_cache = shared_routes.trust_cache();
-            if let Ok(ip_addr) = client_ip.parse::<std::net::IpAddr>() {
-                let trust_profile = trust_cache.get_or_create(&tenant_id, &ip_addr);
-                trust_profile.record_bot_violation(&category, &reason);
+            if trust_config.shares_signals() {
+                trust_for(&shared_routes, state.as_ref(), &tenant_id, &client_ip)
+                    .await
+                    .record_bot_violation(&category, &reason);
             }
 
             warn!(
@@ -1126,17 +1204,21 @@ async fn handle_request(
             let generation = waf_cache.get_tenant_generation(&tenant_id);
 
             // Get trust profile for this IP (adaptive WAF threshold system)
-            let trust_cache = shared_routes.trust_cache();
-            let client_ip_addr: std::net::IpAddr = client_ip.parse().unwrap_or_else(|_| "0.0.0.0".parse().unwrap());
-            let trust_profile = trust_cache.get_or_create(&tenant_id, &client_ip_addr);
-            let trust_level = trust_profile.get_trust_level();
-
-            // Get trust config for configurable level adjustments (loaded from Redis)
-            let trust_config = shared_routes.get_trust_config(&tenant_id);
+            let trust_profile =
+                trust_for(&shared_routes, state.as_ref(), &tenant_id, &client_ip).await;
+            let trust_level = if trust_config.enabled {
+                trust_profile.get_trust_level()
+            } else {
+                TrustLevel::Establishing // Neutral: the tenant's own threshold applies
+            };
 
             // Calculate effective threshold based on trust level and configurable adjustments
             let base_threshold = waf_config.anomaly_threshold;
-            let effective_threshold = trust_profile.effective_threshold(base_threshold, trust_config.as_ref());
+            let effective_threshold = if trust_config.enabled {
+                trust_profile.effective_threshold(base_threshold, Some(&trust_config))
+            } else {
+                base_threshold
+            };
 
             // Store effective threshold for Phase 2 evaluation
             waf_effective_threshold = Some(effective_threshold);
@@ -1152,6 +1234,9 @@ async fn handle_request(
                 &method,
                 &path,
                 query_string,
+                &headers_for_profile,
+                &client_ip,
+                effective_threshold,
                 None, // No body in Phase 1
                 generation,
             );
@@ -1198,7 +1283,10 @@ async fn handle_request(
             // Update trust profile based on WAF result
             // Key insight: warnings don't decrease trust, only blocks do
             let was_blocked = matches!(waf_result, WafResult::Block { .. });
-            trust_profile.update_after_request(anomaly_score, was_blocked);
+            if trust_config.enabled {
+                trust_profile.update_after_request(anomaly_score, was_blocked, &trust_config);
+            }
+            waf_phase1_score = anomaly_score;
 
             if cache_hit {
                 debug!("WAF cache hit for tenant {} path {}", tenant_id, path);
@@ -1530,7 +1618,12 @@ async fn handle_request(
         let max_body_size = route.load_balancer.max_body_size;
 
         // Get WAF config for Phase 2 evaluation during body buffering
-        let waf_config = shared_routes.get_waf_config(&tenant_id);
+        let waf_params = shared_routes.get_waf_config(&tenant_id).map(|config| proxy::WafRequestParams {
+            config,
+            effective_threshold: waf_effective_threshold,
+            phase1_score: waf_phase1_score,
+            client_ip: client_ip.clone(),
+        });
 
         // Get HTTP sticky session config for this tenant
         let (http_sticky_enabled, http_sticky_ttl_secs) = shared_routes.get_http_sticky_config(&tenant_id);
@@ -1556,14 +1649,14 @@ async fn handle_request(
             (None, None) // Sticky disabled - use normal selection
         };
 
-        let result = match (waf_config, sticky_upstream) {
-            (Some(waf_cfg), Some(upstream)) => {
+        let result = match (waf_params, sticky_upstream) {
+            (Some(waf), Some(upstream)) => {
                 // WAF + sticky session (pass trust-adjusted threshold for Phase 2)
-                proxy::proxy_request_with_waf_and_sticky(req, &route, &proxy_client, max_body_size, remote_addr, waf_cfg, upstream, waf_effective_threshold).await
+                proxy::proxy_request_with_waf_and_sticky(req, &route, &proxy_client, max_body_size, remote_addr, waf, upstream).await
             }
-            (Some(waf_cfg), None) => {
+            (Some(waf), None) => {
                 // WAF only (pass trust-adjusted threshold for Phase 2)
-                proxy::proxy_request_with_waf(req, &route, &proxy_client, max_body_size, remote_addr, waf_cfg, waf_effective_threshold).await
+                proxy::proxy_request_with_waf(req, &route, &proxy_client, max_body_size, remote_addr, waf).await
             }
             (None, Some(upstream)) => {
                 // Sticky session only
@@ -1650,10 +1743,10 @@ async fn handle_request(
                     );
 
                     // Update trust profile - WAF Phase 2 block should demote trust
-                    let trust_cache = shared_routes.trust_cache();
-                    if let Ok(ip_addr) = client_ip.parse::<std::net::IpAddr>() {
-                        let trust_profile = trust_cache.get_or_create(&tenant_id, &ip_addr);
-                        trust_profile.record_waf_violation(&block_info.rule_id, &block_info.category);
+                    if shared_routes.get_trust_config(&tenant_id).unwrap_or_default().enabled {
+                        trust_for(&shared_routes, state.as_ref(), &tenant_id, &client_ip)
+                            .await
+                            .record_waf_violation(&block_info.rule_id, &block_info.category);
                     }
                 }
 

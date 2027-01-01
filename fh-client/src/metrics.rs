@@ -691,58 +691,6 @@ pub fn compute_header_fingerprint(headers: &[(String, String)]) -> u32 {
     fingerprint
 }
 
-/// Extract client IP from request headers (priority chain)
-///
-/// Returns the real client IP, handling proxies like Cloudflare.
-pub fn extract_client_ip(headers: &[(String, String)], remote_addr: &str) -> String {
-    // Priority 1: CF-Connecting-IP (Cloudflare)
-    for (name, value) in headers {
-        if name.eq_ignore_ascii_case("cf-connecting-ip") {
-            return value.trim().to_string();
-        }
-    }
-
-    // Priority 2: True-Client-IP (Cloudflare Enterprise)
-    for (name, value) in headers {
-        if name.eq_ignore_ascii_case("true-client-ip") {
-            return value.trim().to_string();
-        }
-    }
-
-    // Priority 3: X-Forwarded-For (first IP)
-    for (name, value) in headers {
-        if name.eq_ignore_ascii_case("x-forwarded-for") {
-            if let Some(first_ip) = value.split(',').next() {
-                return first_ip.trim().to_string();
-            }
-        }
-    }
-
-    // Priority 4: X-Real-IP
-    for (name, value) in headers {
-        if name.eq_ignore_ascii_case("x-real-ip") {
-            return value.trim().to_string();
-        }
-    }
-
-    // Fallback: TCP remote address (strip port if present)
-    if let Some(idx) = remote_addr.rfind(':') {
-        // Check if this is IPv6 (contains multiple colons)
-        if remote_addr.matches(':').count() > 1 {
-            // IPv6: [::1]:8080 or ::1
-            if remote_addr.starts_with('[') {
-                if let Some(end) = remote_addr.find(']') {
-                    return remote_addr[1..end].to_string();
-                }
-            }
-            return remote_addr.to_string();
-        }
-        // IPv4: 127.0.0.1:8080
-        return remote_addr[..idx].to_string();
-    }
-    remote_addr.to_string()
-}
-
 /// Extract query parameter names from URL path
 pub fn extract_query_params(path: &str) -> Vec<&str> {
     if let Some(query_start) = path.find('?') {

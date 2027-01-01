@@ -25,7 +25,6 @@
 //!
 //! 1. **Category Prefiltering**: Uses Aho-Corasick to detect attack tokens.
 //!    If no tokens found for a category, all rules in that category are skipped.
-//!    Provides 80-90% speedup for clean traffic.
 //!
 //! 2. **Request Caching**: Caches WAF results by request signature (method + path + query + body hash).
 //!    Provides 10-50x speedup for repeated identical requests.
@@ -688,9 +687,17 @@ pub struct CompiledRule {
     /// Stored performance tier from Redis (if set during CRS loading)
     /// When present, this overrides the dynamically calculated tier
     pub stored_performance_tier: Option<PerformanceTier>,
+
+    /// Variable names this rule must not inspect (`!REQUEST_COOKIES:/__utm/`)
+    pub excluded_variables: Vec<Regex>,
 }
 
 impl CompiledRule {
+    /// Whether a reported variable name is excluded from this rule
+    pub fn excludes(&self, var_name: &str) -> bool {
+        self.excluded_variables.iter().any(|re| re.is_match(var_name))
+    }
+
     /// Calculate the performance tier for this rule based on its characteristics
     ///
     /// Rules are classified into tiers using multiple factors:

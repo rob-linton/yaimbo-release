@@ -1,15 +1,18 @@
 import 'dart:async';
 import 'dart:convert';
+import 'dart:io' show InternetAddress;
 
 import 'package:http/http.dart' as http;
 import 'package:synchronized/synchronized.dart';
 import 'package:uuid/uuid.dart';
 
 import '../redis_service.dart';
+import '../trust_ip_hash.dart';
 import '../models/ai_assistant_models.dart';
 import '../handlers/crs_handlers.dart' show applicationPresets;
 import 'ai_context_builder.dart';
 import 'ai_documentation_loader.dart';
+import 'waf_test_service.dart';
 
 /// Request queue to enforce rate limiting and prevent 429 errors from Anthropic API.
 /// Uses a singleton pattern with a lock to serialize API requests.
@@ -73,6 +76,114 @@ class AiSafetyLimits {
 
   /// Maximum conversation history messages to retain (token optimization)
   static const int maxHistoryMessages = 6;
+
+  /// Whether an action waits for a person even in auto mode: it weakens
+  /// protection for many requests at once, or changes where traffic goes.
+  static bool requiresApproval(PendingAction action) {
+    final params = action.parameters;
+    switch (action.tool) {
+      case 'update_mode':
+        return params['mode'] != 'block';
+      case 'toggle_category':
+        return params['enabled'] != true;
+      case 'update_trust_config':
+      case 'update_dos_config':
+        return params['enabled'] == false || params['mode'] == 'off';
+      case 'set_trust_level':
+        return params['level'] == 2; // Trusted
+      case 'apply_preset':
+      case 'update_waf_phases':
+      case 'add_path_whitelist':
+      case 'add_global_whitelist':
+      case 'add_bot_whitelist':
+      case 'create_route':
+      case 'update_route':
+      case 'delete_route':
+      case 'toggle_route':
+      case 'update_upstream_weights':
+      case 'reorder_routes':
+      case 'register_domain':
+      case 'delete_domain':
+      case 'request_tls_certificate':
+      case 'update_tls_mode':
+        return true;
+      default:
+        return false;
+    }
+  }
+
+  /// Limits that hold for every action, whoever approved it.
+  /// They live here and not in the prompt so that no input can change them.
+  static void validate(PendingAction action) {
+    final params = action.parameters;
+    switch (action.tool) {
+      case 'update_threshold':
+        final threshold = params['new_threshold'] as int;
+        if (threshold < minThreshold || threshold > maxThreshold) {
+          throw Exception(
+              'Threshold must be between $minThreshold and $maxThreshold');
+        }
+
+      case 'update_paranoia_level':
+        final level = params['level'] as int;
+        if (level < minParanoiaLevel) {
+          throw Exception('Paranoia level cannot be below $minParanoiaLevel');
+        }
+
+      case 'toggle_category':
+        final category = params['category'] as String;
+        if (params['enabled'] != true && criticalCategories.contains(category)) {
+          throw Exception('Cannot disable critical security category: $category');
+        }
+
+      case 'add_path_whitelist':
+        final path = params['path_pattern'] as String;
+        if (!RegExp(r'^/[^*]+\*?$').hasMatch(path)) {
+          throw Exception('Path must start with / and cannot cover the whole site');
+        }
+
+      case 'block_ip':
+      case 'block_ip_session':
+      case 'set_trust_level':
+      case 'reset_trust_profile':
+        final ip = params['ip'] as String;
+        if (InternetAddress.tryParse(ip) == null) {
+          throw Exception('Not an IP address: $ip');
+        }
+
+      case 'add_permanent_block':
+        final ip = params['ip'] as String;
+        if (InternetAddress.tryParse(ip.split('/').first) == null) {
+          throw Exception('Not an IP address or CIDR range: $ip');
+        }
+    }
+  }
+}
+
+/// Counts actions against the per-session and per-request limits
+class _ActionBudget {
+  final List<ActionResult> _earlier;
+  late int _applied = _earlier.where((r) => r.success).length;
+  int _exclusions = 0;
+
+  _ActionBudget(AiSession? session) : _earlier = session?.appliedResults ?? [];
+
+  void spend(PendingAction action) {
+    if (_applied >= AiSafetyLimits.maxActionsPerSession) {
+      throw Exception(
+          'Limit of ${AiSafetyLimits.maxActionsPerSession} actions per session reached');
+    }
+    if (action.tool == 'exclude_rule' &&
+        ++_exclusions > AiSafetyLimits.maxRulesExcludedPerRequest) {
+      throw Exception(
+          'At most ${AiSafetyLimits.maxRulesExcludedPerRequest} rules can be excluded at once');
+    }
+    _applied++;
+  }
+
+  /// Everything applied in the session, including [results]
+  List<ActionResult> record(List<ActionResult> results) =>
+      [..._earlier, ...results];
 }
 
 /// AI Assistant Service - Orchestrates Claude API calls and action execution.
@@ -88,8 +199,8 @@ class AiSafetyLimits {
 class AiAssistantService {
   final RedisService redis;
   String? _claudeApiKey;
-  final String claudeApiUrl = 'https://api.anthropic.com/v1/messages';
-  final String claudeModel = 'claude-sonnet-4-20250514';
+  final String claudeApiUrl;
+  final String claudeModel = ModelRoutingConfig.defaultModel;
 
   final AiContextBuilder _contextBuilder;
   final _uuid = const Uuid();
@@ -162,6 +273,7 @@ class AiAssistantService {
   AiAssistantService({
     required this.redis,
     String? claudeApiKey,
+    this.claudeApiUrl = 'https://api.anthropic.com/v1/messages',
   })  : _claudeApiKey = claudeApiKey,
         _contextBuilder = AiContextBuilder(redis);
 
@@ -280,7 +392,7 @@ class AiAssistantService {
   }) async {
     // If a specific model is requested, use it
     if (forceModel && preferredModel != null) {
-      return preferredModel;
+      return ModelRoutingConfig.currentModel(preferredModel);
     }
 
     // Get routing config
@@ -336,6 +448,8 @@ class AiAssistantService {
     final trimmedHistory = _trimHistory(conversationHistory);
     if (trimmedHistory != null) {
       for (final msg in trimmedHistory) {
+        // A reply that only proposed actions has no text; the API rejects empty content
+        if (msg.content.isEmpty) continue;
         messages.add({
           'role': msg.role,
           'content': msg.content,
@@ -350,7 +464,7 @@ class AiAssistantService {
 Here is the current WAF context for tenant "$tenantId":
 
 <context>
-${jsonEncode(context)}
+${AiDocumentationLoader.encodeContext(context)}
 </context>
 
 User request: $userMessage
@@ -380,12 +494,16 @@ User request: $userMessage
     // Parse response
     final content = response['content'] as List;
     final textBlocks = content.where((c) => c['type'] == 'text').toList();
-    final toolUseBlocks = content.where((c) => c['type'] == 'tool_use').toList();
+    final incomplete = _incompleteReason(response['stop_reason'] as String?);
+    final toolUseBlocks = incomplete == null
+        ? content.where((c) => c['type'] == 'tool_use').toList()
+        : const [];
 
     // Extract text response (empty string if AI only returned tool calls)
-    final responseText = textBlocks.isNotEmpty
-        ? textBlocks.map((t) => t['text']).join('\n')
-        : '';
+    final responseText = [
+      ...textBlocks.map((t) => t['text'] as String),
+      if (incomplete != null) incomplete,
+    ].join('\n');
 
     // Parse tool calls into pending actions
     final pendingActions = <PendingAction>[];
@@ -401,27 +519,12 @@ User request: $userMessage
 
     // Handle based on mode
     final appliedActions = <ActionResult>[];
-    if (mode == AiAssistantMode.auto && pendingActions.isNotEmpty) {
-      // Auto mode - execute all actions immediately
-      for (final action in pendingActions) {
-        try {
-          final result = await _executeAction(tenantId, action, 'ai_assistant');
-          appliedActions.add(ActionResult(
-            actionId: action.id,
-            success: true,
-            message: result,
-            undo: _getUndoAction(action),
-          ));
-        } catch (e) {
-          appliedActions.add(ActionResult(
-            actionId: action.id,
-            success: false,
-            error: e.toString(),
-          ));
-        }
+    final budget = _ActionBudget(await _loadSession(tenantId, sid));
+    if (mode == AiAssistantMode.auto) {
+      for (final action in _takeAutomatic(pendingActions)) {
+        appliedActions.add(
+            await _executeGuarded(tenantId, action, 'ai_assistant', budget));
       }
-      // Clear pending since all were applied
-      pendingActions.clear();
     }
 
     // Build proper chat messages for session storage (not Claude API messages)
@@ -453,7 +556,8 @@ User request: $userMessage
     }
 
     // Store session state with proper chat messages
-    await _saveSession(tenantId, sid, chatMessages, pendingActions);
+    await _saveSession(tenantId, sid, chatMessages, pendingActions,
+        appliedResults: budget.record(appliedActions));
 
     // Extract analysis if available
     AiAnalysis? analysis;
@@ -533,6 +637,8 @@ User request: $userMessage
     final trimmedHistory = _trimHistory(conversationHistory);
     if (trimmedHistory != null) {
       for (final msg in trimmedHistory) {
+        // A reply that only proposed actions has no text; the API rejects empty content
+        if (msg.content.isEmpty) continue;
         messages.add({
           'role': msg.role,
           'content': msg.content,
@@ -547,7 +653,7 @@ User request: $userMessage
 Here is the current WAF context for tenant "$tenantId":
 
 <context>
-${jsonEncode(context)}
+${AiDocumentationLoader.encodeContext(context)}
 </context>
 
 User request: $userMessage
@@ -573,6 +679,7 @@ User request: $userMessage
     int totalOutputTokens = 0;
     final textBuffer = StringBuffer();
     final toolUseBlocks = <Map<String, dynamic>>[];
+    String? stopReason;
 
     try {
       await for (final event in _callClaudeStreaming(
@@ -631,6 +738,7 @@ User request: $userMessage
             }
           }
         } else if (event['type'] == 'message_delta') {
+          stopReason = event['delta']?['stop_reason'] as String? ?? stopReason;
           final usage = event['usage'] as Map<String, dynamic>?;
           if (usage != null) {
             totalOutputTokens = usage['output_tokens'] as int? ?? 0;
@@ -668,10 +776,21 @@ User request: $userMessage
       );
     }
 
+    final incomplete = _incompleteReason(stopReason);
+    if (incomplete != null) {
+      toolUseBlocks.clear();
+      textBuffer.write(textBuffer.isEmpty ? incomplete : '\n$incomplete');
+      yield StreamEvent(
+        type: StreamEventType.textDelta,
+        data: {'text': incomplete},
+      );
+    }
+
     // Parse tool calls into pending actions
     final pendingActions = <PendingAction>[];
     for (final toolUse in toolUseBlocks) {
       final input = toolUse['input'];
+      if (input is String && input.isNotEmpty) continue; // Not valid JSON
       final params = input is Map<String, dynamic> ? input : <String, dynamic>{};
       final action = PendingAction(
         id: toolUse['id'] as String? ?? _uuid.v4(),
@@ -682,7 +801,11 @@ User request: $userMessage
       pendingActions.add(action);
     }
 
-    // Yield pending actions
+    // In auto mode, take out what may run without approval
+    final automatic = mode == AiAssistantMode.auto
+        ? _takeAutomatic(pendingActions)
+        : const <PendingAction>[];
+
     if (pendingActions.isNotEmpty) {
       yield StreamEvent(
         type: StreamEventType.pendingActions,
@@ -692,48 +815,28 @@ User request: $userMessage
       );
     }
 
-    // Handle auto mode - execute actions immediately
     final appliedActions = <ActionResult>[];
-    if (mode == AiAssistantMode.auto && pendingActions.isNotEmpty) {
+    final budget = _ActionBudget(await _loadSession(tenantId, sid));
+    if (automatic.isNotEmpty) {
       yield StreamEvent(
         type: StreamEventType.status,
         data: {'status': 'Applying actions...'},
       );
 
-      for (final action in pendingActions) {
-        try {
-          final result = await _executeAction(tenantId, action, 'ai_assistant');
-          appliedActions.add(ActionResult(
-            actionId: action.id,
-            success: true,
-            message: result,
-            undo: _getUndoAction(action),
-          ));
-          yield StreamEvent(
-            type: StreamEventType.actionApplied,
-            data: {
-              'action_id': action.id,
-              'success': true,
-              'message': result,
-            },
-          );
-        } catch (e) {
-          appliedActions.add(ActionResult(
-            actionId: action.id,
-            success: false,
-            error: e.toString(),
-          ));
-          yield StreamEvent(
-            type: StreamEventType.actionApplied,
-            data: {
-              'action_id': action.id,
-              'success': false,
-              'error': e.toString(),
-            },
-          );
-        }
+      for (final action in automatic) {
+        final result =
+            await _executeGuarded(tenantId, action, 'ai_assistant', budget);
+        appliedActions.add(result);
+        yield StreamEvent(
+          type: StreamEventType.actionApplied,
+          data: {
+            'action_id': action.id,
+            'success': result.success,
+            if (result.message != null) 'message': result.message,
+            if (result.error != null) 'error': result.error,
+          },
+        );
       }
-      pendingActions.clear();
     }
 
     // Build proper chat messages for session storage (not Claude API messages)
@@ -766,7 +869,8 @@ User request: $userMessage
     }
 
     // Save session with proper chat messages
-    await _saveSession(tenantId, sid, chatMessages, pendingActions);
+    await _saveSession(tenantId, sid, chatMessages, pendingActions,
+        appliedResults: budget.record(appliedActions));
 
     // Yield completion with final response
     yield StreamEvent(
@@ -785,6 +889,39 @@ User request: $userMessage
     );
   }
 
+  Map<String, String> get _requestHeaders => {
+        'Content-Type': 'application/json',
+        'x-api-key': _claudeApiKey!,
+        'anthropic-version': '2023-06-01',
+        'anthropic-beta': 'server-side-fallback-2026-07-01',
+      };
+
+  Map<String, dynamic> _requestBody(
+    String? model,
+    String systemPrompt,
+    List<Map<String, dynamic>> messages,
+    List<Map<String, dynamic>> tools,
+  ) =>
+      {
+        'model': model ?? claudeModel,
+        'max_tokens': 16000, // Includes the model's thinking
+        'output_config': {'effort': 'medium'},
+        // Attack payloads in the context can trip a safety classifier; let
+        // another model answer instead of failing the request
+        'fallbacks': 'default',
+        'system': systemPrompt,
+        'messages': messages,
+        'tools': tools,
+      };
+
+  /// Explain a response that stopped early, or return null if it is complete
+  static String? _incompleteReason(String? stopReason) => switch (stopReason) {
+        'refusal' => 'The model declined this request, so no changes were proposed.',
+        'max_tokens' => 'The response was cut off, so no changes were proposed. '
+            'Try a narrower question.',
+        _ => null,
+      };
+
   /// Call Claude API with streaming enabled and rate limiting
   Stream<Map<String, dynamic>> _callClaudeStreaming({
     required String systemPrompt,
@@ -798,17 +935,9 @@ User request: $userMessage
     final client = http.Client();
     try {
       final request = http.Request('POST', Uri.parse(claudeApiUrl));
-      request.headers.addAll({
-        'Content-Type': 'application/json',
-        'x-api-key': _claudeApiKey!,
-        'anthropic-version': '2023-06-01',
-      });
+      request.headers.addAll(_requestHeaders);
       request.body = jsonEncode({
-        'model': model ?? claudeModel,
-        'max_tokens': 4096,
-        'system': systemPrompt,
-        'messages': messages,
-        'tools': tools,
+        ..._requestBody(model, systemPrompt, messages, tools),
         'stream': true,
       });
 
@@ -875,6 +1004,45 @@ User request: $userMessage
     }
   }
 
+  /// Split off the actions auto mode may run. The rest stay in [pending] and
+  /// wait for a person.
+  List<PendingAction> _takeAutomatic(List<PendingAction> pending) {
+    final automatic =
+        pending.where((a) => !AiSafetyLimits.requiresApproval(a)).toList();
+    pending.removeWhere(automatic.contains);
+    return automatic;
+  }
+
+  /// The only way an action runs: limits are checked, the outcome is audited.
+  Future<ActionResult> _executeGuarded(
+    String tenantId,
+    PendingAction action,
+    String actor,
+    _ActionBudget budget,
+  ) async {
+    try {
+      AiSafetyLimits.validate(action);
+      budget.spend(action);
+      final message = await _executeAction(tenantId, action, actor);
+      await _auditLog(tenantId, action, actor, true);
+      return ActionResult(
+        actionId: action.id,
+        success: true,
+        message: message,
+        undo: _getUndoAction(action),
+      );
+    } catch (e) {
+      // ignore: avoid_print
+      print('[AI Action] ${action.tool} failed: $e');
+      await _auditLog(tenantId, action, actor, false, error: e.toString());
+      return ActionResult(
+        actionId: action.id,
+        success: false,
+        error: e.toString(),
+      );
+    }
+  }
+
   /// Apply approved actions
   Future<ApplyResponse> applyActions({
     required String tenantId,
@@ -921,6 +1089,7 @@ User request: $userMessage
     // Find and execute requested actions
     // ignore: avoid_print
     print('[AI Apply] Processing ${actionIds.length} action(s), session has ${session.pendingActions.length} pending');
+    final budget = _ActionBudget(session);
     for (final actionId in actionIds) {
       final action = session.pendingActions.where((a) => a.id == actionId).firstOrNull;
       if (action == null) {
@@ -934,34 +1103,7 @@ User request: $userMessage
         continue;
       }
 
-      try {
-        // Validate safety limits
-        _validateSafetyLimits(action);
-
-        // ignore: avoid_print
-        print('[AI Action] Executing tool=${action.tool} params=${action.parameters}');
-        final message = await _executeAction(tenantId, action, actor);
-        // ignore: avoid_print
-        print('[AI Action] Success: $message');
-        results.add(ActionResult(
-          actionId: actionId,
-          success: true,
-          message: message,
-          undo: _getUndoAction(action),
-        ));
-
-        // Log to audit trail
-        await _auditLog(tenantId, action, actor, true);
-      } catch (e) {
-        // ignore: avoid_print
-        print('[AI Action] Error executing tool=${action.tool}: $e');
-        results.add(ActionResult(
-          actionId: actionId,
-          success: false,
-          error: e.toString(),
-        ));
-        await _auditLog(tenantId, action, actor, false, error: e.toString());
-      }
+      results.add(await _executeGuarded(tenantId, action, actor, budget));
     }
 
     // Update session - remove applied actions from pending
@@ -969,7 +1111,10 @@ User request: $userMessage
     final remainingActions = session.pendingActions
         .where((a) => !appliedIds.contains(a.id))
         .toList();
-    await _saveSession(tenantId, session.id, [], remainingActions);
+    await updateSessionActions(tenantId, session.id,
+        remainingActions.map((a) => a.toJson()).toList());
+    await _saveSession(tenantId, session.id, [], remainingActions,
+        appliedResults: budget.record(results));
 
     return ApplyResponse(results: results);
   }
@@ -1006,18 +1151,8 @@ User request: $userMessage
       attempt++;
       final response = await http.post(
         Uri.parse(claudeApiUrl),
-        headers: {
-          'Content-Type': 'application/json',
-          'x-api-key': _claudeApiKey!,
-          'anthropic-version': '2023-06-01',
-        },
-        body: jsonEncode({
-          'model': model ?? claudeModel,
-          'max_tokens': 4096,
-          'system': systemPrompt,
-          'messages': messages,
-          'tools': tools,
-        }),
+        headers: _requestHeaders,
+        body: jsonEncode(_requestBody(model, systemPrompt, messages, tools)),
       );
 
       if (response.statusCode == 200) {
@@ -2605,6 +2740,7 @@ User request: $userMessage
       'tenant_id': tenantId,
       'ip': ip,
       'reason': reason,
+      'duration_secs': durationHours * 3600,
     }));
 
     return 'Blocked IP $ip for $durationHours hours';
@@ -2838,25 +2974,19 @@ User request: $userMessage
     final ip = params['ip'] as String;
     final note = params['note'] as String;
 
-    // Add to permanent blocklist
-    await redis.sadd('fh:tenant:$tenantId:blocklist', ip);
-
-    // Store metadata
-    await redis.hset(
-      'fh:tenant:$tenantId:blocklist:metadata',
-      ip,
-      jsonEncode({
-        'note': note,
-        'added_at': DateTime.now().millisecondsSinceEpoch,
-        'added_by': 'ai_assistant',
-      }),
-    );
-
-    // Publish update
+    // Same keys and message as MetricsHandlers.addPermanentBlock
+    await redis.sadd('fh:tenant:$tenantId:blocks:permanent', ip);
+    await redis.hmset('fh:tenant:$tenantId:blocks:permanent:meta:$ip', {
+      'reason': note,
+      'blocked_at': (DateTime.now().millisecondsSinceEpoch ~/ 1000).toString(),
+      'blocked_by': 'ai_assistant',
+      'requests_blocked': '0',
+    });
     await redis.publish('fh:routes:updates', jsonEncode({
-      'action': 'blocklist_updated',
+      'action': 'permanent_block_added',
       'tenant_id': tenantId,
       'ip': ip,
+      'reason': note,
     }));
 
     return 'Added $ip to permanent blocklist';
@@ -2865,17 +2995,16 @@ User request: $userMessage
   Future<String> _removePermanentBlock(String tenantId, Map<String, dynamic> params) async {
     final ip = params['ip'] as String;
 
-    // Remove from permanent blocklist
-    await redis.srem('fh:tenant:$tenantId:blocklist', ip);
-
-    // Remove metadata
-    await redis.hdel('fh:tenant:$tenantId:blocklist:metadata', ip);
-
-    // Publish update
+    // The reason tells fh-client which kind of rule to remove
+    final metaKey = 'fh:tenant:$tenantId:blocks:permanent:meta:$ip';
+    final reason = (await redis.hgetall(metaKey))['reason'] ?? '';
+    await redis.srem('fh:tenant:$tenantId:blocks:permanent', ip);
+    await redis.del(metaKey);
     await redis.publish('fh:routes:updates', jsonEncode({
-      'action': 'blocklist_updated',
+      'action': 'permanent_block_removed',
       'tenant_id': tenantId,
       'ip': ip,
+      'reason': reason,
     }));
 
     return 'Removed $ip from permanent blocklist';
@@ -2999,8 +3128,7 @@ User request: $userMessage
       throw Exception('Trust level must be between 0 and 4');
     }
 
-    // Hash the IP for privacy (same as fh-client does)
-    final ipHash = ip.hashCode.toRadixString(16);
+    final ipHash = trustIpHash(ip);
 
     // Get current level for the event
     final currentData = await redis.hgetall('fh:tenant:$tenantId:trust:$ipHash');
@@ -3011,7 +3139,7 @@ User request: $userMessage
     // Update trust profile
     await redis.hmset('fh:tenant:$tenantId:trust:$ipHash', {
       'level': level.toString(),
-      'last_request': DateTime.now().millisecondsSinceEpoch.toString(),
+      'last_request': (DateTime.now().millisecondsSinceEpoch ~/ 1000).toString(),
     });
 
     // Set 2h TTL on the profile
@@ -3043,8 +3171,7 @@ User request: $userMessage
     final ip = params['ip'] as String;
     final reason = params['reason'] as String;
 
-    // Hash the IP
-    final ipHash = ip.hashCode.toRadixString(16);
+    final ipHash = trustIpHash(ip);
 
     // Get current level for the event
     final currentData = await redis.hgetall('fh:tenant:$tenantId:trust:$ipHash');
@@ -3186,9 +3313,9 @@ User request: $userMessage
     await _publishCrsUpdate(tenantId);
 
     final tierDescriptions = {
-      'essential': 'Essential (~150 rules, lowest latency)',
-      'balanced': 'Balanced (~500 rules, recommended)',
-      'comprehensive': 'Comprehensive (~1500 rules, maximum protection)',
+      'essential': 'Essential (fewest rules, lowest latency)',
+      'balanced': 'Balanced (recommended)',
+      'comprehensive': 'Comprehensive (all rules, maximum protection)',
     };
 
     return 'Updated performance tier from $originalTier to $tier: ${tierDescriptions[tier]}';
@@ -3201,37 +3328,16 @@ User request: $userMessage
     final headers = params['headers'] as Map<String, dynamic>?;
     final body = params['body'] as String?;
 
-    // Call the CRS test endpoint internally
-    // Note: This requires the tenant's CRS config to be loaded
-    // For now, return a simulated response based on common patterns
-    final suspiciousPatterns = <String, String>{
-      r'["\x27]': 'SQL injection (quotes)',
-      r'<script': 'XSS attack (script tag)',
-      r'\.\.\/': 'Path traversal',
-      r'(?:union|select|insert|update|delete|drop)\s': 'SQL keywords',
-      r'\$\{': 'Template injection',
-      r'%00': 'Null byte injection',
-    };
-
-    final matchedPatterns = <String>[];
-    final headersStr = headers?.entries.map((e) => '${e.key}:${e.value}').join('&') ?? '';
-    final testData = '$path?${queryString ?? ''}&${body ?? ''}&$headersStr';
-
-    for (final entry in suspiciousPatterns.entries) {
-      if (RegExp(entry.key, caseSensitive: false).hasMatch(testData)) {
-        matchedPatterns.add(entry.value);
-      }
-    }
-
-    if (matchedPatterns.isEmpty) {
-      return 'Test result: Request would PASS (no suspicious patterns detected)\n'
-          'Method: $method, Path: $path';
-    } else {
-      return 'Test result: Request would likely be BLOCKED\n'
-          'Method: $method, Path: $path\n'
-          'Detected patterns: ${matchedPatterns.join(', ')}\n'
-          'Note: Actual behavior depends on WAF configuration';
-    }
+    final query =
+        queryString == null || queryString.isEmpty ? '' : '?$queryString';
+    final result = await WafTestService(redis).run(
+      tenantId,
+      method: method,
+      path: '$path$query',
+      headers: headers ?? const {},
+      body: body,
+    );
+    return 'WAF result for $method $path$query: ${jsonEncode(result)}';
   }
 
   // ==================== Route Management Tool Implementations ====================
@@ -3511,35 +3617,6 @@ User request: $userMessage
       'action': 'crs_config_updated',
       'tenant_id': tenantId,
     }));
-  }
-
-  void _validateSafetyLimits(PendingAction action) {
-    switch (action.tool) {
-      case 'update_threshold':
-        final threshold = action.parameters['new_threshold'] as int;
-        if (threshold < AiSafetyLimits.minThreshold ||
-            threshold > AiSafetyLimits.maxThreshold) {
-          throw Exception(
-              'Threshold must be between ${AiSafetyLimits.minThreshold} and ${AiSafetyLimits.maxThreshold}');
-        }
-        break;
-
-      case 'update_paranoia_level':
-        final level = action.parameters['level'] as int;
-        if (level < AiSafetyLimits.minParanoiaLevel) {
-          throw Exception(
-              'Paranoia level cannot be below ${AiSafetyLimits.minParanoiaLevel}');
-        }
-        break;
-
-      case 'toggle_category':
-        final category = action.parameters['category'] as String;
-        final enabled = action.parameters['enabled'] as bool;
-        if (!enabled && AiSafetyLimits.criticalCategories.contains(category)) {
-          throw Exception('Cannot disable critical security category: $category');
-        }
-        break;
-    }
   }
 
   Map<String, dynamic>? _getUndoAction(PendingAction action) {

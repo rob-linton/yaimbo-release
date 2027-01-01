@@ -507,7 +507,7 @@ class AiContextBuilder {
   /// Get trust system status
   Future<Map<String, dynamic>> _getTrustStatus(String tenantId) async {
     final configMap = await redis.hgetall('fh:tenant:$tenantId:trust:config');
-    final enabled = configMap['enabled'] == 'true';
+    final enabled = configMap['enabled'] != 'false';
 
     // Get trust level distribution by scanning profiles
     final stats = await _getTrustStats(tenantId);
@@ -522,15 +522,15 @@ class AiContextBuilder {
   Future<Map<String, dynamic>> _getTrustConfig(String tenantId) async {
     final config = await redis.hgetall('fh:tenant:$tenantId:trust:config');
     return {
-      'enabled': config['enabled'] == 'true',
-      'level_0_adjustment': int.tryParse(config['level_0_adjustment'] ?? '') ?? 3,
+      'enabled': config['enabled'] != 'false',
+      'level_0_adjustment': int.tryParse(config['level_0_adjustment'] ?? '') ?? 0,
       'level_1_adjustment': int.tryParse(config['level_1_adjustment'] ?? '') ?? 0,
       'level_2_adjustment': int.tryParse(config['level_2_adjustment'] ?? '') ?? 5,
       'level_3_adjustment': int.tryParse(config['level_3_adjustment'] ?? '') ?? -2,
       'promote_threshold': int.tryParse(config['promote_threshold'] ?? '') ?? 100,
       'recovery_cooldown_secs': int.tryParse(config['recovery_cooldown_secs'] ?? '') ?? 1800,
-      'behavioral_enabled': config['behavioral_enabled'] == 'true',
-      'cross_system_enabled': config['cross_system_enabled'] == 'true',
+      'behavioral_enabled': config['behavioral_enabled'] != 'false',
+      'cross_system_enabled': config['cross_system_enabled'] != 'false',
     };
   }
 
@@ -659,23 +659,14 @@ class AiContextBuilder {
 
   /// Get blocklist (permanent and session blocks)
   Future<Map<String, dynamic>> _getBlocklist(String tenantId) async {
-    final allBlocked = await redis.smembers('fh:tenant:$tenantId:blocklist');
-    final sessionBlocks = <String>[];
-    final permanentBlocks = <String>[];
-
-    for (final ip in allBlocked) {
-      final meta = await redis.hgetall('fh:tenant:$tenantId:blocklist:meta:$ip');
-      if (meta['auto_expire'] == 'true') {
-        sessionBlocks.add(ip);
-      } else {
-        permanentBlocks.add(ip);
-      }
-    }
+    final session = await redis.smembers('fh:tenant:$tenantId:blocklist');
+    final permanent =
+        await redis.smembers('fh:tenant:$tenantId:blocks:permanent');
 
     return {
-      'permanent': permanentBlocks,
-      'session': sessionBlocks,
-      'total': allBlocked.length,
+      'permanent': permanent.toList(),
+      'session': session.toList(),
+      'total': permanent.length + session.length,
     };
   }
 

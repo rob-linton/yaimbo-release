@@ -194,40 +194,46 @@ impl WafRequestContext {
         if self.prefilter_input.is_none() {
             let mut input = String::with_capacity(4096);
 
-            // Add query string
-            if let Some(ref qs) = self.query_string {
-                input.push_str(qs);
+            // Anything a rule can inspect must appear here, otherwise an attack
+            // in that field skips its whole category. The URI is added raw and
+            // decoded because rules match after urlDecode.
+            input.push_str(&self.uri);
+            input.push(' ');
+            input.push_str(&percent_encoding::percent_decode_str(&self.uri).decode_utf8_lossy());
+            input.push(' ');
+
+            for (name, value) in &self.headers {
+                input.push_str(name);
+                input.push(' ');
+                input.push_str(value);
                 input.push(' ');
             }
 
-            // Add all GET argument values
-            for values in self.args_get.values() {
+            // Decoded argument names and values
+            for (name, values) in self.args_get.iter().chain(self.args_post.iter()) {
+                input.push_str(name);
+                input.push(' ');
                 for v in values {
                     input.push_str(v);
                     input.push(' ');
                 }
             }
 
-            // Add all POST argument values
-            for values in self.args_post.values() {
-                for v in values {
-                    input.push_str(v);
-                    input.push(' ');
-                }
-            }
-
-            // Add cookie values
-            for v in self.cookies.values() {
-                input.push_str(v);
+            for (name, value) in &self.cookies {
+                input.push_str(name);
+                input.push(' ');
+                input.push_str(value);
                 input.push(' ');
             }
 
-            // Add first 4KB of body (if text)
+            for file in &self.files {
+                input.push_str(&file.filename);
+                input.push(' ');
+            }
+
+            // The whole body: a cap here would let padding hide a payload
             if let Some(ref body) = self.body {
-                let max_len = body.len().min(4096);
-                if let Ok(body_str) = std::str::from_utf8(&body[..max_len]) {
-                    input.push_str(body_str);
-                }
+                input.push_str(&String::from_utf8_lossy(body));
             }
 
             self.prefilter_input = Some(input);
@@ -911,12 +917,9 @@ impl WafResponseContext {
         if self.prefilter_input.is_none() {
             let mut input = String::with_capacity(4096);
 
-            // Add first 4KB of body (if text)
+            // The whole body: a cap here would let padding hide a payload
             if let Some(ref body) = self.body {
-                let max_len = body.len().min(4096);
-                if let Ok(body_str) = std::str::from_utf8(&body[..max_len]) {
-                    input.push_str(body_str);
-                }
+                input.push_str(&String::from_utf8_lossy(body));
             }
 
             self.prefilter_input = Some(input);

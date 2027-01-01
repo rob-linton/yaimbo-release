@@ -4,6 +4,7 @@ import 'package:shelf/shelf.dart';
 
 import '../auth_service.dart';
 import '../redis_service.dart';
+import '../trust_ip_hash.dart';
 import '../middleware/auth_middleware.dart';
 
 /// Handlers for Trust System management.
@@ -30,17 +31,6 @@ class TrustHandlers {
   String _eventsKey(String tenantId) => 'fh:tenant:$tenantId:trust:events';
   String _profileKey(String tenantId, String ipHash) =>
       'fh:tenant:$tenantId:trust:$ipHash';
-
-  /// Hash an IP address for Redis key storage
-  String _hashIp(String ip) {
-    // Simple hash - same as Rust implementation
-    var hash = 0;
-    for (var i = 0; i < ip.length; i++) {
-      hash = ((hash << 5) - hash) + ip.codeUnitAt(i);
-      hash = hash & 0xFFFFFFFFFFFFFFFF; // 64-bit mask
-    }
-    return hash.abs().toRadixString(16);
-  }
 
   /// Add an entry to the tenant's audit log for trust changes
   Future<void> _auditLog(
@@ -78,6 +68,16 @@ class TrustHandlers {
     await redisService.publish('fh:routes:updates', jsonEncode(message));
   }
 
+  /// Tell fh-client to drop its copy of a profile and reload it from Redis
+  Future<void> _publishProfileChange(
+      String tenantId, String action, String ipHash) async {
+    await redisService.publish('fh:routes:updates', jsonEncode({
+      'action': action,
+      'tenant_id': tenantId,
+      'ip_hash': ipHash,
+    }));
+  }
+
   /// GET /api/tenants/{id}/trust - Get trust config and stats
   Future<Response> getConfig(Request request, String tenantId) async {
     final accessCheck = checkTenantAccess(request, tenantId);
@@ -88,8 +88,8 @@ class TrustHandlers {
 
     // Build response with defaults
     final config = {
-      'enabled': configMap['enabled'] == 'true',
-      'level_0_adjustment': int.tryParse(configMap['level_0_adjustment'] ?? '') ?? 3,
+      'enabled': configMap['enabled'] != 'false',
+      'level_0_adjustment': int.tryParse(configMap['level_0_adjustment'] ?? '') ?? 0,
       'level_1_adjustment': int.tryParse(configMap['level_1_adjustment'] ?? '') ?? 0,
       'level_2_adjustment': int.tryParse(configMap['level_2_adjustment'] ?? '') ?? 5,
       'level_3_adjustment': int.tryParse(configMap['level_3_adjustment'] ?? '') ?? -2,
@@ -200,7 +200,7 @@ class TrustHandlers {
     final accessCheck = checkTenantAccess(request, tenantId);
     if (accessCheck != null) return accessCheck;
 
-    final ipHash = _hashIp(ip);
+    final ipHash = trustIpHash(ip);
     final profileData = await redisService.hgetall(_profileKey(tenantId, ipHash));
 
     if (profileData.isEmpty) {
@@ -244,7 +244,7 @@ class TrustHandlers {
     final superAdminCheck = checkSuperAdmin(request);
     if (superAdminCheck != null) return superAdminCheck;
 
-    final ipHash = _hashIp(ip);
+    final ipHash = trustIpHash(ip);
     final key = _profileKey(tenantId, ipHash);
 
     // Reset all fields to initial state
@@ -256,6 +256,8 @@ class TrustHandlers {
       'last_violation': '0',
       'behavioral': '0',
     });
+
+    await _publishProfileChange(tenantId, 'trust_profile_reset', ipHash);
 
     // Record trust event
     await _recordTrustEvent(tenantId, ip, -1, 0, 'admin_reset');
@@ -283,7 +285,7 @@ class TrustHandlers {
           headers: {'content-type': 'application/json'});
     }
 
-    final ipHash = _hashIp(ip);
+    final ipHash = trustIpHash(ip);
     final key = _profileKey(tenantId, ipHash);
 
     // Get previous level for event
@@ -292,6 +294,7 @@ class TrustHandlers {
 
     // Update level
     await redisService.hset(key, 'level', newLevel.toString());
+    await _publishProfileChange(tenantId, 'trust_level_set', ipHash);
 
     // Record trust event
     await _recordTrustEvent(tenantId, ip, prevLevel, newLevel, 'admin_set');
@@ -352,7 +355,7 @@ class TrustHandlers {
     final event = {
       'timestamp': DateTime.now().millisecondsSinceEpoch ~/ 1000,
       'ip_masked': _maskIp(ip),
-      'ip_hash': _hashIp(ip),
+      'ip_hash': trustIpHash(ip),
       'previous_level': previousLevel,
       'previous_level_name': _levelName(previousLevel),
       'new_level': newLevel,

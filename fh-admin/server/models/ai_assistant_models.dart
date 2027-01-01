@@ -607,24 +607,24 @@ class AiCostConfig {
     required this.outputCostPerMillion,
   });
 
-  /// Default pricing based on Anthropic's published rates (as of Jan 2025)
+  /// Default pricing based on Anthropic's published rates (as of Jan 2027)
   factory AiCostConfig.defaultPricing() {
     return AiCostConfig(
       inputCostPerMillion: {
-        'claude-sonnet-4-20250514': 300, // $3.00 per 1M input tokens
-        'claude-opus-4-5-20251101': 1500, // $15.00 per 1M input tokens
+        ModelRoutingConfig.defaultModel: 200, // $2.00 per 1M input tokens
+        ModelRoutingConfig.defaultComplexModel: 400, // $4.00 per 1M input tokens
       },
       outputCostPerMillion: {
-        'claude-sonnet-4-20250514': 1500, // $15.00 per 1M output tokens
-        'claude-opus-4-5-20251101': 7500, // $75.00 per 1M output tokens
+        ModelRoutingConfig.defaultModel: 1000, // $10.00 per 1M output tokens
+        ModelRoutingConfig.defaultComplexModel: 2000, // $20.00 per 1M output tokens
       },
     );
   }
 
   /// Calculate cost for a request in cents
   int calculateCost(String model, int inputTokens, int outputTokens) {
-    final inputRate = inputCostPerMillion[model] ?? 300; // Default to Sonnet
-    final outputRate = outputCostPerMillion[model] ?? 1500;
+    final inputRate = inputCostPerMillion[model] ?? 200; // Default to Sonnet
+    final outputRate = outputCostPerMillion[model] ?? 1000;
 
     // Cost = (tokens / 1M) * rate_per_million
     final inputCost = (inputTokens * inputRate) / 1000000;
@@ -660,22 +660,33 @@ class ModelRoutingConfig {
   /// Whether to auto-route based on query analysis
   final bool autoRouteEnabled;
 
-  /// Default model for all queries (use Sonnet for everything to ensure availability)
-  static const String defaultModel = 'claude-sonnet-4-20250514';
+  /// Default model for simple and standard queries, and for the health check
+  static const String defaultModel = 'claude-sonnet-5-6';
+
+  /// Default model for complex queries
+  static const String defaultComplexModel = 'claude-opus-5-6';
+
+  /// Replace a stored model that the API no longer serves, or soon will not
+  static String currentModel(String model) => switch (model) {
+        'claude-sonnet-4-20250514' => defaultModel,
+        'claude-opus-4-5-20251101' => defaultComplexModel,
+        _ => model,
+      };
 
   ModelRoutingConfig({
     this.simpleModel = defaultModel,
     this.standardModel = defaultModel,
-    this.complexModel = 'claude-opus-4-5-20251101',
+    this.complexModel = defaultComplexModel,
     this.autoRouteEnabled = true,
   });
 
   factory ModelRoutingConfig.fromJson(Map<String, dynamic> json) {
     return ModelRoutingConfig(
-      simpleModel: json['simple_model'] as String? ?? defaultModel,
-      standardModel: json['standard_model'] as String? ?? defaultModel,
+      simpleModel: currentModel(json['simple_model'] as String? ?? defaultModel),
+      standardModel:
+          currentModel(json['standard_model'] as String? ?? defaultModel),
       complexModel:
-          json['complex_model'] as String? ?? 'claude-opus-4-5-20251101',
+          currentModel(json['complex_model'] as String? ?? defaultComplexModel),
       autoRouteEnabled: json['auto_route_enabled'] as bool? ?? true,
     );
   }

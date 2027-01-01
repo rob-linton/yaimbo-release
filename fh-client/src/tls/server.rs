@@ -240,11 +240,12 @@ async fn handle_http_request(
     // Remove port from host if present
     let host_without_port = host.split(':').next().unwrap_or(host);
 
-    // Construct HTTPS URL
+    // Construct HTTPS URL, keeping the query string
+    let target = req.uri().path_and_query().map(|pq| pq.as_str()).unwrap_or("/");
     let https_url = if https_addr.port() == 443 {
-        format!("https://{}{}", host_without_port, req.uri().path())
+        format!("https://{}{}", host_without_port, target)
     } else {
-        format!("https://{}:{}{}", host_without_port, https_addr.port(), req.uri().path())
+        format!("https://{}:{}{}", host_without_port, https_addr.port(), target)
     };
 
     debug!("Redirecting HTTP to HTTPS: {}", https_url);

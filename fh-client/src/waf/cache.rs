@@ -19,10 +19,6 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::Duration;
 use xxhash_rust::xxh3::xxh3_64;
 
-/// Maximum size of body to include in signature (1KB)
-/// Larger bodies are truncated to prevent excessive hashing
-const MAX_BODY_HASH_SIZE: usize = 1024;
-
 /// Default cache capacity (number of entries)
 const DEFAULT_CACHE_CAPACITY: u64 = 10_000;
 
@@ -93,7 +89,8 @@ impl WafResultCache {
     /// - HTTP method
     /// - Request path
     /// - Query string
-    /// - First 1KB of body (if present)
+    /// - Headers, client IP and effective threshold
+    /// - Body (if present)
     /// - Tenant ID (to prevent cross-tenant cache hits)
     /// - Generation counter (for instant invalidation on config changes)
     #[inline]
@@ -102,6 +99,9 @@ impl WafResultCache {
         method: &str,
         path: &str,
         query_string: Option<&str>,
+        headers: &[(String, String)],
+        client_ip: &str,
+        threshold: i32,
         body: Option<&[u8]>,
         generation: u64,
     ) -> u64 {
@@ -127,10 +127,20 @@ impl WafResultCache {
         }
         data.push(0);
 
+        // Rules inspect headers and the client address, and the decision depends
+        // on the trust-adjusted threshold, so all three are part of the key.
+        for (name, value) in headers {
+            data.extend_from_slice(name.as_bytes());
+            data.push(0);
+            data.extend_from_slice(value.as_bytes());
+            data.push(0);
+        }
+        data.extend_from_slice(client_ip.as_bytes());
+        data.push(0);
+        data.extend_from_slice(&threshold.to_le_bytes());
+
         if let Some(body_bytes) = body {
-            // Only hash first 1KB of body to avoid performance issues
-            let hash_len = body_bytes.len().min(MAX_BODY_HASH_SIZE);
-            data.extend_from_slice(&body_bytes[..hash_len]);
+            data.extend_from_slice(body_bytes);
         }
 
         xxh3_64(&data)
@@ -210,6 +220,9 @@ mod tests {
             "GET",
             "/api/users",
             Some("id=1"),
+                &[],
+                "192.0.2.1",
+                5,
             None,
             0,
         );
@@ -218,6 +231,9 @@ mod tests {
             "GET",
             "/api/users",
             Some("id=1"),
+                &[],
+                "192.0.2.1",
+                5,
             None,
             0,
         );
@@ -229,6 +245,9 @@ mod tests {
             "POST",
             "/api/users",
             Some("id=1"),
+                &[],
+                "192.0.2.1",
+                5,
             None,
             0,
         );
@@ -240,6 +259,9 @@ mod tests {
             "GET",
             "/api/products",
             Some("id=1"),
+                &[],
+                "192.0.2.1",
+                5,
             None,
             0,
         );
@@ -251,6 +273,9 @@ mod tests {
             "GET",
             "/api/users",
             Some("id=2"),
+                &[],
+                "192.0.2.1",
+                5,
             None,
             0,
         );
@@ -262,6 +287,9 @@ mod tests {
             "GET",
             "/api/users",
             Some("id=1"),
+                &[],
+                "192.0.2.1",
+                5,
             None,
             0,
         );
@@ -273,6 +301,9 @@ mod tests {
             "GET",
             "/api/users",
             Some("id=1"),
+                &[],
+                "192.0.2.1",
+                5,
             None,
             1,
         );
@@ -286,6 +317,9 @@ mod tests {
             "POST",
             "/api/users",
             None,
+                &[],
+                "192.0.2.1",
+                5,
             Some(b"name=test"),
             0,
         );
@@ -294,6 +328,9 @@ mod tests {
             "POST",
             "/api/users",
             None,
+                &[],
+                "192.0.2.1",
+                5,
             Some(b"name=test"),
             0,
         );
@@ -305,6 +342,9 @@ mod tests {
             "POST",
             "/api/users",
             None,
+                &[],
+                "192.0.2.1",
+                5,
             Some(b"name=other"),
             0,
         );
@@ -320,6 +360,9 @@ mod tests {
             "GET",
             "/api/test",
             None,
+                &[],
+                "192.0.2.1",
+                5,
             None,
             0,
         );
@@ -365,6 +408,9 @@ mod tests {
             "GET",
             "/api/nonexistent",
             None,
+                &[],
+                "192.0.2.1",
+                5,
             None,
             0,
         );
@@ -381,6 +427,9 @@ mod tests {
             "GET",
             "/api/malicious",
             Some("q=SELECT"),
+                &[],
+                "192.0.2.1",
+                5,
             None,
             0,
         );
@@ -415,6 +464,9 @@ mod tests {
             "GET",
             "/health",
             None,
+                &[],
+                "192.0.2.1",
+                5,
             None,
             0,
         );
@@ -437,6 +489,9 @@ mod tests {
                 "GET",
                 &format!("/api/{}", i),
                 None,
+                &[],
+                "192.0.2.1",
+                5,
                 None,
                 0,
             );
@@ -469,6 +524,9 @@ mod tests {
             "GET",
             "/api/test",
             None,
+                &[],
+                "192.0.2.1",
+                5,
             None,
             gen0,
         );
@@ -487,6 +545,9 @@ mod tests {
             "GET",
             "/api/test",
             None,
+                &[],
+                "192.0.2.1",
+                5,
             None,
             gen1,
         );
@@ -517,5 +578,18 @@ mod tests {
         cache.invalidate_tenant("tenant2");
         assert_eq!(cache.get_tenant_generation("tenant2"), 1);
         assert_eq!(cache.get_tenant_generation("tenant1"), 3);
+    }
+
+    #[test]
+    fn test_signature_covers_everything_phase1_decides_on() {
+        let sig = |ua: &str, ip: &str, threshold: i32| {
+            let headers = vec![("user-agent".to_string(), ua.to_string())];
+            WafResultCache::compute_signature("t", "GET", "/", None, &headers, ip, threshold, None, 0)
+        };
+        let clean = sig("Mozilla/5.0", "192.0.2.1", 5);
+        assert_eq!(clean, sig("Mozilla/5.0", "192.0.2.1", 5));
+        assert_ne!(clean, sig("${jndi:ldap://x}", "192.0.2.1", 5));
+        assert_ne!(clean, sig("Mozilla/5.0", "192.0.2.2", 5));
+        assert_ne!(clean, sig("Mozilla/5.0", "192.0.2.1", 3));
     }
 }

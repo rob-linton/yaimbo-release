@@ -244,6 +244,23 @@ pub async fn buffer_response_body(
 /// HTTPS-capable client type with Full<Bytes> body (for connection pooling with buffered bodies)
 type HttpsClient = Client<HttpsConnector, Full<Bytes>>;
 
+/// What Phase 1 and the trust system hand to the later WAF phases
+pub struct WafRequestParams {
+    pub config: Arc<CompiledWafConfig>,
+    /// Trust-adjusted threshold, if Phase 1 ran
+    pub effective_threshold: Option<i32>,
+    /// Anomaly score accumulated in Phase 1
+    pub phase1_score: i32,
+    /// Resolved client address (not the nearest proxy)
+    pub client_ip: String,
+}
+
+impl WafRequestParams {
+    fn threshold(&self) -> i32 {
+        self.effective_threshold.unwrap_or(self.config.anomaly_threshold)
+    }
+}
+
 /// Shared proxy client with HTTPS support and connection pooling
 pub struct ProxyClient {
     client: HttpsClient,
@@ -282,7 +299,6 @@ impl ProxyClient {
     /// Buffers the request body to enable retry on failover
     /// Returns ProxyResult with response and body size metrics
     /// If waf_params is provided, runs WAF Phase 2 evaluation after body buffering
-    /// The optional i32 in waf_params is the trust-adjusted effective threshold
     /// If initial_upstream is provided, uses it instead of calling lb.select() (for sticky sessions)
     pub async fn proxy_request(
         &self,
@@ -290,7 +306,7 @@ impl ProxyClient {
         route: &Route,
         max_body_size: usize,
         client_addr: SocketAddr,
-        waf_params: Option<(Arc<CompiledWafConfig>, Option<&mut WafRequestContext>, Option<i32>)>,
+        waf_params: Option<WafRequestParams>,
         initial_upstream: Option<Arc<Upstream>>,
     ) -> Result<ProxyResult, Box<dyn std::error::Error + Send + Sync>>
     {
@@ -329,14 +345,17 @@ impl ProxyClient {
         let mut request_anomaly_score: i32 = 0;
 
         // Extract WAF config for Phase 3/4 (after Phase 2 consumes waf_params)
-        let waf_config_for_response: Option<Arc<CompiledWafConfig>> = waf_params.as_ref().map(|(c, _, _)| c.clone());
+        let waf_config_for_response: Option<Arc<CompiledWafConfig>> = waf_params.as_ref().map(|p| p.config.clone());
+        let response_threshold = waf_params.as_ref().map(|p| p.threshold()).unwrap_or(0);
 
         // WAF Phase 2 evaluation (after body is available)
-        if let Some((waf_config, waf_ctx_opt, effective_threshold)) = waf_params {
+        if let Some(params) = waf_params {
+            let waf_config = &params.config;
+            request_anomaly_score = params.phase1_score;
+
             // Check if path is whitelisted - skip Phase 2 entirely
             let path = parts.uri.path();
-            let client_ip = client_addr.ip().to_string();
-            if WafEngine::should_bypass(&waf_config, path, &client_ip) {
+            if WafEngine::should_bypass(waf_config, path, &params.client_ip) {
                 debug!("WAF Phase 2 bypassed for whitelisted path: {}", path);
                 // Continue without Phase 2 evaluation
             } else {
@@ -345,39 +364,26 @@ impl ProxyClient {
                 .get(hyper::header::CONTENT_TYPE)
                 .and_then(|v| v.to_str().ok());
 
-            // Create a fresh context with body data if one wasn't provided
-            let mut owned_ctx;
-            let waf_ctx = if let Some(ctx) = waf_ctx_opt {
-                // Parse POST args into existing context
-                ctx.parse_post_args(&body_bytes, content_type);
-                ctx.set_body(&body_bytes);
-                ctx
-            } else {
-                // Create new context with body
-                let headers_vec: Vec<(String, String)> = parts.headers.iter()
-                    .filter_map(|(k, v)| v.to_str().ok().map(|v| (k.as_str().to_string(), v.to_string())))
-                    .collect();
-                // Include query string for ARGS parsing
-                let uri_with_query = parts.uri.path_and_query()
-                    .map(|pq| pq.as_str())
-                    .unwrap_or(parts.uri.path());
-                owned_ctx = WafRequestContext::from_headers(
-                    &parts.method.to_string(),
-                    uri_with_query,
-                    &headers_vec,
-                    &client_addr.ip().to_string(),
-                );
-                owned_ctx.parse_post_args(&body_bytes, content_type);
-                owned_ctx.set_body(&body_bytes);
-                &mut owned_ctx
-            };
+            let headers_vec: Vec<(String, String)> = parts.headers.iter()
+                .filter_map(|(k, v)| v.to_str().ok().map(|v| (k.as_str().to_string(), v.to_string())))
+                .collect();
+            // Include query string for ARGS parsing
+            let uri_with_query = parts.uri.path_and_query()
+                .map(|pq| pq.as_str())
+                .unwrap_or(parts.uri.path());
+            let mut waf_ctx = WafRequestContext::from_headers(
+                parts.method.as_str(),
+                uri_with_query,
+                &headers_vec,
+                &params.client_ip,
+            );
+            waf_ctx.parse_post_args(&body_bytes, content_type);
+            waf_ctx.set_body(&body_bytes);
+            // Continue from the Phase 1 score: one request, one budget
+            waf_ctx.add_anomaly_score(params.phase1_score);
 
-            // Run Phase 2 evaluation with trust-adjusted threshold if provided
-            let waf_result = if let Some(threshold) = effective_threshold {
-                WafEngine::evaluate_phase2_with_threshold(&waf_config, waf_ctx, threshold)
-            } else {
-                WafEngine::evaluate_phase2(&waf_config, waf_ctx)
-            };
+            let waf_result =
+                WafEngine::evaluate_phase2_with_threshold(waf_config, &mut waf_ctx, params.threshold());
 
             match waf_result {
                 WafResult::Block { rule_id, category, severity, message, matched_data, matched_var } => {
@@ -484,6 +490,7 @@ impl ProxyClient {
             waf_config_for_response.as_deref(),
             max_body_size,
             request_anomaly_score,
+            response_threshold,
         ).await;
 
         match result {
@@ -557,6 +564,7 @@ impl ProxyClient {
                     waf_config_for_response.as_deref(),
                     max_body_size,
                     request_anomaly_score,
+                    response_threshold,
                 ).await {
                     Ok(InternalProxyResult { response, bytes_out, waf_block }) => {
                         next_upstream.mark_success();
@@ -606,6 +614,7 @@ impl ProxyClient {
         waf_config: Option<&CompiledWafConfig>,
         max_body_size: usize,
         request_anomaly_score: i32,
+        response_threshold: i32,
     ) -> Result<InternalProxyResult, Box<dyn std::error::Error + Send + Sync>>
     {
         // Parse upstream URL
@@ -717,7 +726,7 @@ impl ProxyClient {
                     request_anomaly_score,
                 );
 
-                let phase3_result = WafEngine::evaluate_phase3(config, &mut response_ctx);
+                let phase3_result = WafEngine::evaluate_phase3(config, &mut response_ctx, response_threshold);
 
                 match phase3_result {
                     WafResult::Block { rule_id, category, severity, message, matched_var, matched_data } => {
@@ -768,7 +777,7 @@ impl ProxyClient {
                         );
                         response_ctx.set_body(&body_bytes);
 
-                        let phase4_result = WafEngine::evaluate_phase4(config, &mut response_ctx);
+                        let phase4_result = WafEngine::evaluate_phase4(config, &mut response_ctx, response_threshold);
 
                         match phase4_result {
                             WafResult::Block { rule_id, category, severity, message, matched_var, matched_data } => {
@@ -865,17 +874,15 @@ pub async fn proxy_request(
 
 /// Proxy an HTTP request with WAF Phase 2 body inspection
 /// The WAF context should already have Phase 1 data from main.rs
-/// Optional effective_threshold from trust system for Phase 2 evaluation
 pub async fn proxy_request_with_waf(
     req: Request<Incoming>,
     route: &Route,
     client: &ProxyClient,
     max_body_size: usize,
     client_addr: SocketAddr,
-    waf_config: Arc<CompiledWafConfig>,
-    effective_threshold: Option<i32>,
+    waf: WafRequestParams,
 ) -> Result<ProxyResult, Box<dyn std::error::Error + Send + Sync>> {
-    client.proxy_request(req, route, max_body_size, client_addr, Some((waf_config, None, effective_threshold)), None).await
+    client.proxy_request(req, route, max_body_size, client_addr, Some(waf), None).await
 }
 
 /// Proxy an HTTP request with sticky session support
@@ -892,18 +899,16 @@ pub async fn proxy_request_with_sticky(
 }
 
 /// Proxy an HTTP request with both WAF and sticky session support
-/// Optional effective_threshold from trust system for Phase 2 evaluation
 pub async fn proxy_request_with_waf_and_sticky(
     req: Request<Incoming>,
     route: &Route,
     client: &ProxyClient,
     max_body_size: usize,
     client_addr: SocketAddr,
-    waf_config: Arc<CompiledWafConfig>,
+    waf: WafRequestParams,
     initial_upstream: Arc<Upstream>,
-    effective_threshold: Option<i32>,
 ) -> Result<ProxyResult, Box<dyn std::error::Error + Send + Sync>> {
-    client.proxy_request(req, route, max_body_size, client_addr, Some((waf_config, None, effective_threshold)), Some(initial_upstream)).await
+    client.proxy_request(req, route, max_body_size, client_addr, Some(waf), Some(initial_upstream)).await
 }
 
 /// Result of HTTP sticky session selection

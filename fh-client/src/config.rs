@@ -42,6 +42,14 @@ pub struct ServerConfig {
     /// Address for HTTP (ACME challenges + redirect to HTTPS) (default: 0.0.0.0:80)
     #[serde(default = "default_http_address")]
     pub http_address: String,
+    /// Proxies whose X-Forwarded-For / CF-Connecting-IP headers are believed.
+    /// Entries: "private", "cloudflare", an IP or a CIDR.
+    #[serde(default = "default_trusted_proxies")]
+    pub trusted_proxies: Vec<String>,
+}
+
+fn default_trusted_proxies() -> Vec<String> {
+    vec!["private".to_string(), "cloudflare".to_string()]
 }
 
 fn default_https_address() -> String {

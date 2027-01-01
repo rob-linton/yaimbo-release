@@ -30,7 +30,7 @@ class TrustConfig {
   factory TrustConfig.fromJson(Map<String, dynamic> json) {
     return TrustConfig(
       enabled: json['enabled'] as bool? ?? false,
-      level0Adjustment: json['level_0_adjustment'] as int? ?? 3,
+      level0Adjustment: json['level_0_adjustment'] as int? ?? 0,
       level1Adjustment: json['level_1_adjustment'] as int? ?? 0,
       level2Adjustment: json['level_2_adjustment'] as int? ?? 5,
       level3Adjustment: json['level_3_adjustment'] as int? ?? -2,

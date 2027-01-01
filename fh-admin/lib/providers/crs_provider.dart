@@ -1232,7 +1232,7 @@ class WafTestResult {
   });
 
   factory WafTestResult.fromJson(Map<String, dynamic> json) {
-    final matches = (json['matched_rules'] as List<dynamic>?)
+    final matches = (json['matches'] as List<dynamic>?)
         ?.map((e) => WafTestMatch.fromJson(e as Map<String, dynamic>))
         .toList() ?? [];
 
@@ -1272,8 +1272,8 @@ class WafTestMatch {
       message: json['message'] as String? ?? '',
       category: json['category'] as String? ?? '',
       severity: json['severity'] as String? ?? '',
-      scoreDelta: json['score_delta'] as int? ?? 0,
-      matchedVariable: json['matched_variable'] as String? ?? '',
+      scoreDelta: json['score'] as int? ?? 0,
+      matchedVariable: json['matched_var'] as String? ?? '',
       matchedData: json['matched_data'] as String? ?? '',
     );
   }

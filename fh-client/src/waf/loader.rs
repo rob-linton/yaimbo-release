@@ -16,7 +16,7 @@ use regex::Regex;
 use serde::{Deserialize, Serialize};
 use std::collections::HashSet;
 use std::sync::Arc;
-use tracing::{debug, error, trace};
+use tracing::{debug, error, info, trace};
 
 /// Redis key prefixes for CRS rules
 const CRS_STATUS_KEY: &str = "fh:crs:status";
@@ -75,6 +75,12 @@ pub struct VariableDefinition {
     pub name: String,
     #[serde(default)]
     pub selector: Option<String>,
+    /// Exclude this variable from the rule (`!ARGS:name`)
+    #[serde(default)]
+    pub negated: bool,
+    /// Select names by pattern (`REQUEST_COOKIES:/__utm/`)
+    #[serde(default)]
+    pub regex_selector: Option<String>,
 }
 
 /// JSON rule definition from Redis
@@ -104,7 +110,8 @@ pub struct RuleDefinition {
     pub msg: String,
     #[serde(default)]
     pub tags: Vec<String>,
-    #[serde(default)]
+    /// Next link of a chained rule. Older loaders stored this as `chain_next`.
+    #[serde(default, alias = "chain_next")]
     pub chain: Option<Box<RuleDefinition>>,
     /// Performance tier stored in Redis (essential, balanced, comprehensive)
     /// This overrides the dynamically calculated tier based on operator cost
@@ -214,8 +221,7 @@ pub async fn load_waf_config(
 
     let path_whitelist: Vec<String> = whitelist_entries
         .into_iter()
-        .filter(|e| e.starts_with("path:"))
-        .map(|e| e[5..].to_string())
+        .filter_map(|e| parse_path_whitelist_entry(&e))
         .collect();
 
     // Load all category IDs
@@ -243,6 +249,7 @@ pub async fn load_waf_config(
     let mut phase2_rules = Vec::new();
     let mut phase3_rules = Vec::new();
     let mut phase4_rules = Vec::new();
+    let mut unsupported_rules = 0;
 
     for category in &categories_to_load {
         let rules_key = format!("{}{}", CRS_RULES_PREFIX, category);
@@ -318,6 +325,7 @@ pub async fn load_waf_config(
                             }
                         }
                         Err(e) => {
+                            unsupported_rules += 1;
                             debug!(rule_id = %rule_id, error = %e, "Failed to compile rule");
                         }
                     }
@@ -336,8 +344,9 @@ pub async fn load_waf_config(
     phase3_rules.sort_by_key(|r| r.operator.cost());
     phase4_rules.sort_by_key(|r| r.operator.cost());
 
-    debug!(
+    info!(
         tenant = %tenant_id,
+        unsupported_rules,
         phase1_rules = phase1_rules.len(),
         phase2_rules = phase2_rules.len(),
         phase3_rules = phase3_rules.len(),
@@ -370,14 +379,30 @@ pub async fn load_waf_config(
     }))
 }
 
+/// Read a whitelist entry as a path prefix. Presets store `path:/x`; the API and
+/// the AI assistant store the bare path, which may end in `*`.
+fn parse_path_whitelist_entry(entry: &str) -> Option<String> {
+    let path = entry.strip_prefix("path:").unwrap_or(entry);
+    let prefix = path.trim_end_matches('*');
+    prefix.starts_with('/').then(|| prefix.to_string())
+}
+
 /// Compile a rule definition into a CompiledRule
 fn compile_rule(def: &RuleDefinition) -> Result<CompiledRule, String> {
     // Parse variables from {name, selector} format
     let variables: Vec<WafVariable> = def
         .variables
         .iter()
+        .filter(|v| !v.negated)
         .filter_map(|v| WafVariable::from_name_selector(&v.name, v.selector.as_deref()))
         .collect();
+
+    let excluded_variables = def
+        .variables
+        .iter()
+        .filter(|v| v.negated)
+        .map(compile_exclusion)
+        .collect::<Result<Vec<_>, _>>()?;
 
     if variables.is_empty() {
         return Err(format!("No valid variables for rule {}", def.id));
@@ -395,6 +420,9 @@ fn compile_rule(def: &RuleDefinition) -> Result<CompiledRule, String> {
 
     // Parse action
     let action = match def.action.to_lowercase().as_str() {
+        // In CRS, `block` means "apply the default action", which in anomaly
+        // scoring mode is to add to the score. Only `deny` is unconditional.
+        "block" if def.score_delta > 0 => RuleAction::Score,
         "block" | "deny" => RuleAction::Block,
         "pass" => RuleAction::Pass,
         "allow" => RuleAction::Allow,
@@ -434,7 +462,20 @@ fn compile_rule(def: &RuleDefinition) -> Result<CompiledRule, String> {
         tags: def.tags.clone(),
         chain_next,
         stored_performance_tier,
+        excluded_variables,
     })
+}
+
+/// Compile `!NAME`, `!NAME:selector` or `!NAME:/pattern/` into a pattern over the
+/// variable names the request context reports, e.g. `REQUEST_COOKIES:__utma`
+fn compile_exclusion(var: &VariableDefinition) -> Result<Regex, String> {
+    let name = regex::escape(&var.name);
+    let pattern = match (&var.regex_selector, &var.selector) {
+        (Some(re), _) => format!("(?i)^{}:.*(?:{})", name, fix_pcre_regex(re)),
+        (None, Some(selector)) => format!("(?i)^{}:{}$", name, regex::escape(selector)),
+        (None, None) => format!("(?i)^{}(?::|$)", name),
+    };
+    Regex::new(&pattern).map_err(|e| format!("Invalid exclusion for {}: {}", var.name, e))
 }
 
 /// Fix PCRE regex patterns for Rust's regex crate
@@ -777,6 +818,12 @@ fn contains_tx_macro(arg: &str) -> bool {
 fn parse_operator(op: &str, arg: &str) -> Result<WafOperator, String> {
     let op_lower = op.to_lowercase();
 
+    // Macros name ModSecurity runtime variables. Taken literally, a negated
+    // operator such as `!@within %{tx.allowed_methods}` would always match.
+    if contains_tx_macro(arg) {
+        return Err(format!("TX macro not supported: {}", arg));
+    }
+
     match op_lower.as_str() {
         "@rx" | "rx" | "" => {
             // Default operator is regex - fix PCRE patterns for Rust
@@ -835,46 +882,26 @@ fn parse_operator(op: &str, arg: &str) -> Result<WafOperator, String> {
         }
 
         "@eq" | "eq" => {
-            // Skip TX macro references (runtime variables)
-            if contains_tx_macro(arg) {
-                return Err(format!("TX macro not supported: {}", arg));
-            }
             let n = arg.parse().map_err(|_| format!("Invalid number: {}", arg))?;
             Ok(WafOperator::Eq(n))
         }
 
         "@ge" | "ge" => {
-            // Skip TX macro references (runtime variables)
-            if contains_tx_macro(arg) {
-                return Err(format!("TX macro not supported: {}", arg));
-            }
             let n = arg.parse().map_err(|_| format!("Invalid number: {}", arg))?;
             Ok(WafOperator::Ge(n))
         }
 
         "@gt" | "gt" => {
-            // Skip TX macro references (runtime variables)
-            if contains_tx_macro(arg) {
-                return Err(format!("TX macro not supported: {}", arg));
-            }
             let n = arg.parse().map_err(|_| format!("Invalid number: {}", arg))?;
             Ok(WafOperator::Gt(n))
         }
 
         "@le" | "le" => {
-            // Skip TX macro references (runtime variables)
-            if contains_tx_macro(arg) {
-                return Err(format!("TX macro not supported: {}", arg));
-            }
             let n = arg.parse().map_err(|_| format!("Invalid number: {}", arg))?;
             Ok(WafOperator::Le(n))
         }
 
         "@lt" | "lt" => {
-            // Skip TX macro references (runtime variables)
-            if contains_tx_macro(arg) {
-                return Err(format!("TX macro not supported: {}", arg));
-            }
             let n = arg.parse().map_err(|_| format!("Invalid number: {}", arg))?;
             Ok(WafOperator::Lt(n))
         }
@@ -945,8 +972,8 @@ mod tests {
             id: "942100".to_string(),
             phase: 2,
             variables: vec![
-                VariableDefinition { name: "ARGS".to_string(), selector: None },
-                VariableDefinition { name: "REQUEST_COOKIES".to_string(), selector: None },
+                VariableDefinition { name: "ARGS".to_string(), selector: None, negated: false, regex_selector: None },
+                VariableDefinition { name: "REQUEST_COOKIES".to_string(), selector: None, negated: false, regex_selector: None },
             ],
             operator_type: "@rx".to_string(),
             operator_value: r"(?i)select.*from".to_string(),
@@ -968,7 +995,7 @@ mod tests {
         assert_eq!(rule.phase, 2);
         assert_eq!(rule.variables.len(), 2);
         assert_eq!(rule.transformations.len(), 2);
-        assert!(matches!(rule.action, RuleAction::Block));
+        assert!(matches!(rule.action, RuleAction::Score));
         assert!(matches!(rule.severity, Severity::Critical));
     }
 
@@ -1116,5 +1143,51 @@ mod tests {
             }
             _ => panic!("Expected IpMatch"),
         }
+    }
+
+    #[test]
+    fn test_chain_and_exclusions_from_json() {
+        let def: RuleDefinition = serde_json::from_str(
+            r#"{"id":"1","phase":1,"category":"protocol","action":"block","score_delta":5,
+                "variables":[{"name":"REQUEST_COOKIES"},
+                             {"name":"REQUEST_COOKIES","negated":true,"regex_selector":"__utm"}],
+                "operator_type":"contains","operator_value":"evil",
+                "chain":{"id":"1","phase":1,"category":"protocol","variables":[{"name":"REQUEST_METHOD"}],
+                         "operator_type":"streq","operator_value":"GET"}}"#,
+        )
+        .unwrap();
+        let rule = compile_rule(&def).unwrap();
+        assert!(rule.chain_next.is_some());
+        assert_eq!(rule.variables.len(), 1);
+        assert!(rule.excludes("REQUEST_COOKIES:__utma"));
+        assert!(!rule.excludes("REQUEST_COOKIES:session"));
+    }
+
+    #[test]
+    fn test_path_whitelist_entries() {
+        for entry in ["path:/hook/", "/hook/", "/hook/*"] {
+            assert_eq!(parse_path_whitelist_entry(entry).as_deref(), Some("/hook/"));
+        }
+        assert_eq!(parse_path_whitelist_entry("ip:192.0.2.1"), None);
+    }
+
+    #[test]
+    fn test_runtime_macros_are_rejected() {
+        assert!(parse_operator("within", "%{tx.allowed_methods}").is_err());
+        assert!(parse_operator("rx", "%{tx.allowed_methods}").is_err());
+    }
+
+    #[test]
+    fn test_deny_blocks_while_block_scores() {
+        let action = |a: &str| {
+            let json = format!(
+                r#"{{"id":"1","phase":1,"category":"x","action":"{}","score_delta":5,
+                     "variables":[{{"name":"ARGS"}}],"operator_type":"contains","operator_value":"x"}}"#,
+                a
+            );
+            compile_rule(&serde_json::from_str(&json).unwrap()).unwrap().action
+        };
+        assert!(matches!(action("block"), RuleAction::Score));
+        assert!(matches!(action("deny"), RuleAction::Block));
     }
 }

@@ -87,11 +87,12 @@ impl WafEngine {
     pub fn evaluate_phase3(
         config: &CompiledWafConfig,
         response: &mut WafResponseContext,
+        threshold: i32,
     ) -> WafResult {
         if !config.phase3_enabled || config.phase3_rules.is_empty() {
             return WafResult::Allow;
         }
-        Self::evaluate_response_rules(&config.phase3_rules, config, response)
+        Self::evaluate_response_rules(&config.phase3_rules, config, response, threshold)
     }
 
     /// Evaluate Phase 4 rules (response headers + body)
@@ -101,11 +102,12 @@ impl WafEngine {
     pub fn evaluate_phase4(
         config: &CompiledWafConfig,
         response: &mut WafResponseContext,
+        threshold: i32,
     ) -> WafResult {
         if !config.phase4_enabled || config.phase4_rules.is_empty() {
             return WafResult::Allow;
         }
-        Self::evaluate_response_rules(&config.phase4_rules, config, response)
+        Self::evaluate_response_rules(&config.phase4_rules, config, response, threshold)
     }
 
     /// Evaluate a set of rules against the request
@@ -132,6 +134,32 @@ impl WafEngine {
                 debug!(path = %request.path, whitelist = %path_prefix, "Request path whitelisted, skipping WAF");
                 return WafResult::Allow;
             }
+        }
+
+        // The trust system returns a zero threshold only for a confirmed attacker:
+        // refuse the request whether or not this particular one matches a rule.
+        if effective_threshold <= 0 {
+            let message = "Client address is classified as malicious by the trust system";
+            if config.mode == WafMode::Block {
+                return WafResult::Block {
+                    rule_id: "trust_malicious".to_string(),
+                    category: "reputation".to_string(),
+                    severity: Severity::Critical,
+                    message: message.to_string(),
+                    matched_data: String::new(),
+                    matched_var: "REMOTE_ADDR".to_string(),
+                };
+            }
+            matches.push(RuleMatch {
+                rule_id: "trust_malicious".to_string(),
+                category: "reputation".to_string(),
+                severity: Severity::Critical,
+                score_delta: 0,
+                matched_var: "REMOTE_ADDR".to_string(),
+                matched_data: String::new(),
+                message: message.to_string(),
+                would_block: true,
+            });
         }
 
         // OPTIMIZATION: Category prefiltering
@@ -217,40 +245,35 @@ impl WafEngine {
 
                         // Check if anomaly threshold exceeded (using dynamic threshold)
                         if current_score >= effective_threshold {
-                            // In warn mode, log but don't block
+                            // Report the rule that crossed the threshold, so that
+                            // dashboards and the AI layer can attribute the block
                             if config.mode == WafMode::Warn {
                                 warn!(
+                                    rule_id = %rule.id,
                                     total_score = current_score,
                                     threshold = effective_threshold,
                                     "Anomaly threshold exceeded (warn mode)"
                                 );
-                                // Add a special entry to track threshold violation
-                                matches.push(RuleMatch {
-                                    rule_id: "anomaly_threshold".to_string(),
-                                    category: "anomaly".to_string(),
-                                    severity: Severity::Critical,
-                                    score_delta: 0,
-                                    matched_var: String::new(),
-                                    matched_data: String::new(),
-                                    message: format!(
-                                        "Anomaly score {} exceeds threshold {}",
-                                        current_score, effective_threshold
-                                    ),
-                                    would_block: true,
-                                });
+                                if let Some(last) = matches.last_mut() {
+                                    last.would_block = true;
+                                }
                                 continue;
                             }
 
+                            let last = matches.pop();
+                            let (matched_data, matched_var) = last
+                                .map(|m| (m.matched_data, m.matched_var))
+                                .unwrap_or_default();
                             return WafResult::Block {
-                                rule_id: "anomaly_threshold".to_string(),
-                                category: "anomaly".to_string(),
-                                severity: Severity::Critical,
+                                rule_id: rule.id.clone(),
+                                category: rule.category.clone(),
+                                severity: rule.severity,
                                 message: format!(
-                                    "Anomaly score {} exceeds threshold {}",
-                                    current_score, effective_threshold
+                                    "{} (anomaly score {} reached threshold {})",
+                                    rule.msg, current_score, effective_threshold
                                 ),
-                                matched_data: String::new(),
-                                matched_var: String::new(),
+                                matched_data,
+                                matched_var,
                             };
                         }
                     }
@@ -288,6 +311,7 @@ impl WafEngine {
         rules: &[Arc<CompiledRule>],
         config: &CompiledWafConfig,
         response: &mut WafResponseContext,
+        threshold: i32,
     ) -> WafResult {
         let mut matches = Vec::new();
 
@@ -369,45 +393,41 @@ impl WafEngine {
                             rule_id = %rule.id,
                             score_delta = rule.score_delta,
                             total_score = current_score,
-                            threshold = config.anomaly_threshold,
+                            threshold = threshold,
                             "Response rule matched, score updated"
                         );
 
                         // Check if anomaly threshold exceeded
-                        if current_score >= config.anomaly_threshold {
-                            // In warn mode, log but don't block
+                        if current_score >= threshold {
+                            // Report the rule that crossed the threshold, so that
+                            // dashboards and the AI layer can attribute the block
                             if config.mode == WafMode::Warn {
                                 warn!(
+                                    rule_id = %rule.id,
                                     total_score = current_score,
-                                    threshold = config.anomaly_threshold,
+                                    threshold = threshold,
                                     "Response anomaly threshold exceeded (warn mode)"
                                 );
-                                matches.push(RuleMatch {
-                                    rule_id: "response_anomaly_threshold".to_string(),
-                                    category: "anomaly".to_string(),
-                                    severity: Severity::Critical,
-                                    score_delta: 0,
-                                    matched_var: String::new(),
-                                    matched_data: String::new(),
-                                    message: format!(
-                                        "Response anomaly score {} exceeds threshold {}",
-                                        current_score, config.anomaly_threshold
-                                    ),
-                                    would_block: true,
-                                });
+                                if let Some(last) = matches.last_mut() {
+                                    last.would_block = true;
+                                }
                                 continue;
                             }
 
+                            let last = matches.pop();
+                            let (matched_data, matched_var) = last
+                                .map(|m| (m.matched_data, m.matched_var))
+                                .unwrap_or_default();
                             return WafResult::Block {
-                                rule_id: "response_anomaly_threshold".to_string(),
-                                category: "anomaly".to_string(),
-                                severity: Severity::Critical,
+                                rule_id: rule.id.clone(),
+                                category: rule.category.clone(),
+                                severity: rule.severity,
                                 message: format!(
-                                    "Response anomaly score {} exceeds threshold {}",
-                                    current_score, config.anomaly_threshold
+                                    "{} (anomaly score {} reached threshold {})",
+                                    rule.msg, current_score, threshold
                                 ),
-                                matched_data: String::new(),
-                                matched_var: String::new(),
+                                matched_data,
+                                matched_var,
                             };
                         }
                     }
@@ -451,6 +471,10 @@ impl WafEngine {
                 .collect();
 
             for (var_name, value) in values {
+                if rule.excludes(&var_name) {
+                    continue;
+                }
+
                 // OPTIMIZATION: Use transform cache for memoization
                 let transformed: String = if rule.transformations.is_empty() {
                     value.clone()
@@ -513,6 +537,10 @@ impl WafEngine {
                 .collect();
 
             for (var_name, value) in values {
+                if rule.excludes(&var_name) {
+                    continue;
+                }
+
                 // OPTIMIZATION: Use transform cache for memoization
                 let transformed: String = if rule.transformations.is_empty() {
                     value.clone()
@@ -634,6 +662,7 @@ mod tests {
             tags: vec![],
             chain_next: None,
             stored_performance_tier: None,
+            excluded_variables: vec![],
         }
     }
 
@@ -700,6 +729,7 @@ mod tests {
             tags: vec![],
             chain_next: None,
             stored_performance_tier: None,
+            excluded_variables: vec![],
         };
 
         let rule2 = CompiledRule {
@@ -718,6 +748,7 @@ mod tests {
             tags: vec![],
             chain_next: None,
             stored_performance_tier: None,
+            excluded_variables: vec![],
         };
 
         let config = make_test_config(vec![Arc::new(rule1), Arc::new(rule2)], WafMode::Block);
@@ -730,7 +761,7 @@ mod tests {
         match result {
             WafResult::Block { rule_id, .. } => {
                 // Should block when score exceeds threshold (3 + 3 = 6 >= 5)
-                assert_eq!(rule_id, "anomaly_threshold");
+                assert_eq!(rule_id, "test-002");
             }
             _ => panic!("Expected block due to anomaly threshold"),
         }
@@ -798,6 +829,7 @@ mod tests {
             tags: vec![],
             chain_next: None,
             stored_performance_tier: None,
+            excluded_variables: vec![],
         };
 
         let mut config = make_test_config(vec![Arc::new(rule)], WafMode::Block);
@@ -812,5 +844,64 @@ mod tests {
             WafResult::Allow => {}
             _ => panic!("Expected allow because rule paranoia (3) > config paranoia (2)"),
         }
+    }
+
+    fn blocked(
+        category: &str,
+        variable: WafVariable,
+        needle: &str,
+        uri: &str,
+        headers: &[(String, String)],
+        body: Option<&[u8]>,
+    ) -> bool {
+        let mut rule = make_test_rule("r", WafOperator::Contains(needle.to_string()), RuleAction::Score);
+        rule.category = category.to_string();
+        rule.variables = vec![variable];
+        let config = make_test_config(vec![Arc::new(rule)], WafMode::Block);
+        let mut ctx = WafRequestContext::from_headers("POST", uri, headers, "192.0.2.1");
+        if let Some(body) = body {
+            ctx.set_body(body);
+        }
+        matches!(WafEngine::evaluate_phase1(&config, &mut ctx), WafResult::Block { .. })
+    }
+
+    #[test]
+    fn test_prefilter_does_not_hide_attacks() {
+        assert!(blocked("lfi", WafVariable::RequestUri, "etc/passwd", "/a/../../etc/passwd", &[], None));
+
+        let headers = vec![("user-agent".to_string(), "${jndi:ldap://x.example/a}".to_string())];
+        assert!(blocked("java", WafVariable::RequestHeaders, "jndi", "/", &headers, None));
+
+        let mut padded = vec![b'a'; 5000];
+        padded.extend_from_slice(b"<script>alert(1)");
+        assert!(blocked("xss", WafVariable::RequestBody, "<script", "/", &[], Some(&padded)));
+    }
+
+    #[test]
+    fn test_trust_threshold_governs_scored_rules() {
+        let rule = make_test_rule("r", WafOperator::Contains("evil".to_string()), RuleAction::Score);
+        let config = make_test_config(vec![Arc::new(rule)], WafMode::Block);
+        let run = |threshold| {
+            let mut ctx = WafRequestContext::from_headers("GET", "/?q=evil", &[], "192.0.2.1");
+            WafEngine::evaluate_phase1_with_threshold(&config, &mut ctx, threshold)
+        };
+        assert!(matches!(run(5), WafResult::Block { .. }));
+        assert!(matches!(run(10), WafResult::Score { anomaly_score: 5, .. }));
+    }
+
+    #[test]
+    fn test_malicious_client_is_refused_without_a_rule_match() {
+        let mut config = make_test_config(vec![], WafMode::Block);
+        let mut ctx = WafRequestContext::from_headers("GET", "/", &[], "192.0.2.1");
+        assert!(matches!(
+            WafEngine::evaluate_phase1_with_threshold(&config, &mut ctx, 0),
+            WafResult::Block { .. }
+        ));
+
+        config.mode = WafMode::Warn;
+        assert!(matches!(
+            WafEngine::evaluate_phase1_with_threshold(&config, &mut ctx, 0),
+            WafResult::Score { .. }
+        ));
     }
 }

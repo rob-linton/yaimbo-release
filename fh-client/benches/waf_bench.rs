@@ -36,6 +36,8 @@ fn create_sqli_rules() -> Vec<Arc<CompiledRule>> {
             msg: "SQL Injection".to_string(),
             tags: vec![],
             chain_next: None,
+            stored_performance_tier: None,
+            excluded_variables: vec![],
         }),
         Arc::new(CompiledRule {
             id: "942110".to_string(),
@@ -52,6 +54,8 @@ fn create_sqli_rules() -> Vec<Arc<CompiledRule>> {
             msg: "SQL Injection".to_string(),
             tags: vec![],
             chain_next: None,
+            stored_performance_tier: None,
+            excluded_variables: vec![],
         }),
     ]
 }
@@ -73,6 +77,8 @@ fn create_xss_rules() -> Vec<Arc<CompiledRule>> {
             msg: "XSS Attack".to_string(),
             tags: vec![],
             chain_next: None,
+            stored_performance_tier: None,
+            excluded_variables: vec![],
         }),
     ]
 }
@@ -100,6 +106,8 @@ fn create_pm_rules() -> Vec<Arc<CompiledRule>> {
             msg: "SQL Keywords".to_string(),
             tags: vec![],
             chain_next: None,
+            stored_performance_tier: None,
+            excluded_variables: vec![],
         }),
     ]
 }
@@ -231,6 +239,8 @@ fn bench_many_rules(c: &mut Criterion) {
             msg: "Test rule".to_string(),
             tags: vec![],
             chain_next: None,
+            stored_performance_tier: None,
+            excluded_variables: vec![],
         }));
     }
 
@@ -285,6 +295,9 @@ fn bench_cache_operations(c: &mut Criterion) {
             "GET",
             &format!("/api/endpoint{}", i),
             Some("param=value"),
+                &[],
+                "192.0.2.1",
+                5,
             None,
             0, // generation
         );
@@ -297,6 +310,9 @@ fn bench_cache_operations(c: &mut Criterion) {
         "GET",
         "/api/endpoint50",
         Some("param=value"),
+                &[],
+                "192.0.2.1",
+                5,
         None,
         0, // generation
     );
@@ -315,6 +331,9 @@ fn bench_cache_operations(c: &mut Criterion) {
                 "GET",
                 "/api/nonexistent",
                 Some("q=some_value"),
+                &[],
+                "192.0.2.1",
+                5,
                 None,
                 0, // generation
             );
@@ -330,6 +349,9 @@ fn bench_cache_operations(c: &mut Criterion) {
                 "GET",
                 "/api/users/profile",
                 Some("id=12345&format=json"),
+                &[],
+                "192.0.2.1",
+                5,
                 None,
                 0, // generation
             ))
