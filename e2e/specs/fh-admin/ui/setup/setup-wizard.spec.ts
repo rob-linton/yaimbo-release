@@ -68,9 +68,10 @@ test.describe('Setup Wizard', () => {
       await page.goto('/');
       await page.waitForLoadState('networkidle');
 
-      // Page should still render without crashing
-      const pageUsable = await page.locator('body').isVisible();
-      expect(pageUsable).toBeTruthy();
+      // The app should fall back to the login form
+      await expect(
+        page.locator('[flt-semantics-identifier="login-submit-button"]')
+      ).toBeVisible({ timeout: 15000 });
     });
   });
 });
