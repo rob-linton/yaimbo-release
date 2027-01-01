@@ -76,7 +76,7 @@ class EmailService {
     <p style="margin: 0;">Thank you for continuing to use Yaimbo!</p>
   </div>
   <div style="text-align: center; margin-top: 20px; color: #666; font-size: 12px;">
-    <p style="margin: 0;">&copy; ${DateTime.now().year} Yaimbo. All rights reserved.</p>
+    <p style="margin: 0;">&copy; ${DateTime.now().year} Yaimbo.</p>
   </div>
 </body>
 </html>
@@ -124,7 +124,7 @@ class EmailService {
     <p style="margin: 0;">If you have any questions, please contact our support team.</p>
   </div>
   <div style="text-align: center; margin-top: 20px; color: #666; font-size: 12px;">
-    <p style="margin: 0;">&copy; ${DateTime.now().year} Yaimbo. All rights reserved.</p>
+    <p style="margin: 0;">&copy; ${DateTime.now().year} Yaimbo.</p>
   </div>
 </body>
 </html>
@@ -171,7 +171,7 @@ class EmailService {
     </div>
   </div>
   <div style="text-align: center; margin-top: 20px; color: #666; font-size: 12px;">
-    <p style="margin: 0;">&copy; ${DateTime.now().year} Yaimbo. All rights reserved.</p>
+    <p style="margin: 0;">&copy; ${DateTime.now().year} Yaimbo.</p>
   </div>
 </body>
 </html>
@@ -191,7 +191,7 @@ This link will expire in 24 hours.
 
 If you didn't create an account with Yaimbo, you can safely ignore this email.
 
-© ${DateTime.now().year} Yaimbo. All rights reserved.
+© ${DateTime.now().year} Yaimbo.
 ''';
 
     return _sendEmail(
@@ -259,7 +259,7 @@ If you didn't create an account with Yaimbo, you can safely ignore this email.
     <p style="margin: 0;">Thank you for using Yaimbo!</p>
   </div>
   <div style="text-align: center; margin-top: 20px; color: #666; font-size: 12px;">
-    <p style="margin: 0;">&copy; ${DateTime.now().year} Yaimbo. All rights reserved.</p>
+    <p style="margin: 0;">&copy; ${DateTime.now().year} Yaimbo.</p>
   </div>
 </body>
 </html>
@@ -281,7 +281,7 @@ $manageUrl
 
 Thank you for using Yaimbo!
 
-© ${DateTime.now().year} Yaimbo. All rights reserved.
+© ${DateTime.now().year} Yaimbo.
 ''';
 
     return _sendEmail(
@@ -330,7 +330,7 @@ Thank you for using Yaimbo!
     </div>
   </div>
   <div style="text-align: center; margin-top: 20px; color: #666; font-size: 12px;">
-    <p style="margin: 0;">&copy; ${DateTime.now().year} Yaimbo. All rights reserved.</p>
+    <p style="margin: 0;">&copy; ${DateTime.now().year} Yaimbo.</p>
   </div>
 </body>
 </html>
@@ -346,7 +346,7 @@ $inviteUrl
 
 This invitation link will expire in 72 hours.
 
-© ${DateTime.now().year} Yaimbo. All rights reserved.
+© ${DateTime.now().year} Yaimbo.
 ''';
 
     return _sendEmail(
@@ -391,7 +391,7 @@ This invitation link will expire in 72 hours.
     </ul>
   </div>
   <div style="text-align: center; margin-top: 20px; color: #666; font-size: 12px;">
-    <p style="margin: 0;">&copy; ${DateTime.now().year} Yaimbo. All rights reserved.</p>
+    <p style="margin: 0;">&copy; ${DateTime.now().year} Yaimbo.</p>
   </div>
 </body>
 </html>
@@ -409,7 +409,7 @@ What happens if I don't renew?
 - You won't be able to add new domains or routes
 - After 14 days grace period, a header will be added to responses
 
-© ${DateTime.now().year} Yaimbo. All rights reserved.
+© ${DateTime.now().year} Yaimbo.
 ''';
 
     return _sendEmail(
@@ -450,7 +450,7 @@ What happens if I don't renew?
     <p style="margin: 0;">Renew now to restore full functionality and remove any limitations.</p>
   </div>
   <div style="text-align: center; margin-top: 20px; color: #666; font-size: 12px;">
-    <p style="margin: 0;">&copy; ${DateTime.now().year} Yaimbo. All rights reserved.</p>
+    <p style="margin: 0;">&copy; ${DateTime.now().year} Yaimbo.</p>
   </div>
 </body>
 </html>
@@ -471,7 +471,7 @@ Current limitations:
 
 Renew now to restore full functionality.
 
-© ${DateTime.now().year} Yaimbo. All rights reserved.
+© ${DateTime.now().year} Yaimbo.
 ''';
 
     return _sendEmail(
@@ -762,7 +762,7 @@ This invoice was sent by $companyName via Yaimbo.
     </div>
   </div>
   <div style="text-align: center; margin-top: 20px; color: #666; font-size: 12px;">
-    <p style="margin: 0;">&copy; ${DateTime.now().year} Yaimbo. All rights reserved.</p>
+    <p style="margin: 0;">&copy; ${DateTime.now().year} Yaimbo.</p>
   </div>
 </body>
 </html>
@@ -780,7 +780,7 @@ This link will expire in 1 hour.
 
 If you didn't request this password reset, you can safely ignore this email.
 
-© ${DateTime.now().year} Yaimbo. All rights reserved.
+© ${DateTime.now().year} Yaimbo.
 ''';
 
     return _sendEmail(
@@ -983,7 +983,7 @@ $dashboardButton
 
   <div style="text-align: center; margin-top: 20px; color: #666; font-size: 12px;">
     <p style="margin: 0;">This alert was sent by Yaimbo AI Assistant.</p>
-    <p style="margin: 5px 0 0 0;">&copy; ${now.year} Yaimbo. All rights reserved.</p>
+    <p style="margin: 5px 0 0 0;">&copy; ${now.year} Yaimbo.</p>
   </div>
 </body>
 </html>
@@ -1041,7 +1041,7 @@ Alert generated at ${_formatDateTime(now)}
 
 This alert was sent by Yaimbo AI Assistant.
 
-(c) ${now.year} Yaimbo. All rights reserved.
+(c) ${now.year} Yaimbo.
 ''';
   }
 
@@ -1091,7 +1091,7 @@ This alert was sent by Yaimbo AI Assistant.
     </ul>
   </div>
   <div style="text-align: center; margin-top: 20px; color: #666; font-size: 12px;">
-    <p style="margin: 0;">&copy; ${DateTime.now().year} Yaimbo. All rights reserved.</p>
+    <p style="margin: 0;">&copy; ${DateTime.now().year} Yaimbo.</p>
   </div>
 </body>
 </html>
@@ -1175,7 +1175,7 @@ This alert was sent by Yaimbo AI Assistant.
     <p style="margin: 15px 0 0 0;">If you have any questions, please contact our support team.</p>
   </div>
   <div style="text-align: center; margin-top: 20px; color: #666; font-size: 12px;">
-    <p style="margin: 0 0 5px 0;">&copy; ${DateTime.now().year} Yaimbo. All rights reserved.</p>
+    <p style="margin: 0 0 5px 0;">&copy; ${DateTime.now().year} Yaimbo.</p>
     <p style="margin: 0;">This email was sent to you because you purchased a Yaimbo license.</p>
   </div>
 </body>
@@ -1218,7 +1218,7 @@ Your license will be automatically detected since your instance is linked to you
 
 If you have any questions, please contact our support team.
 
-© ${DateTime.now().year} Yaimbo. All rights reserved.
+© ${DateTime.now().year} Yaimbo.
 ''';
   }
 
@@ -1381,7 +1381,7 @@ If you have any questions, please contact our support team.
     <p style="margin: 0 0 15px 0;"><strong>Signed up at:</strong> ${_formatDate(DateTime.now())}</p>
   </div>
   <div style="text-align: center; margin-top: 20px; color: #666; font-size: 12px;">
-    <p style="margin: 0;">&copy; ${DateTime.now().year} Yaimbo. All rights reserved.</p>
+    <p style="margin: 0;">&copy; ${DateTime.now().year} Yaimbo.</p>
   </div>
 </body>
 </html>

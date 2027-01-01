@@ -302,4 +302,4 @@ The app includes comprehensive error handling:
 
 ## License
 
-Proprietary - FrontHouse
+Covered by the repository's [MIT licence](../LICENSE). Dependencies keep their own terms, see [THIRD_PARTY.md](../THIRD_PARTY.md).
