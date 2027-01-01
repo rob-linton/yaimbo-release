@@ -10,3 +10,8 @@ PLAN.md
 fh-client/tests/waf-comparison/
 waf-tests/
 waf_comparison.db
+
+# Local configuration and secrets
+.env
+*.pem
+*.key

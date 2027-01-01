@@ -133,7 +133,8 @@ class InitializationService {
       return;
     }
 
-    // Default production public key for license validation
+    // Placeholder public key for license validation. Nothing is signed with it:
+    // generate your own pair and set YAIMBO_LICENSE_PUBLIC_KEY
     // This is the Ed25519 public key corresponding to the private key
     // used by the yaimbo-web license portal to sign licenses.
     const publicKeyBase64 = '6mhjG2uao9KFPBeuxYfa0rrtOWmRK3zI+wu3tKhm9dk=';
