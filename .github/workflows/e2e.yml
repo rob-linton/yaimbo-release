@@ -17,7 +17,8 @@ on:
 jobs:
   e2e:
     name: E2E Tests (${{ matrix.shard }}/3)
-    runs-on: ubuntu-latest
+    # Pinned: Playwright only supports specific Ubuntu releases
+    runs-on: ubuntu-24.04
     timeout-minutes: 30
 
     # Tests share Redis state, so they run one at a time. Each shard has its own Redis.
@@ -99,7 +100,7 @@ jobs:
         run: npm run test:fh-admin:ui -- --shard=${{ matrix.shard }}/3
 
       - name: Show server log
-        if: failure()
+        if: ${{ failure() && steps.server.outcome != 'skipped' }}
         run: tail -n 200 "$RUNNER_TEMP/fh-admin.log"
 
       - name: Upload test report
